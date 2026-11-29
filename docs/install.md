@@ -262,6 +262,10 @@ for remote access outside your LAN:
 - Manual: forward one external TCP port (e.g. 32400) to the Ether host's
   32400, then set that public port under **Apps › Away from home ›
   More options**.
+- Beside another Plex Media Server on the same Plex account and public IP:
+  set a public port other than that server's (e.g. 32450), even with remote
+  access off. plex.tv pairs the registered port with the public IP it sees,
+  so two servers registering the same port compete for one address.
 - LAN discovery additionally uses UDP 32410–32414 (GDM); only relevant
   inside your network, never forward it.
 - Behind a reverse proxy/TLS terminator, keep the path and `X-Plex-*`

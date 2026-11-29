@@ -1169,8 +1169,14 @@ func (r *Registrar) PublishNow(ctx context.Context) error {
 	if len(localAddrs) > 0 {
 		reg.PrivateAddress = localAddrs[0]
 	}
+	// servers.xml always carries a port, and with no address plex.tv pairs
+	// it with the request's source IP. Falling back to the listener port
+	// while remote access is off registered 32400 whatever plex.publicPort
+	// said, so an Ether sharing its public IP with a real PMS on the same
+	// account claimed that server's public address and port. wanPort is
+	// plex.publicPort (else the listener port) when remote access is off.
+	reg.Port = r.wanPort(cfg)
 	if cfg.Plex.RemoteAccess {
-		reg.Port = r.wanPort(cfg)
 		if ip := net.ParseIP(wan); ip != nil && !remote.IsCGNAT(ip) {
 			reg.Address = wan
 		}
