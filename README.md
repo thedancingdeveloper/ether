@@ -270,6 +270,7 @@ services:
     environment:
       TZ: Etc/UTC
       # ETHER_PORT: "32450"       # already running Plex on 32400? pick another port
+      # ETHER_TMDB_API_KEY: ""    # optional: TMDB key from the environment (overrides Catalog settings)
     volumes:
       - ./config:/config
       - ./cache:/cache            # used automatically on a fresh install

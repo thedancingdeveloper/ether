@@ -6,7 +6,7 @@ export interface MetadataSource {
   name: string;
   configured: boolean;
   enabled: boolean;
-  keySource: "owner" | "built-in" | "none";
+  keySource: "environment" | "owner" | "built-in" | "none";
   movies: boolean;
   shows: boolean;
 }

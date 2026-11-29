@@ -1403,6 +1403,7 @@
     "other": "{count} in-progress titles"
   },
   "m_03e87ee2b55e59": "All kinds",
+  "m_03e931ca1343f1": "Set by the {name} environment variable, which takes precedence over a key saved here.",
   "m_03e9675d097dd9": "Set up Ether",
   "m_03ea4dc32cda89": "Row",
   "m_03ebeb5bd72d43": "Playback",

@@ -19,6 +19,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/logfile"
 	"github.com/braedonsaunders/ether/internal/resolver"
 	"github.com/braedonsaunders/ether/internal/speedtest"
+	"github.com/braedonsaunders/ether/internal/tmdb"
 	"github.com/braedonsaunders/ether/internal/updater"
 )
 
@@ -68,6 +69,9 @@ func (a *App) supportDeps() diagnostics.Deps {
 func supportSecrets(cfg config.Config) []string {
 	out := config.ProtectedValues(cfg)
 	if v := strings.TrimSpace(os.Getenv("ETHER_DATABASE_URL")); v != "" {
+		out = append(out, v)
+	}
+	if v := tmdb.EnvKey(); v != "" {
 		out = append(out, v)
 	}
 	return out

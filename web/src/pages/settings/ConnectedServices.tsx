@@ -934,6 +934,7 @@ export function ConnectedServices({
               active={tab === "tmdb"}
               configured={Boolean(tmdb?.configured)}
               bundled={tmdb?.keySource === "built-in"}
+              fromEnvironment={tmdb?.keySource === "environment"}
               disabled={locked || saving}
               draft={draft.catalog ?? {}}
               onChange={(catalog) => setDraft({ ...draft, catalog })}

@@ -1307,7 +1307,8 @@ Results are paginated across the full local catalog. Select a title to inspect
 its artwork, overview, ratings, cast, directors, and catalog identity.
 
 **Find on TMDB** retains the broader title lookup for released titles outside
-the browsable library. **Catalog settings** contains the TMDB key and connection
+the browsable library. **Catalog settings** contains the TMDB key (read-only
+when the `ETHER_TMDB_API_KEY` environment variable sets it) and connection
 test, language, region, refresh interval, **Hide obscure titles** (Off, Some or
 Most; exact minimum popularity and votes are under **More options**), adult
 content option, and catalog health. Settings apply without a restart. Catalog

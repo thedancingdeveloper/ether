@@ -1436,6 +1436,7 @@
     "other": "{count} titres en cours"
   },
   "m_03e87ee2b55e59": "Tous les types",
+  "m_03e931ca1343f1": "Définie par la variable d'environnement {name}, qui a priorité sur une clé enregistrée ici.",
   "m_03e9675d097dd9": "Configurer Ether",
   "m_03ea4dc32cda89": "Ligne",
   "m_03ebeb5bd72d43": "Lecture",

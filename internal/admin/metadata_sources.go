@@ -25,13 +25,7 @@ func (h *Handler) handleMetadataSources(w http.ResponseWriter, _ *http.Request) 
 		return
 	}
 	cfg := h.deps.Config.Get().Catalog
-	tmdbKeySource := "none"
-	switch {
-	case strings.TrimSpace(cfg.TMDBKey) != "":
-		tmdbKeySource = "owner"
-	case strings.TrimSpace(tmdb.BundledKey) != "":
-		tmdbKeySource = "built-in"
-	}
+	tmdbKeySource := tmdb.KeySource(cfg)
 	tvdbKeySource := "none"
 	if strings.TrimSpace(cfg.TVDBKey) != "" {
 		tvdbKeySource = "owner"

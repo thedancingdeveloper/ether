@@ -1436,6 +1436,7 @@
     "other": "{count} títulos em andamento"
   },
   "m_03e87ee2b55e59": "Todos os tipos",
+  "m_03e931ca1343f1": "Definida pela variável de ambiente {name}, que tem prioridade sobre uma chave salva aqui.",
   "m_03e9675d097dd9": "Configurar o Ether",
   "m_03ea4dc32cda89": "Linha",
   "m_03ebeb5bd72d43": "Reprodução",

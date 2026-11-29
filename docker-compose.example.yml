@@ -17,6 +17,7 @@ services:
       TZ: Etc/UTC
       # ETHER_DATA_DIR: /config   # default in the image
       # ETHER_CONSOLE_PORT: "8099" # optional dedicated owner console (/ether) port
+      # ETHER_TMDB_API_KEY: ""     # optional TMDB key; overrides the one saved in Catalog settings
     volumes:
       - ./config:/config          # config.json, database, identity
       - ./cache:/cache            # used automatically on a fresh install (otherwise /config/cache)

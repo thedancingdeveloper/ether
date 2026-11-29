@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -53,10 +54,44 @@ func IsBearerKey(key string) bool {
 	return strings.Count(key, ".") >= 2 || len(key) > 64
 }
 
-// ResolveKey picks the owner key or bundled key when TMDB is enabled.
+// APIKeyEnv supplies the TMDB key for this process, so container and service
+// deployments can keep it out of config.json. When set it takes precedence
+// over the key saved in Catalog settings; it is never written to config.json,
+// and "Use TMDB" switched off still disables it.
+const APIKeyEnv = "ETHER_TMDB_API_KEY"
+
+// Where the effective TMDB key comes from, as the console reports it.
+const (
+	KeySourceEnvironment = "environment"
+	KeySourceOwner       = "owner"
+	KeySourceBuiltIn     = "built-in"
+	KeySourceNone        = "none"
+)
+
+// EnvKey returns the trimmed ETHER_TMDB_API_KEY value, or "".
+func EnvKey() string { return strings.TrimSpace(os.Getenv(APIKeyEnv)) }
+
+// KeySource reports which key ResolveKey uses while TMDB is enabled.
+func KeySource(cfg config.Catalog) string {
+	switch {
+	case EnvKey() != "":
+		return KeySourceEnvironment
+	case strings.TrimSpace(cfg.TMDBKey) != "":
+		return KeySourceOwner
+	case strings.TrimSpace(BundledKey) != "":
+		return KeySourceBuiltIn
+	}
+	return KeySourceNone
+}
+
+// ResolveKey picks the environment key, the owner key or the bundled key, in
+// that order, when TMDB is enabled.
 func ResolveKey(cfg config.Catalog) string {
 	if cfg.TMDBDisabled {
 		return ""
+	}
+	if key := EnvKey(); key != "" {
+		return key
 	}
 	if key := strings.TrimSpace(cfg.TMDBKey); key != "" {
 		return key

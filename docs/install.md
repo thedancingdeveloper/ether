@@ -159,6 +159,13 @@ On a fresh install, a mounted `/cache` volume is used automatically, so
 no restart is required for that path. The budget is set in the setup wizard
 or later on the Cache page.
 
+To supply the TMDB API key from the environment instead of the console, set
+`ETHER_TMDB_API_KEY` (a v3 API key or a v4 read access token). It takes
+precedence over a key saved under **Catalog settings**, is never written to
+`config.json`, and the console shows the key field as set by the environment.
+Switching TMDB off in the console still disables it. Unset the variable to go
+back to the saved key.
+
 Keep `/config` on a disk in this machine. Ether checks the filesystem under
 it at startup, and the error or warning always names the filesystem type and
 the path it found:

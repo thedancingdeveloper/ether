@@ -112,6 +112,7 @@ export function TmdbCatalogueSettings({
   onChange,
   errors,
   bundled,
+  fromEnvironment = false,
   disabled,
   active,
   configured,
@@ -120,6 +121,8 @@ export function TmdbCatalogueSettings({
   onChange: (value: Obj) => void;
   errors: Record<string, string>;
   bundled: boolean;
+  /** The key comes from ETHER_TMDB_API_KEY and overrides the saved key. */
+  fromEnvironment?: boolean;
   disabled: boolean;
   active: boolean;
   configured: boolean;
@@ -154,13 +157,23 @@ export function TmdbCatalogueSettings({
   return (
     <div className="min-w-0 space-y-5">
       <SettingsSection title={t("API key")}>
-        {bundled ? <p className="text-sm text-fg-muted">{t("Built in")}</p> : null}
+        {fromEnvironment ? (
+          <p className="text-sm text-fg-muted">
+            {t(
+              "Set by the {name} environment variable, which takes precedence over a key saved here.",
+              { name: "ETHER_TMDB_API_KEY" },
+            )}
+          </p>
+        ) : bundled ? (
+          <p className="text-sm text-fg-muted">{t("Built in")}</p>
+        ) : null}
         <MetadataKeyFields
           source="tmdb"
           value={key}
           test={test}
           disabled={disabled}
-          allowEmptyTest={bundled}
+          readOnly={fromEnvironment}
+          allowEmptyTest={bundled || fromEnvironment}
           onChange={(value) => {
             setTest({ status: "idle" });
             onChange({ ...draft, tmdbKey: value });
