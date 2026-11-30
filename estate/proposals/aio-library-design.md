@@ -1,7 +1,7 @@
 # Ether AIO Library — Target Design Document
 
-**Status:** Approved direction (fork-first on `thedancingdeveloper/ether`, upstream PRs later)  
-**Target codebase:** `thedancingdeveloper/ether` (fork of `braedonsaunders/ether`, `main` fast-forward only; each work item lands on its own `wi-<n>-<slug>` branch off `main`).
+**Status:** Approved direction (fork-first on `thedancingdeveloper/ether` via **Graft**, upstream PRs later)  
+**Target codebase:** `thedancingdeveloper/ether` (fork of `braedonsaunders/ether`, `main` tracks upstream fast-forward only). All AIO Library work lands sequentially on our **Graft line** via `g clone ether <dir> --line <line>` and `g land` (no git branches or PRs from workers; oversight batches with `graft-mirror pr-batch`, and cuts upstream PRs to `braedonsaunders/ether` when requested).
 
 ---
 
@@ -162,11 +162,12 @@ All mutating routes enforce Ether's existing owner auth (`Bearer` token + `X-Eth
 
 ## 4. Phased Backlog Plan (Small-Agent Sized)
 
-Each item is scoped to a single branch (`wi-<n>-<slug>`) and a single agent session (`S` effort, except the `M` stretch goal).
+Each item is scoped to a single agent session (`S` effort, except the `M` stretch goal) and lands on Ether's Graft line via `g land` (no git branches or PRs from workers).
 
 | Phase | Ref | Slice | Effort | Depends On |
 |---|---|---|---|---|
-| **1a** | `WI-5028` | Schema & store (`internal/aiolib/store.go`, `aio_library` migrations) | S | — |
+| **Prereq** | `WI-5043` | Onboard `ether` fork onto Graft (mirror + line + Vogt landing policy) | S | — |
+| **1a** | `WI-5028` | Schema & store (`internal/aiolib/store.go`, `aio_library` migrations) | S | `WI-5043` |
 | **1a** | `WI-5029` | Full pipelined `STAT` + PAR2 validator (`internal/aiolib/validator.go`) | S | `WI-5028` |
 | **1a** | `WI-5030` | Budget-aware background search & validation queue (`internal/aiolib/queue.go`) | S | `WI-5028`, `WI-5029` |
 | **1a** | `WI-5031` | Resolver fast-path for `validated_releases` (`internal/resolver/`) | S | `WI-5028` *(relates to `WI-5005`, `WI-5020`)* |
