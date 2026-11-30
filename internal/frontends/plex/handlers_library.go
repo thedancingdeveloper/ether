@@ -15,6 +15,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontends/plex/model"
+	"github.com/braedonsaunders/ether/internal/libraries"
 )
 
 // Plex metadata type numbers.
@@ -1512,7 +1513,69 @@ func (s *Server) sectionBrowseScope(ctx context.Context, sec Section, u *fronten
 	if err != nil {
 		return f, false
 	}
+	if keys, on := s.libraryOnlyKeys(ctx, sec); on && libraries.LibraryOnlyApplies(out) {
+		out, scoped = libraries.RestrictToMonitored(out, keys), true
+	}
 	return out, scoped
+}
+
+// libraryOnlyKeys reports whether sec is limited to the owner's monitored
+// Library titles, and which keys those are. That is the default: only
+// plex.exposeTmdbDiscover=true lets Plex list the TMDB Discover catalogue.
+// Plugin sections and non-video sections are untouched. A failed monitor read
+// fails closed (no titles) rather than exposing Discover.
+func (s *Server) libraryOnlyKeys(ctx context.Context, sec Section) ([]frontend.RatingKey, bool) {
+	if sec.PluginID != "" || (sec.Type != frontend.TypeMovie && sec.Type != frontend.TypeShow) {
+		return nil, false
+	}
+	if s.cfg().Plex.ExposeTmdbDiscover {
+		return nil, false
+	}
+	read := s.getHost().LibraryMonitorKeys
+	if read == nil {
+		return nil, false
+	}
+	keys, err := read(ctx)
+	if err != nil {
+		return nil, true
+	}
+	return keys, true
+}
+
+// sectionLibraryOnly is libraryOnlyKeys for the member-filter paths, which do
+// not hold a browse filter: a collection library keeps its own members.
+func (s *Server) sectionLibraryOnly(ctx context.Context, sec Section) ([]frontend.RatingKey, bool) {
+	keys, on := s.libraryOnlyKeys(ctx, sec)
+	if !on {
+		return nil, false
+	}
+	if sr, ok := s.exp().(frontend.LibraryScopeReader); ok {
+		if f, _, err := sr.LibraryBrowseFilter(ctx, nil, sec.IDString(), frontend.Filter{}); err == nil && !libraries.LibraryOnlyApplies(f) {
+			return nil, false
+		}
+	}
+	return keys, true
+}
+
+// monitoredOnly keeps the members that are monitored; a season or episode is
+// judged by its show.
+func monitoredOnly[T any](items []T, monitored []frontend.RatingKey, title func(T) frontend.Title) []T {
+	keep := make(map[frontend.RatingKey]struct{}, len(monitored))
+	for _, k := range monitored {
+		keep[k] = struct{}{}
+	}
+	out := make([]T, 0, len(items))
+	for _, it := range items {
+		t := title(it)
+		k := t.Key
+		if (t.Type == frontend.TypeSeason || t.Type == frontend.TypeEpisode) && t.ShowKey != 0 {
+			k = t.ShowKey
+		}
+		if _, ok := keep[k]; ok {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func (s *Server) sectionHasLibraryScope(ctx context.Context, sec Section, u *frontend.User) bool {
@@ -1529,6 +1592,21 @@ func (s *Server) filterSectionMembers(ctx context.Context, sec Section, items []
 
 // scopedSectionMembers reports whether membership was actually checked.
 func (s *Server) scopedSectionMembers(ctx context.Context, sec Section, items []frontend.Title) ([]frontend.Title, bool) {
+	out, checked := s.libraryScopedMembers(ctx, sec, items)
+	if len(items) == 0 {
+		return out, checked
+	}
+	keys, on := s.sectionLibraryOnly(ctx, sec)
+	if !on {
+		return out, checked
+	}
+	if !checked {
+		out = items
+	}
+	return monitoredOnly(out, keys, func(t frontend.Title) frontend.Title { return t }), true
+}
+
+func (s *Server) libraryScopedMembers(ctx context.Context, sec Section, items []frontend.Title) ([]frontend.Title, bool) {
 	if len(items) == 0 || sec.PluginID != "" || s.exp() == nil {
 		return nil, false
 	}

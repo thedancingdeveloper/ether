@@ -2266,6 +2266,17 @@ func (s *Server) searchClientID(pr *Request) string {
 }
 
 func (s *Server) filterSectionReasoned(ctx context.Context, sec Section, items []reasonedTitle) []reasonedTitle {
+	items = s.filterSectionReasonedByScope(ctx, sec, items)
+	if len(items) == 0 {
+		return items
+	}
+	if keys, on := s.sectionLibraryOnly(ctx, sec); on {
+		return monitoredOnly(items, keys, func(r reasonedTitle) frontend.Title { return r.title })
+	}
+	return items
+}
+
+func (s *Server) filterSectionReasonedByScope(ctx context.Context, sec Section, items []reasonedTitle) []reasonedTitle {
 	if len(items) == 0 || sec.PluginID != "" || s.exp() == nil {
 		return items
 	}
