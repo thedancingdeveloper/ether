@@ -83,6 +83,10 @@
   "m_004b75b2cb0bec": "Trakt verbinden",
   "m_004b7d6d1ecb73": "Newznab of Torznab",
   "m_004d60638818df": "Uitvoering geannuleerd",
+  "m_004d6c39271782": {
+    "one": "{count} in wachtrij",
+    "other": "{count} in wachtrij"
+  },
   "m_00502a8a21c8e7": "Pluginbronnen",
   "m_005122fd02243f": "Kwaliteitsregel verplaatsen",
   "m_005176dac18cfa": "Gouden licht, fluwelen schaduwen en elke avond een première.",
@@ -141,6 +145,7 @@
   },
   "m_0075233c93a1d2": "Elk uur vernieuwen",
   "m_0077d15392668b": "Voorkeur: {order}",
+  "m_007859a5c7e502": "Importeer gevolgde films van een Radarr v3-server naar je bibliotheek.",
   "m_0079aa17abfb4d": "Voorbeeld als",
   "m_007c775a4910fb": "Voorbeeld annuleren",
   "m_007c7c19291a12": "toont {shown} van {total} zenders.",
@@ -445,6 +450,10 @@
   "m_014f0a55186cc3": "Dagelijks",
   "m_014f4c1c11af5d": "App-pictogram",
   "m_0152bbbd7a10b9": "{title} verwijderen",
+  "m_0152c685dfab8d": {
+    "one": "{count} gevolgde aflevering",
+    "other": "{count} gevolgde afleveringen"
+  },
   "m_0153af05954972": "Reguliere expressie, standaard niet hoofdlettergevoelig.",
   "m_0154110238c4de": "{name} verwijderd",
   "m_0155088baf3091": "Xtream-provider",
@@ -851,6 +860,10 @@
   "m_0271e8f8b2bd14": "Blokkeer afspelen van buiten je thuisnetwerk.",
   "m_0272e68fb0cdfa": "Beschrijf je zender",
   "m_0273cfdc145402": "Klik op een genre om het te corrigeren",
+  "m_027479faf19021": {
+    "one": "{count} titel zonder TMDB-ID overgeslagen",
+    "other": "{count} titels zonder TMDB-ID overgeslagen"
+  },
   "m_0275b9328d6d05": "Specials verbergen",
   "m_0276076ba3ba50": "Keuzes voor lokale plank",
   "m_027617cb889af2": "Gebruikt voor de afspeellijst, de gids en de streams van deze bron. Wordt nooit naar andere providers gestuurd.",
@@ -1170,6 +1183,10 @@
   "m_035a34326b9b35": "{name} gelijk rangschikken met de rij erboven",
   "m_035b0918a35903": "Geen apps",
   "m_035b49e567d44c": "Licht woordmerk verwijderen",
+  "m_035b85f957ad84": {
+    "one": "{count} nieuw",
+    "other": "{count} nieuw"
+  },
   "m_035cfb6bf85dc4": "Beschrijf een wijziging",
   "m_035df9907a70ed": "Desktop-app",
   "m_035e186111370a": "Of hij vóór of na eventuele bioscooptrailers speelt.",
@@ -1294,6 +1311,7 @@
   "m_03c22b2ed43923": "Dit budget is groter dan de vrije ruimte op deze schijf.",
   "m_03c232d926fc55": "Dagelijks gebruik",
   "m_03c2373cc9990e": "Schermen",
+  "m_03c344c3c34434": "Eenmalige migratie voor je gevolgde films, series en afleveringen. Er wordt geen blijvende verbinding of API-sleutel opgeslagen.",
   "m_03c3666b990c2a": "Nacht",
   "m_03c3fbd5cb0806": "afleveringen",
   "m_03c468b716bc7f": "Wijzigingen gelden alleen voor {viewer} en betreffen alleen de weergave en plaatsing.",
@@ -1642,6 +1660,7 @@
   "m_04b9995d1432f4": "Symmetrische composities, pastelkleuren en droge humor.",
   "m_04bac6b658c7fd": "Wacht tot het afspelen op deze server klaar is",
   "m_04bd8a3ad13d48": "Kan het herstel niet annuleren",
+  "m_04bdf87840014c": "Importeer gevolgde series en afleveringen van een Sonarr v3-server naar je bibliotheek.",
   "m_04be3d1f7b43fd": "Waarom wordt een titel nog getoond?",
   "m_04be42f1f72c23": "Geen",
   "m_04be7bebad335d": "Geen aanvullende regels.",
@@ -2528,6 +2547,7 @@
   "m_074149f9ada182": "Voorbeeldkijker",
   "m_0741f08fff5273": "Elk uur opnieuw opgebouwd",
   "m_07427004c15a81": "Voor gelijktijdige videoconversies is op deze server geen limiet ingesteld.",
+  "m_0742f2e998a466": "Optioneel kwaliteitsprofiel voor geïmporteerde titels.",
   "m_074318b4ea323f": "Verbind kijkersaccounts om de kijkgeschiedenis te synchroniseren.",
   "m_0743b8515ca318": "Editor laden…",
   "m_074575790afe3b": "{address} stuurt bezoekersadressen door, maar Ether vertrouwt hem niet. Vertrouw hem alleen als het je eigen reverse proxy is.",
@@ -2688,6 +2708,8 @@
   "m_07c79bc350bda3": "{name} wordt door Ether beheerd en kan niet worden bewerkt.",
   "m_07c7a1f3c5bb7f": "Jonge kinderen",
   "m_07c8a3f615112d": "Vrijgegeven door cachebewaring",
+  "m_07c9af3930ea3e": "Eenmalig gebruikt voor deze import en nooit opgeslagen.",
+  "m_07cc3bea9fb87e": "Sonarr en Radarr",
   "m_07cc52af7da1ed": "De titel valt binnen de classificatielimiet.",
   "m_07cca1160d7b16": {
     "one": "{count} kanaal",
@@ -3315,6 +3337,7 @@
   "m_099b3543883538": "Limiet voor de hele server",
   "m_099bab7b6a1c8e": "Kijkers bekijken",
   "m_099bcbe9582d29": "Geldt alleen voor downloads, tot de downloadlimiet van de server. Stel een {link} in voor deze kijker om de afspeelkwaliteit te beperken.",
+  "m_099c1850b85f75": "Films importeren",
   "m_099e4877001931": "Certificaatcontrole mislukt",
   "m_099e9a4e314811": "Van Memories of Murder tot Parasite.",
   "m_09a0335f4c3309": "Ze stellen hun eigen wachtwoord in of koppelen hun Plex-account op /ether/me.",
@@ -3428,6 +3451,7 @@
     "one": "Gebruikt door {count} kanaal",
     "other": "Gebruikt door {count} kanalen"
   },
+  "m_09f43b9b4ea3c5": "Start direct na import met het zoeken en valideren van releases.",
   "m_09f484e8eb8eed": "Thuis op je netwerk.",
   "m_09f5c0c3a7b66e": "Instellingen van {source} naar {name} kopiëren?",
   "m_09f5e5f32dba07": "Servereigenaar en thuisgebruikers",
@@ -4170,6 +4194,7 @@
   "m_0c1da7a789b543": "Altijd Films / Series toevoegen",
   "m_0c1e50b4ce1c4a": "Voorbeeldzender",
   "m_0c1ecab91ffd6d": "Geen titels",
+  "m_0c1ed7f6bece3d": "Bron-app",
   "m_0c205873578fa3": "Titel maken van dit bestand",
   "m_0c209b7776d993": "Horror om middernacht",
   "m_0c20cbdc98e14c": "Video passend maken",
@@ -4291,6 +4316,10 @@
   "m_0c837c66658625": "Is een van",
   "m_0c83a240cc97d8": "Buitenaardse sage",
   "m_0c83fbe8a3a2f4": "Gelokaliseerd artwork",
+  "m_0c855ff306f55c": {
+    "one": "{count} gevolgde titel geïmporteerd",
+    "other": "{count} gevolgde titels geïmporteerd"
+  },
   "m_0c860a6795171c": "Wat doorbladerbaar is",
   "m_0c8612ece5aff4": "{channel} · {time} · {viewer}",
   "m_0c8661b9421c53": "Na afspelen",
@@ -5699,6 +5728,7 @@
   "m_107def225fc2ee": "Voer een openbare weblink in.",
   "m_107e66090c813c": "Dat adres hoort bij een andere Plex Media Server. Voeg hem toe als nieuwe server.",
   "m_107f8830a04486": "Gepauzeerd na herhaalde fouten · probeert automatisch opnieuw na {time}",
+  "m_107fd36f930e4c": "Series importeren",
   "m_108053987222b8": "NZBGet heeft het wachtwoord verborgen. Gebruik het configuratiebestand of meld je aan als beheerder.",
   "m_10815a5071e78a": "Bediening op afstand is niet beschikbaar vanaf deze server.",
   "m_10816f12b17447": "Kijklijsten van vrienden",
@@ -6369,6 +6399,7 @@
   "m_1248334604c2e7": "Geen passende release gevonden voor dit profiel.",
   "m_1248ae5a120f81": "{names} +{count}",
   "m_12495c8b36cb68": "Titels zonder leeftijdsclassificatie getoond",
+  "m_124989e076f91c": "Validatiezoekopdrachten in wachtrij zetten",
   "m_124a16c9959977": "Verkleinen",
   "m_124a2a575bd184": "persoonlijke match",
   "m_124acf7e8b9a2e": "Gebruik {app}-posters in Metadata › Artwork.",
@@ -6631,6 +6662,10 @@
   "m_1301dc6d318105": "De meest specifieke regel wint: indexer, exacte host, wildcardhost, daarna downloadtype of alle zoekopdrachten (een mediatype wint van Elk op hetzelfde niveau). Sleep om gelijkspel te beslissen.",
   "m_13020ee42957cc": "{watched} en {inProgress} in Ether voor deze kijker.",
   "m_13039d5da0df3f": "Hoe Ether collecties benoemt wanneer catalogi dezelfde titel delen.",
+  "m_1303f196387de5": {
+    "one": "En nog {count} titel",
+    "other": "En nog {count} titels"
+  },
   "m_1304f40a57da57": "Een afspeelbare titel van de lijst verschijnt op Home. Alleen een releasedatum is niet genoeg.",
   "m_13056a3dde2955": "Lijst-URL",
   "m_1305e2cff2cb25": "Testtitel",
@@ -7200,6 +7235,7 @@
   "m_14b9cd39a773e6": "Naar links scrollen",
   "m_14bab34ea65f34": "Deze catalogus wordt niet meer vermeld door {addon}. De bestaande titels blijven behouden totdat je deze collectie bewerkt of verwijdert, of de catalogus in de add-on herstelt.",
   "m_14bb99d66c3165": "Overvloeien",
+  "m_14bd668e7c07cb": "Alleen eenmalige import. Ether behoudt geen doorlopende koppeling met deze app.",
   "m_14bdf8cfdc4eac": "Piraten van het Caribisch gebied",
   "m_14be794d59295c": "Uit je standaardprofiel voor series",
   "m_14bf2a8b32f772": "Ingebouwde TMDB gebruiken",
@@ -7305,6 +7341,7 @@
   "m_1509ec8aa39729": "Academy Award-winnende films in verschillende categorieën, gesynchroniseerd vanuit MDBList.",
   "m_150a293e9bd9af": "Voer een API-sleutel voor TheTVDB in.",
   "m_150aadbf3acfba": "Kijker",
+  "m_150b9240fedbdc": "Kopieer gevolgde titels eenmalig naar je bibliotheek. Je API-sleutel wordt nooit opgeslagen.",
   "m_150c4330d87bc8": "Nieuwe clipreeks",
   "m_150d892baf85f4": "Wat moet er gebeuren?",
   "m_150e05dae35831": "Laatste naar eerste",
@@ -7411,6 +7448,7 @@
   "m_15563b465ac932": "sluiten",
   "m_1556715d06bea9": "Een Usenet-provider toevoegen",
   "m_155707558a6c63": "Je server draait weer op de gegevens van vóór het herstel.",
+  "m_1557bd74d499a2": "Importeren vanuit Sonarr of Radarr",
   "m_155814cdac93b8": "Adres kopiëren",
   "m_155820c658a706": "Een collectie zoeken…",
   "m_15593a1559961f": "Laatst uitgezonden",
@@ -9148,6 +9186,10 @@
   "m_1a38e94dd3c401": "Verborgen in apps",
   "m_1a398cdd93409b": "Kanaalnummers",
   "m_1a3a3f14648f50": "Endpoint-URL",
+  "m_1a3bfafafe7bb0": {
+    "one": "{count} niet-gevolgde titel overgeslagen",
+    "other": "{count} niet-gevolgde titels overgeslagen"
+  },
   "m_1a3c3bd0b44186": {
     "one": "Live-tv tot {count} minuut terugspoelen",
     "other": "Live-tv tot {count} minuten terugspoelen"
@@ -9449,6 +9491,10 @@
   "m_1b11407702da1f": "Het profiel is tijdens het importeren gewijzigd. Er is niets toegevoegd.",
   "m_1b12223f2489f8": "Kies een model",
   "m_1b1240e6a14370": "Nieuwe provider",
+  "m_1b15d1631700c7": {
+    "one": "{count} gevolgde titel klaar om te importeren",
+    "other": "{count} gevolgde titels klaar om te importeren"
+  },
   "m_1b16af437af022": "Schijfruimte vrijhouden",
   "m_1b184d7d96c250": "Er is geen andere kijker om mee samen te voegen.",
   "m_1b1af82f5c1ba2": "Maak een overdraagbare back-up van de database, instellingen en sleutel voor inloggegevens van deze server.",
@@ -9567,6 +9613,7 @@
   "m_1b748924eee84b": "Gebruikt app-naam",
   "m_1b74be63570f97": "Catalogus doorzoeken…",
   "m_1b764c63b7f82e": "Wachten",
+  "m_1b76bdcd6ee52a": "Al in bibliotheek",
   "m_1b77b19b3065d0": "Eigen posters",
   "m_1b77de89e282f8": "Bioscoop",
   "m_1b78133c8a3fe4": "Releases gekozen door {plugin}",
@@ -9836,6 +9883,7 @@
   "m_1c5341a31122fd": "Bibliotheeksynchronisatie",
   "m_1c535a8a66a6f0": "Geen bronnen",
   "m_1c5370eb668f63": "Zet elke titel die deze kijker in Ether heeft bekeken, gestart of beoordeeld in de wachtrij. Nieuwe wijzigingen worden vanzelf verzonden.",
+  "m_1c53f53205a1d5": "Gevolgde series geïmporteerd vanuit Sonarr",
   "m_1c570854c0c190": "Zenderaanbod",
   "m_1c57c168df25d4": "Veelgeprezen films uit Zuid-Korea.",
   "m_1c58035fa97d7f": "Geen geïnstalleerde plugin biedt al een film- of seriecatalogus.",
@@ -10688,6 +10736,7 @@
   "m_1ebd3eddecb1f0": "Legenda",
   "m_1ebd53efa3b06d": "{country} (geen)",
   "m_1ec00fba6be639": "Kwaliteit",
+  "m_1ec0316dc246ba": "Eenmalige import",
   "m_1ec1460770eaa0": "Omhoog",
   "m_1ec1631f9ca88a": "Modus",
   "m_1ec1b9de066e9e": "Gereedheid voor afspelen wordt niet gemeld.",
@@ -10723,6 +10772,7 @@
   "m_1ed6faf48472cf": "Scène afspelen",
   "m_1ed996f0fb8ca4": "Volledige paden naar videobestanden op deze computer.",
   "m_1edc8de2b51ca3": "Titel aangemaakt",
+  "m_1eddefa0f0959c": "Gevolgde films geïmporteerd vanuit Radarr",
   "m_1ede646612abce": "Bestanden vergeten na",
   "m_1edff2217cd510": "Ondertitels zoeken…",
   "m_1ee06813ca8f3b": "Je films en series verschijnen hier zodra de catalogus klaar is.",

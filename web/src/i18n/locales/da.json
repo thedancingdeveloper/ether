@@ -83,6 +83,10 @@
   "m_004b75b2cb0bec": "Tilslut Trakt",
   "m_004b7d6d1ecb73": "Newznab eller Torznab",
   "m_004d60638818df": "Kørsel annulleret",
+  "m_004d6c39271782": {
+    "one": "{count} i kø",
+    "other": "{count} i kø"
+  },
   "m_00502a8a21c8e7": "Pluginkilder",
   "m_005122fd02243f": "Flyt en kvalitetsregel",
   "m_005176dac18cfa": "Gyldent lys, fløjlsbløde skygger og en premiere hver aften.",
@@ -141,6 +145,7 @@
   },
   "m_0075233c93a1d2": "Opdater hver time",
   "m_0077d15392668b": "Præference: {order}",
+  "m_007859a5c7e502": "Importér overvågede film fra en Radarr v3-server til dit bibliotek.",
   "m_0079aa17abfb4d": "Forhåndsvis som",
   "m_007c775a4910fb": "Annuller forhåndsvisning",
   "m_007c7c19291a12": "viser {shown} af {total} kanaler.",
@@ -445,6 +450,10 @@
   "m_014f0a55186cc3": "Dagligt",
   "m_014f4c1c11af5d": "App-ikon",
   "m_0152bbbd7a10b9": "Fjern {title}",
+  "m_0152c685dfab8d": {
+    "one": "{count} overvåget episode",
+    "other": "{count} overvågede episoder"
+  },
   "m_0153af05954972": "Regulært udtryk, skelner som standard ikke mellem store og små bogstaver.",
   "m_0154110238c4de": "{name} er afinstalleret",
   "m_0155088baf3091": "Xtream-udbyder",
@@ -851,6 +860,10 @@
   "m_0271e8f8b2bd14": "Bloker afspilning uden for dit hjemmenetværk.",
   "m_0272e68fb0cdfa": "Beskriv din kanal",
   "m_0273cfdc145402": "Klik på en genre for at rette den",
+  "m_027479faf19021": {
+    "one": "Sprang {count} titel uden TMDB-ID over",
+    "other": "Sprang {count} titler uden TMDB-ID over"
+  },
   "m_0275b9328d6d05": "Skjul specialer",
   "m_0276076ba3ba50": "Valg til lokal hylde",
   "m_027617cb889af2": "Bruges til afspilningslisten, guiden og denne kildes streams. Sendes aldrig til andre udbydere.",
@@ -1170,6 +1183,10 @@
   "m_035a34326b9b35": "Rangér {name} som rækken ovenfor",
   "m_035b0918a35903": "Ingen apps",
   "m_035b49e567d44c": "Fjern lyst ordlogo",
+  "m_035b85f957ad84": {
+    "one": "{count} ny",
+    "other": "{count} nye"
+  },
   "m_035cfb6bf85dc4": "Beskriv en ændring",
   "m_035df9907a70ed": "Computerapp",
   "m_035e186111370a": "Om den afspilles før eller efter eventuelle biograftrailere.",
@@ -1294,6 +1311,7 @@
   "m_03c22b2ed43923": "Dette budget er større end den ledige plads på disken.",
   "m_03c232d926fc55": "Hverdag",
   "m_03c2373cc9990e": "Skærme",
+  "m_03c344c3c34434": "Envejsmigrering af dine overvågede film, serier og episoder. Ingen løbende forbindelse eller API-nøgle gemmes.",
   "m_03c3666b990c2a": "Nat",
   "m_03c3fbd5cb0806": "episoder",
   "m_03c468b716bc7f": "Ændringer her er kun for {viewer}: kun udseendet og placeringen ændres.",
@@ -1642,6 +1660,7 @@
   "m_04b9995d1432f4": "Symmetriske kompositioner, pastelfarver og tør humor.",
   "m_04bac6b658c7fd": "Venter på, at afspilningen på denne server slutter",
   "m_04bd8a3ad13d48": "Gendannelsen kunne ikke annulleres",
+  "m_04bdf87840014c": "Importér overvågede serier og episoder fra en Sonarr v3-server til dit bibliotek.",
   "m_04be3d1f7b43fd": "Hvorfor vises en titel stadig?",
   "m_04be42f1f72c23": "Ingen",
   "m_04be7bebad335d": "Ingen yderligere regler.",
@@ -2528,6 +2547,7 @@
   "m_074149f9ada182": "Seer i forhåndsvisning",
   "m_0741f08fff5273": "Genopbygges hver time",
   "m_07427004c15a81": "Denne server har ingen fast grænse for samtidige videokonverteringer.",
+  "m_0742f2e998a466": "Valgfri kvalitetsprofil anvendt på importerede titler.",
   "m_074318b4ea323f": "Tilslut seerkonti for at synkronisere afspilningshistorik.",
   "m_0743b8515ca318": "Indlæser editor…",
   "m_074575790afe3b": "{address} videresender besøgendes adresser, men Ether stoler ikke på den. Stol kun på den, hvis det er din egen reverse proxy.",
@@ -2688,6 +2708,8 @@
   "m_07c79bc350bda3": "{name} administreres af Ether og kan ikke redigeres.",
   "m_07c7a1f3c5bb7f": "Små børn",
   "m_07c8a3f615112d": "Frigivet af cacheopbevaring",
+  "m_07c9af3930ea3e": "Bruges én gang til denne import og gemmes aldrig.",
+  "m_07cc3bea9fb87e": "Sonarr og Radarr",
   "m_07cc52af7da1ed": "Titlen er inden for dens aldersgrænse.",
   "m_07cca1160d7b16": {
     "one": "{count} kanal",
@@ -3315,6 +3337,7 @@
   "m_099b3543883538": "Grænse for hele serveren",
   "m_099bab7b6a1c8e": "Se seere",
   "m_099bcbe9582d29": "Gælder kun for downloads og følger serverens downloadgrænse. Opret en {link} for denne seer for at begrænse afspilningskvaliteten.",
+  "m_099c1850b85f75": "Importér film",
   "m_099e4877001931": "Certifikattjek mislykkedes",
   "m_099e9a4e314811": "Fra Memories of Murder til Parasite.",
   "m_09a0335f4c3309": "De vælger deres egen adgangskode eller knytter deres Plex-konto til på /ether/me.",
@@ -3428,6 +3451,7 @@
     "one": "Bruges af {count} kanal",
     "other": "Bruges af {count} kanaler"
   },
+  "m_09f43b9b4ea3c5": "Begynd at finde og validere udgivelser lige efter import.",
   "m_09f484e8eb8eed": "Hjemme på dit netværk.",
   "m_09f5c0c3a7b66e": "Kopiér indstillinger fra {source} til {name}?",
   "m_09f5e5f32dba07": "Serverejer og hjemmebrugere",
@@ -4170,6 +4194,7 @@
   "m_0c1da7a789b543": "Tilføj altid Film / Serier",
   "m_0c1e50b4ce1c4a": "Kanal i forhåndsvisning",
   "m_0c1ecab91ffd6d": "Ingen titler",
+  "m_0c1ed7f6bece3d": "Kildeapp",
   "m_0c205873578fa3": "Opret titel fra denne fil",
   "m_0c209b7776d993": "Gyser ved midnat",
   "m_0c20cbdc98e14c": "Videotilpasning",
@@ -4291,6 +4316,10 @@
   "m_0c837c66658625": "Er en af",
   "m_0c83a240cc97d8": "Alien Saga",
   "m_0c83fbe8a3a2f4": "Lokaliseret grafik",
+  "m_0c855ff306f55c": {
+    "one": "Importerede {count} overvåget titel",
+    "other": "Importerede {count} overvågede titler"
+  },
   "m_0c860a6795171c": "Hvad der kan gennemses",
   "m_0c8612ece5aff4": "{channel} · {time} · {viewer}",
   "m_0c8661b9421c53": "Efter afspilning",
@@ -5699,6 +5728,7 @@
   "m_107def225fc2ee": "Indtast et offentligt weblink.",
   "m_107e66090c813c": "Den adresse hører til en anden Plex Media Server. Tilføj den som en ny server i stedet.",
   "m_107f8830a04486": "Sat på pause efter gentagne fejl · prøver automatisk igen efter {time}",
+  "m_107fd36f930e4c": "Importér serier",
   "m_108053987222b8": "NZBGet skjulte adgangskoden. Brug konfigurationsfilen eller log ind som administrator.",
   "m_10815a5071e78a": "Fjernstyring er ikke tilgængelig fra denne server.",
   "m_10816f12b17447": "Venners overvågningslister",
@@ -6369,6 +6399,7 @@
   "m_1248334604c2e7": "Der blev ikke fundet nogen matchende udgivelse for denne profil.",
   "m_1248ae5a120f81": "{names} +{count}",
   "m_12495c8b36cb68": "Uklassificerede titler vises",
+  "m_124989e076f91c": "Sæt valideringssøgninger i kø",
   "m_124a16c9959977": "Formindsk",
   "m_124a2a575bd184": "personlig match",
   "m_124acf7e8b9a2e": "Brug {app}-plakater under Metadata › Grafik.",
@@ -6631,6 +6662,10 @@
   "m_1301dc6d318105": "Den mest specifikke regel vinder: indekser, præcis vært, wildcard-vært, derefter downloadtype eller alle søgninger (en medietype slår Alle på samme niveau). Træk for at afgøre uafgjort.",
   "m_13020ee42957cc": "{watched} og {inProgress} i Ether for denne seer.",
   "m_13039d5da0df3f": "Hvordan Ether navngiver samlinger, når kataloger har samme titel.",
+  "m_1303f196387de5": {
+    "one": "Og {count} titel mere",
+    "other": "Og {count} titler mere"
+  },
   "m_1304f40a57da57": "En titel på listen, der kan streames, vises på deres Hjem. En udgivelsesdato alene er ikke nok.",
   "m_13056a3dde2955": "Liste-URL",
   "m_1305e2cff2cb25": "Testtitel",
@@ -7200,6 +7235,7 @@
   "m_14b9cd39a773e6": "Rul til venstre",
   "m_14bab34ea65f34": "Dette katalog vises ikke længere i {addon}. De eksisterende titler bevares, indtil du redigerer eller sletter samlingen, eller gendanner kataloget i tilføjelsen.",
   "m_14bb99d66c3165": "Krydstoning",
+  "m_14bd668e7c07cb": "Kun engangsimport. Ether beholder ingen løbende forbindelse til denne app.",
   "m_14bdf8cfdc4eac": "Pirates of the Caribbean",
   "m_14be794d59295c": "Fra din standardprofil til serier",
   "m_14bf2a8b32f772": "Brug indbygget TMDB",
@@ -7305,6 +7341,7 @@
   "m_1509ec8aa39729": "Oscar-vindende film på tværs af kategorier, synkroniseret fra MDBList.",
   "m_150a293e9bd9af": "Indtast en API-nøgle til TheTVDB.",
   "m_150aadbf3acfba": "Seer",
+  "m_150b9240fedbdc": "Kopiér overvågede titler til dit bibliotek én gang. Din API-nøgle gemmes aldrig.",
   "m_150c4330d87bc8": "Ny klipsamling",
   "m_150d892baf85f4": "Hvad skal der ske?",
   "m_150e05dae35831": "Sidste til første",
@@ -7411,6 +7448,7 @@
   "m_15563b465ac932": "luk",
   "m_1556715d06bea9": "Tilføj en Usenet-udbyder",
   "m_155707558a6c63": "Din server kører igen på de data, den havde før gendannelsen.",
+  "m_1557bd74d499a2": "Importér fra Sonarr eller Radarr",
   "m_155814cdac93b8": "Kopiér adresse",
   "m_155820c658a706": "Find en samling…",
   "m_15593a1559961f": "Sidst vist",
@@ -9148,6 +9186,10 @@
   "m_1a38e94dd3c401": "Skjult i apps",
   "m_1a398cdd93409b": "Kanalnumre",
   "m_1a3a3f14648f50": "Endpoint-URL",
+  "m_1a3bfafafe7bb0": {
+    "one": "Sprang {count} ikke-overvåget titel over",
+    "other": "Sprang {count} ikke-overvågede titler over"
+  },
   "m_1a3c3bd0b44186": {
     "one": "Spol live-tv op til {count} minut tilbage",
     "other": "Spol live-tv op til {count} minutter tilbage"
@@ -9449,6 +9491,10 @@
   "m_1b11407702da1f": "Profilen ændrede sig under importen. Der blev ikke tilføjet noget.",
   "m_1b12223f2489f8": "Vælg en model",
   "m_1b1240e6a14370": "Ny udbyder",
+  "m_1b15d1631700c7": {
+    "one": "{count} overvåget titel klar til import",
+    "other": "{count} overvågede titler klar til import"
+  },
   "m_1b16af437af022": "Hold diskplads fri",
   "m_1b184d7d96c250": "Der er ingen anden seer at flette ind i.",
   "m_1b1af82f5c1ba2": "Opret en bærbar backup af denne servers database, indstillinger og legitimationsnøgle.",
@@ -9567,6 +9613,7 @@
   "m_1b748924eee84b": "Bruger appnavn",
   "m_1b74be63570f97": "Søg i kataloget…",
   "m_1b764c63b7f82e": "Venter",
+  "m_1b76bdcd6ee52a": "Allerede i biblioteket",
   "m_1b77b19b3065d0": "Egne plakater",
   "m_1b77de89e282f8": "Biograf",
   "m_1b78133c8a3fe4": "Udgivelser valgt af {plugin}",
@@ -9836,6 +9883,7 @@
   "m_1c5341a31122fd": "Bibliotekssynkronisering",
   "m_1c535a8a66a6f0": "Ingen kilder",
   "m_1c5370eb668f63": "Sætter hver titel, som denne seer har set, startet eller bedømt i Ether, i kø. Nye ændringer sendes af sig selv.",
+  "m_1c53f53205a1d5": "Importerede overvågede serier fra Sonarr",
   "m_1c570854c0c190": "Kanaloversigt",
   "m_1c57c168df25d4": "Roste film fra Sydkorea.",
   "m_1c58035fa97d7f": "Intet installeret plugin tilbyder endnu et film- eller serie-katalog.",
@@ -10688,6 +10736,7 @@
   "m_1ebd3eddecb1f0": "Signaturforklaring",
   "m_1ebd53efa3b06d": "{country} (ingen)",
   "m_1ec00fba6be639": "Kvalitet",
+  "m_1ec0316dc246ba": "Envejsimport",
   "m_1ec1460770eaa0": "Flyt op",
   "m_1ec1631f9ca88a": "tilstand",
   "m_1ec1b9de066e9e": "Afspilningsparathed rapporteres ikke.",
@@ -10723,6 +10772,7 @@
   "m_1ed6faf48472cf": "Afspil scene",
   "m_1ed996f0fb8ca4": "Fulde stier til videofiler på denne computer.",
   "m_1edc8de2b51ca3": "Titlen er oprettet",
+  "m_1eddefa0f0959c": "Importerede overvågede film fra Radarr",
   "m_1ede646612abce": "Glem filer efter",
   "m_1edff2217cd510": "Søg efter undertekster…",
   "m_1ee06813ca8f3b": "Dine film og serier vises her, når kataloget er klar.",

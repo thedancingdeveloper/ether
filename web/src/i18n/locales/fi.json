@@ -83,6 +83,10 @@
   "m_004b75b2cb0bec": "Yhdistä Trakt",
   "m_004b7d6d1ecb73": "Newznab tai Torznab",
   "m_004d60638818df": "Ajo peruutettu",
+  "m_004d6c39271782": {
+    "one": "{count} jonossa",
+    "other": "{count} jonossa"
+  },
   "m_00502a8a21c8e7": "Liitännäislähteet",
   "m_005122fd02243f": "Siirrä laatusääntöä",
   "m_005176dac18cfa": "Kultaista valoa, samettisia varjoja ja ensi-ilta joka ilta.",
@@ -141,6 +145,7 @@
   },
   "m_0075233c93a1d2": "Päivitä tunneittain",
   "m_0077d15392668b": "Suosituimmuus: {order}",
+  "m_007859a5c7e502": "Tuo seuratut elokuvat Radarr v3 -palvelimelta kirjastoosi.",
   "m_0079aa17abfb4d": "Esikatsele katselijana",
   "m_007c775a4910fb": "Peru esikatselu",
   "m_007c7c19291a12": "näyttää {shown} / {total} kanavaa.",
@@ -445,6 +450,10 @@
   "m_014f0a55186cc3": "Päivittäin",
   "m_014f4c1c11af5d": "Sovelluskuvake",
   "m_0152bbbd7a10b9": "Poista: {title}",
+  "m_0152c685dfab8d": {
+    "one": "{count} seurattu jakso",
+    "other": "{count} seurattua jaksoa"
+  },
   "m_0153af05954972": "Säännöllinen lauseke, kirjainkoko ei oletuksena merkitse.",
   "m_0154110238c4de": "{name} poistettu",
   "m_0155088baf3091": "Xtream-palvelu",
@@ -851,6 +860,10 @@
   "m_0271e8f8b2bd14": "Estä toisto kotiverkkosi ulkopuolelta.",
   "m_0272e68fb0cdfa": "Kuvaile kanavaasi",
   "m_0273cfdc145402": "Napsauta lajityyppiä korjataksesi sitä",
+  "m_027479faf19021": {
+    "one": "Ohitettiin {count} nimike ilman TMDB-tunnusta",
+    "other": "Ohitettiin {count} nimikettä ilman TMDB-tunnusta"
+  },
   "m_0275b9328d6d05": "Piilota erikoisjaksot",
   "m_0276076ba3ba50": "Paikallisen hyllyn valinnat",
   "m_027617cb889af2": "Käytetään soittolistalle, oppaalle ja tämän lähteen toistoille. Ei koskaan lähetetä muille palveluntarjoajille.",
@@ -1170,6 +1183,10 @@
   "m_035a34326b9b35": "Aseta {name} samanarvoiseksi yllä olevan rivin kanssa",
   "m_035b0918a35903": "Ei sovelluksia",
   "m_035b49e567d44c": "Poista vaalea sanalogo",
+  "m_035b85f957ad84": {
+    "one": "{count} uusi",
+    "other": "{count} uutta"
+  },
   "m_035cfb6bf85dc4": "Kuvaile muutos",
   "m_035df9907a70ed": "Työpöytäsovellus",
   "m_035e186111370a": "Toistetaanko se ennen elokuvatrailereita vai niiden jälkeen.",
@@ -1294,6 +1311,7 @@
   "m_03c22b2ed43923": "Tämä kiintiö on suurempi kuin vapaa tila tällä levyllä.",
   "m_03c232d926fc55": "Arki",
   "m_03c2373cc9990e": "Ruudut",
+  "m_03c344c3c34434": "Yksisuuntainen siirto seuratuille elokuvillesi, sarjoillesi ja jaksoillesi. Jatkuvaa yhteyttä tai API-avainta ei tallenneta.",
   "m_03c3666b990c2a": "Yö",
   "m_03c3fbd5cb0806": "jaksoa",
   "m_03c468b716bc7f": "Muutokset tässä ovat vain {viewer}: vain ulkoasu ja sijoittelu muuttuvat.",
@@ -1642,6 +1660,7 @@
   "m_04b9995d1432f4": "Symmetrinen sävyjä, pastellivärejä ja kuivaa huumoria.",
   "m_04bac6b658c7fd": "Odottaa, että toisto tällä palvelimella päättyy",
   "m_04bd8a3ad13d48": "Palautusta ei voitu perua",
+  "m_04bdf87840014c": "Tuo seuratut TV-sarjat ja jaksot Sonarr v3 -palvelimelta kirjastoosi.",
   "m_04be3d1f7b43fd": "Miksi nimike näkyy edelleen?",
   "m_04be42f1f72c23": "Ei mitään",
   "m_04be7bebad335d": "Ei lisäsääntöjä.",
@@ -2528,6 +2547,7 @@
   "m_074149f9ada182": "Esikatselun katsoja",
   "m_0741f08fff5273": "Rakennetaan uudelleen joka tunti",
   "m_07427004c15a81": "Tällä palvelimella ei ole asetettua rajaa samanaikaisille videomuunnoksille.",
+  "m_0742f2e998a466": "Valinnainen laatuprofiili tuotuihin nimikkeisiin.",
   "m_074318b4ea323f": "Yhdistä katselijatilit katseluhistorian synkronoimiseksi.",
   "m_0743b8515ca318": "Ladataan editoria…",
   "m_074575790afe3b": "{address} välittää kävijöiden osoitteita, mutta Ether ei luota siihen. Luota siihen vain, jos se on oma käänteisvälityspalvelimesi.",
@@ -2688,6 +2708,8 @@
   "m_07c79bc350bda3": "{name} on Etherin hallinnoima, eikä sitä voi muokata.",
   "m_07c7a1f3c5bb7f": "Pienet lapset",
   "m_07c8a3f615112d": "Vapautettu välimuistin säilytyksen kautta",
+  "m_07c9af3930ea3e": "Käytetään kerran tähän tuontiin eikä tallenneta koskaan.",
+  "m_07cc3bea9fb87e": "Sonarr ja Radarr",
   "m_07cc52af7da1ed": "Nimikkeen ikäraja on sallitun rajan sisällä.",
   "m_07cca1160d7b16": {
     "one": "{count} kanava",
@@ -3315,6 +3337,7 @@
   "m_099b3543883538": "Palvelimen laajuinen raja",
   "m_099bab7b6a1c8e": "Näytä katselijat",
   "m_099bcbe9582d29": "Koskee vain latauksia palvelimen latausrajaan asti. Rajoita toiston laatua määrittämällä tälle katsojalle {link}.",
+  "m_099c1850b85f75": "Tuo elokuvat",
   "m_099e4877001931": "Varmenteen tarkistus epäonnistui",
   "m_099e9a4e314811": "Memories of Murder - Parasite.",
   "m_09a0335f4c3309": "He asettavat oman salasanansa tai linkittävät Plex-tilinsä osoitteessa /ether/me.",
@@ -3428,6 +3451,7 @@
     "one": "Käytössä {count} kanavalla",
     "other": "Käytössä {count} kanavalla"
   },
+  "m_09f43b9b4ea3c5": "Aloita julkaisujen etsintä ja vahvistus heti tuonnin jälkeen.",
   "m_09f484e8eb8eed": "Kotona omassa verkossa.",
   "m_09f5c0c3a7b66e": "Kopioidaanko käyttäjän {source} asetukset käyttäjälle {name}?",
   "m_09f5e5f32dba07": "Palvelimen omistaja ja kotikäyttäjät",
@@ -4170,6 +4194,7 @@
   "m_0c1da7a789b543": "Lisää aina Elokuvat / Sarjat",
   "m_0c1e50b4ce1c4a": "Esikatselukanava",
   "m_0c1ecab91ffd6d": "Ei nimikkeitä",
+  "m_0c1ed7f6bece3d": "Lähdesovellus",
   "m_0c205873578fa3": "Luo nimike tästä tiedostosta",
   "m_0c209b7776d993": "Keskiyön kauhu",
   "m_0c20cbdc98e14c": "Videon sovitus",
@@ -4291,6 +4316,10 @@
   "m_0c837c66658625": "On jokin näistä",
   "m_0c83a240cc97d8": "Alien Saaga",
   "m_0c83fbe8a3a2f4": "Lokalisoitu kuvitus",
+  "m_0c855ff306f55c": {
+    "one": "Tuotiin {count} seurattu nimike",
+    "other": "Tuotiin {count} seurattua nimikettä"
+  },
   "m_0c860a6795171c": "Mitä voi selata",
   "m_0c8612ece5aff4": "{channel} · {time} · {viewer}",
   "m_0c8661b9421c53": "Toiston jälkeen",
@@ -5699,6 +5728,7 @@
   "m_107def225fc2ee": "Anna julkinen verkkolinkki.",
   "m_107e66090c813c": "Osoite kuuluu toiselle Plex Media Serverille. Lisää se sen sijaan uutena palvelimena.",
   "m_107f8830a04486": "Keskeytetty toistuvien virheiden jälkeen · yritetään automaattisesti uudelleen {time} jälkeen",
+  "m_107fd36f930e4c": "Tuo sarjat",
   "m_108053987222b8": "NZBGet piilotti salasanan. Käytä asetustiedostoa tai kirjaudu järjestelmänvalvojana.",
   "m_10815a5071e78a": "Etähallinta ei ole käytettävissä tältä palvelimelta.",
   "m_10816f12b17447": "Ystävien katselulistat",
@@ -6369,6 +6399,7 @@
   "m_1248334604c2e7": "Tälle profiilille ei löytynyt sopivaa julkaisua.",
   "m_1248ae5a120f81": "{names} +{count}",
   "m_12495c8b36cb68": "Luokittelemattomat otsikot näytetään",
+  "m_124989e076f91c": "Lisää vahvistushaut jonoon",
   "m_124a16c9959977": "Pienennä",
   "m_124a2a575bd184": "henkilökohtainen sopivuus",
   "m_124acf7e8b9a2e": "Käytä {app}-julisteita kohdassa Metatiedot › Kuvitus.",
@@ -6631,6 +6662,10 @@
   "m_1301dc6d318105": "Tarkin sääntö voittaa: indeksoija, tarkka palvelin, jokerimerkkipalvelin, sitten lataustyyppi tai kaikki haut (mediatyyppi voittaa ”Mikä tahansa” samalla tasolla). Ratkaise tasapelit vetämällä.",
   "m_13020ee42957cc": "{watched} ja {inProgress} Etherissä tälle katsojalle.",
   "m_13039d5da0df3f": "Miten Ether nimeää kokoelmat, kun luetteloilla on sama nimi.",
+  "m_1303f196387de5": {
+    "one": "Ja {count} muu nimike",
+    "other": "Ja {count} muuta nimikettä"
+  },
   "m_1304f40a57da57": "Toistettava listan teos näkyy etusivulla. Pelkkä julkaisupäivä ei riitä.",
   "m_13056a3dde2955": "Listan URL-osoite",
   "m_1305e2cff2cb25": "Testinimike",
@@ -7200,6 +7235,7 @@
   "m_14b9cd39a773e6": "Vieritä vasemmalle",
   "m_14bab34ea65f34": "Tätä luetteloa ei enää löydy lisäosasta {addon}. Sen nykyiset nimikkeet säilytetään, kunnes muokkaat tai poistat kokoelman tai palautat luettelon lisäosassa.",
   "m_14bb99d66c3165": "Ristihäivytys",
+  "m_14bd668e7c07cb": "Vain yksisuuntainen tuonti. Ether ei säilytä jatkuvaa yhteyttä tähän sovellukseen.",
   "m_14bdf8cfdc4eac": "Pirates of the Caribbean",
   "m_14be794d59295c": "TV-sarjojen oletusprofiilistasi",
   "m_14bf2a8b32f772": "Käytä sisäänrakennettua TMDB:tä",
@@ -7305,6 +7341,7 @@
   "m_1509ec8aa39729": "Oscar-palkittuja elokuvia eri luokista, synkronoitu MDBLististä.",
   "m_150a293e9bd9af": "Anna TheTVDB:n API-avain.",
   "m_150aadbf3acfba": "Katselija",
+  "m_150b9240fedbdc": "Kopioi seuratut nimikkeet kirjastoosi kerran. API-avaintasi ei tallenneta koskaan.",
   "m_150c4330d87bc8": "Uusi klippikooste",
   "m_150d892baf85f4": "Mitä pitäisi tapahtua?",
   "m_150e05dae35831": "Viimeisestä ensimmäiseen",
@@ -7411,6 +7448,7 @@
   "m_15563b465ac932": "sulje",
   "m_1556715d06bea9": "Lisää Usenet-palveluntarjoaja",
   "m_155707558a6c63": "Palvelimesi käyttää taas tietoja, jotka sillä oli ennen palautusta.",
+  "m_1557bd74d499a2": "Tuo Sonarrista tai Radarrista",
   "m_155814cdac93b8": "Kopioi osoite",
   "m_155820c658a706": "Etsi kokoelmaa…",
   "m_15593a1559961f": "Viimeksi esitetty",
@@ -9148,6 +9186,10 @@
   "m_1a38e94dd3c401": "Piilotettu sovelluksista",
   "m_1a398cdd93409b": "Kanavanumerot",
   "m_1a3a3f14648f50": "Päätepisteen URL-osoite",
+  "m_1a3bfafafe7bb0": {
+    "one": "Ohitettiin {count} seuraamaton nimike",
+    "other": "Ohitettiin {count} seuraamatonta nimikettä"
+  },
   "m_1a3c3bd0b44186": {
     "one": "Kelaa suoraa TV:tä taaksepäin enintään {count} minuutti",
     "other": "Kelaa suoraa TV:tä taaksepäin enintään {count} minuuttia"
@@ -9449,6 +9491,10 @@
   "m_1b11407702da1f": "Profiili muuttui tuonnin aikana. Mitään ei lisätty.",
   "m_1b12223f2489f8": "Valitse malli",
   "m_1b1240e6a14370": "Uusi palveluntarjoaja",
+  "m_1b15d1631700c7": {
+    "one": "{count} seurattu nimike valmis tuotavaksi",
+    "other": "{count} seurattua nimikettä valmis tuotavaksi"
+  },
   "m_1b16af437af022": "Pidä levytilaa vapaana",
   "m_1b184d7d96c250": "Ei ole toista katselijaa, johon yhdistää.",
   "m_1b1af82f5c1ba2": "Luo siirrettävä varmuuskopio tämän palvelimen tietokannasta, asetuksista ja tunnistetietojen avaimesta.",
@@ -9567,6 +9613,7 @@
   "m_1b748924eee84b": "Käyttää sovelluksen nimeä",
   "m_1b74be63570f97": "Hae katalogista…",
   "m_1b764c63b7f82e": "Odottaa",
+  "m_1b76bdcd6ee52a": "Jo kirjastossa",
   "m_1b77b19b3065d0": "Omat julisteet",
   "m_1b77de89e282f8": "Elokuvateatteri",
   "m_1b78133c8a3fe4": "Julkaisut valitsee {plugin}",
@@ -9836,6 +9883,7 @@
   "m_1c5341a31122fd": "Kirjaston synkronointi",
   "m_1c535a8a66a6f0": "Ei lähteitä",
   "m_1c5370eb668f63": "Lisää jonoon jokaisen nimikkeen, jonka tämä katsoja on katsonut, aloittanut tai arvioinut Etherissä. Uudet muutokset lähetetään itsestään.",
+  "m_1c53f53205a1d5": "Seuratut sarjat tuotu Sonarrista",
   "m_1c570854c0c190": "Kanavavalikoima",
   "m_1c57c168df25d4": "Ylistettyjen elokuvien Etelä-Koreasta.",
   "m_1c58035fa97d7f": "Yksikään asennettu plugin ei tarjoa vielä elokuva- tai sarjaluetteloa.",
@@ -10688,6 +10736,7 @@
   "m_1ebd3eddecb1f0": "Selite",
   "m_1ebd53efa3b06d": "{country} (ei mitään)",
   "m_1ec00fba6be639": "Laatu",
+  "m_1ec0316dc246ba": "Yksisuuntainen tuonti",
   "m_1ec1460770eaa0": "Siirrä ylös",
   "m_1ec1631f9ca88a": "tila",
   "m_1ec1b9de066e9e": "Toistovalmiutta ei ilmoiteta.",
@@ -10723,6 +10772,7 @@
   "m_1ed6faf48472cf": "Toista kohtaus",
   "m_1ed996f0fb8ca4": "Täydelliset polut tämän tietokoneen videotiedostoihin.",
   "m_1edc8de2b51ca3": "Nimike luotu",
+  "m_1eddefa0f0959c": "Seuratut elokuvat tuotu Radarrista",
   "m_1ede646612abce": "Unohda tiedostot kun",
   "m_1edff2217cd510": "Hae tekstityksiä…",
   "m_1ee06813ca8f3b": "Elokuvasi ja sarjasi näkyvät täällä, kun luettelo on valmis.",
