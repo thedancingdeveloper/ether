@@ -37,6 +37,7 @@ import type { TitleCard, TitleDetail } from "../../lib/contract";
 import { formatBytes } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
 import { AddToLibraryDrawer } from "./browser/AddToLibraryDrawer";
+import { InteractiveSearchDrawer } from "./InteractiveSearchDrawer";
 import {
   libraryMonitorsApi,
   monitorModeLabel,
@@ -325,13 +326,10 @@ export function LibraryMonitorList({
     [monitors],
   ); // i18n: memo holds no copy
 
-  const triggerInteractive =
-    onInteractiveSearch || renderInteractiveSearch
-      ? (target: InteractiveSearchTarget) => {
-          if (onInteractiveSearch) onInteractiveSearch(target);
-          if (renderInteractiveSearch) setInteractiveTarget(target);
-        }
-      : undefined;
+  const triggerInteractive = (target: InteractiveSearchTarget) => {
+    onInteractiveSearch?.(target);
+    setInteractiveTarget(target);
+  };
 
   const runAutoSearch = async (m: LibraryMonitor) => {
     setBusyKey(m.catalog_key);
@@ -857,9 +855,25 @@ export function LibraryMonitorList({
         renderInteractiveSearch={renderInteractiveSearch}
       />
 
-      {renderInteractiveSearch && !selectedKey
-        ? renderInteractiveSearch(interactiveTarget, () => setInteractiveTarget(null))
-        : null}
+      {!selectedKey ? (
+        renderInteractiveSearch ? (
+          renderInteractiveSearch(interactiveTarget, () => setInteractiveTarget(null))
+        ) : (
+          <InteractiveSearchDrawer
+            target={interactiveTarget}
+            qualityProfiles={qualityProfiles}
+            episodes={
+              interactiveTarget && interactiveTarget.mediaType === "show"
+                ? detailsByKey[String(interactiveTarget.catalogKey)]?.episodes
+                : undefined
+            }
+            onClose={() => setInteractiveTarget(null)}
+            onGrabbed={() => {
+              void refreshAll(interactiveTarget?.catalogKey);
+            }}
+          />
+        )
+      ) : null}
     </div>
   );
 }

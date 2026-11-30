@@ -1,5 +1,6 @@
 import { localized, t } from "../../i18n";
 import { ApiError, apiFetch } from "../../lib/api";
+import type { ReleaseInfo } from "../../lib/releases";
 
 /** Sonarr-style show/movie monitor modes supported by /api/library/monitors. */
 export type LibraryMonitorMode =
@@ -287,6 +288,48 @@ export interface BlocklistMonitorResponse {
   created: boolean;
 }
 
+export interface LibraryCandidate {
+  release_id: string;
+  guid?: string;
+  title: string;
+  indexer: string;
+  size_bytes: number;
+  age_hours: number;
+  pub_date?: string;
+  score: number;
+  grabs?: number;
+  bad: boolean;
+  password?: boolean;
+  info?: ReleaseInfo;
+}
+
+export interface ListCandidatesParams {
+  season?: number;
+  episode?: number;
+  profile?: string;
+}
+
+export interface ListCandidatesResponse {
+  catalog_key: number;
+  season: number;
+  episode: number;
+  quality_profile: string;
+  candidates: LibraryCandidate[];
+  errors?: string[];
+}
+
+export interface GrabCandidateRequest {
+  release_id: string;
+  season?: number;
+  episode?: number;
+  quality_profile?: string;
+}
+
+export interface GrabCandidateResponse {
+  release: LibraryValidatedRelease;
+  verdict: LibraryVerdict;
+}
+
 /**
  * Target passed to the WI-5038 Interactive Search & Manual Grab drawer slot.
  * Keeps WI-5037 cleanly decoupled while giving WI-5038 a single integration point.
@@ -452,6 +495,31 @@ export const libraryMonitorsApi = {
   ): Promise<BlocklistMonitorResponse> =>
     apiFetch<BlocklistMonitorResponse>(
       `/library/monitors/${encodeURIComponent(String(catalogKey))}/blocklist`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
+
+  candidates: (
+    catalogKey: string | number,
+    params: ListCandidatesParams = {},
+    signal?: AbortSignal,
+  ): Promise<ListCandidatesResponse> => {
+    const q = new URLSearchParams();
+    if (params.season !== undefined) q.set("season", String(params.season));
+    if (params.episode !== undefined) q.set("episode", String(params.episode));
+    if (params.profile) q.set("profile", params.profile);
+    const qs = q.toString();
+    return apiFetch<ListCandidatesResponse>(
+      `/library/monitors/${encodeURIComponent(String(catalogKey))}/candidates${qs ? `?${qs}` : ""}`,
+      { signal },
+    );
+  },
+
+  grab: (catalogKey: string | number, body: GrabCandidateRequest): Promise<GrabCandidateResponse> =>
+    apiFetch<GrabCandidateResponse>(
+      `/library/monitors/${encodeURIComponent(String(catalogKey))}/grab`,
       {
         method: "POST",
         body: JSON.stringify(body),

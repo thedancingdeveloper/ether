@@ -43,6 +43,7 @@ import {
   type LibraryMonitorMode,
   type LibraryValidatedRelease,
 } from "./libraryMonitorsApi";
+import { InteractiveSearchDrawer } from "./InteractiveSearchDrawer";
 import { MonitorEpisodeTree } from "./MonitorEpisodeTree";
 import {
   MonitorStatusBadge,
@@ -250,13 +251,10 @@ export function MonitorDetailDrawer({
     (monitor !== null &&
       (monitor.releases_ready > 0 || monitor.releases_decayed > 0 || monitor.releases_failed > 0));
 
-  const triggerInteractive =
-    onInteractiveSearch || renderInteractiveSearch
-      ? (target: InteractiveSearchTarget) => {
-          if (onInteractiveSearch) onInteractiveSearch(target);
-          if (renderInteractiveSearch) setInteractiveTarget(target);
-        }
-      : undefined;
+  const triggerInteractive = (target: InteractiveSearchTarget) => {
+    onInteractiveSearch?.(target);
+    setInteractiveTarget(target);
+  };
 
   const reloadAll = async () => {
     await detail.reload();
@@ -780,9 +778,20 @@ export function MonitorDetailDrawer({
           </div>
         )}
       </Drawer>
-      {renderInteractiveSearch
-        ? renderInteractiveSearch(interactiveTarget, () => setInteractiveTarget(null))
-        : null}
+      {renderInteractiveSearch ? (
+        renderInteractiveSearch(interactiveTarget, () => setInteractiveTarget(null))
+      ) : (
+        <InteractiveSearchDrawer
+          target={interactiveTarget}
+          qualityProfiles={profiles}
+          episodes={monitor?.media_type === "show" ? episodes : undefined}
+          stacked={open}
+          onClose={() => setInteractiveTarget(null)}
+          onGrabbed={() => {
+            void reloadAll();
+          }}
+        />
+      )}
     </>
   );
 }
