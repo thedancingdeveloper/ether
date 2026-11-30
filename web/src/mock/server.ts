@@ -2176,6 +2176,30 @@ export function createFakeServer(opts: FakeOptions = {}) {
       updated_at: number;
     }
   >();
+  const libraryMonitorEpisodes = new Map<
+    number,
+    { catalog_key: number; season: number; episode: number; monitored: boolean; air_date: number }[]
+  >();
+  const libraryMonitorReleases = new Map<
+    number,
+    {
+      id: number;
+      catalog_key: number;
+      season: number;
+      episode: number;
+      release_id: string;
+      release_title: string;
+      indexer: string;
+      quality_profile: string;
+      size_bytes: number;
+      nzb_blob_key: string;
+      status: string;
+      par2_repairable: boolean;
+      checked_at: number;
+      next_check_at: number;
+      check_stage: number;
+    }[]
+  >();
   let nextMockPlexViewerId = 200;
   const mockPlexCandidateServers = [
     {
@@ -7482,11 +7506,13 @@ export function createFakeServer(opts: FakeOptions = {}) {
       const mediaType = q.get("media_type") ?? "";
       const status = q.get("status") ?? "";
       const profile = q.get("quality_profile") ?? "";
+      const tag = (q.get("tag") ?? "").trim().toLowerCase();
       const items = [...libraryMonitors.values()].filter(
         (m) =>
           (!mediaType || m.media_type === mediaType) &&
           (!status || m.status === status) &&
-          (!profile || m.quality_profile === profile),
+          (!profile || m.quality_profile === profile) &&
+          (!tag || m.tags.some((t) => t.toLowerCase() === tag)),
       );
       return json({ items, total: items.length });
     }
@@ -7551,10 +7577,154 @@ export function createFakeServer(opts: FakeOptions = {}) {
       );
     }
     const libMonMatch = /^\/library\/monitors\/(\d+)$/.exec(p);
-    if (libMonMatch && method === "GET") {
-      const monitor = libraryMonitors.get(Number(libMonMatch[1]));
+    if (libMonMatch) {
+      const monKey = Number(libMonMatch[1]);
+      const monitor = libraryMonitors.get(monKey);
+      if (method === "GET") {
+        if (!monitor) return err(404, "not_found", "no such monitored title");
+        return json({
+          monitor,
+          episodes: libraryMonitorEpisodes.get(monKey) ?? [],
+          releases: libraryMonitorReleases.get(monKey) ?? [],
+          queue: [],
+        });
+      }
+      if (method === "PATCH") {
+        if (!monitor) return err(404, "not_found", "no such monitored title");
+        const patch = (body ?? {}) as {
+          monitor_mode?: string;
+          monitor_specials?: boolean;
+          quality_profile?: string;
+        };
+        if (patch.monitor_mode !== undefined) monitor.monitor_mode = patch.monitor_mode;
+        if (patch.monitor_specials !== undefined) monitor.monitor_specials = patch.monitor_specials;
+        if (patch.quality_profile !== undefined) monitor.quality_profile = patch.quality_profile;
+        monitor.updated_at = Math.floor(Date.now() / 1000);
+        return json({ monitor, episodes: libraryMonitorEpisodes.get(monKey) ?? [] });
+      }
+      if (method === "DELETE") {
+        if (!monitor) return err(404, "not_found", "no such monitored title");
+        libraryMonitors.delete(monKey);
+        libraryMonitorEpisodes.delete(monKey);
+        libraryMonitorReleases.delete(monKey);
+        return new Response(null, { status: 204 });
+      }
+    }
+    const libMonAction = /^\/library\/monitors\/(\d+)\/(episodes|search|reverify|blocklist)$/.exec(
+      p,
+    );
+    if (libMonAction) {
+      const monKey = Number(libMonAction[1]);
+      const action = libMonAction[2]!;
+      const monitor = libraryMonitors.get(monKey);
       if (!monitor) return err(404, "not_found", "no such monitored title");
-      return json({ monitor, episodes: [], releases: [], queue: [] });
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (action === "episodes" && method === "PATCH") {
+        const eps = [...(libraryMonitorEpisodes.get(monKey) ?? [])];
+        const patch = (body ?? {}) as {
+          season?: number;
+          episode?: number;
+          monitored?: boolean;
+          seasons?: { season: number; monitored: boolean }[];
+          episodes?: { season: number; episode: number; monitored: boolean }[];
+        };
+        const applyEp = (s: number, e: number, mon: boolean) => {
+          const found = eps.find((x) => x.season === s && x.episode === e);
+          if (found) found.monitored = mon;
+          else
+            eps.push({ catalog_key: monKey, season: s, episode: e, monitored: mon, air_date: 0 });
+        };
+        if (patch.season !== undefined && patch.monitored !== undefined) {
+          if (patch.episode !== undefined) {
+            applyEp(patch.season, patch.episode, patch.monitored);
+          } else {
+            for (const x of eps) {
+              if (x.season === patch.season) x.monitored = patch.monitored;
+            }
+          }
+        }
+        for (const s of patch.seasons ?? []) {
+          for (const x of eps) {
+            if (x.season === s.season) x.monitored = s.monitored;
+          }
+        }
+        for (const e of patch.episodes ?? []) {
+          applyEp(e.season, e.episode, e.monitored);
+        }
+        libraryMonitorEpisodes.set(monKey, eps);
+        monitor.episodes_total = eps.length;
+        monitor.episodes_monitored = eps.filter((x) => x.monitored).length;
+        return json({ episodes: eps, updated: eps.length });
+      }
+      if (action === "search" && method === "POST") {
+        monitor.queue_pending += 1;
+        monitor.status = "queued";
+        return json(
+          {
+            queued: [
+              {
+                id: 1,
+                catalog_key: monKey,
+                season: 0,
+                episode: 0,
+                reason: "manual",
+                state: "queued",
+                attempts: 0,
+                not_before: 0,
+                created_at: nowSec,
+                updated_at: nowSec,
+              },
+            ],
+            created: 1,
+          },
+          202,
+        );
+      }
+      if (action === "reverify" && method === "POST") {
+        const rels = libraryMonitorReleases.get(monKey) ?? [];
+        const rel = rels[0];
+        if (!rel) return err(404, "not_found", "no validated release found for this title");
+        rel.checked_at = nowSec;
+        return json({
+          playable: true,
+          release: rel,
+          verdict: {
+            status: "complete",
+            playable: true,
+            total_articles: 100,
+            checked_articles: 100,
+            missing_articles: 0,
+            missing_blocks: 0,
+            recovery_blocks: 10,
+            checked_ms: 42,
+          },
+        });
+      }
+      if (action === "blocklist" && method === "POST") {
+        const rels = libraryMonitorReleases.get(monKey) ?? [];
+        const rel = rels[0];
+        if (!rel) return err(404, "not_found", "no validated release found to blocklist");
+        rel.status = "decayed";
+        monitor.status = "decayed";
+        return json({
+          blocklisted_release_id: rel.release_id,
+          reason: "manual blocklist",
+          release: rel,
+          queued: {
+            id: 2,
+            catalog_key: monKey,
+            season: rel.season,
+            episode: rel.episode,
+            reason: "decay_replace",
+            state: "queued",
+            attempts: 0,
+            not_before: 0,
+            created_at: nowSec,
+            updated_at: nowSec,
+          },
+          created: true,
+        });
+      }
     }
     return err(404, "not_found", "no such API endpoint");
   }

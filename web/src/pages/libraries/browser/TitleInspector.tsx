@@ -1,20 +1,46 @@
 import { WarmingControls } from "../../cache/WarmingControls";
 import { PanelSlots, PluginActionMenu } from "../../../viewspec/slots/Slots";
-import { Badge, Button, Spinner, SubtabNav } from "@braedonsaunders/appkit-ui";
+import {
+  Badge,
+  Button,
+  Spinner,
+  SubtabNav,
+  confirmDialog,
+  toast,
+  type ContextMenuEntry,
+} from "@braedonsaunders/appkit-ui";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, CheckCircle2, Film, Plus, Star } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Clock, Film, HardDrive, Plus, Star } from "lucide-react";
+import { ActionMenu } from "../../../components/ActionMenu";
 import { Artwork } from "../../../components/Artwork";
 import { Drawer } from "../../../components/Drawer";
 import { ErrorPanel } from "../../../components/feedback";
+import { Section } from "../../../components/layout";
 import { getLocale, t, tn } from "../../../i18n";
-import { api, apiFetch } from "../../../lib/api";
+import { api, apiFetch, errorMessage } from "../../../lib/api";
 import type { TitleDetail, TitleLibraryReason, TitleLibraryStatus } from "../../../lib/contract";
 import { formatRating, ratingSource } from "../../../lib/contentRatings";
-import { fixed } from "../../../lib/format";
+import { fixed, formatBytes } from "../../../lib/format";
 import { useAsync } from "../../../lib/hooks";
 import { localToday } from "../../calendar/model";
-import { libraryMonitorsApi, monitorModeLabel, type LibraryMonitor } from "../libraryMonitorsApi";
+import {
+  libraryMonitorsApi,
+  monitorModeLabel,
+  type InteractiveSearchTarget,
+  type LibraryMonitor,
+  type LibraryMonitorDetailResponse,
+} from "../libraryMonitorsApi";
+import { buildMonitorMenuItems } from "../MonitorDetailDrawer";
+import { MonitorEpisodeTree } from "../MonitorEpisodeTree";
+import {
+  MonitorStatusBadge,
+  effectiveMonitorStatus,
+  formatUnixDateTime,
+  formatUnixRelative,
+  releaseQualityTag,
+  summarizeReleases,
+} from "../monitorStatus";
 import { AddToLibraryDrawer } from "./AddToLibraryDrawer";
 import { CatalogTags } from "./CatalogTags";
 import { TitleAvailability } from "./TitleAvailability";
@@ -35,7 +61,8 @@ import {
 } from "./titleSchedule";
 import "./catalog.css";
 
-type InspectorTab = "overview" | "episodes" | "calendar" | "releases" | "availability";
+type InspectorTab =
+  "overview" | "monitoring" | "episodes" | "calendar" | "releases" | "availability";
 
 /** Where another tab asked the drawer to go: a season, and optionally one episode. */
 export interface EpisodeFocus {
@@ -53,6 +80,7 @@ export function TitleInspector({
   manualSeed,
   openEpisodeOrder = false,
   onEpisodeOrderSaved,
+  onInteractiveSearch,
 }: {
   titleKey: string;
   manualSeed?: ManualTitleSeed;
@@ -63,6 +91,8 @@ export function TitleInspector({
   onMatch?: (key: string) => void;
   openEpisodeOrder?: boolean;
   onEpisodeOrderSaved?: () => void;
+  /** Optional WI-5038 Interactive Search & Manual Grab drawer hook. */
+  onInteractiveSearch?: (target: InteractiveSearchTarget) => void;
 }) {
   const state = useAsync(() => api.title(titleKey), [titleKey]);
   const title = state.data;
@@ -90,7 +120,9 @@ export function TitleInspector({
       isShow || isMovie ? libraryMonitorsApi.get(titleKey, signal) : Promise.resolve(null),
     [titleKey, isShow, isMovie],
   );
-  const monitor = monitorState.data?.monitor ?? null;
+  const monitorDetail = monitorState.data ?? null;
+  const monitor = monitorDetail?.monitor ?? null;
+  const [monitorBusy, setMonitorBusy] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<{ key: string; title: string }>();
   const [episodeRevision, setEpisodeRevision] = useState(0);
@@ -105,16 +137,133 @@ export function TitleInspector({
     : isShow
       ? [
           { key: "overview", label: t("Overview") },
+          ...(monitor ? [{ key: "monitoring" as const, label: t("Monitoring") }] : []),
           { key: "episodes", label: t("Episodes") },
           { key: "calendar", label: t("Calendar") },
           { key: "availability", label: t("Availability") },
         ]
       : [
           { key: "overview", label: t("Overview") },
+          ...(monitor ? [{ key: "monitoring" as const, label: t("Monitoring") }] : []),
           { key: "releases", label: t("Releases") },
           { key: "availability", label: t("Availability") },
         ];
   const active = tabs.some((x) => x.key === tab) ? tab : "overview";
+
+  const refreshMonitor = async () => {
+    await monitorState.reload();
+    onLibraryChange?.();
+  };
+
+  const runMonitorAutoSearch = async () => {
+    if (!monitor) return;
+    setMonitorBusy(true);
+    try {
+      const res = await libraryMonitorsApi.search(monitor.catalog_key);
+      toast.success(
+        res.created > 0
+          ? tn(
+              res.created,
+              "Queued validation search for {count} item.",
+              "Queued validation search for {count} items.",
+            )
+          : t("Search is already queued."),
+      );
+      await refreshMonitor();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setMonitorBusy(false);
+    }
+  };
+
+  const runMonitorReverify = async () => {
+    if (!monitor) return;
+    setMonitorBusy(true);
+    try {
+      const res = await libraryMonitorsApi.reverify(monitor.catalog_key);
+      if (res.playable) {
+        toast.success(t("Release verified healthy."));
+      } else {
+        toast.error(t("Release failed verification and was marked decayed."), {
+          description: res.verdict.reason,
+        });
+      }
+      await refreshMonitor();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setMonitorBusy(false);
+    }
+  };
+
+  const runMonitorBlocklist = async () => {
+    if (!monitor || !title) return;
+    const ok = await confirmDialog({
+      title: t("Blocklist & replace “{title}”?", { title: title.title }),
+      message: t(
+        "The current validated release will be blocklisted and Ether will search for a replacement.",
+      ),
+      confirmLabel: t("Blocklist & replace"),
+      tone: "danger",
+    });
+    if (!ok) return;
+    setMonitorBusy(true);
+    try {
+      await libraryMonitorsApi.blocklist(monitor.catalog_key);
+      toast.success(t("Blocklisted release and queued a replacement."));
+      await refreshMonitor();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setMonitorBusy(false);
+    }
+  };
+
+  const runMonitorRemove = async () => {
+    if (!monitor || !title) return;
+    const ok = await confirmDialog({
+      title: t("Remove “{title}” from Library?", { title: title.title }),
+      message: t(
+        "Monitoring and stored validated releases for this title will be removed. Watch history is kept.",
+      ),
+      confirmLabel: t("Remove from Library"),
+      tone: "danger",
+    });
+    if (!ok) return;
+    setMonitorBusy(true);
+    try {
+      await libraryMonitorsApi.remove(monitor.catalog_key);
+      toast.success(t("Removed “{title}” from Library.", { title: title.title }));
+      setTab("overview");
+      await refreshMonitor();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setMonitorBusy(false);
+    }
+  };
+
+  const monitorHasRelease = Boolean(
+    (monitorDetail?.releases?.length ?? 0) > 0 ||
+    (monitor &&
+      (monitor.releases_ready > 0 || monitor.releases_decayed > 0 || monitor.releases_failed > 0)),
+  );
+
+  const monitorMenuItems =
+    monitor && title
+      ? buildMonitorMenuItems({
+          monitor,
+          titleName: title.title,
+          hasRelease: monitorHasRelease,
+          busy: monitorBusy,
+          onAutoSearch: () => void runMonitorAutoSearch(),
+          onReverify: () => void runMonitorReverify(),
+          onBlocklist: () => void runMonitorBlocklist(),
+          onRemove: () => void runMonitorRemove(),
+          onInteractiveSearch,
+        })
+      : [];
 
   const openEpisode = (e: Pick<ScheduleEpisode, "season" | "key">) => {
     setFocus({ season: e.season, key: e.key });
@@ -218,6 +367,88 @@ export function TitleInspector({
             onLibraryChange?.();
           }}
         />
+      ) : active === "monitoring" && monitorDetail ? (
+        <div className="space-y-5 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <MonitorStatusBadge
+                status={effectiveMonitorStatus(
+                  monitorDetail.monitor,
+                  title,
+                  monitorDetail.episodes,
+                )}
+              />
+              {monitorDetail.monitor.quality_profile ? (
+                <Badge variant="outline">{monitorDetail.monitor.quality_profile}</Badge>
+              ) : null}
+              {isShow ? (
+                <span className="text-xs text-fg-muted">
+                  {monitorModeLabel(monitorDetail.monitor.monitor_mode)}
+                </span>
+              ) : null}
+            </div>
+            <ActionMenu
+              label={t("Library actions for {title}", { title: title.title })}
+              items={monitorMenuItems}
+              variant="outline"
+              size="sm"
+            >
+              {t("Actions")}
+            </ActionMenu>
+          </div>
+          {isShow ? (
+            <MonitorEpisodeTree
+              monitor={monitorDetail.monitor}
+              titleName={title.title}
+              episodes={monitorDetail.episodes}
+              releases={monitorDetail.releases}
+              queue={monitorDetail.queue}
+              onChanged={refreshMonitor}
+              onInteractiveSearch={onInteractiveSearch}
+            />
+          ) : (
+            <Section title={t("Stored releases")}>
+              {monitorDetail.releases.length === 0 ? (
+                <p className="text-sm text-fg-muted">
+                  {t("No validated release stored yet. Run Auto-search to find and verify one.")}
+                </p>
+              ) : (
+                <ul className="divide-y divide-border rounded-lg border border-border">
+                  {monitorDetail.releases.map((rel) => (
+                    <li key={rel.id} className="space-y-1 p-3">
+                      <p className="break-all font-mono text-xs text-fg">
+                        {rel.release_title || rel.release_id}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
+                        <MonitorStatusBadge
+                          status={
+                            rel.status === "ready"
+                              ? "ready"
+                              : rel.status === "decayed"
+                                ? "decayed"
+                                : "failed"
+                          }
+                        />
+                        <span className="inline-flex items-center gap-1">
+                          <HardDrive size={12} aria-hidden />
+                          {releaseQualityTag(rel, monitorDetail.monitor.quality_profile)}
+                          {rel.size_bytes > 0 ? ` · ${formatBytes(rel.size_bytes)}` : ""}
+                        </span>
+                        <span
+                          className="inline-flex items-center gap-1"
+                          title={formatUnixDateTime(rel.checked_at)}
+                        >
+                          <Clock size={12} aria-hidden />
+                          {t("Verified {when}", { when: formatUnixRelative(rel.checked_at) })}
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Section>
+          )}
+        </div>
       ) : active === "episodes" ? (
         <TitleEpisodes
           key={episodeRevision}
@@ -257,6 +488,8 @@ export function TitleInspector({
           }
           library={library.data ?? null}
           monitor={monitor}
+          monitorDetail={monitorDetail}
+          monitorMenuItems={monitorMenuItems}
           onAddToLibrary={() => setAddOpen(true)}
           onLibraryReload={async () => {
             await Promise.all([library.reload(), monitorState.reload()]);
@@ -416,6 +649,8 @@ function Overview({
   title,
   library,
   monitor,
+  monitorDetail,
+  monitorMenuItems,
   onAddToLibrary,
   onLibraryReload,
   next,
@@ -432,6 +667,8 @@ function Overview({
   title: TitleDetail;
   library: TitleLibraryStatus | null;
   monitor: LibraryMonitor | null;
+  monitorDetail: LibraryMonitorDetailResponse | null;
+  monitorMenuItems: ContextMenuEntry[];
   onAddToLibrary: () => void;
   onLibraryReload: () => Promise<void>;
   releases: MovieReleases | null;
@@ -489,15 +726,40 @@ function Overview({
           <div className="flex flex-wrap items-center gap-2">
             {isShow || title.type === "movie" ? (
               monitor ? (
-                <span className="inline-flex items-center gap-2">
+                <span className="inline-flex flex-wrap items-center gap-2">
                   <Badge variant="success" className="gap-1">
                     <CheckCircle2 size={12} aria-hidden />
                     {t("In Library")}
                   </Badge>
+                  <MonitorStatusBadge
+                    status={effectiveMonitorStatus(monitor, title, monitorDetail?.episodes)}
+                  />
                   {isShow ? (
                     <span className="text-xs text-fg-muted">
                       {monitorModeLabel(monitor.monitor_mode)}
                     </span>
+                  ) : null}
+                  {monitorDetail?.releases?.length ? (
+                    <span className="text-xs text-fg-muted">
+                      {(() => {
+                        const relSummary = summarizeReleases(
+                          monitorDetail.releases,
+                          monitor.quality_profile,
+                        );
+                        return [
+                          relSummary.qualityLabel,
+                          relSummary.totalBytes > 0 ? formatBytes(relSummary.totalBytes) : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ");
+                      })()}
+                    </span>
+                  ) : null}
+                  {monitorMenuItems.length > 0 ? (
+                    <ActionMenu
+                      label={t("Library actions for {title}", { title: title.title })}
+                      items={monitorMenuItems}
+                    />
                   ) : null}
                 </span>
               ) : (

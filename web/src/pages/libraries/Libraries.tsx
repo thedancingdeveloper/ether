@@ -26,10 +26,10 @@ import { useApp } from "../../app-context";
 import { ActionMenu } from "../../components/ActionMenu";
 import { Drawer } from "../../components/Drawer";
 import { ErrorPanel, LoadingRows } from "../../components/feedback";
-import { DomainPage } from "../../components/layout";
+import { DomainPage, type PageTab } from "../../components/layout";
 import { DragHandle, SortableList, arrayMove } from "../../components/Sortable";
 import { LevelBadge } from "../../components/status";
-import { t, tn, tx } from "../../i18n";
+import { localized, t, tn, tx } from "../../i18n";
 import { errorMessage } from "../../lib/api";
 import { formatNumber } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
@@ -37,6 +37,7 @@ import { librariesApi, publishedTo, type Library, type LibrarySync } from "./api
 import { AddToLibraryDrawer } from "./browser/AddToLibraryDrawer";
 import { libraryMonitorsApi } from "./libraryMonitorsApi";
 import { NewLibraryDrawer } from "./LibraryEditor";
+import { LibraryMonitorList } from "./LibraryMonitorList";
 import { LibraryPage } from "./LibraryPage";
 import { LibraryVisibilityWarning } from "./LibraryVisibilityWarning";
 import {
@@ -46,13 +47,44 @@ import {
 } from "./syncStatus";
 import "./libraries.css";
 
+const LIBRARY_ROOT_TABS: readonly PageTab[] = localized(() => [
+  { key: "overview", label: t("Overview") },
+  { key: "movies", label: t("Movies") },
+  { key: "shows", label: t("Shows") },
+]);
+
+function libraryRootTabHref(key: string): string {
+  return key === "overview" ? "/libraries" : `/libraries/${key}`;
+}
+
 export default function Libraries() {
   return (
     <Routes>
       <Route index element={<LibrariesList />} />
+      <Route path="movies" element={<MonitoredLibraryPage mediaType="movie" />} />
+      <Route path="shows" element={<MonitoredLibraryPage mediaType="show" />} />
       <Route path=":id/:tab?" element={<LibraryPage />} />
       <Route path="*" element={<Navigate to="/libraries" replace />} />
     </Routes>
+  );
+}
+
+function MonitoredLibraryPage({ mediaType }: { mediaType: "movie" | "show" }) {
+  return (
+    <DomainPage
+      title={t("Libraries")}
+      description={
+        mediaType === "show"
+          ? t("Monitored TV shows, season and episode health, and validated releases.")
+          : t("Monitored movies, release health, and validation status.")
+      }
+      base="/libraries"
+      tabs={LIBRARY_ROOT_TABS}
+      active={mediaType === "show" ? "shows" : "movies"}
+      tabHref={libraryRootTabHref}
+    >
+      <LibraryMonitorList mediaType={mediaType} />
+    </DomainPage>
   );
 }
 
@@ -208,6 +240,9 @@ function LibrariesList() {
       title={t("Libraries")}
       description={t("Everything your viewers can open, in one place.")}
       base="/libraries"
+      tabs={LIBRARY_ROOT_TABS}
+      active="overview"
+      tabHref={libraryRootTabHref}
       actions={
         <div className="flex items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => setDiscoverOpen(true)}>

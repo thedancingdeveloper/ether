@@ -16,6 +16,41 @@ export type LibraryMonitorMode =
 export type LibraryMonitorStatus =
   "ready" | "partial" | "decayed" | "failed" | "queued" | "missing" | "unmonitored";
 
+/** User-facing status filter options shown in the Library status toolbar. */
+export type LibraryStatusFilter =
+  "" | "ready" | "validating" | "missing" | "decayed" | "unreleased" | "unmonitored";
+
+/** Display status for a monitored movie, show, or episode. */
+export type LibraryDisplayStatus =
+  | "ready"
+  | "validating"
+  | "partial"
+  | "missing"
+  | "decayed"
+  | "failed"
+  | "unreleased"
+  | "unmonitored";
+
+/** Map a UI status filter to the query parameter accepted by GET /api/library/monitors. */
+export function statusFilterToApiParam(filter: LibraryStatusFilter): string | undefined {
+  switch (filter) {
+    case "ready":
+      return "ready";
+    case "validating":
+      return "queued";
+    case "missing":
+      return "missing";
+    case "decayed":
+      return "decayed";
+    case "unmonitored":
+      return "unmonitored";
+    case "unreleased":
+    case "":
+    default:
+      return undefined;
+  }
+}
+
 export const DEFAULT_SHOW_MONITOR_MODE: LibraryMonitorMode = "latest_season";
 export const DEFAULT_MOVIE_MONITOR_MODE: LibraryMonitorMode = "all";
 
@@ -143,11 +178,126 @@ export interface LibraryMonitorListResponse {
   total: number;
 }
 
+export interface LibraryValidatedRelease {
+  id: number;
+  catalog_key: number;
+  season: number;
+  episode: number;
+  release_id: string;
+  release_title: string;
+  indexer: string;
+  quality_profile: string;
+  size_bytes: number;
+  nzb_blob_key: string;
+  status: "ready" | "decayed" | "failed" | string;
+  par2_repairable: boolean;
+  probe_json?: string;
+  head_blob_key?: string;
+  tail_blob_key?: string;
+  checked_at: number;
+  next_check_at: number;
+  check_stage: number;
+}
+
+export interface LibraryVerdict {
+  status: string;
+  playable: boolean;
+  total_articles: number;
+  checked_articles: number;
+  missing_articles: number;
+  missing_blocks: number;
+  recovery_blocks: number;
+  checked_ms: number;
+  reason?: string;
+}
+
 export interface LibraryMonitorDetailResponse {
   monitor: LibraryMonitor;
   episodes: LibraryEpisodeMonitor[];
-  releases: unknown[];
+  releases: LibraryValidatedRelease[];
   queue: LibraryQueueItem[];
+}
+
+export interface UpdateLibraryMonitorRequest {
+  monitor_mode?: LibraryMonitorMode;
+  monitor_specials?: boolean;
+  quality_profile?: string;
+  tvdb_id?: number;
+  reapply_mode?: boolean;
+}
+
+export interface UpdateLibraryMonitorResponse {
+  monitor: LibraryMonitor;
+  episodes: LibraryEpisodeMonitor[];
+}
+
+export interface PatchEpisodesRequest {
+  season?: number;
+  episode?: number;
+  monitored?: boolean;
+  air_date?: number;
+  seasons?: { season: number; monitored: boolean }[];
+  episodes?: { season: number; episode: number; monitored: boolean; air_date?: number }[];
+}
+
+export interface PatchEpisodesResponse {
+  episodes: LibraryEpisodeMonitor[];
+  updated: number;
+}
+
+export interface SearchMonitorRequest {
+  season?: number;
+  episode?: number;
+  reason?: string;
+}
+
+export interface SearchMonitorResponse {
+  queued: LibraryQueueItem[];
+  created: number;
+}
+
+export interface ReverifyMonitorRequest {
+  season?: number;
+  episode?: number;
+  quality_profile?: string;
+  release_id?: string;
+  replace?: boolean;
+}
+
+export interface ReverifyMonitorResponse {
+  playable: boolean;
+  release: LibraryValidatedRelease;
+  verdict: LibraryVerdict;
+  queued?: LibraryQueueItem;
+}
+
+export interface BlocklistMonitorRequest {
+  season?: number;
+  episode?: number;
+  quality_profile?: string;
+  release_id?: string;
+  reason?: string;
+}
+
+export interface BlocklistMonitorResponse {
+  blocklisted_release_id: string;
+  reason: string;
+  release: LibraryValidatedRelease;
+  queued: LibraryQueueItem;
+  created: boolean;
+}
+
+/**
+ * Target passed to the WI-5038 Interactive Search & Manual Grab drawer slot.
+ * Keeps WI-5037 cleanly decoupled while giving WI-5038 a single integration point.
+ */
+export interface InteractiveSearchTarget {
+  catalogKey: number;
+  mediaType: "movie" | "show";
+  title?: string;
+  season?: number;
+  episode?: number;
+  qualityProfile?: string;
 }
 
 const KEY_BASE = 1_000_000_000_000_000;
@@ -242,4 +392,69 @@ export const libraryMonitorsApi = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  update: (
+    catalogKey: string | number,
+    body: UpdateLibraryMonitorRequest,
+  ): Promise<UpdateLibraryMonitorResponse> =>
+    apiFetch<UpdateLibraryMonitorResponse>(
+      `/library/monitors/${encodeURIComponent(String(catalogKey))}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    ),
+
+  remove: (catalogKey: string | number): Promise<null> =>
+    apiFetch<null>(`/library/monitors/${encodeURIComponent(String(catalogKey))}`, {
+      method: "DELETE",
+    }),
+
+  patchEpisodes: (
+    catalogKey: string | number,
+    body: PatchEpisodesRequest,
+  ): Promise<PatchEpisodesResponse> =>
+    apiFetch<PatchEpisodesResponse>(
+      `/library/monitors/${encodeURIComponent(String(catalogKey))}/episodes`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    ),
+
+  search: (
+    catalogKey: string | number,
+    body: SearchMonitorRequest = {},
+  ): Promise<SearchMonitorResponse> =>
+    apiFetch<SearchMonitorResponse>(
+      `/library/monitors/${encodeURIComponent(String(catalogKey))}/search`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
+
+  reverify: (
+    catalogKey: string | number,
+    body: ReverifyMonitorRequest = {},
+  ): Promise<ReverifyMonitorResponse> =>
+    apiFetch<ReverifyMonitorResponse>(
+      `/library/monitors/${encodeURIComponent(String(catalogKey))}/reverify`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
+
+  blocklist: (
+    catalogKey: string | number,
+    body: BlocklistMonitorRequest = {},
+  ): Promise<BlocklistMonitorResponse> =>
+    apiFetch<BlocklistMonitorResponse>(
+      `/library/monitors/${encodeURIComponent(String(catalogKey))}/blocklist`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
 };
