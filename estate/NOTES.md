@@ -59,6 +59,24 @@ Direct play is Ether's main path: the original release streams byte-for-byte fro
 
 Test on a TV or streaming-box Plex app before deciding on hardware transcoding.
 
+### Start-up and mid-stream failure findings (2026-11-30, WI-5005 / WI-5020)
+
+Applied 2026-11-30 (WI-4989): `resolver.healthRace=3`, `resolver.optimisticStart=true`, `resolver.healthSamples=6`, `usenet.minIdle=8`. Cold resolver decisions dropped from 8.8-9.2 s to 2.1-3.2 s. A real play (Black Doves S02E04, Plex for Windows, 1080p) still took over 10 s to start and stopped at 38 s. From the code (ether main `c47da4e`) and pod logs:
+
+1. **`optimisticStart` bypasses the health check.** The top candidate goes to the player straight after the NZB fetch, with no check (`internal/resolver/resolver.go:1598-1625`). `healthRace` only applies in `validateCandidates` (`resolver.go:1655`), so it does nothing while optimistic start is on. The background check (`racing.go:84-110`) only marks a release bad for later resolves and never warns the stream already playing. The decision log shows the other candidates as `not_checked`.
+2. **The 20 MB gap.** The check samples about 24 articles: 12 at the head (about 9 MB), 12 spread from the first to the last article, plus volume ends and 2 BODY probes (`internal/stream/health.go:230-421`). The missing article was at about 20 MB (part 14). That is after the head window and before the first spread sample, so even a completed check would very likely have passed the release.
+3. **The 3 s ffmpeg reconnect.** Ether fails the read on the first all-provider miss (`internal/stream/fetch.go:581-588`). But ffmpeg's input uses `-reconnect -reconnect_on_network_error` with retries (`internal/transcode/probe.go:45-48`), so it re-reads the same offset for about 3 s before failover starts (`playback/failover.go:2798`). By then Plex has dropped the stream. Inferred from the code.
+4. **The 12.9 s timeline lock and the second resolve.** The Plex decision request resolves the title. `start.m3u8` reuses that session only if the session id and every play setting match (`frontends/plex/playback.go:452-472, 2092-2104`); otherwise it resolves again. Resolve only merges concurrent calls (`resolver.go:934-970`) and keeps no recent result. `/:/timeline` takes the same per-user/client owner lock (`handlers_state.go:53-59`), which start holds for its whole prepare, so the timeline request waits 12.9 s.
+
+Possible fixes, recorded but not scheduled (operator: document only):
+- fail over on the first all-provider miss;
+- a byte-sized head STAT (~60 MB) before play, even under optimistic start;
+- a background full-list STAT with a switch before a gap;
+- timeline updates without the owner lock;
+- a short-TTL reuse of a finished resolve.
+
+Client note: Plex for Windows' quality setting capped the bitrate, so 36 of the 39 4K releases were rejected as "too large for the client's connection". Set it to Original/Maximum for 4K.
+
 ## Upstream items we raised (braedonsaunders/ether)
 
 - PRs: #984 `ETHER_TMDB_API_KEY`, #985 `ETHER_TVDB_API_KEY`, #986 `ETHER_TRUSTED_PROXIES`, #994 Plex coexistence (fixes #993).
