@@ -1,0 +1,67 @@
+# Ether on the estate: operating notes
+
+Long-lived notes for our Ether deployment: what we run, what broke, and what we learned. This branch (`estate-notes`) holds docs only and is never proposed upstream. Upstream code changes live on their own branches and PRs, listed below. Work tracking: Vogt WI-4976 (Ether), WI-4977 (ops app template), WI-4107 (`*.int` DNS), WI-3945 (Tailscale to `*.int`).
+
+## Deployment
+
+- k3s, namespace `ether`, Argo app from ops `apps/ether/`: ops PRs #1025 (deploy) and #1029 (fork image).
+- Image: `repo.indexarr.net/indexarr/ether:0.3.27-coexist-064cd00e8`. That's upstream v0.3.27 plus our Plex fix (branch `fix/plex-coexist`, commit `064cd00e8`), built on Node B's Docker. It pulls with the `forgejo-pull` secret.
+- Storage: local-path PVCs `ether-config` (2Gi, `/config`) and `ether-cache` (50Gi, `/cache`). They're node-bound to winrarhosttrig, which has no GPU.
+- Access: `https://ether.int.sprooty.com/ether/`, an internal ingress on traefik-private (VIP 192.168.1.250) with a LAN and tailnet allowlist. Use the `/ether/` path; the site root returns 401.
+- Owner: the operator's Plex account (claimed in setup). Ether's admin API accepts the owner's Plex token as a Bearer token. Mutating calls need `X-Ether-Request: 1` and a JSON content type.
+- Backups: `/config` was taken before the 0.3.27 upgrade, at Node B `/mnt/24T/backups/ether/config-pre-0.3.27-*.tgz`.
+
+## Gotchas we hit (2026-11-29/30)
+
+1. **Setup lock.** Until setup is complete, Ether only opens setup on an IP literal or a local-only hostname (`.lan`, `.internal`, …) from the LAN, as a DNS-rebinding defence. `ether.int.sprooty.com` is refused. We used a temporary `kubectl port-forward --address 192.168.1.216 svc/ether 32400:80` and `http://192.168.1.216:32400/ether/`, then removed it.
+2. **`*.int` DNS.** Cloudflare's `*.sprooty.com` wildcard answered for `*.int`, pointing at Node B's Caddy, so DoH clients failed. Fixed with a Cloudflare A record `*.int.sprooty.com → 192.168.1.250`, DNS only.
+3. **Tailscale clients timed out on the VIP.** Node B is the subnet router, and kube-proxy there only delivers ETP=Local traffic to a local Traefik pod, of which there was none. Fixed in ops #1026 by running Traefik on Node B. LAN Windows machines that accept Node B's subnet route hit this too.
+4. **Probe CIDR.** The ops app template admits only `10.42.0.1/32` for kubelet probes, which breaks on any other node. Fixed for Ether (`10.42.0.0/16`). The template itself is WI-4977.
+5. **Ether evicted the real Plex server (WinrarPlex) from the account.** With remote access off, Ether registered with plex.tv on its listener port 32400 and no address. plex.tv paired that with the shared public IP, so Ether claimed WinrarPlex's `IP:32400`, and plex.tv dropped WinrarPlex (it got 403s, then "Not Published").
+   - Fix: our fork's `fix/plex-coexist`, which registers `plex.publicPort` even with remote access off, plus `plex.publicPort=32450`.
+   - Verified over 15 minutes with both servers present. Upstream: issue #993, PR #994.
+   - To recover WinrarPlex: sign out locally (`DELETE /myplex/account`), then `POST /myplex/claim` with a plex.tv/claim code.
+6. **Custom builds have no TMDB key.** Official images bake in a TMDB key (`ETHER_TMDB_BUNDLED_KEY` via ldflags), and our fork build doesn't. Without one, the catalogue stalls ("waiting for TMDB") and playback fails. Fixed by setting `catalog.tmdbKey` from Infisical apps/prod `TMDB_READ_ACCESS_TOKEN`. The estate also has HOMELAB_STACKARR_TMDB_API_KEY, NZB_MIRROR_TMDB_BEARER_TOKEN and TMDB_API_KEY, all valid. Once our fork carries #984, move it to `ETHER_TMDB_API_KEY` via an ExternalSecret.
+7. **Tags aren't collection rules.** "From Sonarr" (about 428 shows) and "From Radarr" (about 1,390 movies) are fixed lists built from the `sonarr`/`radarr` tags. Re-run the import to refresh them.
+
+## Configuration in place
+
+- Usenet: 4 Frugal servers (aunews, asnews, eunews at priorities 0/1/2, bonus backfill at 4), 20 connections each. The account is shared with nzbvfs and rustnzb.
+- Indexers: a one-off Prowlarr import. DrunkenSlug, NZBFinder and omgwtfnzbs work. NinjaCentral has a daily API budget. TorrentLeech is off (no debrid).
+- Plex: `customUrls=["https://ether.int.sprooty.com:443"]`, `publicPort=32450`, `remoteAccess=false`, `useUpnp=false`.
+- Library: Sonarr and Radarr titles included via `PUT /api/catalog/title/{key}/library` and tagged `sonarr`/`radarr` (no downloads queued).
+
+## Playback diagnosis (2026-11-30)
+
+Symptoms: "An error occurred loading items to play" and "problem updating library", with roughly 1 in 10 titles playing. Searches return plenty (111–138 results) and nothing failed on missing articles. The causes are speed and resources:
+
+1. **Slow start.** Health checks run one release at a time (`healthRace=0`, `maxCandidates=3`, `healthSamples=12`). A decision takes about 9 s against a 5 s start deadline, so Plex gives up. Most client requests were abandoned early (Traefik counted about 7,900 HTTP 499s).
+2. **4K default with CPU-only transcoding.** `quality.default=4K` picks 4K HEVC remuxes. Firefox can't decode HEVC or EAC3, so it has to transcode, the node has no GPU, and the nvenc probe fails.
+3. **Memory ceiling.** The 2Gi limit was hit once (heap about 1.45 GiB of a 1,843 MiB cap), ffmpeg runs in the same container, and the CPU request is only 100m.
+
+Library slowness: `/hubs/*` takes 2–5 s, and the catalogue import held the database writer, making other writes wait about 4 s.
+
+### Direct play
+
+Direct play is Ether's main path: the original release streams byte-for-byte from usenet when the client can play its codecs.
+- TV and streaming-box Plex apps (Shield, Apple TV, Fire TV, smart TVs) direct play 4K HEVC, HDR and EAC3/TrueHD.
+- Mobile apps mostly direct play.
+- Plex Web in Firefox is the worst case, since it has to transcode. Chrome or Edge are better.
+- The slow start (cause 1) hurts every client, including direct play.
+
+### Recommended changes (proposed, not all applied yet)
+
+1. Faster start, config only: `resolver.healthRace=3`, `resolver.optimisticStart=true`, `usenet.minIdle=8`, `resolver.healthSamples=6`.
+2. Resources, ops: requests 1 CPU / 1Gi, limit 4–6Gi.
+3. Optional: `quality.default=1080p` for browser and phone use (TVs can still pick 4K).
+4. Hardware transcoding, only if browsers or phones need 4K: move the pod to winrarhost4 (Iris Xe) or winrarhost1 (UHD 770) with `/dev/dri`. That needs a `/config` copy; the cache starts empty.
+5. For more evidence: `server.logLevel=debug` (per-path status codes). Possibly `plex.fileCheckTimeout=5s`.
+
+Test on a TV or streaming-box Plex app before deciding on hardware transcoding.
+
+## Upstream items we raised (braedonsaunders/ether)
+
+- PRs: #984 `ETHER_TMDB_API_KEY`, #985 `ETHER_TVDB_API_KEY`, #986 `ETHER_TRUSTED_PROXIES`, #994 Plex coexistence (fixes #993).
+- Issues: #987 usenet/debrid from file or env, #988 indexers from file, #989 Plex claim/token without the console, #990 published URLs from env, #991 more single-value keys, #992 cache-path docs, #993 Plex eviction.
+
+Drop our fork image once #994 is released, and go back to the official image, which also restores the bundled TMDB key.
