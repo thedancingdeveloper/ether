@@ -203,6 +203,7 @@ export function settingsIndex(): SettingHit[] {
     ...rows("/apps/plex/account", plex, [
       ["use-plex-s-metadata-for-plex-apps", t("Use Plex's metadata for Plex apps")],
     ]),
+    ...groupHits(S.PLEX_DISCOVER, "/apps/plex/account", plex),
     ...groupHits(
       S.PLEX.filter((g) => g.id !== "compatibility"),
       "/apps/plex/remote",
