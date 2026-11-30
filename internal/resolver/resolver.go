@@ -329,6 +329,7 @@ type Service struct {
 	videoTranscodingOff  bool
 	remoteMaxBitrateKbps int
 	probedMedia          func(core.Release) (core.MediaInfo, bool)
+	validated            ValidatedLibrary // AIO library fast-path; nil = off
 	localCacheHas        func(releaseID string) bool
 	scorer               *FormatScorer
 	indexerPriority      map[string]int  // indexer id → Priority (lower ranks first)
@@ -721,6 +722,7 @@ func (s *Service) MarkBad(ctx context.Context, releaseID string, reason string) 
 	s.bad[releaseID] = m
 	s.markBadContentLocked(contentKeys, m)
 	s.mu.Unlock()
+	s.decayValidated(ctx, releaseID)
 	s.forgetVerifiedWithContent(ctx, releaseID, contentKeys...)
 	if urlKey, nzbHash, contentID := s.usenetKeysForReleaseID(releaseID, contentKeys); urlKey != "" || nzbHash != "" || contentID != "" {
 		s.usenetVerdicts.RecordPlaybackFailure(s.now(), urlKey, nzbHash, contentID, reason, false)
@@ -946,6 +948,12 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 	req.Client = dec.caps
 	profile := dec.profile
 	req = s.withClientDeliveryBudget(req)
+	// A ready pre-validated release plays with no search and no health check.
+	if previous, final := core.ValidationPass(ctx); previous == nil && !final {
+		if res := s.resolveValidated(ctx, req, profile); res != nil {
+			return res, nil
+		}
+	}
 	// Continuation payloads belong to one playback retry chain.
 	if previous, final := core.ValidationPass(ctx); previous != nil || final || core.PlaybackAudioSearch(ctx) != nil {
 		return s.resolve(context.WithValue(ctx, observationTitleKey{}, req.Title), req, profile, q, dec)
