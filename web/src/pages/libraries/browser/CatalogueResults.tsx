@@ -23,7 +23,8 @@ export interface CatalogueResultsProps {
   loading: boolean;
   onLoadMore: () => void;
   onInspect: (key: string) => void;
-  renderAction?: (key: string) => ReactNode;
+  renderAction?: (key: string, title: TitleCard) => ReactNode;
+  renderBadge?: (title: TitleCard) => ReactNode;
   onVisibleKeys?: (keys: string[]) => void;
   onBulkWatchlist?: (keys: string[]) => Promise<void>;
 }
@@ -41,6 +42,7 @@ export function CatalogueResults({
   onLoadMore,
   onInspect,
   renderAction,
+  renderBadge,
   onVisibleKeys,
   onBulkWatchlist,
 }: CatalogueResultsProps) {
@@ -394,8 +396,11 @@ export function CatalogueResults({
                     )}
                   </div>
                 </button>
+                {renderBadge && !list && (
+                  <div className="catalogue-result-badge">{renderBadge(title)}</div>
+                )}
                 {renderAction && (
-                  <div className="catalogue-result-action">{renderAction(title.key)}</div>
+                  <div className="catalogue-result-action">{renderAction(title.key, title)}</div>
                 )}
                 {peek === title.key && title.summary && (
                   <div className="catalogue-result-peek">

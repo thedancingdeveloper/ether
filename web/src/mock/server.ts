@@ -2154,6 +2154,28 @@ export function createFakeServer(opts: FakeOptions = {}) {
 
   const viewerStreamRules = new Map<string, unknown>();
   const restoredHidden = new Set<string>();
+  const libraryMonitors = new Map<
+    number,
+    {
+      catalog_key: number;
+      media_type: "movie" | "show";
+      tmdb_id: number;
+      tvdb_id: number;
+      monitor_mode: string;
+      monitor_specials: boolean;
+      quality_profile: string;
+      status: string;
+      tags: string[];
+      episodes_monitored: number;
+      episodes_total: number;
+      releases_ready: number;
+      releases_decayed: number;
+      releases_failed: number;
+      queue_pending: number;
+      added_at: number;
+      updated_at: number;
+    }
+  >();
   let nextMockPlexViewerId = 200;
   const mockPlexCandidateServers = [
     {
@@ -7455,6 +7477,84 @@ export function createFakeServer(opts: FakeOptions = {}) {
         });
       restoredHidden.add(`${viewerHidden[1]}:${(body as { handle: string }).handle}`);
       return json({ restored: true });
+    }
+    if (p === "/library/monitors" && method === "GET") {
+      const mediaType = q.get("media_type") ?? "";
+      const status = q.get("status") ?? "";
+      const profile = q.get("quality_profile") ?? "";
+      const items = [...libraryMonitors.values()].filter(
+        (m) =>
+          (!mediaType || m.media_type === mediaType) &&
+          (!status || m.status === status) &&
+          (!profile || m.quality_profile === profile),
+      );
+      return json({ items, total: items.length });
+    }
+    if (p === "/library/monitors" && method === "POST") {
+      const input = (body ?? {}) as {
+        catalog_key?: number;
+        media_type?: "movie" | "show";
+        tmdb_id?: number;
+        tvdb_id?: number;
+        monitor_mode?: string;
+        monitor_specials?: boolean;
+        quality_profile?: string;
+        search_now?: boolean;
+      };
+      const nowSec = Math.floor(Date.now() / 1000);
+      const mediaType: "movie" | "show" = input.media_type === "show" ? "show" : "movie";
+      const catalogKey = Number(input.catalog_key ?? 0);
+      const mode = input.monitor_mode || (mediaType === "show" ? "latest_season" : "all");
+      const existing = libraryMonitors.get(catalogKey);
+      const monitor = {
+        catalog_key: catalogKey,
+        media_type: mediaType,
+        tmdb_id: Number(input.tmdb_id ?? 0),
+        tvdb_id: Number(input.tvdb_id ?? 0),
+        monitor_mode: mode,
+        monitor_specials: Boolean(input.monitor_specials),
+        quality_profile: input.quality_profile ?? "",
+        status: mode === "none" ? "unmonitored" : input.search_now ? "queued" : "missing",
+        tags: [],
+        episodes_monitored: 0,
+        episodes_total: 0,
+        releases_ready: 0,
+        releases_decayed: 0,
+        releases_failed: 0,
+        queue_pending: input.search_now ? 1 : 0,
+        added_at: existing?.added_at ?? nowSec,
+        updated_at: nowSec,
+      };
+      libraryMonitors.set(catalogKey, monitor);
+      return json(
+        {
+          monitor,
+          episodes: [],
+          queued: input.search_now
+            ? [
+                {
+                  id: 1,
+                  catalog_key: catalogKey,
+                  season: 0,
+                  episode: 0,
+                  reason: "initial",
+                  state: "queued",
+                  attempts: 0,
+                  not_before: 0,
+                  created_at: nowSec,
+                  updated_at: nowSec,
+                },
+              ]
+            : [],
+        },
+        201,
+      );
+    }
+    const libMonMatch = /^\/library\/monitors\/(\d+)$/.exec(p);
+    if (libMonMatch && method === "GET") {
+      const monitor = libraryMonitors.get(Number(libMonMatch[1]));
+      if (!monitor) return err(404, "not_found", "no such monitored title");
+      return json({ monitor, episodes: [], releases: [], queue: [] });
     }
     return err(404, "not_found", "no such API endpoint");
   }

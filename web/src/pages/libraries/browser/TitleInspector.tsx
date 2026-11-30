@@ -3,7 +3,7 @@ import { PanelSlots, PluginActionMenu } from "../../../viewspec/slots/Slots";
 import { Badge, Button, Spinner, SubtabNav } from "@braedonsaunders/appkit-ui";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ArrowUpRight, Film, Star } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Film, Plus, Star } from "lucide-react";
 import { Artwork } from "../../../components/Artwork";
 import { Drawer } from "../../../components/Drawer";
 import { ErrorPanel } from "../../../components/feedback";
@@ -14,6 +14,8 @@ import { formatRating, ratingSource } from "../../../lib/contentRatings";
 import { fixed } from "../../../lib/format";
 import { useAsync } from "../../../lib/hooks";
 import { localToday } from "../../calendar/model";
+import { libraryMonitorsApi, monitorModeLabel, type LibraryMonitor } from "../libraryMonitorsApi";
+import { AddToLibraryDrawer } from "./AddToLibraryDrawer";
 import { CatalogTags } from "./CatalogTags";
 import { TitleAvailability } from "./TitleAvailability";
 import { TitleEpisodeOrder } from "./TitleEpisodeOrder";
@@ -83,6 +85,13 @@ export function TitleInspector({
     (signal) => (isMovie ? titleScheduleApi.releases(titleKey, signal) : Promise.resolve(null)),
     [titleKey, isMovie],
   );
+  const monitorState = useAsync(
+    (signal) =>
+      isShow || isMovie ? libraryMonitorsApi.get(titleKey, signal) : Promise.resolve(null),
+    [titleKey, isShow, isMovie],
+  );
+  const monitor = monitorState.data?.monitor ?? null;
+  const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<{ key: string; title: string }>();
   const [episodeRevision, setEpisodeRevision] = useState(0);
   const [artworkRevision, setArtworkRevision] = useState(0);
@@ -247,8 +256,10 @@ export function TitleInspector({
               : title
           }
           library={library.data ?? null}
+          monitor={monitor}
+          onAddToLibrary={() => setAddOpen(true)}
           onLibraryReload={async () => {
-            await library.reload();
+            await Promise.all([library.reload(), monitorState.reload()]);
             onLibraryChange?.();
           }}
           next={schedule.data?.next ?? null}
@@ -261,6 +272,19 @@ export function TitleInspector({
           onClose={onClose}
         />
       )}
+      {title && (isShow || isMovie) ? (
+        <AddToLibraryDrawer
+          open={addOpen}
+          initialTitle={title}
+          monitors={monitor ? new Map([[title.key, monitor]]) : undefined}
+          onClose={() => setAddOpen(false)}
+          onAdded={() => {
+            void monitorState.reload();
+            void library.reload();
+            onLibraryChange?.();
+          }}
+        />
+      ) : null}
     </Drawer>
   );
 }
@@ -391,6 +415,8 @@ function Overview({
   watchlistViewers,
   title,
   library,
+  monitor,
+  onAddToLibrary,
   onLibraryReload,
   next,
   last,
@@ -405,6 +431,8 @@ function Overview({
   watchlistViewers?: ReactNode;
   title: TitleDetail;
   library: TitleLibraryStatus | null;
+  monitor: LibraryMonitor | null;
+  onAddToLibrary: () => void;
   onLibraryReload: () => Promise<void>;
   releases: MovieReleases | null;
   next: ScheduleEpisode | null;
@@ -459,6 +487,26 @@ function Overview({
       <div className="catalog-detail-body">
         {watchlistAction || isShow || title.type === "movie" ? (
           <div className="flex flex-wrap items-center gap-2">
+            {isShow || title.type === "movie" ? (
+              monitor ? (
+                <span className="inline-flex items-center gap-2">
+                  <Badge variant="success" className="gap-1">
+                    <CheckCircle2 size={12} aria-hidden />
+                    {t("In Library")}
+                  </Badge>
+                  {isShow ? (
+                    <span className="text-xs text-fg-muted">
+                      {monitorModeLabel(monitor.monitor_mode)}
+                    </span>
+                  ) : null}
+                </span>
+              ) : (
+                <Button size="sm" onClick={onAddToLibrary}>
+                  <Plus size={14} aria-hidden />
+                  {t("Add to Library")}
+                </Button>
+              )
+            ) : null}
             {watchlistAction}
             {isShow || title.type === "movie" ? <WarmingControls titleKey={title.key} /> : null}
             {watchlistViewers}

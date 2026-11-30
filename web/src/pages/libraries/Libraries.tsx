@@ -17,9 +17,10 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { useApp } from "../../app-context";
 import { ActionMenu } from "../../components/ActionMenu";
@@ -33,6 +34,8 @@ import { errorMessage } from "../../lib/api";
 import { formatNumber } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
 import { librariesApi, publishedTo, type Library, type LibrarySync } from "./api";
+import { AddToLibraryDrawer } from "./browser/AddToLibraryDrawer";
+import { libraryMonitorsApi } from "./libraryMonitorsApi";
 import { NewLibraryDrawer } from "./LibraryEditor";
 import { LibraryPage } from "./LibraryPage";
 import { LibraryVisibilityWarning } from "./LibraryVisibilityWarning";
@@ -132,7 +135,13 @@ function LibrariesList() {
   const { health } = useApp();
   const list = useAsync((signal) => librariesApi.list(signal), []);
   const registry = useAsync((signal) => librariesApi.catalogueSources(signal), []);
+  const monitors = useAsync((signal) => libraryMonitorsApi.listSafe({}, signal), []);
+  const monitorsByKey = useMemo(
+    () => new Map((monitors.data ?? []).map((m) => [String(m.catalog_key), m])),
+    [monitors.data],
+  ); // i18n: memo holds no copy
   const [creating, setCreating] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
   const [renaming, setRenaming] = useState<Library | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -200,9 +209,14 @@ function LibrariesList() {
       description={t("Everything your viewers can open, in one place.")}
       base="/libraries"
       actions={
-        <Button size="sm" onClick={() => setCreating(true)}>
-          <Plus size={14} /> {t("New library")}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => setDiscoverOpen(true)}>
+            <Search size={14} /> {t("Add to Library")}
+          </Button>
+          <Button size="sm" onClick={() => setCreating(true)}>
+            <Plus size={14} /> {t("New library")}
+          </Button>
+        </div>
       }
     >
       {list.error ? <ErrorPanel error={list.error} onRetry={() => void list.reload()} /> : null}
@@ -390,6 +404,24 @@ function LibrariesList() {
           }}
         />
       )}
+      <AddToLibraryDrawer
+        open={discoverOpen}
+        monitors={monitorsByKey}
+        onClose={() => setDiscoverOpen(false)}
+        onAdded={() => {
+          void monitors.reload();
+          void list.reload();
+        }}
+        onOpenDetail={(key, title) => {
+          setDiscoverOpen(false);
+          const wantedType = title?.type === "show" ? "show" : "movie";
+          const targetLib =
+            libs.find((l) => l.source === "builtin" && l.mediaType === wantedType) ??
+            libs.find((l) => l.mediaType === wantedType);
+          const targetId = targetLib?.id ?? (wantedType === "show" ? 2 : 1);
+          navigate(`/libraries/${targetId}?title=${encodeURIComponent(key)}`);
+        }}
+      />
       {creating ? (
         <NewLibraryDrawer
           onClose={() => setCreating(false)}

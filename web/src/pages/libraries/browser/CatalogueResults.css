@@ -129,6 +129,10 @@
   margin-bottom: 0.25rem;
 }
 .catalogue-result-action {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.25rem;
   font-size: 0.7rem;
 }
 .catalogue-result-action button {
@@ -136,6 +140,12 @@
   font-size: 0.7rem;
   padding: 0.25rem 0.4rem;
   white-space: nowrap;
+}
+.catalogue-result-badge {
+  position: absolute;
+  top: 0.5rem;
+  right: 1rem;
+  z-index: 3;
 }
 .catalogue-result-select {
   position: absolute;
@@ -235,10 +245,12 @@
   padding: 0;
 }
 .is-list .catalogue-result-action {
-  width: 7.5rem;
+  min-width: 7.5rem;
   flex-shrink: 0;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 0.35rem;
 }
 .is-list .catalogue-result-peek {
   left: 64px;
