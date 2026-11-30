@@ -1,0 +1,617 @@
+package aiolib
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// ErrNotFound is returned when a requested row does not exist.
+var ErrNotFound = errors.New("aiolib: not found")
+
+// Store is the typed access layer for the aio_library tables.
+type Store struct {
+	db  *sql.DB
+	now func() time.Time
+}
+
+// NewStore wraps a migrated database. now may be nil (time.Now).
+func NewStore(db *sql.DB, now func() time.Time) (*Store, error) {
+	if db == nil {
+		return nil, errors.New("aiolib: database required")
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &Store{db: db, now: now}, nil
+}
+
+func (s *Store) unix() int64 { return s.now().Unix() }
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// ---- monitors ----
+
+const monitorCols = `catalog_key, media_type, tmdb_id, tvdb_id, monitor_mode, monitor_specials, quality_profile, added_at, updated_at`
+
+type scanner interface{ Scan(dest ...any) error }
+
+func scanMonitor(r scanner) (Monitor, error) {
+	var m Monitor
+	var specials int
+	err := r.Scan(&m.CatalogKey, &m.MediaType, &m.TMDBID, &m.TVDBID, &m.MonitorMode, &specials, &m.QualityProfile, &m.AddedAt, &m.UpdatedAt)
+	m.MonitorSpecials = specials != 0
+	return m, err
+}
+
+// UpsertMonitor inserts or updates a monitor. AddedAt is preserved on update;
+// an empty MonitorMode defaults to latest_season for shows and all for movies.
+func (s *Store) UpsertMonitor(ctx context.Context, m Monitor) (Monitor, error) {
+	if m.MediaType != MediaMovie && m.MediaType != MediaShow {
+		return Monitor{}, fmt.Errorf("aiolib: invalid media type %q", m.MediaType)
+	}
+	if m.MonitorMode == "" {
+		if m.MediaType == MediaShow {
+			m.MonitorMode = DefaultMonitorMode
+		} else {
+			m.MonitorMode = ModeAll
+		}
+	}
+	if !ValidMode(m.MonitorMode) {
+		return Monitor{}, fmt.Errorf("aiolib: invalid monitor mode %q", m.MonitorMode)
+	}
+	now := s.unix()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO library_monitors(`+monitorCols+`) VALUES(?,?,?,?,?,?,?,?,?)
+ON CONFLICT(catalog_key) DO UPDATE SET media_type=excluded.media_type, tmdb_id=excluded.tmdb_id, tvdb_id=excluded.tvdb_id,
+ monitor_mode=excluded.monitor_mode, monitor_specials=excluded.monitor_specials, quality_profile=excluded.quality_profile, updated_at=excluded.updated_at`,
+		m.CatalogKey, m.MediaType, m.TMDBID, m.TVDBID, m.MonitorMode, b2i(m.MonitorSpecials), m.QualityProfile, now, now)
+	if err != nil {
+		return Monitor{}, err
+	}
+	return s.GetMonitor(ctx, m.CatalogKey)
+}
+
+// GetMonitor returns the monitor for catalogKey or ErrNotFound.
+func (s *Store) GetMonitor(ctx context.Context, catalogKey int64) (Monitor, error) {
+	m, err := scanMonitor(s.db.QueryRowContext(ctx, `SELECT `+monitorCols+` FROM library_monitors WHERE catalog_key=?`, catalogKey))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Monitor{}, ErrNotFound
+	}
+	return m, err
+}
+
+// MonitorFilter narrows ListMonitors; zero fields match everything.
+type MonitorFilter struct {
+	MediaType      string
+	QualityProfile string
+}
+
+// ListMonitors returns monitors ordered by catalog key.
+func (s *Store) ListMonitors(ctx context.Context, f MonitorFilter) ([]Monitor, error) {
+	q := `SELECT ` + monitorCols + ` FROM library_monitors`
+	var where []string
+	var args []any
+	if f.MediaType != "" {
+		where = append(where, "media_type=?")
+		args = append(args, f.MediaType)
+	}
+	if f.QualityProfile != "" {
+		where = append(where, "quality_profile=?")
+		args = append(args, f.QualityProfile)
+	}
+	if len(where) > 0 {
+		q += " WHERE " + strings.Join(where, " AND ")
+	}
+	rows, err := s.db.QueryContext(ctx, q+" ORDER BY catalog_key", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Monitor
+	for rows.Next() {
+		m, err := scanMonitor(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// DeleteMonitor removes a monitor and all of its episode monitors, validated
+// releases and queue items. It reports whether the monitor existed.
+func (s *Store) DeleteMonitor(ctx context.Context, catalogKey int64) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	for _, t := range []string{"library_episode_monitors", "validated_releases", "validation_queue"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE catalog_key=?`, catalogKey); err != nil {
+			return false, err
+		}
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM library_monitors WHERE catalog_key=?`, catalogKey)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, tx.Commit()
+}
+
+// ---- episode monitors ----
+
+// SetEpisodeMonitors upserts the given episode monitors.
+func (s *Store) SetEpisodeMonitors(ctx context.Context, eps []EpisodeMonitor) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := setEpisodeMonitorsTx(ctx, tx, eps); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func setEpisodeMonitorsTx(ctx context.Context, tx *sql.Tx, eps []EpisodeMonitor) error {
+	for _, e := range eps {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO library_episode_monitors(catalog_key,season,episode,monitored,air_date) VALUES(?,?,?,?,?)
+ON CONFLICT(catalog_key,season,episode) DO UPDATE SET monitored=excluded.monitored, air_date=excluded.air_date`,
+			e.CatalogKey, e.Season, e.Episode, b2i(e.Monitored), e.AirDate); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ListEpisodeMonitors returns a title's episode monitors in season/episode
+// order. onlyMonitored restricts to monitored episodes.
+func (s *Store) ListEpisodeMonitors(ctx context.Context, catalogKey int64, onlyMonitored bool) ([]EpisodeMonitor, error) {
+	q := `SELECT catalog_key,season,episode,monitored,air_date FROM library_episode_monitors WHERE catalog_key=?`
+	if onlyMonitored {
+		q += ` AND monitored<>0`
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY season, episode`, catalogKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EpisodeMonitor
+	for rows.Next() {
+		var e EpisodeMonitor
+		var mon int
+		if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &mon, &e.AirDate); err != nil {
+			return nil, err
+		}
+		e.Monitored = mon != 0
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ApplyMonitorMode expands the monitor's mode over the supplied episode list
+// and stores the result, replacing the title's episode monitors.
+func (s *Store) ApplyMonitorMode(ctx context.Context, catalogKey int64, eps []EpisodeInfo) ([]EpisodeMonitor, error) {
+	m, err := s.GetMonitor(ctx, catalogKey)
+	if err != nil {
+		return nil, err
+	}
+	expanded, err := ExpandMonitorMode(catalogKey, m.MonitorMode, m.MonitorSpecials, eps, s.unix())
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM library_episode_monitors WHERE catalog_key=?`, catalogKey); err != nil {
+		return nil, err
+	}
+	if err := setEpisodeMonitorsTx(ctx, tx, expanded); err != nil {
+		return nil, err
+	}
+	return expanded, tx.Commit()
+}
+
+// ---- validated releases ----
+
+const releaseCols = `id, catalog_key, season, episode, release_id, release_title, indexer, quality_profile, size_bytes, nzb_blob_key, status, par2_repairable, probe_json, head_blob_key, tail_blob_key, checked_at, next_check_at, check_stage`
+
+func scanRelease(r scanner) (ValidatedRelease, error) {
+	var v ValidatedRelease
+	var par2 int
+	err := r.Scan(&v.ID, &v.CatalogKey, &v.Season, &v.Episode, &v.ReleaseID, &v.ReleaseTitle, &v.Indexer, &v.QualityProfile, &v.SizeBytes,
+		&v.NZBBlobKey, &v.Status, &par2, &v.ProbeJSON, &v.HeadBlobKey, &v.TailBlobKey, &v.CheckedAt, &v.NextCheckAt, &v.CheckStage)
+	v.PAR2Repairable = par2 != 0
+	return v, err
+}
+
+// UpsertValidatedRelease stores a release in the (catalog_key, season,
+// episode, quality_profile) slot, replacing whatever held it, and returns the
+// stored row. An empty Status defaults to ready; a zero CheckedAt to now.
+func (s *Store) UpsertValidatedRelease(ctx context.Context, v ValidatedRelease) (ValidatedRelease, error) {
+	if v.ReleaseID == "" || v.NZBBlobKey == "" {
+		return ValidatedRelease{}, errors.New("aiolib: release id and nzb blob key required")
+	}
+	if v.Status == "" {
+		v.Status = ReleaseReady
+	}
+	if v.Status != ReleaseReady && v.Status != ReleaseDecayed && v.Status != ReleaseFailed {
+		return ValidatedRelease{}, fmt.Errorf("aiolib: invalid release status %q", v.Status)
+	}
+	if v.CheckedAt == 0 {
+		v.CheckedAt = s.unix()
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO validated_releases(catalog_key,season,episode,release_id,release_title,indexer,quality_profile,size_bytes,nzb_blob_key,status,par2_repairable,probe_json,head_blob_key,tail_blob_key,checked_at,next_check_at,check_stage)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+ON CONFLICT(catalog_key,season,episode,quality_profile) DO UPDATE SET release_id=excluded.release_id, release_title=excluded.release_title, indexer=excluded.indexer,
+ size_bytes=excluded.size_bytes, nzb_blob_key=excluded.nzb_blob_key, status=excluded.status, par2_repairable=excluded.par2_repairable, probe_json=excluded.probe_json,
+ head_blob_key=excluded.head_blob_key, tail_blob_key=excluded.tail_blob_key, checked_at=excluded.checked_at, next_check_at=excluded.next_check_at, check_stage=excluded.check_stage`,
+		v.CatalogKey, v.Season, v.Episode, v.ReleaseID, v.ReleaseTitle, v.Indexer, v.QualityProfile, v.SizeBytes, v.NZBBlobKey, v.Status, b2i(v.PAR2Repairable),
+		v.ProbeJSON, v.HeadBlobKey, v.TailBlobKey, v.CheckedAt, v.NextCheckAt, v.CheckStage)
+	if err != nil {
+		return ValidatedRelease{}, err
+	}
+	return s.GetValidatedRelease(ctx, v.CatalogKey, v.Season, v.Episode, v.QualityProfile)
+}
+
+// GetValidatedRelease looks a slot up, or returns ErrNotFound.
+func (s *Store) GetValidatedRelease(ctx context.Context, catalogKey int64, season, episode int, profile string) (ValidatedRelease, error) {
+	v, err := scanRelease(s.db.QueryRowContext(ctx, `SELECT `+releaseCols+` FROM validated_releases WHERE catalog_key=? AND season=? AND episode=? AND quality_profile=?`,
+		catalogKey, season, episode, profile))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ValidatedRelease{}, ErrNotFound
+	}
+	return v, err
+}
+
+// ReadyRelease is the resolver fast-path lookup: the slot's row only when its
+// status is ready, otherwise ErrNotFound.
+func (s *Store) ReadyRelease(ctx context.Context, catalogKey int64, season, episode int, profile string) (ValidatedRelease, error) {
+	v, err := s.GetValidatedRelease(ctx, catalogKey, season, episode, profile)
+	if err != nil {
+		return v, err
+	}
+	if v.Status != ReleaseReady {
+		return ValidatedRelease{}, ErrNotFound
+	}
+	return v, nil
+}
+
+// ListValidatedReleases returns a title's releases ordered by season,
+// episode and profile.
+func (s *Store) ListValidatedReleases(ctx context.Context, catalogKey int64) ([]ValidatedRelease, error) {
+	return s.queryReleases(ctx, `SELECT `+releaseCols+` FROM validated_releases WHERE catalog_key=? ORDER BY season, episode, quality_profile`, catalogKey)
+}
+
+// ListDueReleases returns ready releases whose next_check_at has passed.
+func (s *Store) ListDueReleases(ctx context.Context, limit int) ([]ValidatedRelease, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	return s.queryReleases(ctx, `SELECT `+releaseCols+` FROM validated_releases WHERE status=? AND next_check_at>0 AND next_check_at<=? ORDER BY next_check_at, id LIMIT ?`,
+		ReleaseReady, s.unix(), limit)
+}
+
+func (s *Store) queryReleases(ctx context.Context, q string, args ...any) ([]ValidatedRelease, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ValidatedRelease
+	for rows.Next() {
+		v, err := scanRelease(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// SetReleaseStatus changes a release's status (e.g. ready to decayed).
+func (s *Store) SetReleaseStatus(ctx context.Context, id int64, status string) error {
+	if status != ReleaseReady && status != ReleaseDecayed && status != ReleaseFailed {
+		return fmt.Errorf("aiolib: invalid release status %q", status)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE validated_releases SET status=? WHERE id=?`, status, id)
+	return affected(res, err)
+}
+
+// RecordRecheck stamps a re-check result: the new status, stage and next
+// check time (unix seconds).
+func (s *Store) RecordRecheck(ctx context.Context, id int64, status string, stage int, nextCheckAt int64) error {
+	if status != ReleaseReady && status != ReleaseDecayed && status != ReleaseFailed {
+		return fmt.Errorf("aiolib: invalid release status %q", status)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE validated_releases SET status=?, check_stage=?, checked_at=?, next_check_at=? WHERE id=?`,
+		status, stage, s.unix(), nextCheckAt, id)
+	return affected(res, err)
+}
+
+// DeleteValidatedRelease removes one release row.
+func (s *Store) DeleteValidatedRelease(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM validated_releases WHERE id=?`, id)
+	return affected(res, err)
+}
+
+func affected(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---- validation queue ----
+
+const queueCols = `id, catalog_key, season, episode, reason, state, attempts, last_error, not_before, created_at, updated_at`
+
+func scanQueue(r scanner) (QueueItem, error) {
+	var q QueueItem
+	err := r.Scan(&q.ID, &q.CatalogKey, &q.Season, &q.Episode, &q.Reason, &q.State, &q.Attempts, &q.LastError, &q.NotBefore, &q.CreatedAt, &q.UpdatedAt)
+	return q, err
+}
+
+func validReason(r string) bool {
+	switch r {
+	case ReasonInitial, ReasonAired, ReasonManual, ReasonRecheck, ReasonDecayReplace:
+		return true
+	}
+	return false
+}
+
+// Enqueue adds a validation job for a title/episode. If a queued or running
+// job already exists for the same target, that job is returned instead
+// (created=false). notBefore is unix seconds, 0 for immediately.
+func (s *Store) Enqueue(ctx context.Context, catalogKey int64, season, episode int, reason string, notBefore int64) (item QueueItem, created bool, err error) {
+	if !validReason(reason) {
+		return QueueItem{}, false, fmt.Errorf("aiolib: invalid queue reason %q", reason)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return QueueItem{}, false, err
+	}
+	defer tx.Rollback()
+	existing, err := scanQueue(tx.QueryRowContext(ctx, `SELECT `+queueCols+` FROM validation_queue WHERE catalog_key=? AND season=? AND episode=? AND state IN (?,?) ORDER BY id LIMIT 1`,
+		catalogKey, season, episode, QueueQueued, QueueRunning))
+	if err == nil {
+		return existing, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return QueueItem{}, false, err
+	}
+	now := s.unix()
+	var id int64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO validation_queue(catalog_key,season,episode,reason,state,attempts,last_error,not_before,created_at,updated_at)
+VALUES(?,?,?,?,?,0,'',?,?,?) RETURNING id`, catalogKey, season, episode, reason, QueueQueued, notBefore, now, now).Scan(&id); err != nil {
+		return QueueItem{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return QueueItem{}, false, err
+	}
+	item, err = s.GetQueueItem(ctx, id)
+	return item, true, err
+}
+
+// GetQueueItem returns one queue row or ErrNotFound.
+func (s *Store) GetQueueItem(ctx context.Context, id int64) (QueueItem, error) {
+	q, err := scanQueue(s.db.QueryRowContext(ctx, `SELECT `+queueCols+` FROM validation_queue WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return QueueItem{}, ErrNotFound
+	}
+	return q, err
+}
+
+// ListQueue returns queue rows, optionally for one state, oldest first.
+func (s *Store) ListQueue(ctx context.Context, state string) ([]QueueItem, error) {
+	q := `SELECT ` + queueCols + ` FROM validation_queue`
+	var args []any
+	if state != "" {
+		q += ` WHERE state=?`
+		args = append(args, state)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []QueueItem
+	for rows.Next() {
+		it, err := scanQueue(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// ClaimNext atomically moves the oldest runnable queued job (not_before has
+// passed) to running, increments its attempts and returns it. It returns
+// ErrNotFound when nothing is runnable.
+func (s *Store) ClaimNext(ctx context.Context) (QueueItem, error) {
+	now := s.unix()
+	// The conditional UPDATE makes the claim safe against concurrent
+	// claimers: only one wins a given row, the others retry on the next.
+	for i := 0; i < 5; i++ {
+		var id int64
+		err := s.db.QueryRowContext(ctx, `SELECT id FROM validation_queue WHERE state=? AND not_before<=? ORDER BY not_before, id LIMIT 1`, QueueQueued, now).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return QueueItem{}, ErrNotFound
+		}
+		if err != nil {
+			return QueueItem{}, err
+		}
+		res, err := s.db.ExecContext(ctx, `UPDATE validation_queue SET state=?, attempts=attempts+1, updated_at=? WHERE id=? AND state=?`, QueueRunning, now, id, QueueQueued)
+		if err != nil {
+			return QueueItem{}, err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return QueueItem{}, err
+		} else if n == 1 {
+			return s.GetQueueItem(ctx, id)
+		}
+	}
+	return QueueItem{}, ErrNotFound
+}
+
+// Ack marks a running job done.
+func (s *Store) Ack(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE validation_queue SET state=?, last_error='', updated_at=? WHERE id=? AND state=?`, QueueDone, s.unix(), id, QueueRunning)
+	return affected(res, err)
+}
+
+// Fail records a failed attempt on a running job. When attempts has reached
+// maxAttempts (>0) the job becomes failed; otherwise it is requeued with
+// not_before set to retryAt (unix seconds).
+func (s *Store) Fail(ctx context.Context, id int64, cause string, retryAt int64, maxAttempts int) error {
+	it, err := s.GetQueueItem(ctx, id)
+	if err != nil {
+		return err
+	}
+	if it.State != QueueRunning {
+		return ErrNotFound
+	}
+	state := QueueQueued
+	if maxAttempts > 0 && it.Attempts >= maxAttempts {
+		state = QueueFailed
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE validation_queue SET state=?, last_error=?, not_before=?, updated_at=? WHERE id=? AND state=?`,
+		state, cause, retryAt, s.unix(), id, QueueRunning)
+	return affected(res, err)
+}
+
+// RequeueStale returns running jobs untouched since olderThan (unix seconds)
+// to the queue, for recovery after a crash. It returns how many were moved.
+func (s *Store) RequeueStale(ctx context.Context, olderThan int64) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE validation_queue SET state=?, updated_at=? WHERE state=? AND updated_at<?`, QueueQueued, s.unix(), QueueRunning, olderThan)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// PruneQueue deletes done jobs last updated before olderThan.
+func (s *Store) PruneQueue(ctx context.Context, olderThan int64) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM validation_queue WHERE state=? AND updated_at<?`, QueueDone, olderThan)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ---- indexer budgets ----
+
+// DayUTC formats t as the budget day key (YYYY-MM-DD, UTC).
+func DayUTC(t time.Time) string { return t.UTC().Format("2006-01-02") }
+
+// BackgroundLimit is the number of background calls allowed per day for an
+// indexer with the given daily cap when interactiveReserve (0..1) of it is
+// held back for interactive searches. A non-positive cap means no budget.
+func BackgroundLimit(dailyCap int, interactiveReserve float64) int {
+	if dailyCap <= 0 {
+		return 0
+	}
+	if interactiveReserve < 0 {
+		interactiveReserve = 0
+	}
+	if interactiveReserve > 1 {
+		interactiveReserve = 1
+	}
+	reserved := int(float64(dailyCap)*interactiveReserve + 0.999999)
+	if reserved > dailyCap {
+		reserved = dailyCap
+	}
+	return dailyCap - reserved
+}
+
+// TryReserveBackground counts one background call against today's budget if
+// that keeps background usage within limit. It is a single atomic statement,
+// so concurrent callers cannot overshoot. It reports whether the call was
+// granted.
+func (s *Store) TryReserveBackground(ctx context.Context, indexer string, limit int) (bool, error) {
+	if indexer == "" {
+		return false, errors.New("aiolib: indexer required")
+	}
+	if limit <= 0 {
+		return false, nil
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, `INSERT INTO indexer_budget_usage(indexer,day_utc,background_calls,interactive_calls) VALUES(?,?,1,0)
+ON CONFLICT(indexer,day_utc) DO UPDATE SET background_calls=indexer_budget_usage.background_calls+1
+WHERE indexer_budget_usage.background_calls<? RETURNING background_calls`, indexer, DayUTC(s.now()), limit).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// RecordInteractive counts one interactive (play-time or manual) call.
+// Interactive calls are never refused.
+func (s *Store) RecordInteractive(ctx context.Context, indexer string) error {
+	if indexer == "" {
+		return errors.New("aiolib: indexer required")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO indexer_budget_usage(indexer,day_utc,background_calls,interactive_calls) VALUES(?,?,0,1)
+ON CONFLICT(indexer,day_utc) DO UPDATE SET interactive_calls=indexer_budget_usage.interactive_calls+1`, indexer, DayUTC(s.now()))
+	return err
+}
+
+// BudgetFor returns today's usage for an indexer (zero counts if none).
+func (s *Store) BudgetFor(ctx context.Context, indexer string) (BudgetUsage, error) {
+	u := BudgetUsage{Indexer: indexer, DayUTC: DayUTC(s.now())}
+	err := s.db.QueryRowContext(ctx, `SELECT background_calls, interactive_calls FROM indexer_budget_usage WHERE indexer=? AND day_utc=?`, u.Indexer, u.DayUTC).
+		Scan(&u.BackgroundCalls, &u.InteractiveCalls)
+	if errors.Is(err, sql.ErrNoRows) {
+		return u, nil
+	}
+	return u, err
+}
+
+// ListBudgets returns every indexer's usage for today, ordered by indexer.
+func (s *Store) ListBudgets(ctx context.Context) ([]BudgetUsage, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT indexer, day_utc, background_calls, interactive_calls FROM indexer_budget_usage WHERE day_utc=? ORDER BY indexer`, DayUTC(s.now()))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []BudgetUsage
+	for rows.Next() {
+		var u BudgetUsage
+		if err := rows.Scan(&u.Indexer, &u.DayUTC, &u.BackgroundCalls, &u.InteractiveCalls); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// PruneBudgets deletes usage rows for days before the given day key.
+func (s *Store) PruneBudgets(ctx context.Context, beforeDay string) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM indexer_budget_usage WHERE day_utc<?`, beforeDay)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
