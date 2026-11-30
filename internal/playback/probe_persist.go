@@ -352,6 +352,8 @@ func (m *Manager) WithCachedVariantInfo(ctx context.Context, user *core.User, ti
 			// indexers in O(1) memory without touching the database.
 			if info, ok := m.CachedReleaseProbe(probeRel); ok {
 				out[i].Info = info
+			} else if info, ok := m.validatedProbeByReleaseID(ctx, release); ok {
+				out[i].Info = info
 			} else if user != nil && user.ID > 0 {
 				var found bool
 				if m.resume != nil {

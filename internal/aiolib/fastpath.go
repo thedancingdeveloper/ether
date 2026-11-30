@@ -3,16 +3,21 @@ package aiolib
 import (
 	"context"
 	"fmt"
+
+	"github.com/braedonsaunders/ether/internal/blobcache"
 )
 
 // NZBLoader reads a stored .nzb by its validated_releases.nzb_blob_key.
 type NZBLoader func(ctx context.Context, blobKey string) ([]byte, error)
 
 // Library is the play-time view of the validated library: the resolver
-// fast-path reads ready releases and reports playback misses through it.
+// fast-path reads ready releases and reports playback misses through it,
+// Plex reads cached probe metadata from it, and playback/stream startup reads
+// cached head/tail windows from ProbeBlobs when present.
 type Library struct {
-	Store *Store
-	Load  NZBLoader
+	Store      *Store
+	Load       NZBLoader
+	ProbeBlobs *blobcache.Namespace
 }
 
 // ReadyRelease returns the slot's ready release, or ErrNotFound.

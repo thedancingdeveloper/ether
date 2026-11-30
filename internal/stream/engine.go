@@ -90,6 +90,10 @@ type Options struct {
 	// downloaded into the disk segment cache ahead of its reader (0 = off;
 	// see playahead.go). It needs the cache and a SetPlaybackDuration hint.
 	PlaybackReadAhead time.Duration
+	// HeadTailCache optionally serves cached leading/trailing byte windows for
+	// pre-validated releases (e.g. from internal/aiolib + internal/blobcache),
+	// falling back transparently to NNTP when absent or evicted.
+	HeadTailCache core.HeadTailCache
 }
 
 // OptionsFromConfig derives options from the owner settings.
@@ -387,6 +391,11 @@ func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, 
 	}
 	src := newSource(e, rel, p, releaseID)
 	src.liveStart, src.missingStart = liveStart, missingStart
+	if e.opts.HeadTailCache != nil && releaseID != "" && p.size > 0 {
+		if ht, err := e.opts.HeadTailCache.OpenHeadTail(ctx, releaseID, p.size); err == nil && ht != nil {
+			src.headTail = ht
+		}
+	}
 	return src, nil
 }
 

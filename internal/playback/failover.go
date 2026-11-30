@@ -997,6 +997,10 @@ func (m *Manager) probeGeneration(ctx context.Context, s *session, res *core.Res
 		facts = cached[0]
 		copy := facts.info
 		info = &copy
+	} else if vf := m.validatedProbeForGeneration(ctx, s, res, src.Size()); vf != nil {
+		facts = vf
+		copy := facts.info
+		info = &copy
 	} else {
 		info, prober, perr = m.probeMedia(pctx, g, src)
 	}
@@ -1155,7 +1159,7 @@ func (m *Manager) probeGeneration(ctx context.Context, s *session, res *core.Res
 	}
 	g.mu.Lock()
 	g.needIndex = needIndex
-	g.needTrailer = prober == "native" || (facts != nil && facts.needsAugment)
+	g.needTrailer = prober == "native" || (facts != nil && facts.needsAugment && !facts.fromValidated)
 	g.mu.Unlock()
 	if holdRuntimeFallback {
 		if !rt.tryStashFallback(g, res, mi.Duration) {

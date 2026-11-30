@@ -57,10 +57,19 @@ func unwrapShared(src core.MediaSource) (core.MediaSource, func() error) {
 }
 
 func (m *Manager) openResolution(ctx context.Context, res *core.Resolution) (core.MediaSource, error) {
+	var (
+		src core.MediaSource
+		err error
+	)
 	if m.deps.OpenResolution != nil {
-		return m.deps.OpenResolution(ctx, res)
+		src, err = m.deps.OpenResolution(ctx, res)
+	} else {
+		src, err = m.deps.Engine.Open(ctx, res.Release.ID, res.NZB)
 	}
-	return m.deps.Engine.Open(ctx, res.Release.ID, res.NZB)
+	if err != nil || src == nil {
+		return src, err
+	}
+	return m.wrapHeadTailSource(ctx, res, src), nil
 }
 
 func (m *Manager) openShared(ctx context.Context, res *core.Resolution) (core.MediaSource, error) {

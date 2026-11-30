@@ -69,6 +69,8 @@ type source struct {
 	playRunning bool          // protected by mu
 
 	meter deliveryMeter // network delivery for this source (delivery.go)
+
+	headTail core.HeadTailWindow // optional cached head/tail windows (blobcache)
 }
 
 func newSource(e *Engine, rel *release, p *plan, releaseID string) *source {
@@ -97,6 +99,7 @@ func (s *source) Size() int64                 { return s.plan.size }
 func (s *source) Name() string                { return s.plan.name }
 func (s *source) ReleaseID() string           { return s.releaseID }
 func (s *source) ResolvedArchiveMember() bool { return s.plan.resolvedMember }
+func (s *source) HeadTailCached() bool        { return s.headTail != nil }
 
 // archiveVolumesSource wraps one or more raw archive volume *source streams
 // (e.g. a compressed or solid RAR/7z/ZIP set for a non-video release) so
@@ -166,6 +169,9 @@ func (s *source) Close() error {
 	s.mu.Unlock()
 	s.cancel()
 	s.raWG.Wait()
+	if s.headTail != nil {
+		_ = s.headTail.Close()
+	}
 	s.e.sources.Delete(s)
 	s.e.active.Add(-1)
 	s.e.release(s.rel)
@@ -238,53 +244,68 @@ func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64,
 	if rem := size - off; int64(len(want)) > rem {
 		want = want[:rem]
 	}
-	if ahead {
-		s.readAhead(off, int64(len(want)))
+	fetchNNTP := func(fctx context.Context, dst []byte, foff int64) (int, error) {
+		if ahead {
+			s.readAhead(foff, int64(len(dst)))
+		}
+		baseCtx := core.WithStreamKey(fctx, s)
+		if prio == core.PriorityLive && !core.IsBackgroundCheck(fctx) && fctx.Value(healthWorkKey{}) != true && s.e.opts.BackoffHold > 0 {
+			baseCtx = withBackoffHold(baseCtx, time.Now().Add(s.e.opts.BackoffHold))
+		}
+		ctx, cancel := context.WithTimeout(baseCtx, s.e.opts.ReadTimeout)
+		stop := context.AfterFunc(s.ctx, cancel)
+		defer stop()
+		defer cancel()
+		n, err := s.read(ctx, dst, foff, prio)
+		if err != nil {
+			if errors.Is(err, context.Canceled) && s.ctx.Err() != nil {
+				err = ErrClosed
+			} else if errors.Is(err, context.DeadlineExceeded) {
+				err = fmt.Errorf("stream: read %d bytes at %d of %s timed out: %w", len(dst), foff, s.plan.name, err)
+			} else if IsRejection(err) {
+				err = fmt.Errorf("%w: %w", core.ErrReleaseRejected, err)
+			}
+			return n, err
+		}
+		if cb := s.e.opts.OnHealthy; cb != nil && prio == core.PriorityLive && n > 0 && s.rel.liveArticles.Load() > s.liveStart && !core.IsBackgroundCheck(fctx) {
+			s.healthyOnce.Do(func() {
+				e := s.e
+				r := s.rel
+				e.mu.Lock()
+				defer e.mu.Unlock()
+				if !e.closed {
+					e.wg.Go(func() {
+						r.feedbackMu.Lock()
+						defer r.feedbackMu.Unlock()
+						if r.missingEpoch.Load() == s.missingStart {
+							cb(r.feedbackID)
+						}
+					})
+				}
+			})
+		}
+		if ahead && n > 0 {
+			s.clearBackoffBlocked(foff, int64(n))
+			if s.playRate.Load() > 0 {
+				// The first foreground read teaches perFetchBps; widen the cursor
+				// window and schedule additional adaptive concurrency immediately.
+				s.growPlayingWindow(foff, int64(n))
+			}
+		}
+		return n, nil
 	}
 
-	baseCtx := core.WithStreamKey(parent, s)
-	if prio == core.PriorityLive && !core.IsBackgroundCheck(parent) && parent.Value(healthWorkKey{}) != true && s.e.opts.BackoffHold > 0 {
-		baseCtx = withBackoffHold(baseCtx, time.Now().Add(s.e.opts.BackoffHold))
+	var (
+		n   int
+		err error
+	)
+	if s.headTail != nil {
+		n, _, err = s.headTail.ReadThrough(parent, want, off, fetchNNTP)
+	} else {
+		n, err = fetchNNTP(parent, want, off)
 	}
-	ctx, cancel := context.WithTimeout(baseCtx, s.e.opts.ReadTimeout)
-	stop := context.AfterFunc(s.ctx, cancel)
-	defer stop()
-	defer cancel()
-	n, err := s.read(ctx, want, off, prio)
 	if err != nil {
-		if errors.Is(err, context.Canceled) && s.ctx.Err() != nil {
-			err = ErrClosed
-		} else if errors.Is(err, context.DeadlineExceeded) {
-			err = fmt.Errorf("stream: read %d bytes at %d of %s timed out: %w", len(want), off, s.plan.name, err)
-		} else if IsRejection(err) {
-			err = fmt.Errorf("%w: %w", core.ErrReleaseRejected, err)
-		}
 		return n, err
-	}
-	if cb := s.e.opts.OnHealthy; cb != nil && prio == core.PriorityLive && n > 0 && s.rel.liveArticles.Load() > s.liveStart && !core.IsBackgroundCheck(parent) {
-		s.healthyOnce.Do(func() {
-			e := s.e
-			r := s.rel
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			if !e.closed {
-				e.wg.Go(func() {
-					r.feedbackMu.Lock()
-					defer r.feedbackMu.Unlock()
-					if r.missingEpoch.Load() == s.missingStart {
-						cb(r.feedbackID)
-					}
-				})
-			}
-		})
-	}
-	if ahead && n > 0 {
-		s.clearBackoffBlocked(off, int64(n))
-		if s.playRate.Load() > 0 {
-			// The first foreground read teaches perFetchBps; widen the cursor
-			// window and schedule additional adaptive concurrency immediately.
-			s.growPlayingWindow(off, int64(n))
-		}
 	}
 	if n < len(p) {
 		return n, io.EOF
