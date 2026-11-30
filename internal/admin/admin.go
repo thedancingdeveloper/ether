@@ -365,25 +365,31 @@ type Deps struct {
 	// (incoming webhook ingress outside console auth). Nil hides the routes
 	// unless mounted explicitly via Extensions / PublicExtensions.
 	Flows *FlowsDeps
+
+	// AIOLibrary backs /api/library/* (owner-authenticated AIO Library
+	// monitoring, validation queue, interactive search, and manual actions).
+	// Nil hides the routes.
+	AIOLibrary *AIOLibraryDeps
 }
 
 // Handler is the admin HTTP handler. Use NewHandler when you need access
 // to the log buffer the handler created.
 type Handler struct {
-	deps           Deps
-	log            *slog.Logger
-	logs           *LogBuffer
-	mux            *route.Mux
-	version        string
-	ui             fs.FS
-	scriptCSP      string
-	pins           *pinHandles
-	portalPins     *pinHandles
-	linkPins       *pinHandles
-	authLimit      *authLimiter
-	loginBodySlots chan struct{}
-	proxyHintNames proxyHintCache
-	imports        providerImports
+	deps             Deps
+	log              *slog.Logger
+	logs             *LogBuffer
+	mux              *route.Mux
+	version          string
+	ui               fs.FS
+	scriptCSP        string
+	pins             *pinHandles
+	portalPins       *pinHandles
+	linkPins         *pinHandles
+	authLimit        *authLimiter
+	loginBodySlots   chan struct{}
+	proxyHintNames   proxyHintCache
+	imports          providerImports
+	aiolibCandidates *aiolibCandidateCache
 }
 
 // NewHandler builds the admin handler. It panics when Deps.Config is nil.
@@ -412,7 +418,7 @@ func NewHandler(deps Deps) *Handler {
 		index, _ := fs.ReadFile(deps.UI, "index.html")
 		scriptCSP = scriptPolicy(index)
 	}
-	h := &Handler{deps: deps, log: deps.Logger, logs: deps.Logs, version: version, ui: deps.UI, scriptCSP: scriptCSP, pins: newPINHandles(), portalPins: newPINHandles(), linkPins: newPINHandles(), authLimit: newAuthLimiter(), loginBodySlots: make(chan struct{}, 32)}
+	h := &Handler{deps: deps, log: deps.Logger, logs: deps.Logs, version: version, ui: deps.UI, scriptCSP: scriptCSP, pins: newPINHandles(), portalPins: newPINHandles(), linkPins: newPINHandles(), authLimit: newAuthLimiter(), loginBodySlots: make(chan struct{}, 32), aiolibCandidates: newAIOLibCandidateCache()}
 	h.mux = h.routes()
 	return h
 }
@@ -642,6 +648,7 @@ func (h *Handler) routes() *route.Mux {
 	h.plexServerRoutes(api)
 	h.viewersPlexImportRoutes(api)
 	h.flowsRoutes(mux)
+	h.aiolibRoutes(api)
 
 	mux.HandleFunc("/api/", h.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")

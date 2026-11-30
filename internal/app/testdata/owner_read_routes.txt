@@ -64,6 +64,10 @@ admin/admin.go routes POST /api/provider-import/preview | action
 admin/admin.go routes pattern pattern | mount
 admin/admin.go routes pattern prefix | mount
 admin/admin.go routes pattern prefix + "/" | mount
+admin/aiolib_api.go aiolibRoutes GET /api/library/activity | read
+admin/aiolib_api.go aiolibRoutes GET /api/library/monitors | read
+admin/aiolib_api.go aiolibRoutes GET /api/library/monitors/{key} | read
+admin/aiolib_api.go aiolibRoutes GET /api/library/monitors/{key}/candidates | read
 admin/collections_api.go collectionRoutes GET /api/catalog/interpret | read
 admin/collections_api.go collectionRoutes GET /api/catalog/lookup | read
 admin/collections_api.go collectionRoutes GET /api/catalog/title/{key}/library | read
