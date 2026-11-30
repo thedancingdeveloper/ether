@@ -1,0 +1,1137 @@
+package aiolib
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/braedonsaunders/ether/internal/blobcache"
+	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/newznab"
+	"github.com/braedonsaunders/ether/internal/nzb"
+)
+
+const (
+	// DefaultInteractiveReserve is the fraction of each indexer's daily API
+	// limit held back strictly for interactive / play-time searches (20%).
+	DefaultInteractiveReserve = 0.20
+
+	// DefaultIndexerDailyCap is the fallback daily API limit used when an
+	// indexer does not configure or report a cap.
+	DefaultIndexerDailyCap = 100
+
+	// DefaultMaxCandidates is the maximum number of ranked candidates fetched
+	// and validated per queue job before marking the job failed.
+	DefaultMaxCandidates = 5
+
+	// DefaultMaxAttempts is the retry cap for transient errors before a job
+	// transitions to failed.
+	DefaultMaxAttempts = 3
+
+	// DefaultPollInterval is how often Run polls validation_queue when idle.
+	DefaultPollInterval = 5 * time.Second
+
+	// DefaultRetryDelay is the backoff applied on transient job errors.
+	DefaultRetryDelay = 5 * time.Minute
+
+	// DefaultStaleTimeout is how long a running job may sit untouched before
+	// startup recovery moves it back to queued.
+	DefaultStaleTimeout = 15 * time.Minute
+
+	// DefaultInitialRecheckInterval is the initial next_check_at offset for a
+	// newly validated release (stage 0 -> 1 day).
+	DefaultInitialRecheckInterval = 24 * time.Hour
+)
+
+// ReasonPriority returns the numeric priority rank of a validation_queue
+// reason (lower values run first):
+// manual (0) > decay_replace (1) > aired (2) > initial (3) > recheck (4).
+func ReasonPriority(reason string) int {
+	switch reason {
+	case ReasonManual:
+		return 0
+	case ReasonDecayReplace:
+		return 1
+	case ReasonAired:
+		return 2
+	case ReasonInitial:
+		return 3
+	case ReasonRecheck:
+		return 4
+	default:
+		return 5
+	}
+}
+
+// ClaimNextPrioritized atomically claims the highest-priority runnable queued
+// job (not_before <= now), ordering by manual > decay_replace > aired >
+// initial > recheck, then not_before, then id. Returns ErrNotFound when no
+// runnable job is available.
+func (s *Store) ClaimNextPrioritized(ctx context.Context) (QueueItem, error) {
+	now := s.unix()
+	for i := 0; i < 5; i++ {
+		var id int64
+		err := s.db.QueryRowContext(ctx, `SELECT id FROM validation_queue
+WHERE state=? AND not_before<=?
+ORDER BY CASE reason
+	WHEN ? THEN 0
+	WHEN ? THEN 1
+	WHEN ? THEN 2
+	WHEN ? THEN 3
+	WHEN ? THEN 4
+	ELSE 5
+END, not_before, id
+LIMIT 1`,
+			QueueQueued, now,
+			ReasonManual, ReasonDecayReplace, ReasonAired, ReasonInitial, ReasonRecheck,
+		).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return QueueItem{}, ErrNotFound
+		}
+		if err != nil {
+			return QueueItem{}, err
+		}
+		res, err := s.db.ExecContext(ctx,
+			`UPDATE validation_queue SET state=?, attempts=attempts+1, updated_at=? WHERE id=? AND state=?`,
+			QueueRunning, now, id, QueueQueued)
+		if err != nil {
+			return QueueItem{}, err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return QueueItem{}, err
+		} else if n == 1 {
+			return s.GetQueueItem(ctx, id)
+		}
+	}
+	return QueueItem{}, ErrNotFound
+}
+
+// Defer moves a running job back to queued with not_before set to notBefore
+// without consuming a retry attempt (used for budget exhaustion and graceful
+// shutdown).
+func (s *Store) Defer(ctx context.Context, id int64, cause string, notBefore int64) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE validation_queue
+SET state=?, last_error=?, not_before=?, attempts=CASE WHEN attempts>0 THEN attempts-1 ELSE 0 END, updated_at=?
+WHERE id=? AND state=?`,
+		QueueQueued, cause, notBefore, s.unix(), id, QueueRunning)
+	return affected(res, err)
+}
+
+// TryReserveBackgroundCapped atomically reserves one background API call for
+// indexer today if doing so stays strictly within BOTH the background share
+// (BackgroundLimit(dailyCap, interactiveReserve)) AND the total daily cap
+// (background_calls + interactive_calls < dailyCap). This ensures background
+// work never consumes the interactive reserve and never pushes total usage
+// past dailyCap after interactive searches.
+func (s *Store) TryReserveBackgroundCapped(ctx context.Context, indexer string, dailyCap int, interactiveReserve float64) (bool, error) {
+	if indexer == "" {
+		return false, errors.New("aiolib: indexer required")
+	}
+	bgLimit := BackgroundLimit(dailyCap, interactiveReserve)
+	if bgLimit <= 0 || dailyCap <= 0 {
+		return false, nil
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, `INSERT INTO indexer_budget_usage(indexer,day_utc,background_calls,interactive_calls) VALUES(?,?,1,0)
+ON CONFLICT(indexer,day_utc) DO UPDATE SET background_calls=indexer_budget_usage.background_calls+1
+WHERE indexer_budget_usage.background_calls<? AND (indexer_budget_usage.background_calls+indexer_budget_usage.interactive_calls)<? RETURNING background_calls`,
+		indexer, DayUTC(s.now()), bgLimit, dailyCap).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// SearchTarget holds the indexer search request and target quality profile for
+// a validation_queue job.
+type SearchTarget struct {
+	Request        core.SearchRequest
+	QualityProfile string
+}
+
+// TargetResolver maps a queue job (and its Monitor row when present) to a
+// SearchTarget.
+type TargetResolver interface {
+	ResolveTarget(ctx context.Context, job QueueItem, mon *Monitor) (SearchTarget, error)
+}
+
+// TargetResolverFunc adapts a function to TargetResolver.
+type TargetResolverFunc func(ctx context.Context, job QueueItem, mon *Monitor) (SearchTarget, error)
+
+func (f TargetResolverFunc) ResolveTarget(ctx context.Context, job QueueItem, mon *Monitor) (SearchTarget, error) {
+	return f(ctx, job, mon)
+}
+
+// BudgetedIndexer is one searchable Usenet indexer with a daily API call cap.
+type BudgetedIndexer interface {
+	Name() string
+	DailyCap() int
+	Search(ctx context.Context, req core.SearchRequest) ([]core.Release, error)
+	FetchNZB(ctx context.Context, rel core.Release) ([]byte, error)
+}
+
+// IndexerProvider returns the currently enabled Usenet indexers in priority
+// order.
+type IndexerProvider interface {
+	Indexers() []BudgetedIndexer
+}
+
+type staticIndexers []BudgetedIndexer
+
+func (s staticIndexers) Indexers() []BudgetedIndexer {
+	return append([]BudgetedIndexer(nil), s...)
+}
+
+// StaticIndexers returns an IndexerProvider serving a fixed slice of indexers.
+func StaticIndexers(indexers ...BudgetedIndexer) IndexerProvider {
+	return staticIndexers(append([]BudgetedIndexer(nil), indexers...))
+}
+
+type newznabIndexer struct {
+	client *newznab.Client
+}
+
+func (n newznabIndexer) Name() string  { return n.client.Name() }
+func (n newznabIndexer) DailyCap() int { return n.client.DailyAPILimit() }
+
+func (n newznabIndexer) Search(ctx context.Context, req core.SearchRequest) ([]core.Release, error) {
+	return n.client.Search(ctx, req)
+}
+
+func (n newznabIndexer) FetchNZB(ctx context.Context, rel core.Release) ([]byte, error) {
+	return n.client.FetchNZB(ctx, rel)
+}
+
+type newznabProvider struct {
+	mgr *newznab.Manager
+}
+
+// NewznabIndexerProvider wraps Ether's *newznab.Manager as an IndexerProvider,
+// exposing all enabled Usenet (non-torrent) indexers in priority order.
+func NewznabIndexerProvider(mgr *newznab.Manager) IndexerProvider {
+	return newznabProvider{mgr: mgr}
+}
+
+func (p newznabProvider) Indexers() []BudgetedIndexer {
+	if p.mgr == nil {
+		return nil
+	}
+	clients := p.mgr.Clients()
+	out := make([]BudgetedIndexer, 0, len(clients))
+	for _, cl := range clients {
+		cfg := cl.Config()
+		if !cfg.Enabled || cfg.IsTorrent() {
+			continue
+		}
+		out = append(out, newznabIndexer{client: cl})
+	}
+	return out
+}
+
+// CandidateRanker filters and ranks raw indexer search results best-first.
+// In production this is wired to Ether's resolver ranking/scoring logic.
+type CandidateRanker interface {
+	Rank(ctx context.Context, target SearchTarget, releases []core.Release) ([]core.Release, error)
+}
+
+// CandidateRankerFunc adapts a function to CandidateRanker.
+type CandidateRankerFunc func(ctx context.Context, target SearchTarget, releases []core.Release) ([]core.Release, error)
+
+func (f CandidateRankerFunc) Rank(ctx context.Context, target SearchTarget, releases []core.Release) ([]core.Release, error) {
+	return f(ctx, target, releases)
+}
+
+// DefaultRankCandidates filters out non-Usenet and password-flagged releases
+// and sorts candidates stably by Score descending, Grabs descending, PubDate
+// descending, then Size descending.
+func DefaultRankCandidates(_ context.Context, _ SearchTarget, releases []core.Release) ([]core.Release, error) {
+	out := make([]core.Release, 0, len(releases))
+	for _, r := range releases {
+		if r.Protocol != "" && r.Protocol != core.ProtocolUsenet {
+			continue
+		}
+		if r.Password {
+			continue
+		}
+		out = append(out, r)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Score != b.Score {
+			return a.Score > b.Score
+		}
+		if a.Grabs != b.Grabs {
+			return a.Grabs > b.Grabs
+		}
+		if !a.PubDate.Equal(b.PubDate) {
+			return a.PubDate.After(b.PubDate)
+		}
+		return a.Size > b.Size
+	})
+	return out, nil
+}
+
+// ReleaseBlocklist checks and records bad releases (backed by resolver_bad).
+// *resolver.Service satisfies ReleaseBlocklist (and core.ReleaseBatchBlockChecker)
+// directly.
+type ReleaseBlocklist interface {
+	ReleaseBlocked(ctx context.Context, releaseID string) (bool, error)
+	MarkBad(ctx context.Context, releaseID string, reason string) error
+}
+
+// ReleaseValidator validates a raw .nzb document. *Validator satisfies this
+// interface directly.
+type ReleaseValidator interface {
+	Validate(ctx context.Context, nzbData []byte) (Verdict, error)
+}
+
+// NZBStore persists validated .nzb payloads and returns the blob key stored in
+// validated_releases.nzb_blob_key.
+type NZBStore interface {
+	PutNZB(ctx context.Context, releaseID string, nzbData []byte) (string, error)
+}
+
+// BlobCacheNZBStore stores validated .nzb files in a *blobcache.Namespace.
+type BlobCacheNZBStore struct {
+	ns *blobcache.Namespace
+}
+
+// NewBlobCacheNZBStore wraps a blobcache namespace as an NZBStore.
+func NewBlobCacheNZBStore(ns *blobcache.Namespace) (*BlobCacheNZBStore, error) {
+	if ns == nil {
+		return nil, errors.New("aiolib: blobcache namespace required")
+	}
+	return &BlobCacheNZBStore{ns: ns}, nil
+}
+
+// PutNZB writes nzbData into the namespace and returns its content-addressed
+// blob reference ("blob:<sha256>").
+func (s *BlobCacheNZBStore) PutNZB(ctx context.Context, releaseID string, nzbData []byte) (string, error) {
+	if len(nzbData) == 0 {
+		return "", errors.New("aiolib: empty nzb payload")
+	}
+	key := ""
+	if releaseID != "" {
+		key = "nzb/" + releaseID
+	}
+	ref, err := s.ns.Put(ctx, key, bytes.NewReader(nzbData), int64(len(nzbData)))
+	if err != nil {
+		return "", err
+	}
+	return ref.String(), nil
+}
+
+// DurableNZBStore stores validated .nzb files in a *blobcache.DurableStore
+// outside the LRU eviction cache.
+type DurableNZBStore struct {
+	store     *blobcache.DurableStore
+	namespace string
+}
+
+// NewDurableNZBStore wraps a blobcache DurableStore as an NZBStore.
+// namespace defaults to "aio_library" when empty.
+func NewDurableNZBStore(store *blobcache.DurableStore, namespace string) (*DurableNZBStore, error) {
+	if store == nil {
+		return nil, errors.New("aiolib: durable blob store required")
+	}
+	if strings.TrimSpace(namespace) == "" {
+		namespace = "aio_library"
+	}
+	return &DurableNZBStore{store: store, namespace: namespace}, nil
+}
+
+// PutNZB stages and promotes nzbData to durable storage and returns its
+// "durable:<sha256>" reference.
+func (s *DurableNZBStore) PutNZB(ctx context.Context, releaseID string, nzbData []byte) (string, error) {
+	if len(nzbData) == 0 {
+		return "", errors.New("aiolib: empty nzb payload")
+	}
+	up, err := s.store.BeginUpload(s.namespace, int64(len(nzbData)))
+	if err != nil {
+		return "", err
+	}
+	defer up.Close()
+	name := "release.nzb"
+	if releaseID != "" {
+		name = releaseID + ".nzb"
+	}
+	staged, _, err := up.Stage(ctx, name, "application/x-nzb", bytes.NewReader(nzbData))
+	if err != nil {
+		return "", err
+	}
+	ref, err := s.store.Promote(s.namespace, staged)
+	if err != nil {
+		return "", err
+	}
+	return ref.String(), nil
+}
+
+// JobOutcome classifies the result of one QueueWorker job execution.
+type JobOutcome string
+
+const (
+	OutcomeValidated JobOutcome = "validated"
+	OutcomeDeferred  JobOutcome = "deferred"
+	OutcomeRetried   JobOutcome = "retried"
+	OutcomeFailed    JobOutcome = "failed"
+)
+
+// JobResult describes the outcome of processing one validation_queue job.
+type JobResult struct {
+	Job                      QueueItem
+	Outcome                  JobOutcome
+	Release                  *ValidatedRelease
+	Verdict                  *Verdict
+	CandidatesTried          int
+	CandidatesSkippedBlocked int
+	NotBefore                int64
+	Reason                   string
+}
+
+// IndexerBudgetStatus summarizes today's API budget usage for one indexer.
+type IndexerBudgetStatus struct {
+	Indexer             string
+	DayUTC              string
+	DailyCap            int
+	BackgroundLimit     int
+	BackgroundCalls     int
+	InteractiveCalls    int
+	BackgroundRemaining int
+	InteractiveReserve  float64
+}
+
+// QueueWorkerDeps groups the dependencies of QueueWorker.
+type QueueWorkerDeps struct {
+	Store     *Store
+	Indexers  IndexerProvider
+	Validator ReleaseValidator
+	NZBStore  NZBStore
+	Blocklist ReleaseBlocklist // optional; recommended in production (*resolver.Service)
+	Ranker    CandidateRanker  // optional; defaults to DefaultRankCandidates
+	Targets   TargetResolver   // optional; defaults to Monitor-based target resolution
+}
+
+// QueueWorkerOptions configures QueueWorker. Zero values take sensible defaults.
+type QueueWorkerOptions struct {
+	// InteractiveReserve is the fraction (0, 1] of each indexer's daily API
+	// limit reserved strictly for interactive / play-time searches.
+	// Defaults to DefaultInteractiveReserve (0.20).
+	InteractiveReserve float64
+	// DefaultDailyCap is used when an indexer reports DailyCap() <= 0.
+	// Defaults to DefaultIndexerDailyCap (100).
+	DefaultDailyCap int
+	// MaxCandidates caps how many ranked candidates are fetched and validated
+	// per job. Defaults to DefaultMaxCandidates (5).
+	MaxCandidates int
+	// MaxAttempts caps transient error retries before a job becomes failed.
+	// Defaults to DefaultMaxAttempts (3).
+	MaxAttempts int
+	// PollInterval is how often Run polls for queued jobs when idle.
+	// Defaults to DefaultPollInterval (5s).
+	PollInterval time.Duration
+	// RetryDelay is the backoff applied on transient job errors.
+	// Defaults to DefaultRetryDelay (5m).
+	RetryDelay time.Duration
+	// BudgetDeferDelay overrides how long a job is deferred when indexer
+	// background budgets are exhausted. Zero defers until next UTC midnight.
+	BudgetDeferDelay time.Duration
+	// StaleTimeout controls startup recovery of stale running jobs. Zero uses
+	// DefaultStaleTimeout (15m); negative disables startup recovery.
+	StaleTimeout time.Duration
+	// InitialRecheckInterval sets next_check_at for newly validated releases.
+	// Defaults to DefaultInitialRecheckInterval (24h).
+	InitialRecheckInterval time.Duration
+	// Now overrides the clock. Nil inherits deps.Store's clock (or time.Now).
+	Now func() time.Time
+	// Logger overrides the logger. Nil uses slog.Default().
+	Logger *slog.Logger
+}
+
+// QueueWorker processes validation_queue jobs in priority order while
+// enforcing per-indexer daily API budgets and interactive quota reservation.
+type QueueWorker struct {
+	store     *Store
+	indexers  IndexerProvider
+	validator ReleaseValidator
+	nzbStore  NZBStore
+	blocklist ReleaseBlocklist
+	ranker    CandidateRanker
+	targets   TargetResolver
+	opts      QueueWorkerOptions
+	log       *slog.Logger
+	wakeCh    chan struct{}
+}
+
+// NewQueueWorker validates dependencies and constructs a QueueWorker.
+func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker, error) {
+	if deps.Store == nil {
+		return nil, errors.New("aiolib: store required")
+	}
+	if deps.Indexers == nil {
+		return nil, errors.New("aiolib: indexer provider required")
+	}
+	if deps.Validator == nil {
+		return nil, errors.New("aiolib: release validator required")
+	}
+	if deps.NZBStore == nil {
+		return nil, errors.New("aiolib: nzb store required")
+	}
+	if opts.InteractiveReserve <= 0 {
+		opts.InteractiveReserve = DefaultInteractiveReserve
+	}
+	if opts.InteractiveReserve > 1 {
+		opts.InteractiveReserve = 1
+	}
+	if opts.DefaultDailyCap <= 0 {
+		opts.DefaultDailyCap = DefaultIndexerDailyCap
+	}
+	if opts.MaxCandidates <= 0 {
+		opts.MaxCandidates = DefaultMaxCandidates
+	}
+	if opts.MaxAttempts <= 0 {
+		opts.MaxAttempts = DefaultMaxAttempts
+	}
+	if opts.PollInterval <= 0 {
+		opts.PollInterval = DefaultPollInterval
+	}
+	if opts.RetryDelay <= 0 {
+		opts.RetryDelay = DefaultRetryDelay
+	}
+	if opts.StaleTimeout == 0 {
+		opts.StaleTimeout = DefaultStaleTimeout
+	}
+	if opts.InitialRecheckInterval <= 0 {
+		opts.InitialRecheckInterval = DefaultInitialRecheckInterval
+	}
+	if opts.Now == nil {
+		if deps.Store.now != nil {
+			opts.Now = deps.Store.now
+		} else {
+			opts.Now = time.Now
+		}
+	}
+	log := opts.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	ranker := deps.Ranker
+	if ranker == nil {
+		ranker = CandidateRankerFunc(DefaultRankCandidates)
+	}
+	return &QueueWorker{
+		store:     deps.Store,
+		indexers:  deps.Indexers,
+		validator: deps.Validator,
+		nzbStore:  deps.NZBStore,
+		blocklist: deps.Blocklist,
+		ranker:    ranker,
+		targets:   deps.Targets,
+		opts:      opts,
+		log:       log,
+		wakeCh:    make(chan struct{}, 1),
+	}, nil
+}
+
+// Wake nudges a running QueueWorker loop to check for queued jobs immediately.
+func (w *QueueWorker) Wake() {
+	select {
+	case w.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+// BackgroundLimitFor returns the background daily call allowance for an
+// indexer with dailyCap under this worker's InteractiveReserve.
+func (w *QueueWorker) BackgroundLimitFor(dailyCap int) int {
+	return BackgroundLimit(w.effectiveCap(dailyCap), w.opts.InteractiveReserve)
+}
+
+func (w *QueueWorker) effectiveCap(dailyCap int) int {
+	if dailyCap > 0 {
+		return dailyCap
+	}
+	return w.opts.DefaultDailyCap
+}
+
+// BudgetStatus reports today's budget usage and remaining background allowance
+// for every currently enabled indexer.
+func (w *QueueWorker) BudgetStatus(ctx context.Context) ([]IndexerBudgetStatus, error) {
+	indexers := w.indexers.Indexers()
+	out := make([]IndexerBudgetStatus, 0, len(indexers))
+	for _, idx := range indexers {
+		name := idx.Name()
+		u, err := w.store.BudgetFor(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		capVal := w.effectiveCap(idx.DailyCap())
+		bgLimit := BackgroundLimit(capVal, w.opts.InteractiveReserve)
+		remByShare := max(0, bgLimit-u.BackgroundCalls)
+		remByTotal := max(0, capVal-u.BackgroundCalls-u.InteractiveCalls)
+		out = append(out, IndexerBudgetStatus{
+			Indexer:             name,
+			DayUTC:              u.DayUTC,
+			DailyCap:            capVal,
+			BackgroundLimit:     bgLimit,
+			BackgroundCalls:     u.BackgroundCalls,
+			InteractiveCalls:    u.InteractiveCalls,
+			BackgroundRemaining: min(remByShare, remByTotal),
+			InteractiveReserve:  w.opts.InteractiveReserve,
+		})
+	}
+	return out, nil
+}
+
+// Run loops claiming and executing queued validation jobs until ctx is
+// cancelled. On startup, if StaleTimeout > 0, it returns stale running jobs
+// back to queued.
+func (w *QueueWorker) Run(ctx context.Context) error {
+	if w.opts.StaleTimeout > 0 {
+		cutoff := w.opts.Now().Add(-w.opts.StaleTimeout).Unix()
+		if n, err := w.store.RequeueStale(ctx, cutoff); err != nil {
+			w.log.Warn("aiolib: requeue stale jobs failed", "err", err)
+		} else if n > 0 {
+			w.log.Info("aiolib: requeued stale validation jobs", "count", n)
+		}
+	}
+
+	timer := time.NewTimer(w.opts.PollInterval)
+	defer timer.Stop()
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, worked, err := w.RunOnce(ctx)
+		if err != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			w.log.Warn("aiolib: queue job execution error", "err", err)
+		}
+		if worked {
+			continue
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(w.opts.PollInterval)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-w.wakeCh:
+		case <-timer.C:
+		}
+	}
+}
+
+// RunOnce claims at most one highest-priority runnable job and executes it.
+// worked is false when no runnable job is queued.
+func (w *QueueWorker) RunOnce(ctx context.Context) (res JobResult, worked bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return JobResult{}, false, err
+	}
+	job, err := w.store.ClaimNextPrioritized(ctx)
+	if errors.Is(err, ErrNotFound) {
+		return JobResult{}, false, nil
+	}
+	if err != nil {
+		return JobResult{}, false, err
+	}
+	res, err = w.processJob(ctx, job)
+	return res, true, err
+}
+
+func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult, error) {
+	res := JobResult{Job: job}
+
+	target, terminalErr, err := w.resolveTarget(ctx, job)
+	if err != nil {
+		if ctx.Err() != nil {
+			w.deferShutdown(job.ID)
+			return res, ctx.Err()
+		}
+		if terminalErr {
+			return w.failPermanent(ctx, res, err.Error())
+		}
+		return w.failTransient(ctx, res, err.Error())
+	}
+
+	indexers := w.indexers.Indexers()
+	if len(indexers) == 0 {
+		return w.failPermanent(ctx, res, "no indexers configured")
+	}
+
+	// Search each enabled indexer whose background daily budget allows a call.
+	idxByName := make(map[string]BudgetedIndexer, len(indexers))
+	var (
+		rawReleases          []core.Release
+		budgetExhaustedCount int
+		lastSearchErr        error
+	)
+	for _, idx := range indexers {
+		if err := ctx.Err(); err != nil {
+			w.deferShutdown(job.ID)
+			return res, err
+		}
+		name := idx.Name()
+		idxByName[name] = idx
+		capVal := w.effectiveCap(idx.DailyCap())
+		ok, berr := w.store.TryReserveBackgroundCapped(ctx, name, capVal, w.opts.InteractiveReserve)
+		if berr != nil {
+			return w.failTransient(ctx, res, fmt.Sprintf("budget reserve %s: %v", name, berr))
+		}
+		if !ok {
+			budgetExhaustedCount++
+			continue
+		}
+		rels, serr := idx.Search(ctx, target.Request)
+		if serr != nil {
+			if ctx.Err() != nil {
+				w.deferShutdown(job.ID)
+				return res, ctx.Err()
+			}
+			if errors.Is(serr, core.ErrBudgetExhausted) {
+				budgetExhaustedCount++
+				continue
+			}
+			lastSearchErr = serr
+			continue
+		}
+		for _, r := range rels {
+			if r.Indexer == "" {
+				r.Indexer = name
+			}
+			r.ID = releaseIDFor(r)
+			rawReleases = append(rawReleases, r)
+		}
+	}
+
+	if len(rawReleases) == 0 {
+		if budgetExhaustedCount > 0 {
+			return w.deferBudgetExhausted(ctx, res, "indexer background budget exhausted")
+		}
+		if lastSearchErr != nil {
+			return w.failTransient(ctx, res, fmt.Sprintf("indexer search failed: %v", lastSearchErr))
+		}
+		return w.failPermanent(ctx, res, "no releases found")
+	}
+
+	merged := dedupeReleases(rawReleases)
+	ranked, err := w.ranker.Rank(ctx, target, merged)
+	if err != nil {
+		if ctx.Err() != nil {
+			w.deferShutdown(job.ID)
+			return res, ctx.Err()
+		}
+		return w.failTransient(ctx, res, fmt.Sprintf("rank candidates: %v", err))
+	}
+	if len(ranked) == 0 {
+		if budgetExhaustedCount > 0 {
+			return w.deferBudgetExhausted(ctx, res, "no ranked candidates from budgeted indexers")
+		}
+		return w.failPermanent(ctx, res, "no eligible candidates after ranking")
+	}
+
+	// Filter out releases already present in resolver_bad.
+	candidates, skippedBlocked, err := w.filterBlocked(ctx, ranked)
+	if err != nil {
+		if ctx.Err() != nil {
+			w.deferShutdown(job.ID)
+			return res, ctx.Err()
+		}
+		return w.failTransient(ctx, res, fmt.Sprintf("blocklist lookup: %v", err))
+	}
+	res.CandidatesSkippedBlocked = skippedBlocked
+	if len(candidates) == 0 {
+		if budgetExhaustedCount > 0 {
+			return w.deferBudgetExhausted(ctx, res, "all searchable candidates blocklisted; remaining indexers over budget")
+		}
+		return w.failPermanent(ctx, res, "all ranked candidates are blocklisted")
+	}
+
+	// Try ranked candidates in order up to MaxCandidates.
+	var (
+		tried            int
+		budgetDeferred   bool
+		lastBadReason    string
+		lastTransientErr error
+	)
+	for _, cand := range candidates {
+		if tried >= w.opts.MaxCandidates {
+			break
+		}
+		if err := ctx.Err(); err != nil {
+			w.deferShutdown(job.ID)
+			return res, err
+		}
+
+		cand.ID = releaseIDFor(cand)
+		nzbData, fetchedCopy, fetchState, ferr := w.fetchCandidateNZB(ctx, cand, idxByName)
+		switch fetchState {
+		case fetchBudgetExhausted:
+			budgetDeferred = true
+			continue
+		case fetchCanceled:
+			w.deferShutdown(job.ID)
+			return res, ctx.Err()
+		case fetchNotFound:
+			tried++
+			reason := fmt.Sprintf("nzb unavailable: %v", ferr)
+			lastBadReason = reason
+			w.markBad(ctx, cand.ID, reason)
+			continue
+		case fetchTransientError:
+			tried++
+			lastTransientErr = ferr
+			continue
+		}
+
+		tried++
+		verdict, verr := w.validator.Validate(ctx, nzbData)
+		if ctx.Err() != nil {
+			w.deferShutdown(job.ID)
+			return res, ctx.Err()
+		}
+		if verr != nil {
+			if errors.Is(verr, nzb.ErrInvalid) {
+				reason := fmt.Sprintf("invalid nzb: %v", verr)
+				lastBadReason = reason
+				w.markBad(ctx, cand.ID, reason)
+				continue
+			}
+			lastTransientErr = verr
+			continue
+		}
+		if !verdict.Playable() {
+			reason := strings.TrimSpace(verdict.Reason)
+			if reason == "" {
+				reason = string(verdict.Status)
+			}
+			lastBadReason = reason
+			w.markBad(ctx, cand.ID, reason)
+			continue
+		}
+
+		// Passed validation: persist .nzb and upsert ready row in validated_releases.
+		storedID := releaseIDFor(fetchedCopy)
+		blobKey, perr := w.nzbStore.PutNZB(ctx, storedID, nzbData)
+		if perr != nil {
+			if ctx.Err() != nil {
+				w.deferShutdown(job.ID)
+				return res, ctx.Err()
+			}
+			res.CandidatesTried = tried
+			return w.failTransient(ctx, res, fmt.Sprintf("store nzb blob: %v", perr))
+		}
+		now := w.opts.Now()
+		stored, uerr := w.store.UpsertValidatedRelease(ctx, ValidatedRelease{
+			CatalogKey:     job.CatalogKey,
+			Season:         job.Season,
+			Episode:        job.Episode,
+			ReleaseID:      storedID,
+			ReleaseTitle:   fetchedCopy.Name,
+			Indexer:        fetchedCopy.Indexer,
+			QualityProfile: target.QualityProfile,
+			SizeBytes:      fetchedCopy.Size,
+			NZBBlobKey:     blobKey,
+			Status:         ReleaseReady,
+			PAR2Repairable: verdict.Status == StatusRepairable,
+			CheckedAt:      now.Unix(),
+			NextCheckAt:    now.Add(w.opts.InitialRecheckInterval).Unix(),
+			CheckStage:     0,
+		})
+		if uerr != nil {
+			res.CandidatesTried = tried
+			return w.failTransient(ctx, res, fmt.Sprintf("upsert validated release: %v", uerr))
+		}
+		if aerr := w.store.Ack(ctx, job.ID); aerr != nil {
+			return res, aerr
+		}
+		res.Outcome = OutcomeValidated
+		res.Release = &stored
+		res.Verdict = &verdict
+		res.CandidatesTried = tried
+		return res, nil
+	}
+
+	res.CandidatesTried = tried
+	if budgetDeferred || (budgetExhaustedCount > 0 && tried == 0) {
+		return w.deferBudgetExhausted(ctx, res, "indexer background budget exhausted")
+	}
+	if lastTransientErr != nil {
+		return w.failTransient(ctx, res, lastTransientErr.Error())
+	}
+	if budgetExhaustedCount > 0 {
+		return w.deferBudgetExhausted(ctx, res, "candidates from available indexers failed; remaining indexers over budget")
+	}
+	reason := "candidates exhausted"
+	if lastBadReason != "" {
+		reason = fmt.Sprintf("candidates exhausted (last: %s)", lastBadReason)
+	}
+	return w.failPermanent(ctx, res, reason)
+}
+
+type fetchOutcome int
+
+const (
+	fetchOK fetchOutcome = iota
+	fetchBudgetExhausted
+	fetchNotFound
+	fetchTransientError
+	fetchCanceled
+)
+
+// fetchCandidateNZB tries to reserve background budget and download the .nzb
+// for cand, falling back to any alternate indexer copies merged in
+// cand.Fallbacks if the primary indexer has exhausted its budget or is absent.
+func (w *QueueWorker) fetchCandidateNZB(ctx context.Context, cand core.Release, idxByName map[string]BudgetedIndexer) ([]byte, core.Release, fetchOutcome, error) {
+	copies := make([]core.Release, 0, 1+len(cand.Fallbacks))
+	copies = append(copies, cand)
+	copies = append(copies, cand.Fallbacks...)
+
+	var (
+		anyBudgetExhausted bool
+		anyNotFound        bool
+		lastErr            error
+	)
+	for _, rel := range copies {
+		idx, ok := idxByName[rel.Indexer]
+		if !ok {
+			continue
+		}
+		capVal := w.effectiveCap(idx.DailyCap())
+		allowed, berr := w.store.TryReserveBackgroundCapped(ctx, idx.Name(), capVal, w.opts.InteractiveReserve)
+		if berr != nil {
+			lastErr = berr
+			continue
+		}
+		if !allowed {
+			anyBudgetExhausted = true
+			continue
+		}
+		data, err := idx.FetchNZB(ctx, rel)
+		if err == nil {
+			return data, rel, fetchOK, nil
+		}
+		if ctx.Err() != nil {
+			return nil, rel, fetchCanceled, ctx.Err()
+		}
+		if errors.Is(err, core.ErrBudgetExhausted) {
+			anyBudgetExhausted = true
+			continue
+		}
+		if errors.Is(err, core.ErrNotFound) {
+			anyNotFound = true
+			lastErr = err
+			continue
+		}
+		lastErr = err
+	}
+	if anyBudgetExhausted {
+		return nil, cand, fetchBudgetExhausted, core.ErrBudgetExhausted
+	}
+	if anyNotFound {
+		return nil, cand, fetchNotFound, lastErr
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("aiolib: indexer %q not available", cand.Indexer)
+	}
+	return nil, cand, fetchTransientError, lastErr
+}
+
+func (w *QueueWorker) resolveTarget(ctx context.Context, job QueueItem) (target SearchTarget, terminal bool, err error) {
+	var monPtr *Monitor
+	mon, merr := w.store.GetMonitor(ctx, job.CatalogKey)
+	switch {
+	case merr == nil:
+		monPtr = &mon
+	case errors.Is(merr, ErrNotFound):
+	default:
+		return SearchTarget{}, false, merr
+	}
+
+	if w.targets != nil {
+		t, err := w.targets.ResolveTarget(ctx, job, monPtr)
+		if err != nil {
+			return SearchTarget{}, errors.Is(err, ErrNotFound) || errors.Is(err, core.ErrNotFound), err
+		}
+		if t.QualityProfile == "" && monPtr != nil {
+			t.QualityProfile = monPtr.QualityProfile
+		}
+		return t, false, nil
+	}
+	if monPtr == nil {
+		return SearchTarget{}, true, fmt.Errorf("monitor %d: %w", job.CatalogKey, ErrNotFound)
+	}
+	req := core.SearchRequest{
+		Type:    core.TypeMovie,
+		IDs:     core.IDs{TMDB: monPtr.TMDBID, TVDB: monPtr.TVDBID},
+		Season:  job.Season,
+		Episode: job.Episode,
+	}
+	if monPtr.MediaType == MediaShow || job.Season > 0 || job.Episode > 0 {
+		req.Type = core.TypeEpisode
+	}
+	return SearchTarget{
+		Request:        req,
+		QualityProfile: monPtr.QualityProfile,
+	}, false, nil
+}
+
+func (w *QueueWorker) filterBlocked(ctx context.Context, ranked []core.Release) ([]core.Release, int, error) {
+	if w.blocklist == nil {
+		return ranked, 0, nil
+	}
+	ids := make([]string, 0, len(ranked))
+	for _, r := range ranked {
+		if id := releaseIDFor(r); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	var blocked map[string]bool
+	if batch, ok := w.blocklist.(core.ReleaseBatchBlockChecker); ok {
+		var err error
+		blocked, err = batch.ReleasesBlocked(ctx, ids)
+		if err != nil {
+			return nil, 0, err
+		}
+	} else {
+		blocked = make(map[string]bool, len(ids))
+		for _, id := range ids {
+			if _, seen := blocked[id]; seen {
+				continue
+			}
+			isBad, err := w.blocklist.ReleaseBlocked(ctx, id)
+			if err != nil {
+				return nil, 0, err
+			}
+			blocked[id] = isBad
+		}
+	}
+	out := make([]core.Release, 0, len(ranked))
+	skipped := 0
+	for _, r := range ranked {
+		if blocked[releaseIDFor(r)] {
+			skipped++
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, skipped, nil
+}
+
+func (w *QueueWorker) markBad(ctx context.Context, releaseID, reason string) {
+	if w.blocklist == nil || releaseID == "" {
+		return
+	}
+	if err := w.blocklist.MarkBad(ctx, releaseID, reason); err != nil {
+		w.log.Warn("aiolib: failed to mark bad release", "release_id", releaseID, "reason", reason, "err", err)
+	}
+}
+
+func (w *QueueWorker) deferBudgetExhausted(ctx context.Context, res JobResult, reason string) (JobResult, error) {
+	notBefore := w.budgetDeferUntil().Unix()
+	if err := w.store.Defer(ctx, res.Job.ID, reason, notBefore); err != nil {
+		return res, err
+	}
+	res.Outcome = OutcomeDeferred
+	res.NotBefore = notBefore
+	res.Reason = reason
+	return res, nil
+}
+
+func (w *QueueWorker) deferShutdown(jobID int64) {
+	// Best-effort return to queue on context cancellation.
+	dctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = w.store.Defer(dctx, jobID, "", 0)
+}
+
+func (w *QueueWorker) failPermanent(ctx context.Context, res JobResult, reason string) (JobResult, error) {
+	// job.Attempts is at least 1 after ClaimNextPrioritized, so maxAttempts=1
+	// transitions running -> failed immediately.
+	if err := w.store.Fail(ctx, res.Job.ID, reason, 0, 1); err != nil {
+		return res, err
+	}
+	res.Outcome = OutcomeFailed
+	res.Reason = reason
+	return res, nil
+}
+
+func (w *QueueWorker) failTransient(ctx context.Context, res JobResult, reason string) (JobResult, error) {
+	retryAt := w.opts.Now().Add(w.opts.RetryDelay).Unix()
+	if err := w.store.Fail(ctx, res.Job.ID, reason, retryAt, w.opts.MaxAttempts); err != nil {
+		return res, err
+	}
+	if res.Job.Attempts >= w.opts.MaxAttempts {
+		res.Outcome = OutcomeFailed
+	} else {
+		res.Outcome = OutcomeRetried
+		res.NotBefore = retryAt
+	}
+	res.Reason = reason
+	return res, nil
+}
+
+func (w *QueueWorker) budgetDeferUntil() time.Time {
+	now := w.opts.Now()
+	if w.opts.BudgetDeferDelay > 0 {
+		return now.Add(w.opts.BudgetDeferDelay)
+	}
+	return nextUTCMidnight(now)
+}
+
+func nextUTCMidnight(now time.Time) time.Time {
+	u := now.UTC()
+	return time.Date(u.Year(), u.Month(), u.Day()+1, 0, 0, 0, 0, time.UTC)
+}
+
+func releaseIDFor(r core.Release) string {
+	if r.ID != "" {
+		return r.ID
+	}
+	sum := sha256.Sum256([]byte(r.Indexer + "\x00" + r.GUID + "\x00" + r.Name))
+	return hex.EncodeToString(sum[:16])
+}
+
+func dedupeReleases(releases []core.Release) []core.Release {
+	seen := make(map[string]int, len(releases))
+	out := make([]core.Release, 0, len(releases))
+	for _, r := range releases {
+		key := releaseDedupeKey(r)
+		if idx, ok := seen[key]; ok {
+			dup := r
+			dup.Fallbacks = nil
+			out[idx].Fallbacks = append(out[idx].Fallbacks, dup)
+			continue
+		}
+		seen[key] = len(out)
+		r.Fallbacks = append([]core.Release(nil), r.Fallbacks...)
+		out = append(out, r)
+	}
+	return out
+}
+
+func releaseDedupeKey(r core.Release) string {
+	name := strings.ToLower(strings.TrimSpace(r.Name))
+	if name == "" {
+		return "id|" + releaseIDFor(r)
+	}
+	if r.Size > 0 {
+		return fmt.Sprintf("%s|%d", name, r.Size)
+	}
+	return name
+}
