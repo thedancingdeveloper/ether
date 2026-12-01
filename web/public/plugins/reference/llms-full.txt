@@ -1651,6 +1651,68 @@ every other add-on keeps refusing scoped searches:
 A `pluginRelease` handed back by a caller is honoured only for an enabled
 plugin that declares `source.search`.
 
+### Source plugins that answer a whole season
+
+The console's "Pin a release for every episode" lists every aired episode of
+a season. By default it asks each source per episode
+(`/stream/series/{id}:{season}:{episode}.json`, up to four at a time) and once
+more for season packs: the season's first episode (`{id}:{season}:1`) with the
+`season` query hint and no `episode` hint. A source that answers that season
+lookup with every release of the season, single episodes as well as packs,
+declares it:
+
+```json
+"contributes": {
+  "source": { "class": "indexer", "season": true }
+}
+```
+
+Ether then asks it at most once per drawer open for that season, and fills
+the pack list and every episode row from that one answer instead of asking
+per episode. Rows already cached from an earlier search need no call at all.
+A show whose TVDB season numbering differs from the drawer's also asks the
+TVDB season, for packs only, as the pack lookup always has.
+
+An episode row takes the answer's single-episode releases whose names number
+that episode (a range such as `S01E02-E03` counts for both episodes). A stream
+that plays a file (`ether.file`, or a `behaviorHints.filename`) is placed by
+the file's own episode numbers, so a range name on a single-episode file does
+not put it on the other episodes. For a stream with `ether.file`, both its
+release name and its file name must name this show or no show at all (a file
+named `S01E02.mkv` names none). The releases then go through the same title,
+season and episode checks as an episode lookup's results. Releases named only
+by a miniseries part or an episode title, without episode numbers, are not
+placed from a season answer.
+
+The drawer's episode searches use their own lookups, and their rows are not
+cached or recorded as an episode's answer. A live search for the same episode
+that is still waiting on another source can show the drawer's rows in the
+meantime. The drawer leaves the season answer's releases out of what it
+records by release, so another source's copy of the same release in that
+drawer is left out with it.
+
+If the season lookup fails, the one call is charged and counts as one failure
+against your source; the source's usage statistics also count the episode
+searches that read it as failed searches. Every episode search of your source
+in that drawer fails with it, and Ether does not fall back to asking per
+episode. As when an episode lookup fails, an episode left with no results and
+an error fails the drawer; because one season call stands for every episode of
+your source, a season timeout can fail a drawer in which other episodes had
+results.
+
+Play is unchanged: it makes its own call for its one episode and never joins
+the drawer's lookup. A hosted plugin limited to one instance serves one call at
+a time, so a Play can queue behind the drawer, as it can behind the drawer's
+episode lookups today.
+
+Set it when your upstream answers a season search with every release of the
+season and asking it per episode costs calls or rate limit. Leave it unset
+when your season lookup returns only packs, or the drawer shows no
+single-episode releases from your source. Specials (season 0), titles your
+source can only be asked about by an anime database id, and episodes that
+also have to be asked by another numbering (absolute or alias numbers) are
+still asked per episode.
+
 `ResolveSources({kind: "usenet_check", candidate})` (or `nzbRef`) checks an
 NZB's article availability before your resolver offers it, returning a single
 candidate with `usenetCheck: {available, checked, missing, cached?,
@@ -7066,6 +7128,7 @@ type PosterBadgeSetMeta struct {
 | `limits` | `json.RawMessage` | may be omitted (see validation for conditions) |  |
 | `search` | `*SourceSearchMeta` | may be omitted (see validation for conditions) | Search opts a stream_source plugin in to category searches (#792). Without it the plugin is asked by title id only and category searches refuse it. |
 | `fileCoverage` | `bool` | may be omitted (see validation for conditions) | FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage. |
+| `season` | `bool` | may be omitted (see validation for conditions) | Season says the plugin can answer a whole season in one lookup. The console's "Pin a release for every episode" then asks it once for the season (the stream route for the season's first episode, with the season hint and no episode hint) and fills every episode row from that answer instead of asking per episode. Play still asks per episode. |
 
 
 ## Source: internal/plugins/contract.go#SourceMeta
@@ -7082,6 +7145,12 @@ type SourceMeta struct {
 	Search *SourceSearchMeta `json:"search,omitempty"`
 	// FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage.
 	FileCoverage bool `json:"fileCoverage,omitempty"`
+	// Season says the plugin can answer a whole season in one lookup. The
+	// console's "Pin a release for every episode" then asks it once for the
+	// season (the stream route for the season's first episode, with the
+	// season hint and no episode hint) and fills every episode row from that
+	// answer instead of asking per episode. Play still asks per episode.
+	Season bool `json:"season,omitempty"`
 }
 ``````
 
@@ -7209,6 +7278,17 @@ func (m Manifest) SourceSearch() *SourceSearchMeta {
 		return nil
 	}
 	return m.Ether.Contributes.Source.Search
+}
+``````
+
+## Source: internal/plugins/contract.go#Manifest.AnswersSeason
+
+``````
+// AnswersSeason reports a source plugin that answers a whole season in one
+// lookup (SourceMeta.Season).
+func (m Manifest) AnswersSeason() bool {
+	return m.Ether != nil && !m.Ether.Stremio && m.HasCapability(CapStreamSource) &&
+		m.Ether.Contributes.Source != nil && m.Ether.Contributes.Source.Season
 }
 ``````
 
@@ -24412,6 +24492,12 @@ func checkRoutes(ctx context.Context, rep *Report, man plugins.Manifest, plug *w
 				return ""
 			},
 		})
+		if man.AnswersSeason() {
+			// The season lookup: the season's first episode, the season hint and no episode hint.
+			season := fixtures[len(fixtures)-1]
+			season.path, season.query = "/stream/series/tt0012349:1:1.json", map[string][]string{"season": {"1"}, "imdbId": {"tt0012349"}}
+			fixtures = append(fixtures, season)
+		}
 	}
 
 	// List sources.
@@ -28247,6 +28333,9 @@ func validateContributes(m Manifest, add func(string, string)) {
 	if c.Source != nil && c.Source.FileCoverage &&
 		(!m.HasCapability(CapStreamSource) || !declaresFolderRead(m)) {
 		add("ether.contributes.source.fileCoverage", "needs a hosted stream_source with folders: read")
+	}
+	if c.Source != nil && c.Source.Season && !m.HasCapability(CapStreamSource) {
+		add("ether.contributes.source.season", "needs a stream_source")
 	}
 	if m.HasCapability(CapDebridProvider) && (c.Source == nil || c.Source.Class != "debrid") {
 		add("ether.contributes.source.class", "must be debrid for debrid_provider")
@@ -40309,6 +40398,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.contributes.source.search` | `object` | false | {"additionalProperties":false,"description":"Opt a stream_source plugin in to category searches (GET /ether/search). Ether routes an indexer_search with a category only to source plugins that declared one of the requested Newznab categories; a top category (3000) covers its subcategories (3010, 3040). Answers use the stream route's shape: lazy releases are listed on GET /ether/files/{id} and opened on GET /ether/open/{id}?file=\u0026fileIndex=; the bytes stream as a Range source on the plugin's permissions.network hosts.","required":["categories"]} |
 | `ether.contributes.source.search.categories` | `array` | true | {"maxItems":16,"minItems":1,"uniqueItems":true} |
 | `ether.contributes.source.search.lookups` | `array` | false | {"description":"Typed lookups the plugin answers (for example album or book); a caller's lookup fields reach the plugin as lookup.\u003cfield\u003e query parameters.","maxItems":8,"uniqueItems":true} |
+| `ether.contributes.source.season` | `boolean` | false | {"description":"Set when the plugin can answer a whole season in one lookup: asked for the stream route of a season's first episode with the season hint and no episode hint, it returns every release of that season, single episodes and packs. The console's Pin a release for every episode then asks it once per season and fills every episode row from that answer instead of asking per episode. Play still asks per episode. Leave it unset when a season lookup returns only packs."} |
 | `ether.contributes.subtitles` | `object` | false | {} |
 | `ether.contributes.subtitles.formats` | `array` | false | {} |
 | `ether.contributes.tools` | `array` | false | {} |
@@ -42372,6 +42462,10 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                     "categories"
                   ],
                   "type": "object"
+                },
+                "season": {
+                  "type": "boolean",
+                  "description": "Set when the plugin can answer a whole season in one lookup: asked for the stream route of a season's first episode with the season hint and no episode hint, it returns every release of that season, single episodes and packs. The console's Pin a release for every episode then asks it once per season and fills every episode row from that answer instead of asking per episode. Play still asks per episode. Leave it unset when a season lookup returns only packs."
                 }
               },
               "required": [
@@ -44011,6 +44105,13 @@ To serve Music or Books searches too, declare
 `{files: [{path, size}]}`) and `openStream` with `file` / `fileIndex`. Declare
 the host the opened URL lives on in `permissions.network`. See
 "Source plugins that answer category searches" in docs/plugin-kinds.md.
+
+If your upstream answers a whole season in one request, set
+`contributes.source.season: true`: "Pin a release for every episode" then
+asks the season lookup (`/stream/series/{id}:{season}:1.json` with the
+`season` hint and no `episode` hint) once and fills every episode from it.
+Play still asks per episode. See "Source plugins that answer a whole season"
+in docs/plugin-kinds.md.
 
 ### 4. Notification channel
 
@@ -69518,6 +69619,7 @@ type SetupStep struct {
 | `limits` | `map[string]any` | may be omitted (see validation for conditions) |  |
 | `search` | `*SourceSearchMeta` | may be omitted (see validation for conditions) | Search opts a stream_source plugin in to category searches: Ether asks GET /ether/search (Routes.SourceSearch) for the declared Newznab categories, such as 3000 (audio) or 7000 (books). |
 | `fileCoverage` | `bool` | may be omitted (see validation for conditions) | FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage. |
+| `season` | `bool` | may be omitted (see validation for conditions) | Season says the plugin answers a whole season in one lookup: asked for the season's first episode with the season hint and no episode hint, it returns every release of the season. The console's "Pin a release for every episode" then asks it once per season. Play still asks per episode. |
 
 
 ## Source: sdk/go/types.go#SourceMeta
@@ -69534,6 +69636,11 @@ type SourceMeta struct {
 	Search *SourceSearchMeta `json:"search,omitempty"`
 	// FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage.
 	FileCoverage bool `json:"fileCoverage,omitempty"`
+	// Season says the plugin answers a whole season in one lookup: asked for
+	// the season's first episode with the season hint and no episode hint, it
+	// returns every release of the season. The console's "Pin a release for
+	// every episode" then asks it once per season. Play still asks per episode.
+	Season bool `json:"season,omitempty"`
 }
 ``````
 
@@ -82432,6 +82539,8 @@ export interface SourceMeta {
   limits?: Record<string, unknown>;
   /** Opts a hosted folder stream source in to POST /ether/source/file-coverage. */
   fileCoverage?: boolean;
+  /** The plugin answers a whole season in one lookup (season hint, no episode hint), so "Pin a release for every episode" asks it once per season. Play still asks per episode. */
+  season?: boolean;
   /** Opts a stream_source plugin in to category searches answered by the `sourceSearch` route (GET /ether/search). */
   search?: SourceSearchMeta;
 }

@@ -331,9 +331,10 @@ func (c *Client) guardSearch(ctx context.Context, hostURL string, adaptive bool,
 	res, err := do(rctx)
 	elapsed := time.Since(started)
 	releaseHost()
-	if err != nil && (errors.Is(err, core.ErrBudgetExhausted) || callerLeft(ctx, elapsed)) {
-		// The caller went away, or a budget or rate-limit pause (which
-		// has its own back-off) refused the request: no verdict.
+	if err != nil && (errors.Is(err, core.ErrBudgetExhausted) || errors.Is(err, ErrSharedFailure) || callerLeft(ctx, elapsed)) {
+		// The caller went away, a budget or rate-limit pause (which has
+		// its own back-off) refused the request, or another request
+		// already reported this failure: no verdict.
 		settled = true
 		br.neutral(tk)
 		return res, err

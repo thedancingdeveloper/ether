@@ -375,6 +375,12 @@ type SourceMeta struct {
 	Search *SourceSearchMeta `json:"search,omitempty"`
 	// FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage.
 	FileCoverage bool `json:"fileCoverage,omitempty"`
+	// Season says the plugin can answer a whole season in one lookup. The
+	// console's "Pin a release for every episode" then asks it once for the
+	// season (the stream route for the season's first episode, with the
+	// season hint and no episode hint) and fills every episode row from that
+	// answer instead of asking per episode. Play still asks per episode.
+	Season bool `json:"season,omitempty"`
 }
 
 // FileCoverageRequest asks which entries are already matched. Paths are up to
@@ -447,6 +453,13 @@ func (m Manifest) SourceSearch() *SourceSearchMeta {
 		return nil
 	}
 	return m.Ether.Contributes.Source.Search
+}
+
+// AnswersSeason reports a source plugin that answers a whole season in one
+// lookup (SourceMeta.Season).
+func (m Manifest) AnswersSeason() bool {
+	return m.Ether != nil && !m.Ether.Stremio && m.HasCapability(CapStreamSource) &&
+		m.Ether.Contributes.Source != nil && m.Ether.Contributes.Source.Season
 }
 
 // ChannelsMeta is mandatory for livetv_channels.

@@ -742,6 +742,68 @@ every other add-on keeps refusing scoped searches:
 A `pluginRelease` handed back by a caller is honoured only for an enabled
 plugin that declares `source.search`.
 
+### Source plugins that answer a whole season
+
+The console's "Pin a release for every episode" lists every aired episode of
+a season. By default it asks each source per episode
+(`/stream/series/{id}:{season}:{episode}.json`, up to four at a time) and once
+more for season packs: the season's first episode (`{id}:{season}:1`) with the
+`season` query hint and no `episode` hint. A source that answers that season
+lookup with every release of the season, single episodes as well as packs,
+declares it:
+
+```json
+"contributes": {
+  "source": { "class": "indexer", "season": true }
+}
+```
+
+Ether then asks it at most once per drawer open for that season, and fills
+the pack list and every episode row from that one answer instead of asking
+per episode. Rows already cached from an earlier search need no call at all.
+A show whose TVDB season numbering differs from the drawer's also asks the
+TVDB season, for packs only, as the pack lookup always has.
+
+An episode row takes the answer's single-episode releases whose names number
+that episode (a range such as `S01E02-E03` counts for both episodes). A stream
+that plays a file (`ether.file`, or a `behaviorHints.filename`) is placed by
+the file's own episode numbers, so a range name on a single-episode file does
+not put it on the other episodes. For a stream with `ether.file`, both its
+release name and its file name must name this show or no show at all (a file
+named `S01E02.mkv` names none). The releases then go through the same title,
+season and episode checks as an episode lookup's results. Releases named only
+by a miniseries part or an episode title, without episode numbers, are not
+placed from a season answer.
+
+The drawer's episode searches use their own lookups, and their rows are not
+cached or recorded as an episode's answer. A live search for the same episode
+that is still waiting on another source can show the drawer's rows in the
+meantime. The drawer leaves the season answer's releases out of what it
+records by release, so another source's copy of the same release in that
+drawer is left out with it.
+
+If the season lookup fails, the one call is charged and counts as one failure
+against your source; the source's usage statistics also count the episode
+searches that read it as failed searches. Every episode search of your source
+in that drawer fails with it, and Ether does not fall back to asking per
+episode. As when an episode lookup fails, an episode left with no results and
+an error fails the drawer; because one season call stands for every episode of
+your source, a season timeout can fail a drawer in which other episodes had
+results.
+
+Play is unchanged: it makes its own call for its one episode and never joins
+the drawer's lookup. A hosted plugin limited to one instance serves one call at
+a time, so a Play can queue behind the drawer, as it can behind the drawer's
+episode lookups today.
+
+Set it when your upstream answers a season search with every release of the
+season and asking it per episode costs calls or rate limit. Leave it unset
+when your season lookup returns only packs, or the drawer shows no
+single-episode releases from your source. Specials (season 0), titles your
+source can only be asked about by an anime database id, and episodes that
+also have to be asked by another numbering (absolute or alias numbers) are
+still asked per episode.
+
 `ResolveSources({kind: "usenet_check", candidate})` (or `nzbRef`) checks an
 NZB's article availability before your resolver offers it, returning a single
 candidate with `usenetCheck: {available, checked, missing, cached?,

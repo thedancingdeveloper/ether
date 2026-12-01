@@ -90,6 +90,14 @@ func TestManifestValidate(t *testing.T) {
 			m.Ether.Capabilities = []Capability{CapStreamSource}
 			m.Ether.Contributes.Source = &SourceMeta{Class: "direct", FileCoverage: true}
 		}, "ether.contributes.source.fileCoverage"},
+		{"season source", func(m *Manifest) {
+			m.Ether.Kind = KindSource
+			m.Ether.Capabilities = []Capability{CapStreamSource}
+			m.Ether.Contributes.Source = &SourceMeta{Class: "indexer", Season: true}
+		}, ""},
+		{"season needs stream source", func(m *Manifest) {
+			m.Ether.Contributes.Source = &SourceMeta{Class: "indexer", Season: true}
+		}, "ether.contributes.source.season"},
 		{"livetv needs test", func(m *Manifest) {
 			m.Ether.Kind = KindLiveTVSource
 			m.Ether.Capabilities = []Capability{CapLiveTV}

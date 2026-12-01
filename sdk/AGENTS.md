@@ -476,6 +476,13 @@ To serve Music or Books searches too, declare
 the host the opened URL lives on in `permissions.network`. See
 "Source plugins that answer category searches" in docs/plugin-kinds.md.
 
+If your upstream answers a whole season in one request, set
+`contributes.source.season: true`: "Pin a release for every episode" then
+asks the season lookup (`/stream/series/{id}:{season}:1.json` with the
+`season` hint and no `episode` hint) once and fills every episode from it.
+Play still asks per episode. See "Source plugins that answer a whole season"
+in docs/plugin-kinds.md.
+
 ### 4. Notification channel
 
 ```sh

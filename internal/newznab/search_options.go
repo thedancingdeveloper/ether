@@ -637,6 +637,11 @@ func (m *Manager) searchClientCoalescedWith(ctx context.Context, cl *Client, req
 	if req.Fresh {
 		key += "|fresh"
 	}
+	if cl.answersSeason(ctx) {
+		// Answered from this drawer's season lookup: Play and other drawers
+		// must not join it, wait for it or take its rows.
+		key += "|season:" + core.SeasonLookupFrom(ctx).ID()
+	}
 	return m.flights.run(ctx, key, arrived, func(ctx context.Context) ([]core.Release, error) {
 		return cl.SearchWith(ctx, req, arrived)
 	})

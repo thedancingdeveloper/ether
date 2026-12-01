@@ -116,6 +116,27 @@ type RecentBackend interface {
 	Recent(ctx context.Context, reserve func(context.Context, string) error) ([]core.Release, error)
 }
 
+// SeasonBackend is a Backend that answers the searches of a console season
+// lookup (core.SeasonLookup) from one season lookup: a source plugin that
+// declared ether.contributes.source.season.
+type SeasonBackend interface {
+	AnswersSeason(ctx context.Context) bool
+}
+
+// ErrSharedFailure marks a request whose answer was another request's
+// failed lookup (a row of a season lookup). That request already counted
+// the failure and any rate-limit pause, so this one leaves both alone.
+var ErrSharedFailure = errors.New("the shared lookup this request reads failed")
+
+// SharedFailure is err, read by a request that shares it: it has err's
+// message and causes, and is also ErrSharedFailure.
+func SharedFailure(err error) error { return sharedFailure{err} }
+
+type sharedFailure struct{ err error }
+
+func (e sharedFailure) Error() string   { return e.err.Error() }
+func (e sharedFailure) Unwrap() []error { return []error{ErrSharedFailure, e.err} }
+
 // Client is one configured Newznab indexer. It implements core.Indexer.
 type Client struct {
 	cfg config.Indexer
@@ -2622,6 +2643,20 @@ func (c *Client) checkSearchCategory(ctx context.Context, cfg config.Indexer, ca
 	return ErrCategoryUnsupported
 }
 
+// answersSeason reports an add-on row whose searches inside ctx's season
+// lookup share one season answer.
+func (c *Client) answersSeason(ctx context.Context) bool {
+	if core.SeasonLookupFrom(ctx) == nil || !c.Config().IsAddon() {
+		return false
+	}
+	b, err := c.backend()
+	if err != nil {
+		return false
+	}
+	sb, ok := b.(SeasonBackend)
+	return ok && sb.AnswersSeason(ctx)
+}
+
 // backend returns the search backend of a built-in site or addon.
 func (c *Client) backend() (Backend, error) {
 	if c.backends == nil {
@@ -2707,7 +2742,7 @@ func (c *Client) stampBackend(ctx context.Context, kind string, run func(context
 	})
 	if err != nil {
 		var rl *RateLimitError
-		if errors.As(err, &rl) {
+		if errors.As(err, &rl) && !errors.Is(err, ErrSharedFailure) {
 			err = c.recordRateLimit(ctx, rl.RetryAfter, err)
 		}
 	} else if rl := prl.get(); rl != nil {

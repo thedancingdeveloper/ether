@@ -63,6 +63,8 @@ type streamTestEnv struct {
 	rts     map[string]*fakePluginRuntime
 	mu      sync.Mutex
 	nzb     *newznab.Manager
+	// observe, when set, sees what the resolver records from a search.
+	observe func(*core.Title, []core.Release)
 }
 
 // syncRows keeps one add-on indexer row per stream-capable plugin, as the
@@ -162,7 +164,14 @@ func newStreamTestEnv(t *testing.T) *streamTestEnv {
 	debIdx.SetUsenetReady(func() bool {
 		return ss.HasEnabledPlugins(context.Background())
 	})
-	res := resolver.New(debIdx, media, db, cfg, resolver.Options{Logger: log})
+	res := resolver.New(debIdx, media, db, cfg, resolver.Options{Logger: log, SearchObserved: func(_ context.Context, t *core.Title, rs []core.Release) {
+		env.mu.Lock()
+		observe := env.observe
+		env.mu.Unlock()
+		if observe != nil {
+			observe(t, rs)
+		}
+	}})
 	t.Cleanup(func() { res.Close() })
 
 	env.sources = ss

@@ -536,6 +536,8 @@ func (s *Service) SeasonReleases(ctx context.Context, season *core.Title, episod
 		showKey = season.ShowKey
 		seasonNum = season.Season
 	}
+	// A source that answers whole seasons is asked once for this view.
+	ctx = core.WithSeasonLookup(ctx)
 	start := time.Now()
 	cutoff := s.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
 	eps := make([]core.Title, 0, len(episodes))
@@ -660,7 +662,10 @@ func (s *Service) SeasonReleases(ctx context.Context, season *core.Title, episod
 		}
 		s.rememberReleases(ep, results)
 		if s.searchObserved != nil {
-			s.searchObserved(ctx, ep, results)
+			// A release placed from a season answer is not what this
+			// episode's own lookup returned, so it is not recorded for Play.
+			lookup := core.SeasonLookupFrom(ctx)
+			s.searchObserved(ctx, ep, slices.DeleteFunc(slices.Clone(results), func(r core.Release) bool { return lookup.Derived(r.GUID) }))
 		}
 		req := core.ResolveRequest{Title: ep, Client: caps}
 		epOut := ConsoleSeasonEpisode{

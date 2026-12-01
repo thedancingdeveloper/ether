@@ -647,6 +647,11 @@ type SourceMeta struct {
 	Search *SourceSearchMeta `json:"search,omitempty"`
 	// FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage.
 	FileCoverage bool `json:"fileCoverage,omitempty"`
+	// Season says the plugin answers a whole season in one lookup: asked for
+	// the season's first episode with the season hint and no episode hint, it
+	// returns every release of the season. The console's "Pin a release for
+	// every episode" then asks it once per season. Play still asks per episode.
+	Season bool `json:"season,omitempty"`
 }
 
 // FileCoverageRequest asks which entries are already matched. Paths are up to

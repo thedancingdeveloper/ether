@@ -2001,6 +2001,10 @@
                     "categories"
                   ],
                   "type": "object"
+                },
+                "season": {
+                  "type": "boolean",
+                  "description": "Set when the plugin can answer a whole season in one lookup: asked for the stream route of a season's first episode with the season hint and no episode hint, it returns every release of that season, single episodes and packs. The console's Pin a release for every episode then asks it once per season and fills every episode row from that answer instead of asking per episode. Play still asks per episode. Leave it unset when a season lookup returns only packs."
                 }
               },
               "required": [

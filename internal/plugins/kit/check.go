@@ -1148,6 +1148,12 @@ func checkRoutes(ctx context.Context, rep *Report, man plugins.Manifest, plug *w
 				return ""
 			},
 		})
+		if man.AnswersSeason() {
+			// The season lookup: the season's first episode, the season hint and no episode hint.
+			season := fixtures[len(fixtures)-1]
+			season.path, season.query = "/stream/series/tt0012349:1:1.json", map[string][]string{"season": {"1"}, "imdbId": {"tt0012349"}}
+			fixtures = append(fixtures, season)
+		}
 	}
 
 	// List sources.

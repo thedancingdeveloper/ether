@@ -682,3 +682,39 @@ func TestCheckDebridCacheHintsSearchRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckAsksASeasonSourceForASeason(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "season-source")
+	if err := Scaffold(TemplateOptions{Dir: dir, Kind: "source", Lang: "ts"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var man map[string]any
+	if err := json.Unmarshal(raw, &man); err != nil {
+		t.Fatal(err)
+	}
+	man["ether"].(map[string]any)["contributes"].(map[string]any)["source"].(map[string]any)["season"] = true
+	if raw, err = json.MarshalIndent(man, "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := Check(context.Background(), pkg)
+	if !rep.OK {
+		t.Fatalf("season source failed Check:\n%s", rep.Text())
+	}
+	for _, rt := range rep.Routes {
+		if rt.Route == "/stream/series/tt0012349:1:1.json" && rt.OK {
+			return
+		}
+	}
+	t.Fatalf("Check did not ask the season lookup: %+v", rep.Routes)
+}

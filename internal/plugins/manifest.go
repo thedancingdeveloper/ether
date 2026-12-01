@@ -645,6 +645,9 @@ func validateContributes(m Manifest, add func(string, string)) {
 		(!m.HasCapability(CapStreamSource) || !declaresFolderRead(m)) {
 		add("ether.contributes.source.fileCoverage", "needs a hosted stream_source with folders: read")
 	}
+	if c.Source != nil && c.Source.Season && !m.HasCapability(CapStreamSource) {
+		add("ether.contributes.source.season", "needs a stream_source")
+	}
 	if m.HasCapability(CapDebridProvider) && (c.Source == nil || c.Source.Class != "debrid") {
 		add("ether.contributes.source.class", "must be debrid for debrid_provider")
 	}

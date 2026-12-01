@@ -290,6 +290,8 @@ export interface SourceMeta {
   limits?: Record<string, unknown>;
   /** Opts a hosted folder stream source in to POST /ether/source/file-coverage. */
   fileCoverage?: boolean;
+  /** The plugin answers a whole season in one lookup (season hint, no episode hint), so "Pin a release for every episode" asks it once per season. Play still asks per episode. */
+  season?: boolean;
   /** Opts a stream_source plugin in to category searches answered by the `sourceSearch` route (GET /ether/search). */
   search?: SourceSearchMeta;
 }
