@@ -110,6 +110,16 @@ func (s *source) playAheadLoop() {
 				s.mu.Lock()
 				c.playNext = max(c.playNext, to)
 				s.mu.Unlock()
+				s.e.log.Debug("stream: playahead batch",
+					"release", s.fo.cacheID,
+					"name", s.plan.name,
+					"from", from,
+					"to", to,
+					"bytes", to-from,
+					"parallel", parallel,
+					"buffered_ahead", s.BufferedAhead(),
+					"depth", s.playAheadBytes(),
+				)
 			}
 			if err != nil && !isMissing(err) {
 				s.e.log.Debug("playback read-ahead failed", "name", s.plan.name, "err", err)

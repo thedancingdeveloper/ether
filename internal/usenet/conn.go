@@ -55,6 +55,9 @@ type DialOptions struct {
 	BytesRead *atomic.Int64
 	// OnPhase receives durations for tcp, tls, greeting, and auth setup phases.
 	OnPhase func(string, time.Duration)
+	// OnIPv4Fallback is called when a dual-stack tcp dial fails and falls back
+	// to tcp4, receiving the initial dial error.
+	OnIPv4Fallback func(error)
 	// OnStatus receives the raw server status line for trace diagnostics.
 	OnStatus func(string)
 	// OnCommand receives a protocol command before it is sent. AUTHINFO
@@ -152,6 +155,9 @@ func Dial(ctx context.Context, o DialOptions) (*Conn, error) {
 	phaseStart := time.Now()
 	raw, err := dial(dctx, "tcp", addr)
 	if err != nil && shouldFallbackIPv4(ctx, o.Host, err) {
+		if o.OnIPv4Fallback != nil {
+			o.OnIPv4Fallback(err)
+		}
 		fbCtx, fbCancel := context.WithTimeout(ctx, o.Timeout)
 		defer fbCancel()
 		if fbConn, fbErr := dial(fbCtx, "tcp4", addr); fbErr == nil {
