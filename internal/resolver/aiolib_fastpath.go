@@ -39,23 +39,30 @@ func (s *Service) validatedLibrary() ValidatedLibrary {
 // release or an unreadable stored NZB).
 func (s *Service) resolveValidated(ctx context.Context, req core.ResolveRequest, profile core.QualityProfile) *core.Resolution {
 	lib := s.validatedLibrary()
-	if lib == nil || req.Title == nil || req.Prefer != "" || req.PreferredOnly || len(req.Exclude) > 0 || len(req.ExcludeReleases) > 0 {
+	if lib == nil || req.Title == nil {
+		return nil
+	}
+	if req.Prefer != "" || req.PreferredOnly || len(req.Exclude) > 0 || len(req.ExcludeReleases) > 0 {
+		s.logger().Debug("resolver: fast-path skipped", "title_key", req.Title.Key, "reason", "explicit_or_failover")
 		return nil
 	}
 	t := req.Title
 	v, err := lib.ReadyRelease(ctx, int64(t.Key), t.Season, t.Episode, profile.Name)
 	if err != nil {
 		if !errors.Is(err, aiolib.ErrNotFound) {
-			s.log.Warn("validated release lookup failed", "title", t.Key, "err", err)
+			s.logger().Warn("validated release lookup failed", "title", t.Key, "err", err)
+		} else {
+			s.logger().Debug("resolver: fast-path miss", "title_key", t.Key, "profile", profile.Name, "reason", "not_found")
 		}
 		return nil
 	}
 	if s.isBad(v.ReleaseID) {
+		s.logger().Debug("resolver: fast-path miss", "title_key", t.Key, "profile", profile.Name, "release", v.ReleaseID, "reason", "marked_bad")
 		return nil
 	}
 	nzb, err := lib.LoadNZB(ctx, v.NZBBlobKey)
 	if err != nil || len(nzb) == 0 {
-		s.log.Warn("validated release nzb unreadable; falling back", "title", t.Key, "release", v.ReleaseID, "err", err)
+		s.logger().Warn("validated release nzb unreadable; falling back", "title", t.Key, "release", v.ReleaseID, "err", err)
 		return nil
 	}
 	return &core.Resolution{
