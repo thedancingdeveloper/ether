@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
@@ -50,6 +51,15 @@ const (
 	// DefaultInitialRecheckInterval is the initial next_check_at offset for a
 	// newly validated release (stage 0 -> 1 day).
 	DefaultInitialRecheckInterval = 24 * time.Hour
+
+	// DefaultConnectionsPerWorker is the assumed NNTP connection footprint per
+	// concurrent validation job (matching usenet.Fetcher.StatStream's 4 STAT
+	// connections per batch).
+	DefaultConnectionsPerWorker = 4
+
+	// DefaultMaxQueueConcurrency caps dynamically sized parallel validation
+	// workers so misconfigured pools cannot spawn unbounded goroutines.
+	DefaultMaxQueueConcurrency = 128
 )
 
 // ReasonPriority returns the numeric priority rank of a validation_queue
@@ -420,18 +430,30 @@ type IndexerBudgetStatus struct {
 
 // QueueWorkerDeps groups the dependencies of QueueWorker.
 type QueueWorkerDeps struct {
-	Store     *Store
-	Indexers  IndexerProvider
-	Validator ReleaseValidator
-	NZBStore  NZBStore
-	Prober    ReleaseProber    // optional; fetches head/tail & container probe before marking ready
-	Blocklist ReleaseBlocklist // optional; recommended in production (*resolver.Service)
-	Ranker    CandidateRanker  // optional; defaults to DefaultRankCandidates
-	Targets   TargetResolver   // optional; defaults to Monitor-based target resolution
+	Store          *Store
+	Indexers       IndexerProvider
+	Validator      ReleaseValidator
+	NZBStore       NZBStore
+	Prober         ReleaseProber              // optional; fetches head/tail & container probe before marking ready
+	Blocklist      ReleaseBlocklist           // optional; recommended in production (*resolver.Service)
+	Ranker         CandidateRanker            // optional; defaults to DefaultRankCandidates
+	Targets        TargetResolver             // optional; defaults to Monitor-based target resolution
+	Connections    ConnectionCapacityProvider // optional; dynamically scales worker concurrency (*usenet.Fetcher)
+	PlaybackActive func() bool                // optional; throttles concurrency while live playback is active
 }
 
 // QueueWorkerOptions configures QueueWorker. Zero values take sensible defaults.
 type QueueWorkerOptions struct {
+	// Concurrency sets an explicit parallel worker count. When <= 0,
+	// concurrency is dynamically derived from available NNTP connections
+	// (Connections.MaxConnections() / ConnectionsPerWorker), falling back to 1.
+	Concurrency int
+	// ConnectionsPerWorker is the NNTP connection budget assumed per parallel
+	// worker when sizing dynamically. Defaults to DefaultConnectionsPerWorker (4).
+	ConnectionsPerWorker int
+	// MaxConcurrency caps the effective worker concurrency.
+	// Defaults to DefaultMaxQueueConcurrency (128).
+	MaxConcurrency int
 	// InteractiveReserve is the fraction (0, 1] of each indexer's daily API
 	// limit reserved strictly for interactive / play-time searches.
 	// Defaults to DefaultInteractiveReserve (0.20).
@@ -469,17 +491,19 @@ type QueueWorkerOptions struct {
 // QueueWorker processes validation_queue jobs in priority order while
 // enforcing per-indexer daily API budgets and interactive quota reservation.
 type QueueWorker struct {
-	store     *Store
-	indexers  IndexerProvider
-	validator ReleaseValidator
-	nzbStore  NZBStore
-	prober    ReleaseProber
-	blocklist ReleaseBlocklist
-	ranker    CandidateRanker
-	targets   TargetResolver
-	opts      QueueWorkerOptions
-	log       *slog.Logger
-	wakeCh    chan struct{}
+	store          *Store
+	indexers       IndexerProvider
+	validator      ReleaseValidator
+	nzbStore       NZBStore
+	prober         ReleaseProber
+	blocklist      ReleaseBlocklist
+	ranker         CandidateRanker
+	targets        TargetResolver
+	connections    ConnectionCapacityProvider
+	playbackActive func() bool
+	opts           QueueWorkerOptions
+	log            *slog.Logger
+	wakeCh         chan struct{}
 }
 
 // NewQueueWorker validates dependencies and constructs a QueueWorker.
@@ -495,6 +519,12 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 	}
 	if deps.NZBStore == nil {
 		return nil, errors.New("aiolib: nzb store required")
+	}
+	if opts.ConnectionsPerWorker <= 0 {
+		opts.ConnectionsPerWorker = DefaultConnectionsPerWorker
+	}
+	if opts.MaxConcurrency <= 0 {
+		opts.MaxConcurrency = DefaultMaxQueueConcurrency
 	}
 	if opts.InteractiveReserve <= 0 {
 		opts.InteractiveReserve = DefaultInteractiveReserve
@@ -538,19 +568,51 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 	if ranker == nil {
 		ranker = CandidateRankerFunc(DefaultRankCandidates)
 	}
+	conns := deps.Connections
+	if conns == nil {
+		if cp, ok := deps.Validator.(ConnectionCapacityProvider); ok {
+			conns = cp
+		}
+	}
 	return &QueueWorker{
-		store:     deps.Store,
-		indexers:  deps.Indexers,
-		validator: deps.Validator,
-		nzbStore:  deps.NZBStore,
-		prober:    deps.Prober,
-		blocklist: deps.Blocklist,
-		ranker:    ranker,
-		targets:   deps.Targets,
-		opts:      opts,
-		log:       log,
-		wakeCh:    make(chan struct{}, 1),
+		store:          deps.Store,
+		indexers:       deps.Indexers,
+		validator:      deps.Validator,
+		nzbStore:       deps.NZBStore,
+		prober:         deps.Prober,
+		blocklist:      deps.Blocklist,
+		ranker:         ranker,
+		targets:        deps.Targets,
+		connections:    conns,
+		playbackActive: deps.PlaybackActive,
+		opts:           opts,
+		log:            log,
+		wakeCh:         make(chan struct{}, 1),
 	}, nil
+}
+
+// TargetConcurrency returns the current desired number of parallel validation
+// workers based on explicit configuration, live NNTP connection pool capacity,
+// and whether live playback is active.
+func (w *QueueWorker) TargetConcurrency() int {
+	limit := 1
+	if w.opts.Concurrency > 0 {
+		limit = w.opts.Concurrency
+	} else if w.connections != nil {
+		if conns := w.connections.MaxConnections(); conns > 0 {
+			limit = conns / w.opts.ConnectionsPerWorker
+		}
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	if limit > w.opts.MaxConcurrency {
+		limit = w.opts.MaxConcurrency
+	}
+	if w.playbackActive != nil && w.playbackActive() {
+		return 1
+	}
+	return limit
 }
 
 // Wake nudges a running QueueWorker loop to check for queued jobs immediately.
@@ -607,9 +669,9 @@ func (w *QueueWorker) BudgetStatus(ctx context.Context) ([]IndexerBudgetStatus, 
 	return out, nil
 }
 
-// Run loops claiming and executing queued validation jobs until ctx is
-// cancelled. On startup, if StaleTimeout > 0, it returns stale running jobs
-// back to queued.
+// Run loops claiming and executing queued validation jobs in parallel (up to
+// TargetConcurrency) until ctx is cancelled. On startup, if StaleTimeout > 0,
+// it returns stale running jobs back to queued.
 func (w *QueueWorker) Run(ctx context.Context) error {
 	if w.opts.StaleTimeout > 0 {
 		cutoff := w.opts.Now().Add(-w.opts.StaleTimeout).Unix()
@@ -623,20 +685,84 @@ func (w *QueueWorker) Run(ctx context.Context) error {
 	timer := time.NewTimer(w.opts.PollInterval)
 	defer timer.Stop()
 
+	doneCh := make(chan struct{}, w.opts.MaxConcurrency)
+	var (
+		wg       sync.WaitGroup
+		inFlight int
+	)
+	defer wg.Wait()
+
+	drainDone := func() {
+		for {
+			select {
+			case <-doneCh:
+				inFlight--
+			default:
+				return
+			}
+		}
+	}
+
 	for {
+		drainDone()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		_, worked, err := w.RunOnce(ctx)
-		if err != nil && ctx.Err() != nil {
-			return ctx.Err()
+
+		limit := w.TargetConcurrency()
+		queueEmpty := false
+		for inFlight < limit {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			job, err := w.store.ClaimNextPrioritized(ctx)
+			if errors.Is(err, ErrNotFound) {
+				queueEmpty = true
+				break
+			}
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				w.log.Warn("aiolib: claim validation job error", "err", err)
+				queueEmpty = true
+				break
+			}
+			inFlight++
+			wg.Add(1)
+			go func(j QueueItem) {
+				defer wg.Done()
+				defer func() { doneCh <- struct{}{} }()
+				_, perr := w.processJob(ctx, j)
+				if perr != nil && ctx.Err() == nil {
+					w.log.Warn("aiolib: queue job execution error", "job_id", j.ID, "err", perr)
+				}
+			}(job)
+			drainDone()
+			limit = w.TargetConcurrency()
 		}
-		if err != nil {
-			w.log.Warn("aiolib: queue job execution error", "err", err)
-		}
-		if worked {
+
+		if inFlight >= limit && !queueEmpty {
+			// Backpressure: at target concurrency; wait for a worker to finish
+			// or for a wake/poll signal in case available capacity increased.
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(w.opts.PollInterval)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-doneCh:
+				inFlight--
+			case <-w.wakeCh:
+			case <-timer.C:
+			}
 			continue
 		}
+
 		if !timer.Stop() {
 			select {
 			case <-timer.C:
@@ -644,11 +770,22 @@ func (w *QueueWorker) Run(ctx context.Context) error {
 			}
 		}
 		timer.Reset(w.opts.PollInterval)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-w.wakeCh:
-		case <-timer.C:
+		if inFlight > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-doneCh:
+				inFlight--
+			case <-w.wakeCh:
+			case <-timer.C:
+			}
+		} else {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-w.wakeCh:
+			case <-timer.C:
+			}
 		}
 	}
 }

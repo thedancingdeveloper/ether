@@ -75,6 +75,12 @@ type BatchStatter interface {
 	StatMany(ctx context.Context, messageIDs []string) (map[string]bool, error)
 }
 
+// ConnectionCapacityProvider reports the total available NNTP connections
+// across configured Usenet servers. *usenet.Fetcher satisfies this directly.
+type ConnectionCapacityProvider interface {
+	MaxConnections() int
+}
+
 // ValidatorOptions configures a Validator. Zero fields take defaults.
 type ValidatorOptions struct {
 	// BatchSize is how many message-IDs are pipelined per STAT batch.
@@ -119,6 +125,15 @@ func NewValidator(fetcher ArticleFetcher, opts ValidatorOptions) (*Validator, er
 		opts.Now = time.Now
 	}
 	return &Validator{fetcher: fetcher, opts: opts}, nil
+}
+
+// MaxConnections returns the underlying fetcher's configured NNTP connection
+// capacity when it implements ConnectionCapacityProvider, or 0 otherwise.
+func (v *Validator) MaxConnections() int {
+	if cp, ok := v.fetcher.(ConnectionCapacityProvider); ok {
+		return cp.MaxConnections()
+	}
+	return 0
 }
 
 // Validate parses nzbData via internal/nzb and runs full-article STAT plus

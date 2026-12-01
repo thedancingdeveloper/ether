@@ -20,9 +20,11 @@ import (
 
 // Compile-time checks for QueueWorker's interfaces and adapters.
 var (
-	_ ReleaseValidator = (*Validator)(nil)
-	_ NZBStore         = (*BlobCacheNZBStore)(nil)
-	_ NZBStore         = (*DurableNZBStore)(nil)
+	_ ReleaseValidator           = (*Validator)(nil)
+	_ ConnectionCapacityProvider = (*Validator)(nil)
+	_ ConnectionCapacityProvider = (*usenet.Fetcher)(nil)
+	_ NZBStore                   = (*BlobCacheNZBStore)(nil)
+	_ NZBStore                   = (*DurableNZBStore)(nil)
 )
 
 // fakeIndexer is an in-memory BudgetedIndexer for queue worker tests.
@@ -1006,5 +1008,345 @@ func TestQueueWorkerBudgetStatusAndConstructorValidation(t *testing.T) {
 	}
 	if statuses[1].Indexer != "auto-idx" || statuses[1].DailyCap != 0 || statuses[1].BackgroundLimit != 0 || statuses[1].BackgroundCalls != 1 || statuses[1].BackgroundRemaining != 0 {
 		t.Fatalf("unexpected uncapped budget status: %+v", statuses[1])
+	}
+}
+
+type fakeConnCapacity struct {
+	conns atomic.Int32
+}
+
+func (f *fakeConnCapacity) MaxConnections() int {
+	return int(f.conns.Load())
+}
+
+type fakeCapacityValidator struct {
+	validate func(ctx context.Context, nzbData []byte) (Verdict, error)
+	conns    atomic.Int32
+}
+
+func (f *fakeCapacityValidator) Validate(ctx context.Context, nzbData []byte) (Verdict, error) {
+	return f.validate(ctx, nzbData)
+}
+
+func (f *fakeCapacityValidator) MaxConnections() int {
+	return int(f.conns.Load())
+}
+
+func TestQueueWorker_TargetConcurrencyScaling(t *testing.T) {
+	s, c := newTestStore(t)
+	idx := &fakeIndexer{name: "nzbgeek", dailyCap: 0}
+	nzbStore, _ := newTestBlobNZBStore(t)
+
+	capProvider := &fakeConnCapacity{}
+	var playbackActive atomic.Bool
+
+	val := &fakeCapacityValidator{
+		validate: func(context.Context, []byte) (Verdict, error) {
+			return Verdict{Status: StatusComplete}, nil
+		},
+	}
+	w, err := NewQueueWorker(QueueWorkerDeps{
+		Store:          s,
+		Indexers:       StaticIndexers(idx),
+		Validator:      val,
+		NZBStore:       nzbStore,
+		Connections:    capProvider,
+		PlaybackActive: playbackActive.Load,
+	}, QueueWorkerOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		conns int32
+		want  int
+	}{
+		{0, 1},
+		{2, 1},
+		{4, 1},
+		{20, 5},
+		{200, 50},
+		{400, 100},
+		{1000, DefaultMaxQueueConcurrency},
+	}
+	for _, tc := range cases {
+		capProvider.conns.Store(tc.conns)
+		if got := w.TargetConcurrency(); got != tc.want {
+			t.Fatalf("conns=%d: TargetConcurrency() = %d, want %d", tc.conns, got, tc.want)
+		}
+	}
+
+	// Active playback throttles concurrency to 1 regardless of pool size.
+	capProvider.conns.Store(400)
+	playbackActive.Store(true)
+	if got := w.TargetConcurrency(); got != 1 {
+		t.Fatalf("playback active: TargetConcurrency() = %d, want 1", got)
+	}
+	playbackActive.Store(false)
+	if got := w.TargetConcurrency(); got != 100 {
+		t.Fatalf("playback inactive: TargetConcurrency() = %d, want 100", got)
+	}
+
+	// Auto-discovery from Validator when deps.Connections is omitted.
+	val.conns.Store(400)
+	wAuto, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idx),
+		Validator: val,
+		NZBStore:  nzbStore,
+	}, QueueWorkerOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wAuto.TargetConcurrency(); got != 100 {
+		t.Fatalf("auto-discovered validator capacity: TargetConcurrency() = %d, want 100", got)
+	}
+
+	// Explicit Concurrency option overrides dynamic calculation.
+	wExplicit, err := NewQueueWorker(QueueWorkerDeps{
+		Store:       s,
+		Indexers:    StaticIndexers(idx),
+		Validator:   val,
+		NZBStore:    nzbStore,
+		Connections: capProvider,
+	}, QueueWorkerOptions{Now: c.now, Concurrency: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wExplicit.TargetConcurrency(); got != 12 {
+		t.Fatalf("explicit concurrency: TargetConcurrency() = %d, want 12", got)
+	}
+}
+
+func TestQueueWorker_ParallelRunThroughputAndBackpressure(t *testing.T) {
+	ctx := context.Background()
+	s, c := newTestStore(t)
+
+	const totalJobs = 24
+	const targetWorkers = 8
+	const connCount = targetWorkers * DefaultConnectionsPerWorker // 32 -> 8 workers
+
+	idx := &fakeIndexer{
+		name:     "nzbgeek",
+		dailyCap: 0,
+		searchHook: func(_ context.Context, req core.SearchRequest) ([]core.Release, error) {
+			id := fmt.Sprintf("rel-%d", req.IDs.TMDB)
+			return []core.Release{{
+				ID:       id,
+				Name:     fmt.Sprintf("Movie.%d.1080p", req.IDs.TMDB),
+				Protocol: core.ProtocolUsenet,
+				Size:     1 << 30,
+				Score:    100,
+			}}, nil
+		},
+		nzbs: map[string][]byte{},
+	}
+	jobIDs := make([]int64, 0, totalJobs)
+	for i := 1; i <= totalJobs; i++ {
+		mon, err := s.UpsertMonitor(ctx, Monitor{
+			CatalogKey:     int64(1000 + i),
+			MediaType:      MediaMovie,
+			TMDBID:         int64(1000 + i),
+			QualityProfile: "1080p",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx.nzbs[fmt.Sprintf("rel-%d", mon.TMDBID)] = []byte("<nzb/>")
+		job, _, err := s.Enqueue(ctx, mon.CatalogKey, 0, 0, ReasonInitial, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobIDs = append(jobIDs, job.ID)
+	}
+
+	var (
+		inFlight atomic.Int32
+		peak     atomic.Int32
+		done     atomic.Int32
+	)
+	allDone := make(chan struct{})
+	val := &fakeCapacityValidator{
+		validate: func(vctx context.Context, _ []byte) (Verdict, error) {
+			cur := inFlight.Add(1)
+			for {
+				prev := peak.Load()
+				if cur <= prev || peak.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+
+			select {
+			case <-vctx.Done():
+				return Verdict{Err: vctx.Err()}, vctx.Err()
+			case <-time.After(25 * time.Millisecond):
+			}
+			if done.Add(1) == totalJobs {
+				close(allDone)
+			}
+			return Verdict{Status: StatusComplete, TotalArticles: 10, CheckedArticles: 10}, nil
+		},
+	}
+	val.conns.Store(connCount)
+
+	nzbStore, _ := newTestBlobNZBStore(t)
+	worker, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idx),
+		Validator: val,
+		NZBStore:  nzbStore,
+	}, QueueWorkerOptions{
+		Now:          c.now,
+		PollInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	runErr := make(chan error, 1)
+	go func() {
+		runErr <- worker.Run(runCtx)
+	}()
+
+	select {
+	case <-allDone:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("timed out waiting for %d parallel jobs (completed %d)", totalJobs, done.Load())
+	}
+
+	// Wait briefly for Ack/UpsertValidatedRelease of all jobs, then stop.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		allAcked := true
+		for _, jid := range jobIDs {
+			j, err := s.GetQueueItem(ctx, jid)
+			if err != nil || j.State != QueueDone {
+				allAcked = false
+				break
+			}
+		}
+		if allAcked {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-runErr; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() error = %v, want context.Canceled", err)
+	}
+
+	gotPeak := int(peak.Load())
+	if gotPeak < 4 {
+		t.Fatalf("expected parallel execution (peak >= 4), got peak=%d", gotPeak)
+	}
+	if gotPeak > targetWorkers {
+		t.Fatalf("backpressure violated: peak=%d exceeded targetWorkers=%d", gotPeak, targetWorkers)
+	}
+	for _, jid := range jobIDs {
+		j, err := s.GetQueueItem(ctx, jid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.State != QueueDone {
+			t.Fatalf("job %d state = %s, want %s", jid, j.State, QueueDone)
+		}
+	}
+}
+
+func TestQueueWorker_PlaybackThrottlesParallelRun(t *testing.T) {
+	ctx := context.Background()
+	s, c := newTestStore(t)
+
+	const totalJobs = 6
+	idx := &fakeIndexer{
+		name:     "nzbgeek",
+		dailyCap: 0,
+		searchHook: func(_ context.Context, req core.SearchRequest) ([]core.Release, error) {
+			return []core.Release{{
+				ID:       fmt.Sprintf("rel-%d", req.IDs.TMDB),
+				Name:     fmt.Sprintf("Movie.%d.1080p", req.IDs.TMDB),
+				Protocol: core.ProtocolUsenet,
+				Size:     1 << 30,
+				Score:    100,
+			}}, nil
+		},
+		nzbs: map[string][]byte{},
+	}
+	for i := 1; i <= totalJobs; i++ {
+		mon, err := s.UpsertMonitor(ctx, Monitor{
+			CatalogKey:     int64(2000 + i),
+			MediaType:      MediaMovie,
+			TMDBID:         int64(2000 + i),
+			QualityProfile: "1080p",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx.nzbs[fmt.Sprintf("rel-%d", mon.TMDBID)] = []byte("<nzb/>")
+		if _, _, err := s.Enqueue(ctx, mon.CatalogKey, 0, 0, ReasonInitial, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var (
+		inFlight atomic.Int32
+		peak     atomic.Int32
+		done     atomic.Int32
+	)
+	allDone := make(chan struct{})
+	val := &fakeCapacityValidator{
+		validate: func(vctx context.Context, _ []byte) (Verdict, error) {
+			cur := inFlight.Add(1)
+			for {
+				prev := peak.Load()
+				if cur <= prev || peak.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+			time.Sleep(15 * time.Millisecond)
+			if done.Add(1) == totalJobs {
+				close(allDone)
+			}
+			return Verdict{Status: StatusComplete}, nil
+		},
+	}
+	val.conns.Store(400)
+
+	nzbStore, _ := newTestBlobNZBStore(t)
+	worker, err := NewQueueWorker(QueueWorkerDeps{
+		Store:          s,
+		Indexers:       StaticIndexers(idx),
+		Validator:      val,
+		NZBStore:       nzbStore,
+		PlaybackActive: func() bool { return true },
+	}, QueueWorkerOptions{
+		Now:          c.now,
+		PollInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	runErr := make(chan error, 1)
+	go func() {
+		runErr <- worker.Run(runCtx)
+	}()
+
+	select {
+	case <-allDone:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("timed out waiting for playback-throttled jobs")
+	}
+	cancel()
+	<-runErr
+
+	if gotPeak := int(peak.Load()); gotPeak != 1 {
+		t.Fatalf("expected playback-throttled peak=1, got %d", gotPeak)
 	}
 }
