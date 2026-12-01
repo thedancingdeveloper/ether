@@ -11452,5 +11452,9 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} mall",
     "other": "{count} mallar"
-  }
+  },
+  "m_13b83bbe57dd9a": "Standard-TMDB-bibliotek",
+  "m_0a68ee228e6bb2": "Dölj de inbyggda globala TMDB-biblioteken från Bibliotek och navigering.",
+  "m_0b924311938f27": "Inaktivera standardbiblioteket Filmer",
+  "m_013dd47a459b4f": "Inaktivera standardbiblioteket TV-serier"
 }

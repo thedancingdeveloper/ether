@@ -11741,5 +11741,9 @@
     "many": "{count} modelos",
     "one": "{count} modelo",
     "other": "{count} modelos"
-  }
+  },
+  "m_13b83bbe57dd9a": "Bibliotecas TMDB padrão",
+  "m_0a68ee228e6bb2": "Ocultar as bibliotecas TMDB globais integradas de Bibliotecas e da navegação.",
+  "m_0b924311938f27": "Desativar biblioteca padrão de Filmes",
+  "m_013dd47a459b4f": "Desativar biblioteca padrão de Séries"
 }

@@ -11452,5 +11452,9 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} skabelon",
     "other": "{count} skabeloner"
-  }
+  },
+  "m_13b83bbe57dd9a": "Standard TMDB-biblioteker",
+  "m_0a68ee228e6bb2": "Skjul de indbyggede globale TMDB-biblioteker fra Biblioteker og navigation.",
+  "m_0b924311938f27": "Deaktiver standard Film-bibliotek",
+  "m_013dd47a459b4f": "Deaktiver standard TV-serier-bibliotek"
 }

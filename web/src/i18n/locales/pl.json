@@ -12036,5 +12036,9 @@
     "many": "{count} szablonów",
     "one": "{count} szablon",
     "other": "{count} szablonów"
-  }
+  },
+  "m_13b83bbe57dd9a": "Domyślne biblioteki TMDB",
+  "m_0a68ee228e6bb2": "Ukryj wbudowane globalne biblioteki TMDB w Bibliotekach i nawigacji.",
+  "m_0b924311938f27": "Wyłącz domyślną bibliotekę Filmy",
+  "m_013dd47a459b4f": "Wyłącz domyślną bibliotekę Seriale"
 }

@@ -11737,5 +11737,9 @@
     "many": "{count} plantillas",
     "one": "{count} plantilla",
     "other": "{count} plantillas"
-  }
+  },
+  "m_13b83bbe57dd9a": "Bibliotecas TMDB predeterminadas",
+  "m_0a68ee228e6bb2": "Ocultar las bibliotecas TMDB globales integradas de Bibliotecas y la navegación.",
+  "m_0b924311938f27": "Desactivar la biblioteca de Películas predeterminada",
+  "m_013dd47a459b4f": "Desactivar la biblioteca de Series de TV predeterminada"
 }

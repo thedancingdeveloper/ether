@@ -11741,5 +11741,9 @@
     "many": "{count} modelli",
     "one": "{count} modello",
     "other": "{count} modelli"
-  }
+  },
+  "m_13b83bbe57dd9a": "Librerie TMDB predefinite",
+  "m_0a68ee228e6bb2": "Nascondi le librerie TMDB globali integrate da Librerie e navigazione.",
+  "m_0b924311938f27": "Disattiva la libreria Film predefinita",
+  "m_013dd47a459b4f": "Disattiva la libreria Serie TV predefinita"
 }

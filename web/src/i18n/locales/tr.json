@@ -11440,5 +11440,9 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} şablon",
     "other": "{count} şablon"
-  }
+  },
+  "m_13b83bbe57dd9a": "Varsayılan TMDB kitaplıkları",
+  "m_0a68ee228e6bb2": "Yerleşik genel TMDB kitaplıklarını Kitaplıklar ve gezinmeden gizleyin.",
+  "m_0b924311938f27": "Varsayılan Filmler kitaplığını devre dışı bırak",
+  "m_013dd47a459b4f": "Varsayılan TV Dizileri kitaplığını devre dışı bırak"
 }

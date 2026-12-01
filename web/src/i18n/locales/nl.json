@@ -11452,5 +11452,9 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} sjabloon",
     "other": "{count} sjablonen"
-  }
+  },
+  "m_13b83bbe57dd9a": "Standaard TMDB-bibliotheken",
+  "m_0a68ee228e6bb2": "Verberg de ingebouwde globale TMDB-bibliotheken uit Bibliotheken en navigatie.",
+  "m_0b924311938f27": "Standaard Films-bibliotheek uitschakelen",
+  "m_013dd47a459b4f": "Standaard TV-series-bibliotheek uitschakelen"
 }
