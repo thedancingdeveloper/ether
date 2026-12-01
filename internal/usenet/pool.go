@@ -194,12 +194,23 @@ func providerLabel(cfg config.UsenetProvider) string {
 	return cfg.Host
 }
 
+type dialAttempt struct {
+	tcp, tls, greeting, auth time.Duration
+	ipv4Fallback             bool
+}
+
 func (p *pool) dialOptions() DialOptions {
+	opts, _ := p.dialOptionsTracked()
+	return opts
+}
+
+func (p *pool) dialOptionsTracked() (DialOptions, *dialAttempt) {
 	connID := p.connSeq.Add(1)
 	dial := p.o.DialContext
 	if dial == nil && p.addrs != nil {
 		dial = p.addrs.dialContext
 	}
+	attempt := &dialAttempt{}
 	return DialOptions{
 		Host:            p.cfg.Host,
 		Port:            p.cfg.Port,
@@ -215,14 +226,22 @@ func (p *pool) dialOptions() DialOptions {
 		OnPhase: func(phase string, d time.Duration) {
 			switch phase {
 			case "tcp":
+				attempt.tcp = d
 				p.tcpTime.Add(int64(d))
 			case "tls":
+				attempt.tls = d
 				p.tlsTime.Add(int64(d))
 			case "greeting":
+				attempt.greeting = d
 				p.greetingTime.Add(int64(d))
 			case "auth":
+				attempt.auth = d
 				p.authTime.Add(int64(d))
 			}
+		},
+		OnIPv4Fallback: func(err error) {
+			attempt.ipv4Fallback = true
+			p.log.Debug("usenet: ipv4 dial fallback", "host", p.cfg.Host, "err", err)
 		},
 		OnStatus: func(line string) {
 			if p.o.TraceProtocol {
@@ -234,7 +253,7 @@ func (p *pool) dialOptions() DialOptions {
 				p.log.Debug("nntp command", "connection", connID, "line", line)
 			}
 		},
-	}
+	}, attempt
 }
 
 // noteBodyTransfer records a warm BODY transfer on c for address-level
@@ -255,7 +274,12 @@ func (p *pool) get(ctx context.Context, prio core.Priority) (*Conn, error) {
 		if err := p.brk.idleAllowed(); err != nil {
 			return nil, err
 		}
-		if err := p.sem.Acquire(ctx, prio); err != nil {
+		waitStart := time.Now()
+		err := p.sem.Acquire(ctx, prio)
+		if wait := time.Since(waitStart); wait >= 10*time.Millisecond {
+			p.log.Debug("usenet: pool acquire wait", "prio", prio, "wait", wait, "err", err)
+		}
+		if err != nil {
 			return nil, err
 		}
 		c, _, err := p.checkout(ctx)
@@ -291,6 +315,9 @@ func (p *pool) checkout(ctx context.Context) (*Conn, bool, error) {
 	probe, err := p.brk.admit()
 	if err != nil {
 		return nil, false, err
+	}
+	if probe {
+		p.log.Debug("usenet: breaker admitting recovery probe")
 	}
 	c, err = p.dialNew(ctx, probe)
 	if err != nil {
@@ -445,7 +472,9 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge bool) (*Conn, error) {
 		p.mu.Unlock()
 		return nil, err
 	}
-	c, err := Dial(ctx, p.dialOptions())
+	dialStart := time.Now()
+	dialOpts, attempt := p.dialOptionsTracked()
+	c, err := Dial(ctx, dialOpts)
 	p.mu.Lock()
 	p.limit.dialing--
 	if err != nil {
@@ -488,6 +517,17 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge bool) (*Conn, error) {
 	p.dials.Add(1)
 	p.dialSucceeded()
 	p.brk.connectOK()
+	p.log.Debug("usenet: connection dialed",
+		"tcp", attempt.tcp,
+		"tls", attempt.tls,
+		"greeting", attempt.greeting,
+		"auth", attempt.auth,
+		"total", time.Since(dialStart),
+		"remote_ip", c.RemoteIP().String(),
+		"ipv4_fallback", attempt.ipv4Fallback,
+		"probe", probe,
+		"hedge", hedge,
+	)
 	return c, nil
 }
 
@@ -899,6 +939,9 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 	if len(ids) == 0 {
 		return result, nil
 	}
+	statStart := time.Now()
+	var batches int
+	var usedPipeline, usedSequential bool
 	prio := commandPriority(ctx)
 	var rtt time.Duration
 	remaining := ids
@@ -908,6 +951,8 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 		}
 		limit := max(1, int(p.statPipeLimit.Load()))
 		if limit == 1 {
+			usedSequential = true
+			batches++
 			batch := remaining
 			remaining = nil
 			err := p.withConn(ctx, prio, func(c *Conn) error {
@@ -933,6 +978,8 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			break
 		}
 
+		usedPipeline = true
+		batches++
 		n := min(limit, len(remaining))
 		sub := remaining[:n]
 		rest := remaining[n:]
@@ -985,13 +1032,31 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			remaining = rest
 		}
 	}
+	var found, missing int
 	for id, ok := range result {
 		if !ok {
+			missing++
 			p.misses.Add(1)
 		} else {
+			found++
 			p.statTrust.noteStatPresent(id)
 		}
 	}
+	mode := "pipelined"
+	switch {
+	case usedSequential && usedPipeline:
+		mode = "mixed"
+	case usedSequential:
+		mode = "sequential"
+	}
+	p.log.Debug("usenet: stat batch",
+		"mode", mode,
+		"batch_size", len(ids),
+		"batches", batches,
+		"found", found,
+		"missing", missing,
+		"duration", time.Since(statStart),
+	)
 	p.latMu.Lock()
 	p.latency.add(rtt)
 	p.latMu.Unlock()
@@ -1003,6 +1068,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 // the next probe; any other error retries after the minimum delay.
 func (p *pool) authProbe() {
 	defer p.wg.Done()
+	p.log.Debug("usenet: starting auth recovery probe")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -1012,12 +1078,22 @@ func (p *pool) authProbe() {
 		case <-ctx.Done():
 		}
 	}()
-	c, err := Dial(ctx, p.dialOptions())
+	dialStart := time.Now()
+	dialOpts, attempt := p.dialOptionsTracked()
+	c, err := Dial(ctx, dialOpts)
 	switch {
 	case err == nil:
 		p.dials.Add(1)
 		p.brk.authRecovered()
 		p.log.Info("usenet: provider accepted credentials again; re-enabled")
+		p.log.Debug("usenet: auth recovery probe dialed",
+			"tcp", attempt.tcp,
+			"tls", attempt.tls,
+			"greeting", attempt.greeting,
+			"auth", attempt.auth,
+			"total", time.Since(dialStart),
+			"ipv4_fallback", attempt.ipv4Fallback,
+		)
 		go c.Quit()
 	case ctx.Err() != nil:
 		p.brk.authProbeInconclusive(err)
