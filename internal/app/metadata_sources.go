@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/admin"
 	"github.com/braedonsaunders/ether/internal/catalog"
 	"github.com/braedonsaunders/ether/internal/core"
 )
+
+const episodeGroupsFetchTimeout = 1500 * time.Millisecond
 
 func supportsMetadataType(source core.MetadataSource, media core.MediaType) bool {
 	caps := source.Capabilities()
@@ -172,7 +175,9 @@ func (a *App) episodeOrderOptions(ctx context.Context, show *core.Title) []admin
 			out = append(out, admin.EpisodeOrderOption{EpisodeOrder: core.EpisodeOrder{Source: source.ID(), Kind: kind}})
 		}
 		if source.ID() == core.MetadataTMDB && a.tmdb != nil && show.IDs.TMDB > 0 {
-			groups, err := a.tmdb.EpisodeGroups(ctx, show.IDs.TMDB)
+			groupCtx, cancel := context.WithTimeout(ctx, episodeGroupsFetchTimeout)
+			groups, err := a.tmdb.EpisodeGroups(groupCtx, show.IDs.TMDB)
+			cancel()
 			if err != nil {
 				continue
 			}
