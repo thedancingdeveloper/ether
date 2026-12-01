@@ -12,6 +12,7 @@ import { InstalledPluginDrawer } from "../plugins/InstalledPluginDrawer";
 import { AddSubtitleProvider } from "./AddSubtitleProvider";
 import { SubtitleCheck } from "./SubtitleCheck";
 import { IntegrationSetupFooter } from "../../components/IntegrationSetupFooter";
+import { ArrLibraryImportCards } from "../../components/ArrLibraryImport";
 import { Badge, Button, SettingsSection, Spinner, toast } from "@braedonsaunders/appkit-ui";
 import {
   Children,
@@ -1573,6 +1574,9 @@ function ServiceOverview({
           })}
         />
       </IntegrationGroup>
+      <div className="pt-6">
+        <ArrLibraryImportCards />
+      </div>
     </>
   );
 }
