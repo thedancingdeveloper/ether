@@ -130,10 +130,11 @@ func TestCheckHealthy(t *testing.T) {
 	f.mu.Lock()
 	stats := f.statCalls
 	f.mu.Unlock()
-	// Ten spread STATs and two BODY probes, plus the ten head articles the
-	// spread sample did not already cover (slots 0 and 9 are shared).
-	if stats != 20 {
-		t.Fatalf("STATs = %d, want 20 plus two BODY samples", stats)
+	// Twelve spread samples (two BODY probes, ten STATs) plus the remaining
+	// slots of the 80-article head window (9 of the 12 spread slots fall inside
+	// [0, 80), so 83 total samples = 81 STATs + 2 BODY probes).
+	if stats != 81 {
+		t.Fatalf("STATs = %d, want 81 plus two BODY samples", stats)
 	}
 	// Open after Check reuses the index: no further header fetch.
 	f.resetCounts()
@@ -337,7 +338,7 @@ func TestCheckHealthyTrace(t *testing.T) {
 		t.Fatalf("Check = %v %v", ok, err)
 	}
 	tr := e.HealthTimings()
-	if tr.Samples != 22 || tr.BodyProbes != 2 || tr.BodyOK != 2 || tr.FailFast || tr.FailReason != "" {
+	if tr.Samples != 83 || tr.BodyProbes != 2 || tr.BodyOK != 2 || tr.FailFast || tr.FailReason != "" {
 		t.Fatalf("trace = %+v", tr)
 	}
 }
