@@ -110,13 +110,15 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 
 	if a.indexers != nil && a.aiolibValidator != nil && nzbStore != nil {
 		qw, err := aiolib.NewQueueWorker(aiolib.QueueWorkerDeps{
-			Store:     st,
-			Indexers:  aiolib.NewznabIndexerProvider(a.indexers),
-			Validator: a.aiolibValidator,
-			NZBStore:  nzbStore,
-			Prober:    prober,
-			Blocklist: blocklist,
-			Targets:   a.aiolibTargetResolver(),
+			Store:          st,
+			Indexers:       aiolib.NewznabIndexerProvider(a.indexers),
+			Validator:      a.aiolibValidator,
+			NZBStore:       nzbStore,
+			Prober:         prober,
+			Blocklist:      blocklist,
+			Targets:        a.aiolibTargetResolver(),
+			Connections:    a.fetcher,
+			PlaybackActive: a.aiolibPlaybackActive,
 		}, aiolib.QueueWorkerOptions{
 			Now:    now,
 			Logger: a.log.With("component", "aiolib-queue"),
