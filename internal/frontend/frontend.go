@@ -523,9 +523,14 @@ type Host struct {
 	// SkipMarkers reads cached intro/credits ranges for playback plans; nil
 	// sends none.
 	SkipMarkers CachedMarkerRanges
-	Identity    SurfaceIdentity
-	IDs         ids.Codecs
-	Events      Subscriber
+	// ValidatedProbes optionally serves cached container probe metadata
+	// (validated_releases.probe_json) for titles backed by a ready AIO library
+	// release without hitting indexers or NNTP. When nil, frontends also check
+	// whether their Playback implementation satisfies ValidatedProbeSource.
+	ValidatedProbes ValidatedProbeSource
+	Identity        SurfaceIdentity
+	IDs             ids.Codecs
+	Events          Subscriber
 	// WatchRefresh subscribes a mounted frontend to committed watch-state changes.
 	WatchRefresh WatchRefreshSubscriber
 	// HomeInvalidation subscribes a mounted frontend to committed state changes

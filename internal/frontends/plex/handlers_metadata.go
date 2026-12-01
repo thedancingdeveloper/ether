@@ -820,6 +820,11 @@ func (s *Server) warmDetail(ctx context.Context, pr *Request, t *frontend.Title)
 	if _, _, ok := s.resumedTracks(ctx, pr, t); ok {
 		return
 	}
+	// A pre-validated AIO library release already carries cached probe_json
+	// facts (codecs, audio/subtitle tracks, duration, bitrate).
+	if _, _, ok := s.validatedProbe(ctx, pr, t); ok {
+		return
+	}
 	if plexMobileOrTVBedrockClient(pr) {
 		if _, ok := s.playback().(frontend.MetadataProber); ok {
 			// A single wait: do not add speculative warmDetail's allowance
@@ -1861,6 +1866,9 @@ func (s *Server) scheduleSingleDetailWarm(ctx context.Context, pr *Request, t *f
 	if pr.User == nil || libraryToolClient(pr) || !s.playableTitle(ctx, pr.User, t) {
 		return
 	}
+	if _, _, ok := s.validatedProbe(ctx, pr, t); ok {
+		return
+	}
 	if warm, ok := s.playback().(frontend.Prewarmer); ok {
 		warm.Prewarm(ctx, pr.User, t.Key, s.clientCapsForKey(pr, t.Key), frontend.PrewarmOptions{
 			Reason: frontend.PrewarmDetail, PlayIntent: true, MetadataOnly: true,
@@ -1878,6 +1886,9 @@ func (s *Server) scheduleDetailWarm(ctx context.Context, pr *Request, t *fronten
 	// discovery is scheduled independently; do not reopen that source just
 	// because a client refreshed its detail page after a restart.
 	if _, _, ok := s.resumedTracks(ctx, pr, t); ok {
+		return
+	}
+	if _, _, ok := s.validatedProbe(ctx, pr, t); ok {
 		return
 	}
 	if plexMobileOrTVBedrockClient(pr) || webTrackPickerClient(pr) {

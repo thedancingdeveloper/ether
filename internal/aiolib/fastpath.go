@@ -1,0 +1,62 @@
+package aiolib
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/braedonsaunders/ether/internal/blobcache"
+)
+
+// NZBLoader reads a stored .nzb by its validated_releases.nzb_blob_key.
+type NZBLoader func(ctx context.Context, blobKey string) ([]byte, error)
+
+// Library is the play-time view of the validated library: the resolver
+// fast-path reads ready releases and reports playback misses through it,
+// Plex reads cached probe metadata from it, and playback/stream startup reads
+// cached head/tail windows from ProbeBlobs when present.
+type Library struct {
+	Store      *Store
+	Load       NZBLoader
+	ProbeBlobs *blobcache.Namespace
+}
+
+// ReadyRelease returns the slot's ready release, or ErrNotFound.
+func (l *Library) ReadyRelease(ctx context.Context, catalogKey int64, season, episode int, profile string) (ValidatedRelease, error) {
+	return l.Store.ReadyRelease(ctx, catalogKey, season, episode, profile)
+}
+
+// LoadNZB reads the stored .nzb for a release.
+func (l *Library) LoadNZB(ctx context.Context, blobKey string) ([]byte, error) {
+	if l.Load == nil {
+		return nil, fmt.Errorf("aiolib: no nzb loader configured")
+	}
+	return l.Load(ctx, blobKey)
+}
+
+// DecayRelease marks every ready row holding releaseID decayed and enqueues a
+// decay_replace job for its slot. It reports whether any row changed.
+func (l *Library) DecayRelease(ctx context.Context, releaseID string) (bool, error) {
+	return l.Store.DecayByReleaseID(ctx, releaseID)
+}
+
+// DecayByReleaseID is the playback-miss feedback path: a stored release that
+// hit an all-provider missing article is marked decayed and its slot queued
+// for replacement. Unknown or already-decayed releases are a no-op.
+func (s *Store) DecayByReleaseID(ctx context.Context, releaseID string) (bool, error) {
+	if releaseID == "" {
+		return false, nil
+	}
+	rows, err := s.queryReleases(ctx, `SELECT `+releaseCols+` FROM validated_releases WHERE release_id=? AND status=?`, releaseID, ReleaseReady)
+	if err != nil {
+		return false, err
+	}
+	for _, v := range rows {
+		if err := s.SetReleaseStatus(ctx, v.ID, ReleaseDecayed); err != nil {
+			return false, err
+		}
+		if _, _, err := s.Enqueue(ctx, v.CatalogKey, v.Season, v.Episode, ReasonDecayReplace, 0); err != nil {
+			return false, err
+		}
+	}
+	return len(rows) > 0, nil
+}
