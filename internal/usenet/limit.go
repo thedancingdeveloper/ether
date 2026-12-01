@@ -97,14 +97,23 @@ type connLimit struct {
 	dialFails int       // consecutive failed handshakes (not refusals)
 	dialAfter time.Time // no new handshake starts before this
 
-	// Teardown grace: sockets Ether closed in the window starting at
-	// closeWindow, and refusals excused in it. Each close excuses at most
-	// two refusals (the redial and its retry), so constant local closes
-	// cannot hide a real limit.
-	lastClose   time.Time
-	closeWindow time.Time
-	closes      int
-	excused     int
+	// Teardown grace: sockets Ether closed within teardownGrace, each
+	// excusing at most two refusals (the redial and its retry), so constant
+	// local closes cannot hide a real limit. A sliding window avoids dropping
+	// recent closes when an older window rolls over, and lets hedges account
+	// for sockets the server may still be tearing down.
+	lastClose    time.Time
+	recentCloses []recentClose
+
+	// Speculative hedge dial accounting (guarded by pool.mu).
+	hedgeReserved  int       // admitted hedges not yet holding or dialing a socket
+	activeHedges   int       // hedges currently in flight on this pool
+	hedgeDialAfter time.Time // no new hedge dial starts before this
+}
+
+type recentClose struct {
+	at          time.Time
+	excusesLeft int
 }
 
 // connLimitPatterns find a stated connection limit in refusal text.
@@ -195,26 +204,82 @@ func (p *pool) noteClose(n int) {
 	p.mu.Unlock()
 }
 
+// pruneClosesLocked drops recent close entries older than teardownGrace.
+// p.mu must be held.
+func (p *pool) pruneClosesLocked(now time.Time) {
+	l := &p.limit
+	if l.lastClose.IsZero() {
+		l.recentCloses = nil
+		return
+	}
+	grace := p.o.limits.teardownGrace
+	cut := 0
+	for cut < len(l.recentCloses) && now.Sub(l.recentCloses[cut].at) >= grace {
+		cut++
+	}
+	if cut > 0 {
+		copy(l.recentCloses, l.recentCloses[cut:])
+		clear(l.recentCloses[len(l.recentCloses)-cut:])
+		l.recentCloses = l.recentCloses[:len(l.recentCloses)-cut]
+	}
+}
+
+// closingLocked reports how many sockets Ether closed within teardownGrace
+// that the server may still count against its connection limit. p.mu must be
+// held.
+func (p *pool) closingLocked(now time.Time) int {
+	p.pruneClosesLocked(now)
+	return len(p.limit.recentCloses)
+}
+
 // noteCloseLocked is noteClose with p.mu held.
 func (p *pool) noteCloseLocked(n int) {
-	now := time.Now()
-	if now.Sub(p.limit.closeWindow) >= p.o.limits.teardownGrace {
-		p.limit.closeWindow, p.limit.closes, p.limit.excused = now, 0, 0
+	if n <= 0 {
+		return
 	}
-	p.limit.closes += n
-	p.limit.lastClose = now
+	now := time.Now()
+	p.pruneClosesLocked(now)
+	l := &p.limit
+	l.lastClose = now
+	maxEntries := max(p.size*2, 256)
+	for range n {
+		if len(l.recentCloses) >= maxEntries {
+			copy(l.recentCloses, l.recentCloses[1:])
+			l.recentCloses[len(l.recentCloses)-1] = recentClose{at: now, excusesLeft: 2}
+		} else {
+			l.recentCloses = append(l.recentCloses, recentClose{at: now, excusesLeft: 2})
+		}
+	}
 }
 
 // teardownLocked reports whether a refusal now is excused as the server
 // still tearing down a socket Ether closed, and consumes the excuse.
 // p.mu must be held.
 func (p *pool) teardownLocked(now time.Time) bool {
+	p.pruneClosesLocked(now)
 	l := &p.limit
-	if l.lastClose.IsZero() || now.Sub(l.lastClose) >= p.o.limits.teardownGrace || l.excused >= 2*l.closes {
+	if l.lastClose.IsZero() || now.Sub(l.lastClose) >= p.o.limits.teardownGrace {
 		return false
 	}
-	l.excused++
-	return true
+	for i := range l.recentCloses {
+		if l.recentCloses[i].excusesLeft > 0 {
+			l.recentCloses[i].excusesLeft--
+			return true
+		}
+	}
+	return false
+}
+
+// hedgeRefused handles a capacity refusal on a speculative hedge dial. Unlike
+// primary dials, a hedge refusal never lowers the learned connection limit or
+// trips the breaker; it only pauses further hedge dials briefly.
+func (p *pool) hedgeRefused() {
+	t := &p.o.limits
+	now := time.Now()
+	pause := max(t.refusalPause, t.teardownGrace)
+	p.mu.Lock()
+	p.limit.hedgeDialAfter = later(p.limit.hedgeDialAfter, now.Add(limitJitter(pause, pause*2)))
+	p.mu.Unlock()
 }
 
 // refused handles a dial the server turned away as over its connection
@@ -337,12 +402,32 @@ func (p *pool) paceDial(ctx context.Context) error {
 	}
 }
 
-// dialSucceeded clears handshake backoff.
+// dialSucceeded clears handshake backoff and raises an unknown-limit cap if
+// more established connections than cap are now open simultaneously.
 func (p *pool) dialSucceeded() {
+	resized := false
 	p.mu.Lock()
 	p.limit.dialFails = 0
 	p.limit.dialAfter = time.Time{}
+	if p.limit.cap > 0 {
+		est := p.live - p.limit.dialing
+		if est > p.limit.cap {
+			top := p.targetLocked()
+			if c := p.limit.ceiling; c > 0 {
+				top = min(top, c)
+			}
+			if est >= top {
+				p.limit.cap = 0
+			} else {
+				p.limit.cap = est
+			}
+			resized = true
+		}
+	}
 	p.mu.Unlock()
+	if resized {
+		p.applySize()
+	}
 }
 
 // dialFailed backs off the next handshake exponentially, with jitter.
