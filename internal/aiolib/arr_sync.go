@@ -160,11 +160,19 @@ func (s *ArrSyncScheduler) SyncDue(ctx context.Context) int {
 		prev, ok := s.status[key]
 		s.mu.RUnlock()
 		if ok && prev.LastSyncAt != nil && now.Sub(*prev.LastSyncAt) < interval {
+			s.log.Debug("aiolib: arr sync source not due",
+				"source_id", key,
+				"next_due_in", interval-now.Sub(*prev.LastSyncAt),
+			)
 			continue
 		}
 		attempted++
 		_, _ = s.SyncSource(ctx, src)
 	}
+	s.log.Debug("aiolib: arr sync due check completed",
+		"sources", len(sources),
+		"attempted", attempted,
+	)
 	return attempted
 }
 

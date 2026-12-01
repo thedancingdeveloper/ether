@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
@@ -144,6 +145,8 @@ type ProbeCacheOptions struct {
 	FallbackProber FallbackProber
 	// Now overrides the clock used for timestamps and durations. Nil uses time.Now.
 	Now func() time.Time
+	// Logger overrides the logger. Nil uses slog.Default().
+	Logger *slog.Logger
 }
 
 // CachedProbe is the versioned JSON payload stored in validated_releases.probe_json.
@@ -223,6 +226,7 @@ type ProbeCacher struct {
 	opener MediaOpener
 	ns     *blobcache.Namespace
 	opts   ProbeCacheOptions
+	log    *slog.Logger
 }
 
 // NewProbeCacher creates a ProbeCacher backed by opener and cache.
@@ -254,8 +258,12 @@ func NewProbeCacher(opener MediaOpener, cache *blobcache.Cache, opts ProbeCacheO
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	log := opts.Logger
+	if log == nil {
+		log = slog.Default()
+	}
 	ns := cache.Namespace(opts.Namespace, opts.Quota)
-	return &ProbeCacher{opener: opener, ns: ns, opts: opts}, nil
+	return &ProbeCacher{opener: opener, ns: ns, opts: opts, log: log}, nil
 }
 
 // Namespace returns the underlying LRU-managed blobcache namespace.
@@ -342,7 +350,9 @@ func (p *ProbeCacher) ProbeAndCache(ctx context.Context, releaseID string, nzbDa
 
 	src, err := p.opener.Open(ctx, releaseID, nzbData)
 	if err != nil {
-		return ProbeResult{}, classifyOpenError(ctx, err)
+		cerr := classifyOpenError(ctx, err)
+		p.log.Debug("aiolib: probe open failed", "release_id", releaseID, "err", cerr)
+		return ProbeResult{}, cerr
 	}
 	defer func() { _ = src.Close() }()
 
@@ -372,12 +382,15 @@ func (p *ProbeCacher) ProbeSourceAndCache(ctx context.Context, releaseID string,
 	headLen := min(fileSize, p.opts.HeadBytes)
 	head := make([]byte, headLen)
 	if err := readFullSourceAt(ctx, src, head, 0); err != nil {
-		return ProbeResult{}, classifyReadError(ctx, err, "head")
+		rerr := classifyReadError(ctx, err, "head")
+		p.log.Debug("aiolib: probe head read failed", "release_id", releaseID, "head_bytes", headLen, "err", rerr)
+		return ProbeResult{}, rerr
 	}
 
 	// Fast fail before fetching tail when the leading bytes already prove an
 	// encrypted/disguised archive or clearly non-video payload.
 	if rej := inspectHeadSignature(ctx, head, src, fileSize); rej != nil {
+		p.log.Debug("aiolib: probe rejected by head signature", "release_id", releaseID, "reason", rej.Reason, "detail", rej.Detail)
 		return ProbeResult{}, rej
 	}
 
@@ -396,7 +409,9 @@ func (p *ProbeCacher) ProbeSourceAndCache(ctx context.Context, releaseID string,
 		tailLen := fileSize - tailOffset
 		tail = make([]byte, tailLen)
 		if err := readFullSourceAt(ctx, src, tail, tailOffset); err != nil {
-			return ProbeResult{}, classifyReadError(ctx, err, "tail")
+			rerr := classifyReadError(ctx, err, "tail")
+			p.log.Debug("aiolib: probe tail read failed", "release_id", releaseID, "tail_offset", tailOffset, "tail_bytes", tailLen, "err", rerr)
+			return ProbeResult{}, rerr
 		}
 	}
 
@@ -486,12 +501,14 @@ func (p *ProbeCacher) ProbeSourceAndCache(ctx context.Context, releaseID string,
 	keyBase := probeBlobKeyBase(releaseID, head, tail)
 	headRef, err := p.ns.Put(ctx, keyBase+"/head", bytes.NewReader(head), int64(len(head)))
 	if err != nil {
+		p.log.Debug("aiolib: probe cache head write failed", "release_id", releaseID, "err", err)
 		return ProbeResult{}, fmt.Errorf("aiolib: cache head blob: %w", err)
 	}
 	tailRef := headRef
 	if !tailReusesHead {
 		tailRef, err = p.ns.Put(ctx, keyBase+"/tail", bytes.NewReader(tail), int64(len(tail)))
 		if err != nil {
+			p.log.Debug("aiolib: probe cache tail write failed", "release_id", releaseID, "err", err)
 			return ProbeResult{}, fmt.Errorf("aiolib: cache tail blob: %w", err)
 		}
 	}
@@ -501,6 +518,18 @@ func (p *ProbeCacher) ProbeSourceAndCache(ctx context.Context, releaseID string,
 	if dur < 0 {
 		dur = 0
 	}
+	p.log.Debug("aiolib: probe cached",
+		"release_id", releaseID,
+		"container", sanitized.Container,
+		"file_size", fileSize,
+		"head_bytes", len(head),
+		"tail_bytes", len(tail),
+		"shared_tail", tailReusesHead,
+		"seek_points", len(cached.SeekIndex),
+		"head_blob_key", headRef.String(),
+		"tail_blob_key", tailRef.String(),
+		"duration", dur,
+	)
 	return ProbeResult{
 		Probe:       cached,
 		ProbeJSON:   probeJSON,

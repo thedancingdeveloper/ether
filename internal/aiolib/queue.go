@@ -715,6 +715,8 @@ func (w *QueueWorker) Run(ctx context.Context) error {
 			"succeeded", s,
 			"failed", f,
 			"queue_depth", depth,
+			"in_flight", inFlight,
+			"target_concurrency", w.TargetConcurrency(),
 		)
 	}
 
@@ -754,12 +756,14 @@ func (w *QueueWorker) Run(ctx context.Context) error {
 				queueEmpty = true
 				break
 			}
+			inFlight++
 			w.log.Debug("aiolib: validation job claimed",
 				"job_id", job.ID,
 				"catalog_key", job.CatalogKey,
 				"reason", job.Reason,
+				"in_flight", inFlight,
+				"target_concurrency", limit,
 			)
-			inFlight++
 			wg.Add(1)
 			go func(j QueueItem) {
 				defer wg.Done()
@@ -778,6 +782,9 @@ func (w *QueueWorker) Run(ctx context.Context) error {
 					"catalog_key", j.CatalogKey,
 					"reason", j.Reason,
 					"outcome", res.Outcome,
+					"failure_reason", res.Reason,
+					"candidates_tried", res.CandidatesTried,
+					"candidates_skipped_blocked", res.CandidatesSkippedBlocked,
 					"duration", dur,
 				)
 				if perr != nil && ctx.Err() == nil {
@@ -880,6 +887,14 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 	}
 
 	// Search each enabled indexer whose background daily budget allows a call.
+	w.log.Debug("aiolib: validation candidate search started",
+		"job_id", job.ID,
+		"catalog_key", job.CatalogKey,
+		"season", job.Season,
+		"episode", job.Episode,
+		"media_type", target.Request.Type,
+		"indexers", len(indexers),
+	)
 	idxByName := make(map[string]BudgetedIndexer, len(indexers))
 	var (
 		rawReleases          []core.Release
@@ -900,9 +915,12 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 		}
 		if !ok {
 			budgetExhaustedCount++
+			w.log.Debug("aiolib: indexer background budget exhausted", "job_id", job.ID, "indexer", name)
 			continue
 		}
+		searchStart := w.opts.Now()
 		rels, serr := idx.Search(ctx, target.Request)
+		searchDur := w.opts.Now().Sub(searchStart)
 		if serr != nil {
 			if ctx.Err() != nil {
 				w.deferShutdown(job.ID)
@@ -910,11 +928,19 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 			}
 			if errors.Is(serr, core.ErrBudgetExhausted) {
 				budgetExhaustedCount++
+				w.log.Debug("aiolib: indexer background budget exhausted", "job_id", job.ID, "indexer", name, "duration", searchDur)
 				continue
 			}
+			w.log.Debug("aiolib: indexer search failed", "job_id", job.ID, "indexer", name, "duration", searchDur, "err", serr)
 			lastSearchErr = serr
 			continue
 		}
+		w.log.Debug("aiolib: indexer search completed",
+			"job_id", job.ID,
+			"indexer", name,
+			"results", len(rels),
+			"duration", searchDur,
+		)
 		for _, r := range rels {
 			if r.Indexer == "" {
 				r.Indexer = name
@@ -960,6 +986,14 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 		return w.failTransient(ctx, res, fmt.Sprintf("blocklist lookup: %v", err))
 	}
 	res.CandidatesSkippedBlocked = skippedBlocked
+	w.log.Debug("aiolib: validation candidates prepared",
+		"job_id", job.ID,
+		"raw", len(rawReleases),
+		"deduped", len(merged),
+		"ranked", len(ranked),
+		"eligible", len(candidates),
+		"skipped_blocked", skippedBlocked,
+	)
 	if len(candidates) == 0 {
 		if budgetExhaustedCount > 0 {
 			return w.deferBudgetExhausted(ctx, res, "all searchable candidates blocklisted; remaining indexers over budget")
@@ -984,10 +1018,17 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 		}
 
 		cand.ID = releaseIDFor(cand)
+		fetchStart := w.opts.Now()
 		nzbData, fetchedCopy, fetchState, ferr := w.fetchCandidateNZB(ctx, cand, idxByName)
+		fetchDur := w.opts.Now().Sub(fetchStart)
 		switch fetchState {
 		case fetchBudgetExhausted:
 			budgetDeferred = true
+			w.log.Debug("aiolib: candidate skipped; nzb fetch budget exhausted",
+				"job_id", job.ID,
+				"release_id", cand.ID,
+				"indexer", cand.Indexer,
+			)
 			continue
 		case fetchCanceled:
 			w.deferShutdown(job.ID)
@@ -996,16 +1037,39 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 			tried++
 			reason := fmt.Sprintf("nzb unavailable: %v", ferr)
 			lastBadReason = reason
+			w.log.Debug("aiolib: candidate rejected; nzb unavailable",
+				"job_id", job.ID,
+				"release_id", cand.ID,
+				"indexer", cand.Indexer,
+				"duration", fetchDur,
+				"err", ferr,
+			)
 			w.markBad(ctx, cand.ID, reason)
 			continue
 		case fetchTransientError:
 			tried++
 			lastTransientErr = ferr
+			w.log.Debug("aiolib: candidate nzb fetch failed",
+				"job_id", job.ID,
+				"release_id", cand.ID,
+				"indexer", cand.Indexer,
+				"duration", fetchDur,
+				"err", ferr,
+			)
 			continue
 		}
+		w.log.Debug("aiolib: candidate nzb fetched",
+			"job_id", job.ID,
+			"release_id", cand.ID,
+			"indexer", fetchedCopy.Indexer,
+			"nzb_bytes", len(nzbData),
+			"duration", fetchDur,
+		)
 
 		tried++
+		valStart := w.opts.Now()
 		verdict, verr := w.validator.Validate(ctx, nzbData)
+		valDur := w.opts.Now().Sub(valStart)
 		if ctx.Err() != nil {
 			w.deferShutdown(job.ID)
 			return res, ctx.Err()
@@ -1014,9 +1078,21 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 			if errors.Is(verr, nzb.ErrInvalid) {
 				reason := fmt.Sprintf("invalid nzb: %v", verr)
 				lastBadReason = reason
+				w.log.Debug("aiolib: candidate rejected; invalid nzb",
+					"job_id", job.ID,
+					"release_id", cand.ID,
+					"duration", valDur,
+					"err", verr,
+				)
 				w.markBad(ctx, cand.ID, reason)
 				continue
 			}
+			w.log.Debug("aiolib: candidate validation transient error",
+				"job_id", job.ID,
+				"release_id", cand.ID,
+				"duration", valDur,
+				"err", verr,
+			)
 			lastTransientErr = verr
 			continue
 		}
@@ -1026,14 +1102,37 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 				reason = string(verdict.Status)
 			}
 			lastBadReason = reason
+			w.log.Debug("aiolib: candidate rejected; validation unplayable",
+				"job_id", job.ID,
+				"release_id", cand.ID,
+				"status", verdict.Status,
+				"reason", reason,
+				"total_articles", verdict.TotalArticles,
+				"missing_articles", verdict.MissingArticles,
+				"missing_blocks", verdict.MissingBlocks,
+				"recovery_blocks", verdict.RecoveryBlocks,
+				"duration", valDur,
+			)
 			w.markBad(ctx, cand.ID, reason)
 			continue
 		}
+		w.log.Debug("aiolib: candidate validation passed",
+			"job_id", job.ID,
+			"release_id", cand.ID,
+			"status", verdict.Status,
+			"total_articles", verdict.TotalArticles,
+			"missing_articles", verdict.MissingArticles,
+			"missing_blocks", verdict.MissingBlocks,
+			"recovery_blocks", verdict.RecoveryBlocks,
+			"duration", valDur,
+		)
 
 		// Optional head/tail container probe before persisting ready row.
 		var probeRes ProbeResult
 		if w.prober != nil {
+			probeStart := w.opts.Now()
 			pr, perr := w.prober.Probe(ctx, fetchedCopy, nzbData, verdict)
+			probeDur := w.opts.Now().Sub(probeStart)
 			if ctx.Err() != nil {
 				w.deferShutdown(job.ID)
 				return res, ctx.Err()
@@ -1042,13 +1141,32 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 				if errors.Is(perr, ErrProbeRejected) || IsProbeRejection(perr) {
 					reason := perr.Error()
 					lastBadReason = reason
+					w.log.Debug("aiolib: candidate rejected; probe failed",
+						"job_id", job.ID,
+						"release_id", cand.ID,
+						"duration", probeDur,
+						"err", perr,
+					)
 					w.markBad(ctx, cand.ID, reason)
 					continue
 				}
+				w.log.Debug("aiolib: candidate probe transient error",
+					"job_id", job.ID,
+					"release_id", cand.ID,
+					"duration", probeDur,
+					"err", perr,
+				)
 				lastTransientErr = perr
 				continue
 			}
 			probeRes = pr
+			w.log.Debug("aiolib: candidate probe passed",
+				"job_id", job.ID,
+				"release_id", cand.ID,
+				"head_bytes", probeRes.HeadBytes,
+				"tail_bytes", probeRes.TailBytes,
+				"duration", probeDur,
+			)
 		}
 
 		// Passed validation: persist .nzb and upsert ready row in validated_releases.
@@ -1278,6 +1396,12 @@ func (w *QueueWorker) deferBudgetExhausted(ctx context.Context, res JobResult, r
 	res.Outcome = OutcomeDeferred
 	res.NotBefore = notBefore
 	res.Reason = reason
+	w.log.Debug("aiolib: validation job deferred",
+		"job_id", res.Job.ID,
+		"catalog_key", res.Job.CatalogKey,
+		"reason", reason,
+		"not_before", notBefore,
+	)
 	return res, nil
 }
 
@@ -1296,6 +1420,11 @@ func (w *QueueWorker) failPermanent(ctx context.Context, res JobResult, reason s
 	}
 	res.Outcome = OutcomeFailed
 	res.Reason = reason
+	w.log.Debug("aiolib: validation job failed permanently",
+		"job_id", res.Job.ID,
+		"catalog_key", res.Job.CatalogKey,
+		"reason", reason,
+	)
 	return res, nil
 }
 
@@ -1311,6 +1440,15 @@ func (w *QueueWorker) failTransient(ctx context.Context, res JobResult, reason s
 		res.NotBefore = retryAt
 	}
 	res.Reason = reason
+	w.log.Debug("aiolib: validation job failed transiently",
+		"job_id", res.Job.ID,
+		"catalog_key", res.Job.CatalogKey,
+		"attempts", res.Job.Attempts,
+		"max_attempts", w.opts.MaxAttempts,
+		"outcome", res.Outcome,
+		"not_before", res.NotBefore,
+		"reason", reason,
+	)
 	return res, nil
 }
 

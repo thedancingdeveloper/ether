@@ -315,6 +315,7 @@ func importRadarr(
 	if err := json.Unmarshal(data, &movies); err != nil {
 		return fmt.Errorf("%w: invalid Radarr movie list response", ErrArrUnreachable)
 	}
+	log.Debug("aiolib: arr radarr movie batch fetched", "total", len(movies))
 
 	seenKeys := make(map[int64]bool, len(movies))
 	for i, mv := range movies {
@@ -333,6 +334,11 @@ func importRadarr(
 		}
 		if !mv.Monitored {
 			res.SkippedUnmonitored++
+			log.Debug("aiolib: arr movie skipped",
+				"reason", "unmonitored",
+				"title", arrTitleLabel(mv.Title, mv.ID),
+				"tmdb_id", mv.TMDBID,
+			)
 			continue
 		}
 		catalogKey, tmdbID, ok, err := resolveArrTitleID(ctx, MediaMovie, mv.TMDBID, 0, mv.IMDBID, resolver)
@@ -350,9 +356,19 @@ func importRadarr(
 		if !ok || catalogKey <= 0 || tmdbID <= 0 {
 			appendArrWarning(res, fmt.Sprintf("Skipped movie %q: missing TMDB ID", arrTitleLabel(mv.Title, mv.ID)))
 			res.SkippedMissingID++
+			log.Debug("aiolib: arr movie skipped",
+				"reason", "missing_tmdb_id",
+				"title", arrTitleLabel(mv.Title, mv.ID),
+				"tmdb_id", mv.TMDBID,
+			)
 			continue
 		}
 		if seenKeys[catalogKey] {
+			log.Debug("aiolib: arr movie skipped",
+				"reason", "duplicate_catalog_key",
+				"catalog_key", catalogKey,
+				"title", arrTitleLabel(mv.Title, mv.ID),
+			)
 			continue
 		}
 		seenKeys[catalogKey] = true
@@ -400,6 +416,14 @@ func importRadarr(
 			Created:    !existed,
 			Queued:     queuedCount,
 		})
+		log.Debug("aiolib: arr movie imported",
+			"catalog_key", catalogKey,
+			"title", arrTitleLabel(mv.Title, mv.ID),
+			"tmdb_id", tmdbID,
+			"created", !existed,
+			"queued", queuedCount,
+			"dry_run", dryRun,
+		)
 	}
 	return nil
 }
@@ -452,6 +476,7 @@ func importSonarr(
 	if err := json.Unmarshal(data, &seriesList); err != nil {
 		return fmt.Errorf("%w: invalid Sonarr series list response", ErrArrUnreachable)
 	}
+	log.Debug("aiolib: arr sonarr series batch fetched", "total", len(seriesList))
 
 	seenKeys := make(map[int64]bool, len(seriesList))
 	for i, s := range seriesList {
@@ -471,6 +496,12 @@ func importSonarr(
 		}
 		if !s.Monitored {
 			res.SkippedUnmonitored++
+			log.Debug("aiolib: arr series skipped",
+				"reason", "unmonitored",
+				"title", arrTitleLabel(s.Title, s.ID),
+				"tmdb_id", s.TMDBID,
+				"tvdb_id", s.TVDBID,
+			)
 			continue
 		}
 		catalogKey, tmdbID, ok, err := resolveArrTitleID(ctx, MediaShow, s.TMDBID, s.TVDBID, s.IMDBID, resolver)
@@ -493,9 +524,20 @@ func importSonarr(
 				appendArrWarning(res, fmt.Sprintf("Skipped series %q: missing TMDB/TVDB ID", arrTitleLabel(s.Title, s.ID)))
 			}
 			res.SkippedMissingID++
+			log.Debug("aiolib: arr series skipped",
+				"reason", "missing_id",
+				"title", arrTitleLabel(s.Title, s.ID),
+				"tmdb_id", s.TMDBID,
+				"tvdb_id", s.TVDBID,
+			)
 			continue
 		}
 		if seenKeys[catalogKey] {
+			log.Debug("aiolib: arr series skipped",
+				"reason", "duplicate_catalog_key",
+				"catalog_key", catalogKey,
+				"title", arrTitleLabel(s.Title, s.ID),
+			)
 			continue
 		}
 		seenKeys[catalogKey] = true
@@ -613,6 +655,16 @@ func importSonarr(
 			EpisodesMonitored: monitoredEpCount,
 			Queued:            queuedCount,
 		})
+		log.Debug("aiolib: arr series imported",
+			"catalog_key", catalogKey,
+			"title", arrTitleLabel(s.Title, s.ID),
+			"tmdb_id", tmdbID,
+			"created", !existed,
+			"episodes", len(episodes),
+			"monitored_episodes", monitoredEpCount,
+			"queued", queuedCount,
+			"dry_run", dryRun,
+		)
 	}
 	return nil
 }
