@@ -154,3 +154,91 @@ func TestAddrPlanBodyRateRepinning(t *testing.T) {
 		t.Fatalf("preferredIP = %v, want %v after cooldown", got, ipSlow)
 	}
 }
+
+func TestAddrPlanBalancesIPv4AndIPv6Candidates(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	v6s := []netip.Addr{
+		netip.MustParseAddr("2607:bc40:102::1"),
+		netip.MustParseAddr("2607:bc40:102::2"),
+		netip.MustParseAddr("2607:bc40:102::3"),
+		netip.MustParseAddr("2607:bc40:102::4"),
+		netip.MustParseAddr("2607:bc40:102::5"),
+		netip.MustParseAddr("2607:bc40:102::6"),
+		netip.MustParseAddr("2607:bc40:102::7"),
+	}
+	v4a := netip.MustParseAddr("192.0.2.20")
+	v4b := netip.MustParseAddr("192.0.2.21")
+
+	ap := newAddrPlan("aunews.example.com", 563, true)
+	ap.now = func() time.Time { return now }
+	ap.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		return append(append([]netip.Addr{}, v6s...), v4a, v4b), nil
+	}
+
+	cands, err := ap.candidates(context.Background())
+	if err != nil {
+		t.Fatalf("candidates: %v", err)
+	}
+	if len(cands) != addrMaxRaceCandidates {
+		t.Fatalf("len(cands) = %d, want %d", len(cands), addrMaxRaceCandidates)
+	}
+	var gotV4, gotV6 int
+	for _, ip := range cands {
+		if ip.Is4() {
+			gotV4++
+		} else {
+			gotV6++
+		}
+	}
+	if gotV4 != 2 || gotV6 != 4 {
+		t.Fatalf("family mix = %d v4 / %d v6, want 2 v4 / 4 v6 (%v)", gotV4, gotV6, cands)
+	}
+
+	// Simulate IPv6 hanging (blackholed in IPv4-only pod) while IPv4 connects immediately.
+	ap.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(addr)
+		ip := netip.MustParseAddr(host)
+		if ip.Is6() {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, err := ap.dialContext(ctx, "tcp", "aunews.example.com:563")
+	if err != nil {
+		t.Fatalf("dialContext failed when IPv6 blackholed: %v", err)
+	}
+	_ = conn.Close()
+	if !ap.preferredIP().Is4() {
+		t.Fatalf("preferredIP = %v, want IPv4", ap.preferredIP())
+	}
+}
+
+func TestAddrPlanDialContextTCP4Filter(t *testing.T) {
+	v6 := netip.MustParseAddr("2607:bc40:102::3")
+	v4 := netip.MustParseAddr("192.0.2.30")
+
+	ap := newAddrPlan("aunews.example.com", 563, true)
+	ap.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{v6, v4}, nil
+	}
+	var dialed []string
+	ap.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialed = append(dialed, network+":"+addr)
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	conn, err := ap.dialContext(context.Background(), "tcp4", "aunews.example.com:563")
+	if err != nil {
+		t.Fatalf("dialContext(tcp4) failed: %v", err)
+	}
+	_ = conn.Close()
+	if len(dialed) != 1 || dialed[0] != "tcp4:192.0.2.30:563" {
+		t.Fatalf("dialed = %v, want [tcp4:192.0.2.30:563]", dialed)
+	}
+}

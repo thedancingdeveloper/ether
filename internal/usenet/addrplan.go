@@ -3,6 +3,7 @@ package usenet
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -140,10 +141,44 @@ func (ap *addrPlan) candidates(ctx context.Context) ([]netip.Addr, error) {
 		}
 		return cmp.Compare(rates[b].ewmaBps, rates[a].ewmaBps)
 	})
-	if len(out) > addrMaxRaceCandidates {
-		out = out[:addrMaxRaceCandidates]
+	return selectRaceCandidates(out, addrMaxRaceCandidates), nil
+}
+
+// selectRaceCandidates caps candidates at limit while ensuring both IPv4 and
+// IPv6 families are represented when both are available, so a large set of
+// unreachable IPv6 records cannot starve IPv4 out of the dial race.
+func selectRaceCandidates(out []netip.Addr, limit int) []netip.Addr {
+	if len(out) <= limit {
+		return out
 	}
-	return out, nil
+	var v4, v6 []netip.Addr
+	for _, ip := range out {
+		if ip.Is4() {
+			v4 = append(v4, ip)
+		} else {
+			v6 = append(v6, ip)
+		}
+	}
+	if len(v4) == 0 || len(v6) == 0 {
+		return out[:limit]
+	}
+	res := make([]netip.Addr, 0, limit)
+	primary, secondary := v4, v6
+	if out[0].Is6() {
+		primary, secondary = v6, v4
+	}
+	i, j := 0, 0
+	for len(res) < limit && (i < len(primary) || j < len(secondary)) {
+		if i < len(primary) {
+			res = append(res, primary[i])
+			i++
+		}
+		if len(res) < limit && j < len(secondary) {
+			res = append(res, secondary[j])
+			j++
+		}
+	}
+	return res
 }
 
 // dialContext connects to the provider. When a single candidate exists, it
@@ -154,15 +189,45 @@ func (ap *addrPlan) dialContext(ctx context.Context, network, _ string) (net.Con
 	if err != nil {
 		return nil, err
 	}
+	if network == "tcp4" || network == "tcp6" {
+		wantV4 := network == "tcp4"
+		cands = ap.filterFamily(cands, wantV4)
+		if len(cands) == 0 {
+			return nil, &net.DNSError{Err: "no suitable address found", Name: ap.host, IsNotFound: true}
+		}
+	}
 	portStr := strconv.Itoa(ap.port)
 	if len(cands) == 1 {
 		c, derr := ap.dial(ctx, network, net.JoinHostPort(cands[0].String(), portStr))
-		if derr != nil && ctx.Err() == nil {
+		if derr != nil && !errors.Is(ctx.Err(), context.Canceled) {
 			ap.noteFamilyFailure(cands)
 		}
 		return c, derr
 	}
 	return ap.race(ctx, network, cands, portStr)
+}
+
+func (ap *addrPlan) filterFamily(cands []netip.Addr, wantV4 bool) []netip.Addr {
+	var filtered []netip.Addr
+	for _, ip := range cands {
+		if ip.Is4() == wantV4 {
+			filtered = append(filtered, ip)
+		}
+	}
+	if len(filtered) > 0 {
+		return filtered
+	}
+	ap.mu.Lock()
+	defer ap.mu.Unlock()
+	for _, ip := range ap.addrs {
+		if ip.Is4() == wantV4 {
+			filtered = append(filtered, ip)
+			if len(filtered) >= addrMaxRaceCandidates {
+				break
+			}
+		}
+	}
+	return filtered
 }
 
 func (ap *addrPlan) race(ctx context.Context, network string, cands []netip.Addr, portStr string) (net.Conn, error) {
@@ -231,7 +296,7 @@ func (ap *addrPlan) race(ctx context.Context, network string, cands []netip.Addr
 			v6Fails++
 		}
 	}
-	if ctx.Err() != nil {
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil, ctx.Err()
 	}
 	now := ap.now()
@@ -243,6 +308,9 @@ func (ap *addrPlan) race(ctx context.Context, network string, cands []netip.Addr
 		ap.v6DeadUntil = now.Add(addrRefreshTTL)
 	}
 	ap.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	return nil, lastErr
 }
 
