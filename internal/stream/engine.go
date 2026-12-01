@@ -245,6 +245,8 @@ type Engine struct {
 	archiveList        map[string]*archiveListCacheEntry
 	archiveListFlights map[string]*archiveListFlight
 	discLayouts        *disccache.Store
+	archiveScanMu      sync.Mutex
+	archiveScan        map[string]*archiveScanEntry
 }
 
 // HealthTrace describes the most recent release validation phases.

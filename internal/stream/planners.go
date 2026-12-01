@@ -1074,6 +1074,27 @@ func (b *builder) rarFullScan(ctx context.Context, vols []*postedFile) (*plan, e
 			b.rarLayoutInvalid, b.rarLayoutValidate = nil, nil
 		}
 	}
+	// A non-video open of another member of the same archive has already read
+	// these headers: reuse them (see archive_scan_cache.go).
+	var scanKey string
+	if _, nv := b.nonVideoArchiveHint(); nv {
+		scanKey = archiveScanKey(vols, b.rel.doc.Password())
+	}
+	if cached, sizes, ok := b.e.lookupArchiveScan(scanKey, len(vols)); ok {
+		for k, v := range cached {
+			if err := b.checkRARVolume(v); err != nil {
+				return nil, err
+			}
+			if !vols[k].SizeKnown() {
+				vols[k].setAssumed(sizes[k])
+			}
+		}
+		vols, cached, err := reorderParsedRARVolumes(vols, cached)
+		if err != nil {
+			return nil, err
+		}
+		return b.rarFromVolumes(ctx, vols, cached)
+	}
 	if core.DiscNavigation(ctx) {
 		discapi.ReportPreparation(ctx, "indexing_disc", 0)
 		defer discapi.ReportPreparation(ctx, "opening_disc", -1)
@@ -1107,6 +1128,16 @@ func (b *builder) rarFullScan(ctx context.Context, vols []*postedFile) (*plan, e
 	})
 	if err != nil {
 		return nil, err
+	}
+	if scanKey != "" {
+		sizes := make([]int64, len(vols))
+		exact := true
+		for k, pf := range vols {
+			sizes[k], exact = pf.Size(), exact && pf.SizeKnown()
+		}
+		if exact {
+			b.e.storeArchiveScan(scanKey, parsed, sizes)
+		}
 	}
 	vols, parsed, err = reorderParsedRARVolumes(vols, parsed)
 	if err != nil {
