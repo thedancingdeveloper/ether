@@ -158,6 +158,7 @@ func (b *stubBlocklist) MarkBad(_ context.Context, releaseID, reason string) err
 
 type aiolibHarness struct {
 	handler   *admin.Handler
+	cfg       *config.Store
 	store     *aiolib.Store
 	clock     *aiolibTestClock
 	indexers  []*stubIndexer
@@ -180,6 +181,7 @@ func newAIOLibHarness(t *testing.T, indexers ...*stubIndexer) *aiolibHarness {
 		c.SetupComplete = true
 	})
 	h := &aiolibHarness{
+		cfg:       cfgStore,
 		store:     aioStore,
 		clock:     clk,
 		indexers:  indexers,
@@ -1021,5 +1023,50 @@ func TestAIOLibUnavailableDeps(t *testing.T) {
 	}
 	if rec := h.do(http.MethodPost, "/api/library/monitors/800/grab", `{"release_id":"r1"}`); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("grab without indexers: got %d want 503 (%s)", rec.Code, rec.Body)
+	}
+}
+
+func TestAIOLibActivityBudgetAlignsWithConfiguredIndexers(t *testing.T) {
+	h := newAIOLibHarness(t)
+	ctx := context.Background()
+	if err := h.cfg.Update(func(c *config.Config) error {
+		c.Indexers = []config.Indexer{
+			{ID: "ix-1", Name: "NZBgeek", DailyLimit: 5000, Enabled: true},
+			{ID: "ix-2", Name: "DrunkenSlug", DailyLimit: 0, Enabled: true},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.TryReserveBackgroundCapped(ctx, "NZBgeek", 5000, aiolib.DefaultInteractiveReserve); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.TryReserveBackgroundCapped(ctx, "DrunkenSlug", aiolib.DefaultIndexerDailyCap, aiolib.DefaultInteractiveReserve); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := h.do(http.MethodGet, "/api/library/activity", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET activity: %d %s", rec.Code, rec.Body)
+	}
+	var resp struct {
+		Budgets []struct {
+			Indexer             string `json:"indexer"`
+			DailyCap            int    `json:"daily_cap"`
+			BackgroundLimit     int    `json:"background_limit"`
+			BackgroundCalls     int    `json:"background_calls"`
+			BackgroundRemaining int    `json:"background_remaining"`
+		} `json:"budgets"`
+	}
+	decode(t, rec, &resp)
+	if len(resp.Budgets) != 2 {
+		t.Fatalf("expected 2 budgets, got %+v", resp.Budgets)
+	}
+	// ListBudgets orders by indexer name: DrunkenSlug (uncapped), NZBgeek (5000).
+	if resp.Budgets[0].Indexer != "DrunkenSlug" || resp.Budgets[0].DailyCap != 0 || resp.Budgets[0].BackgroundLimit != 0 || resp.Budgets[0].BackgroundCalls != 1 || resp.Budgets[0].BackgroundRemaining != 0 {
+		t.Fatalf("unexpected DrunkenSlug budget: %+v", resp.Budgets[0])
+	}
+	if resp.Budgets[1].Indexer != "NZBgeek" || resp.Budgets[1].DailyCap != 5000 || resp.Budgets[1].BackgroundLimit != 4000 || resp.Budgets[1].BackgroundRemaining != 3999 {
+		t.Fatalf("unexpected NZBgeek budget: %+v", resp.Budgets[1])
 	}
 }

@@ -109,9 +109,12 @@ function budgetHealth(b: LibraryBudgetStatus): {
   meterTone: "primary" | "warning" | "danger";
   label: string;
 } {
+  if (b.daily_cap <= 0) {
+    return { level: "ok", meterTone: "primary", label: t("Unlimited") };
+  }
   const totalUsed = b.background_calls + b.interactive_calls;
-  const ratio = b.daily_cap > 0 ? totalUsed / b.daily_cap : 0;
-  if (b.daily_cap > 0 && (b.background_remaining <= 0 || ratio >= 0.95)) {
+  const ratio = totalUsed / b.daily_cap;
+  if (b.background_remaining <= 0 || ratio >= 0.95) {
     return { level: "error", meterTone: "danger", label: t("Cap reached") };
   }
   if (
@@ -153,7 +156,8 @@ function QueueRow({ item }: { item: LibraryQueueItem }) {
 
 function BudgetCard({ budget }: { budget: LibraryBudgetStatus }) {
   const totalUsed = budget.background_calls + budget.interactive_calls;
-  const fraction = budget.daily_cap > 0 ? Math.min(1, totalUsed / budget.daily_cap) : 0;
+  const unlimited = budget.daily_cap <= 0;
+  const fraction = unlimited ? 0 : Math.min(1, totalUsed / budget.daily_cap);
   const reserveCalls = Math.max(0, budget.daily_cap - budget.background_limit);
   const status = budgetHealth(budget);
 
@@ -170,27 +174,42 @@ function BudgetCard({ budget }: { budget: LibraryBudgetStatus }) {
         value={fraction}
         tone={status.meterTone}
         label={t("Daily API budget")}
-        valueLabel={t("{used} / {cap} calls", {
-          used: formatNumber(totalUsed, 0),
-          cap: formatNumber(budget.daily_cap, 0),
-        })}
+        valueLabel={
+          unlimited
+            ? `${formatNumber(totalUsed, 0)} · ${t("Unlimited")}`
+            : t("{used} / {cap} calls", {
+                used: formatNumber(totalUsed, 0),
+                cap: formatNumber(budget.daily_cap, 0),
+              })
+        }
       />
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-fg-muted">
-        <span className="tabular-nums">
-          {t("Background: {used} / {limit} ({remaining} left)", {
-            used: formatNumber(budget.background_calls, 0),
-            limit: formatNumber(budget.background_limit, 0),
-            remaining: formatNumber(budget.background_remaining, 0),
-          })}
-        </span>
-        <span className="tabular-nums">
-          {t("Interactive: {used} · Reserve: {reserve} ({calls} calls)", {
-            used: formatNumber(budget.interactive_calls, 0),
-            reserve: formatPercent(budget.interactive_reserve),
-            calls: formatNumber(reserveCalls, 0),
-          })}
-        </span>
-      </div>
+      {unlimited ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-fg-muted">
+          <span className="tabular-nums">
+            {`${t("Background")}: ${formatNumber(budget.background_calls, 0)}`}
+          </span>
+          <span className="tabular-nums">
+            {`Interactive: ${formatNumber(budget.interactive_calls, 0)}`}
+          </span>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-fg-muted">
+          <span className="tabular-nums">
+            {t("Background: {used} / {limit} ({remaining} left)", {
+              used: formatNumber(budget.background_calls, 0),
+              limit: formatNumber(budget.background_limit, 0),
+              remaining: formatNumber(budget.background_remaining, 0),
+            })}
+          </span>
+          <span className="tabular-nums">
+            {t("Interactive: {used} · Reserve: {reserve} ({calls} calls)", {
+              used: formatNumber(budget.interactive_calls, 0),
+              reserve: formatPercent(budget.interactive_reserve),
+              calls: formatNumber(reserveCalls, 0),
+            })}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

@@ -826,7 +826,7 @@ type RSSSyncOptions struct {
 	// Defaults to DefaultInteractiveReserve (0.20).
 	InteractiveReserve float64
 	// DefaultDailyCap is used when a feed source reports DailyCap() <= 0.
-	// Defaults to DefaultIndexerDailyCap (100).
+	// Defaults to DefaultIndexerDailyCap (0 = unlimited).
 	DefaultDailyCap int
 	// MaxCandidatesPerTarget caps how many matched RSS candidates are fetched
 	// and validated per monitored slot during one poll.

@@ -984,4 +984,27 @@ func TestQueueWorkerBudgetStatusAndConstructorValidation(t *testing.T) {
 		st.BackgroundCalls != 1 || st.InteractiveCalls != 1 || st.BackgroundRemaining != 39 {
 		t.Fatalf("unexpected budget status: %+v", st)
 	}
+
+	// An indexer with DailyCap() == 0 defaults to unlimited (0 / uncapped) and
+	// allows background reservations without refusing.
+	autoIdx := &fakeIndexer{name: "auto-idx", dailyCap: 0}
+	if ok, err := s.TryReserveBackgroundCapped(ctx, "auto-idx", 0, DefaultInteractiveReserve); err != nil || !ok {
+		t.Fatalf("TryReserveBackgroundCapped(uncapped) = %v, %v; want true, nil", ok, err)
+	}
+	workerAuto, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idx, autoIdx),
+		Validator: val,
+		NZBStore:  nzbStore,
+	}, QueueWorkerOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses, err = workerAuto.BudgetStatus(ctx)
+	if err != nil || len(statuses) != 2 {
+		t.Fatalf("BudgetStatus(auto): %+v %v", statuses, err)
+	}
+	if statuses[1].Indexer != "auto-idx" || statuses[1].DailyCap != 0 || statuses[1].BackgroundLimit != 0 || statuses[1].BackgroundCalls != 1 || statuses[1].BackgroundRemaining != 0 {
+		t.Fatalf("unexpected uncapped budget status: %+v", statuses[1])
+	}
 }

@@ -2261,9 +2261,13 @@ func (h *Handler) aiolibBudgetViews(ctx context.Context, st *aiolib.Store) ([]ai
 			if capVal <= 0 {
 				capVal = defaultCap
 			}
-			bgLimit := aiolib.BackgroundLimit(capVal, reserve)
-			remByShare := max(0, bgLimit-u.BackgroundCalls)
-			remByTotal := max(0, capVal-u.BackgroundCalls-u.InteractiveCalls)
+			var bgLimit, bgRemaining int
+			if capVal > 0 {
+				bgLimit = aiolib.BackgroundLimit(capVal, reserve)
+				remByShare := max(0, bgLimit-u.BackgroundCalls)
+				remByTotal := max(0, capVal-u.BackgroundCalls-u.InteractiveCalls)
+				bgRemaining = min(remByShare, remByTotal)
+			}
 			out = append(out, aiolibBudgetView{
 				Indexer:             idx.Name(),
 				DayUTC:              u.DayUTC,
@@ -2271,7 +2275,7 @@ func (h *Handler) aiolibBudgetViews(ctx context.Context, st *aiolib.Store) ([]ai
 				BackgroundLimit:     bgLimit,
 				BackgroundCalls:     u.BackgroundCalls,
 				InteractiveCalls:    u.InteractiveCalls,
-				BackgroundRemaining: min(remByShare, remByTotal),
+				BackgroundRemaining: bgRemaining,
 				InteractiveReserve:  reserve,
 			})
 		}
@@ -2281,19 +2285,41 @@ func (h *Handler) aiolibBudgetViews(ctx context.Context, st *aiolib.Store) ([]ai
 	if err != nil {
 		return nil, err
 	}
+	cfgCaps := make(map[string]int)
+	if h.deps.Config != nil {
+		for _, ix := range h.deps.Config.Get().Indexers {
+			if ix.DailyLimit <= 0 {
+				continue
+			}
+			if ix.Name != "" {
+				cfgCaps[ix.Name] = ix.DailyLimit
+			}
+			if ix.ID != "" {
+				cfgCaps[ix.ID] = ix.DailyLimit
+			}
+		}
+	}
 	out := make([]aiolibBudgetView, 0, len(usages))
 	for _, u := range usages {
-		bgLimit := aiolib.BackgroundLimit(defaultCap, reserve)
-		remByShare := max(0, bgLimit-u.BackgroundCalls)
-		remByTotal := max(0, defaultCap-u.BackgroundCalls-u.InteractiveCalls)
+		capVal := cfgCaps[u.Indexer]
+		if capVal <= 0 {
+			capVal = defaultCap
+		}
+		var bgLimit, bgRemaining int
+		if capVal > 0 {
+			bgLimit = aiolib.BackgroundLimit(capVal, reserve)
+			remByShare := max(0, bgLimit-u.BackgroundCalls)
+			remByTotal := max(0, capVal-u.BackgroundCalls-u.InteractiveCalls)
+			bgRemaining = min(remByShare, remByTotal)
+		}
 		out = append(out, aiolibBudgetView{
 			Indexer:             u.Indexer,
 			DayUTC:              u.DayUTC,
-			DailyCap:            defaultCap,
+			DailyCap:            capVal,
 			BackgroundLimit:     bgLimit,
 			BackgroundCalls:     u.BackgroundCalls,
 			InteractiveCalls:    u.InteractiveCalls,
-			BackgroundRemaining: min(remByShare, remByTotal),
+			BackgroundRemaining: bgRemaining,
 			InteractiveReserve:  reserve,
 		})
 	}
