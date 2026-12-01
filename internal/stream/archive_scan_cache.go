@@ -19,7 +19,8 @@ const (
 	archiveScanCacheMax  = 32
 	archiveScanCacheTTL  = 15 * time.Minute
 	archiveScanMaxVols   = 1024
-	archiveScanMaxFiles  = 16384 // file headers per entry, all volumes
+	archiveScanMaxFiles  = 16384   // file headers per entry, all volumes
+	archiveScanMaxNames  = 1 << 20 // bytes of member names per entry
 	archiveScanKeyDomain = "rar-scan-v1"
 )
 
@@ -56,7 +57,9 @@ func archiveScanKey(vols []*postedFile, password string) string {
 		// first: two postings may share a first article.
 		for i := range n {
 			id := pf.msgID(i)
-			if id == "" {
+			// A repost may supply different bytes when the primary is
+			// missing. Keep that scan local to its release.
+			if id == "" || len(pf.alternates(i)) != 0 {
 				return ""
 			}
 			put(id)
@@ -81,7 +84,7 @@ func cloneRARVolumes(in []*archive.RARVolume) []*archive.RARVolume {
 // cacheableRARScan reports whether parsed headers may be shared between
 // releases: no encryption state (derived keys) and bounded in size.
 func cacheableRARScan(parsed []*archive.RARVolume) bool {
-	files := 0
+	files, names := 0, 0
 	for _, v := range parsed {
 		if v == nil {
 			return false
@@ -91,7 +94,8 @@ func cacheableRARScan(parsed []*archive.RARVolume) bool {
 			return false
 		}
 		for _, f := range v.Files {
-			if f.Encrypted || f.Encryption != nil {
+			names += len(f.Name) + len(f.StoredName)
+			if f.Encrypted || f.Encryption != nil || names > archiveScanMaxNames {
 				return false
 			}
 		}
@@ -105,17 +109,20 @@ func (e *Engine) lookupArchiveScan(key string, n int) ([]*archive.RARVolume, []i
 		return nil, nil, false
 	}
 	e.archiveScanMu.Lock()
-	defer e.archiveScanMu.Unlock()
 	ent := e.archiveScan[key]
 	if ent == nil {
+		e.archiveScanMu.Unlock()
 		return nil, nil, false
 	}
 	now := time.Now()
 	if !ent.expiresAt.After(now) || len(ent.vols) != n {
 		delete(e.archiveScan, key)
+		e.archiveScanMu.Unlock()
 		return nil, nil, false
 	}
 	ent.lastUsed = now
+	e.archiveScanMu.Unlock()
+	// The cached slices are immutable, even after eviction.
 	return cloneRARVolumes(ent.vols), append([]int64(nil), ent.sizes...), true
 }
 

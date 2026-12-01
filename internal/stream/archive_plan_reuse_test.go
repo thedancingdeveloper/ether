@@ -3,8 +3,10 @@ package stream
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/braedonsaunders/ether/internal/archive"
 	at "github.com/braedonsaunders/ether/internal/archive/archivetest"
 	"github.com/braedonsaunders/ether/internal/nzb"
 )
@@ -158,5 +160,24 @@ func TestArchiveScanKeyDependsOnPasswordAndVolumes(t *testing.T) {
 	}
 	if k == archiveScanKey(fa[:len(fa)-1], "") {
 		t.Fatal("a shorter volume set must not share a key")
+	}
+}
+
+func TestArchiveScanKeyRejectsReposts(t *testing.T) {
+	a := postReuseAlbum(t, "album", "")
+	doc, err := nzb.Parse(a.raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Files[0].Segments[0].Alternates = []string{"alternate@example.test"}
+	if key := archiveScanKey(newRelease(nil, "x", doc).files, ""); key != "" {
+		t.Fatal("an alternate may have supplied header bytes absent from the primary posting")
+	}
+}
+
+func TestArchiveScanRejectsOversizedNames(t *testing.T) {
+	v := &archive.RARVolume{Files: []archive.RARFile{{Name: strings.Repeat("a", 1<<20), StoredName: "a"}}}
+	if cacheableRARScan([]*archive.RARVolume{v}) {
+		t.Fatal("scan retained more than 1 MiB of member names")
 	}
 }
