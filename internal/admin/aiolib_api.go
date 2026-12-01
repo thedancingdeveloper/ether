@@ -2205,16 +2205,20 @@ func (h *Handler) handleAIOLibActivity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "failed to load monitors")
 		return
 	}
+	allKeys := make([]int64, 0, len(monitors))
+	for _, m := range monitors {
+		allKeys = append(allKeys, m.CatalogKey)
+	}
+	relsByKey, err := st.ListValidatedReleasesByKeys(ctx, allKeys)
+	if err != nil {
+		h.log.Warn("aiolib activity list releases", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to load validated releases")
+		return
+	}
 	decayed := make([]aiolibValidatedReleaseView, 0)
 	failed := make([]aiolibValidatedReleaseView, 0)
 	for _, m := range monitors {
-		rels, err := st.ListValidatedReleases(ctx, m.CatalogKey)
-		if err != nil {
-			h.log.Warn("aiolib activity list releases", "catalog_key", m.CatalogKey, "err", err)
-			writeError(w, http.StatusInternalServerError, "internal", "failed to load validated releases")
-			return
-		}
-		for _, rel := range rels {
+		for _, rel := range relsByKey[m.CatalogKey] {
 			switch rel.Status {
 			case aiolib.ReleaseDecayed:
 				decayed = append(decayed, toValidatedReleaseView(rel))

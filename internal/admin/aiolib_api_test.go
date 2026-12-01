@@ -1070,3 +1070,71 @@ func TestAIOLibActivityBudgetAlignsWithConfiguredIndexers(t *testing.T) {
 		t.Fatalf("unexpected NZBgeek budget: %+v", resp.Budgets[1])
 	}
 }
+
+func TestAIOLibActivityQueryCountBounded(t *testing.T) {
+	h := newAIOLibHarness(t)
+	ctx := context.Background()
+
+	runActivity := func() (int64, int, int) {
+		t.Helper()
+		readCtx, stats := store.WithQueryStats(ctx)
+		r := req(http.MethodGet, "/ether/api/library/activity", "").WithContext(readCtx)
+		r.Header.Set("Authorization", "Bearer "+ownerToken)
+		rec := serve(h.handler, r)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET activity: %d %s", rec.Code, rec.Body)
+		}
+		var resp struct {
+			Decayed []json.RawMessage `json:"decayed"`
+			Failed  []json.RawMessage `json:"failed"`
+		}
+		decode(t, rec, &resp)
+		return stats.Queries(), len(resp.Decayed), len(resp.Failed)
+	}
+
+	baseQueries, decayed0, failed0 := runActivity()
+	if decayed0 != 0 || failed0 != 0 {
+		t.Fatalf("expected empty activity, got decayed=%d failed=%d", decayed0, failed0)
+	}
+
+	const monitorCount = 50
+	for i := 1; i <= monitorCount; i++ {
+		key := int64(10000 + i)
+		if _, err := h.store.UpsertMonitor(ctx, aiolib.Monitor{
+			CatalogKey:     key,
+			MediaType:      aiolib.MediaMovie,
+			TMDBID:         key,
+			QualityProfile: "hd",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		status := aiolib.ReleaseReady
+		switch {
+		case i%5 == 0:
+			status = aiolib.ReleaseDecayed
+		case i%7 == 0:
+			status = aiolib.ReleaseFailed
+		}
+		if _, err := h.store.UpsertValidatedRelease(ctx, aiolib.ValidatedRelease{
+			CatalogKey:     key,
+			ReleaseID:      "rel-" + string(rune('a'+i%26)) + "-" + string(rune('0'+i/10)) + string(rune('0'+i%10)),
+			ReleaseTitle:   "Title",
+			Indexer:        "nzbgeek",
+			QualityProfile: "hd",
+			NZBBlobKey:     "blob",
+			Status:         status,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	manyQueries, decayedN, failedN := runActivity()
+	if decayedN != 10 || failedN != 6 {
+		t.Fatalf("unexpected decayed/failed counts: decayed=%d failed=%d", decayedN, failedN)
+	}
+	// Adding monitors must add at most the single batched validated_releases query
+	// (0 monitors skips the IN-clause query; N<=5000 monitors adds 1 query).
+	if manyQueries > baseQueries+1 {
+		t.Fatalf("expected constant query count across %d monitors: base=%d many=%d", monitorCount, baseQueries, manyQueries)
+	}
+}
