@@ -271,9 +271,31 @@ func healthSample(files []*postedFile, n int) []slotRef {
 // healthHeadSlots are the leading articles every health check confirms on
 // top of the spread sample: playback reads them within its first seconds,
 // so a gap there fails the start (or forces an immediate failover) however
-// healthy the rest of the post is. Twelve articles are about 9 MB, and STAT
-// is pipelined, so they cost one round trip.
-const healthHeadSlots = 12
+// healthy the rest of the post is. Eighty articles are about 60 MB at typical
+// 750 KB article sizes, and STAT is pipelined, so they cost one round trip.
+const (
+	healthHeadSlots        = 80
+	healthSpreadStep       = 128
+	healthMaxSpreadSamples = 256
+)
+
+// scaledSpreadSamples scales the spread sample count with total article count
+// so large 4K remuxes do not leave multi-gigabyte blind spots between samples.
+// The configured base (default 12) is preserved as the minimum; the result is
+// capped at healthMaxSpreadSamples to keep pipelined STAT traffic bounded.
+func scaledSpreadSamples(base, totalSlots int) int {
+	if base <= 0 {
+		base = 12
+	}
+	scaled := totalSlots / healthSpreadStep
+	if scaled > healthMaxSpreadSamples {
+		scaled = healthMaxSpreadSamples
+	}
+	if scaled > base {
+		return scaled
+	}
+	return base
+}
 
 // withHead adds the first k slots of files to a sample, without repeats.
 func withHead(refs []slotRef, files []*postedFile, k int) []slotRef {
@@ -414,29 +436,36 @@ func (e *Engine) statSample(parent context.Context, files []*postedFile, repairs
 	return e.statSampleBounded(parent, files, 0, repairs...)
 }
 
-func (e *Engine) statSampleBounded(parent context.Context, files []*postedFile, maxSamples int, repairs ...func(slotRef) bool) (out sampleOutcome) {
-	spreadN := e.opts.HealthSamples
-	if spreadN <= 0 {
-		spreadN = 12
+func (e *Engine) selectHealthSamples(files []*postedFile, maxSamples int) (refs []slotRef, spreadLen int) {
+	var totalSlots int
+	for _, pf := range files {
+		totalSlots += pf.numSlots()
 	}
+	spreadN := scaledSpreadSamples(e.opts.HealthSamples, totalSlots)
 	if maxSamples > 0 && spreadN > maxSamples {
 		spreadN = maxSamples
 	}
-	refs := healthSample(files, spreadN)
-	// BODY probes stay on the spread sample; the head is STAT-only.
-	var probes map[int]bool
-	fullSlot := -1
-	if e.statUntrusted() {
-		probes, fullSlot = untrustedBodyProbeSlots(len(refs))
-	} else {
-		probes = bodyProbeSlots(len(refs))
-	}
+	refs = healthSample(files, spreadN)
+	spreadLen = len(refs)
 	if maxSamples > 0 {
 		refs = withHeadBounded(refs, files, healthHeadSlots, maxSamples)
 		refs = withVolumeSamplesBounded(refs, files, maxSamples)
 	} else {
 		refs = withVolumeSamples(refs, files)
 		refs = withHead(refs, files, healthHeadSlots)
+	}
+	return refs, spreadLen
+}
+
+func (e *Engine) statSampleBounded(parent context.Context, files []*postedFile, maxSamples int, repairs ...func(slotRef) bool) (out sampleOutcome) {
+	refs, spreadLen := e.selectHealthSamples(files, maxSamples)
+	// BODY probes stay on the spread sample; the head is STAT-only.
+	var probes map[int]bool
+	fullSlot := -1
+	if e.statUntrusted() {
+		probes, fullSlot = untrustedBodyProbeSlots(spreadLen)
+	} else {
+		probes = bodyProbeSlots(spreadLen)
 	}
 	out.total = len(refs)
 	if len(refs) == 0 {
