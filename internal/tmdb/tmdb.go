@@ -208,4 +208,7 @@ func (c *Client) UpdateConfig(cfg config.Catalog) {
 	c.key, c.bearer, c.language, c.region = key, IsBearerKey(key), lang, region
 	c.generation++
 	c.cache = newRespCache(c.opts.cacheMaxEntries, c.opts.cacheMaxBytes)
+	if c.log != nil {
+		c.log.Debug("tmdb: config updated", "language", lang, "region", region, "has_key", key != "", "generation", c.generation)
+	}
 }

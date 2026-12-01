@@ -595,11 +595,21 @@ func (c *Catalog) qualifiesNewRelease(t core.Title) bool {
 // ignored so minimal test fixtures are unaffected.
 func (c *Catalog) syncNewReleases(ctx context.Context) {
 	if !c.TMDBConfigured() || ctx.Err() != nil {
+		if ctx.Err() == nil && c.log != nil {
+			c.log.DebugContext(ctx, "catalog: new releases sync skipped", "reason", "tmdb_not_configured")
+		}
 		return
 	}
 	cfg := c.config()
 	if cfg.DisableDefaultMoviesLibrary && cfg.DisableDefaultShowsLibrary {
+		if c.log != nil {
+			c.log.DebugContext(ctx, "catalog: new releases sync skipped", "reason", "default_libraries_disabled")
+		}
 		return
+	}
+	start := time.Now()
+	if c.log != nil {
+		c.log.DebugContext(ctx, "catalog: new releases sync started", "movies", !cfg.DisableDefaultMoviesLibrary, "shows", !cfg.DisableDefaultShowsLibrary)
 	}
 	var batch []core.Title
 	seen := map[core.RatingKey]bool{}
@@ -629,6 +639,9 @@ func (c *Catalog) syncNewReleases(ctx context.Context) {
 	if len(batch) > 0 {
 		_ = c.upsertMany(ctx, batch, upsertOpts{browsable: true})
 	}
+	if c.log != nil {
+		c.log.DebugContext(ctx, "catalog: new releases sync finished", "added", len(batch), "took", time.Since(start))
+	}
 }
 
 // WarmDetails enriches up to limit browsable titles whose detailed metadata
@@ -641,6 +654,7 @@ func (c *Catalog) WarmDetails(ctx context.Context, limit int) (int, error) {
 	if !c.TMDBConfigured() || limit <= 0 {
 		return 0, nil
 	}
+	start := time.Now()
 	now := c.now()
 	recentCutoff := now.Add(-120 * 24 * time.Hour).Unix()
 	staleCutoff := now.Add(-c.staleAfter).Unix()
@@ -691,7 +705,11 @@ func (c *Catalog) WarmDetails(ctx context.Context, limit int) (int, error) {
 			return 0, err
 		}
 	}
-	return c.warmKeys(ctx, keys)
+	warmed, err := c.warmKeys(ctx, keys)
+	if c.log != nil {
+		c.log.DebugContext(ctx, "catalog: warm details batch", "candidates", len(keys), "warmed", warmed, "took", time.Since(start), "err", err)
+	}
+	return warmed, err
 }
 
 // warmDetailsWorkers is how many detail fetches WarmDetails keeps in flight.
