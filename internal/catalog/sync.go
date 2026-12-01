@@ -433,6 +433,10 @@ func (c *Catalog) syncLocked(ctx context.Context) error {
 	}
 	cfg := c.config()
 	for _, tv := range []bool{false, true} {
+		if defaultTMDBLibraryDisabled(cfg, tv) {
+			c.fill.set(tv, nil)
+			continue
+		}
 		typ := "movie"
 		if tv {
 			typ = "tv"
@@ -593,6 +597,10 @@ func (c *Catalog) syncNewReleases(ctx context.Context) {
 	if !c.TMDBConfigured() || ctx.Err() != nil {
 		return
 	}
+	cfg := c.config()
+	if cfg.DisableDefaultMoviesLibrary && cfg.DisableDefaultShowsLibrary {
+		return
+	}
 	var batch []core.Title
 	seen := map[core.RatingKey]bool{}
 	collect := func(ts []core.Title) {
@@ -604,14 +612,18 @@ func (c *Catalog) syncNewReleases(ctx context.Context) {
 			batch = append(batch, t)
 		}
 	}
-	for _, list := range []string{"now_playing", "trending_day", "trending_week"} {
-		if items, err := c.fetchList(ctx, list, core.TypeMovie, 40); err == nil {
-			collect(items)
+	if !cfg.DisableDefaultMoviesLibrary {
+		for _, list := range []string{"now_playing", "trending_day", "trending_week"} {
+			if items, err := c.fetchList(ctx, list, core.TypeMovie, 40); err == nil {
+				collect(items)
+			}
 		}
 	}
-	for _, list := range []string{"airing_today", "on_the_air", "trending_day", "trending_week"} {
-		if items, err := c.fetchList(ctx, list, core.TypeShow, 40); err == nil {
-			collect(items)
+	if !cfg.DisableDefaultShowsLibrary {
+		for _, list := range []string{"airing_today", "on_the_air", "trending_day", "trending_week"} {
+			if items, err := c.fetchList(ctx, list, core.TypeShow, 40); err == nil {
+				collect(items)
+			}
 		}
 	}
 	if len(batch) > 0 {

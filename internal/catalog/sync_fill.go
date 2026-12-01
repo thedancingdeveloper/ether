@@ -134,6 +134,10 @@ func (c *Catalog) fillLoop(ctx context.Context) {
 			}
 			continue
 		}
+		if defaultTMDBLibraryDisabled(c.config(), tv) {
+			c.fill.set(tv, nil)
+			continue
+		}
 		if _, err := c.fillByID(ctx, tv, chunk); err != nil && ctx.Err() == nil {
 			c.log.Warn("catalog: fill titles from the TMDB export", "tv", tv, "err", err)
 			// Put the chunk back and wait: TMDB is down or the disk is full.

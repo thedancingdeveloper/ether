@@ -442,6 +442,7 @@
   "m_013c127b1a503a": "Excluir géneros",
   "m_013c3c2f1adb49": "Reglas de versiones",
   "m_013d84cc4c5f54": "Importa una vez el historial de visualización existente. La sincronización continua envía lo que este espectador termina y nunca elimina elementos vistos.",
+  "m_013dd47a459b4f": "Desactivar la biblioteca de Series de TV predeterminada",
   "m_013f3df7424d63": "Complementos de Stremio instalados",
   "m_013ff9ffe21da5": "Velocidad de inicio",
   "m_01428a9995ed72": "Borrar filtros",
@@ -3104,6 +3105,7 @@
   "m_088935dae9ef5d": "Los indexadores de torrents necesitan una cuenta debrid para reproducir.",
   "m_0889ad146e26ca": "Detener",
   "m_088a38622ece67": "películas",
+  "m_088b11831faff0": "Detener la indexación en segundo plano y ocultar las bibliotecas globales integradas de TMDB.",
   "m_088b2860d10ee0": "Tus cambios en este canal no se han guardado.",
   "m_088c01ee0e3564": "Fundido de salida",
   "m_088c8917c6816c": "A24",
@@ -4131,6 +4133,7 @@
   "m_0b4f952ff360b5": "Terminado",
   "m_0b500d3ad17980": "Aún no se ha elegido nada.",
   "m_0b504e1368facd": "Plan",
+  "m_0b50caa3f93ca1": "Detiene la indexación de películas en segundo plano y oculta la biblioteca predeterminada Películas.",
   "m_0b5412f9bb849e": "Elegir espectadores…",
   "m_0b55ba7601fc22": "OMDb conectado",
   "m_0b55c237cebf50": "Backend de almacenamiento",
@@ -4212,6 +4215,7 @@
   "m_0b8e8ab35589a2": "Años {decade}",
   "m_0b8f12467b7010": "Títulos de otras filas",
   "m_0b8f8a9a8e1191": "Buscando…",
+  "m_0b924311938f27": "Desactivar la biblioteca de Películas predeterminada",
   "m_0b934f1c11c129": "Abre la aplicación de Plex en tu dispositivo e inicia sesión con tu cuenta de Plex.",
   "m_0b93bf7d2c5fdc": "El servidor no ha registrado nada desde que se inició o desde la última vez que se borró.",
   "m_0b96361ebf11d5": "Los enlaces stremio:// también funcionan. Un plugin puede ofrecer streams, catálogos, canales de TV en directo y subtítulos; usted elige cuáles.",
@@ -7253,6 +7257,7 @@
   "m_13b74ddb61ff98": "{channel}: {title}, de {start} a {end}",
   "m_13b7899e118b92": "El lanzamiento almacenado se bloqueará y Ether buscará un reemplazo.",
   "m_13b801904d8adf": "Desactivar",
+  "m_13b83bbe57dd9a": "Bibliotecas TMDB predeterminadas",
   "m_13bb3428a18d16": {
     "many": "{count} definiciones instaladas, {used} usadas por tus indexadores de arriba.",
     "one": "{count} definición instalada, {used} usada por tus indexadores de arriba.",
@@ -10982,6 +10987,7 @@
   "m_1defa28f4620c5": "Niveles",
   "m_1df074091a41ae": "Busca una serie…",
   "m_1df2efed7030b3": "Encuentra tu token de API de {service}",
+  "m_1df3750e80bc00": "Detiene la indexación de series en segundo plano y oculta la biblioteca predeterminada Series.",
   "m_1df405ef618055": "Espacio usado",
   "m_1df491718a0e6e": "usuarios amigos cuentas personas",
   "m_1df5a0e4f949d8": "Orden absoluto de TheTVDB",
@@ -11737,9 +11743,5 @@
     "many": "{count} plantillas",
     "one": "{count} plantilla",
     "other": "{count} plantillas"
-  },
-  "m_13b83bbe57dd9a": "Bibliotecas TMDB predeterminadas",
-  "m_0a68ee228e6bb2": "Ocultar las bibliotecas TMDB globales integradas de Bibliotecas y la navegación.",
-  "m_0b924311938f27": "Desactivar la biblioteca de Películas predeterminada",
-  "m_013dd47a459b4f": "Desactivar la biblioteca de Series de TV predeterminada"
+  }
 }

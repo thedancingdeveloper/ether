@@ -434,6 +434,7 @@
   "m_013c127b1a503a": "Udelad genrer",
   "m_013c3c2f1adb49": "Udgivelsesregler",
   "m_013d84cc4c5f54": "Importerer den eksisterende visningshistorik én gang. Løbende synkronisering sender, hvad denne seer afslutter, og fjerner aldrig sete elementer.",
+  "m_013dd47a459b4f": "Deaktiver standard TV-serier-bibliotek",
   "m_013f3df7424d63": "Installerede Stremio-tilføjelser",
   "m_013ff9ffe21da5": "Starthastighed",
   "m_01428a9995ed72": "Ryd filtre",
@@ -3036,6 +3037,7 @@
   "m_088935dae9ef5d": "Torrent-indexere kræver en debrid-konto at streame fra.",
   "m_0889ad146e26ca": "Stop",
   "m_088a38622ece67": "film",
+  "m_088b11831faff0": "Stop baggrundsindeksering og skjul de indbyggede globale TMDB-biblioteker.",
   "m_088b2860d10ee0": "Dine ændringer af denne kanal er ikke gemt.",
   "m_088c01ee0e3564": "Ton ud",
   "m_088c8917c6816c": "A24",
@@ -4032,6 +4034,7 @@
   "m_0b4f952ff360b5": "Færdig",
   "m_0b500d3ad17980": "Intet valgt endnu.",
   "m_0b504e1368facd": "Abonnement",
+  "m_0b50caa3f93ca1": "Stopper baggrundsindeksering af film og skjuler standardbiblioteket Film.",
   "m_0b5412f9bb849e": "Vælg seere…",
   "m_0b55ba7601fc22": "OMDb er tilsluttet",
   "m_0b55c237cebf50": "Lagerbackend",
@@ -4111,6 +4114,7 @@
   "m_0b8e8ab35589a2": "{decade}’erne",
   "m_0b8f12467b7010": "Titler fra andre rækker",
   "m_0b8f8a9a8e1191": "Søger…",
+  "m_0b924311938f27": "Deaktiver standard Film-bibliotek",
   "m_0b934f1c11c129": "Åbn Plex-appen på din enhed, og log ind med din Plex-konto.",
   "m_0b93bf7d2c5fdc": "Serveren har ikke logget noget, siden den startede eller sidst blev ryddet.",
   "m_0b96361ebf11d5": "stremio://-links virker også. Ét plugin kan levere streams, kataloger, Live TV-kanaler og undertekster; du vælger hvilke.",
@@ -7074,6 +7078,7 @@
   "m_13b74ddb61ff98": "{channel}: {title}, {start} til {end}",
   "m_13b7899e118b92": "Den gemte udgivelse blokeres, og Ether søger efter en erstatning.",
   "m_13b801904d8adf": "Deaktivér",
+  "m_13b83bbe57dd9a": "Standard TMDB-biblioteker",
   "m_13bb3428a18d16": {
     "one": "{count} definition installeret, {used} bruges af dine indexere ovenfor.",
     "other": "{count} definitioner installeret, {used} bruges af dine indexere ovenfor."
@@ -10718,6 +10723,7 @@
   "m_1defa28f4620c5": "Niveauer",
   "m_1df074091a41ae": "Find en serie…",
   "m_1df2efed7030b3": "Find dit {service}-API-token",
+  "m_1df3750e80bc00": "Stopper baggrundsindeksering af tv-serier og skjuler standardbiblioteket TV-serier.",
   "m_1df405ef618055": "Brugt plads",
   "m_1df491718a0e6e": "brugere venner konti personer",
   "m_1df5a0e4f949d8": "TheTVDB absolut rækkefølge",
@@ -11452,9 +11458,5 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} skabelon",
     "other": "{count} skabeloner"
-  },
-  "m_13b83bbe57dd9a": "Standard TMDB-biblioteker",
-  "m_0a68ee228e6bb2": "Skjul de indbyggede globale TMDB-biblioteker fra Biblioteker og navigation.",
-  "m_0b924311938f27": "Deaktiver standard Film-bibliotek",
-  "m_013dd47a459b4f": "Deaktiver standard TV-serier-bibliotek"
+  }
 }

@@ -434,6 +434,7 @@
   "m_013c127b1a503a": "Türleri hariç tut",
   "m_013c3c2f1adb49": "Sürüm kuralları",
   "m_013d84cc4c5f54": "Mevcut izleme geçmişini bir kez içe aktarır. Süregelen eşitleme, bu izleyicinin bitirdiklerini gönderir ve izlenen öğeleri asla kaldırmaz.",
+  "m_013dd47a459b4f": "Varsayılan TV Dizileri kitaplığını devre dışı bırak",
   "m_013f3df7424d63": "Yüklü Stremio eklentileri",
   "m_013ff9ffe21da5": "Başlama hızı",
   "m_01428a9995ed72": "Filtreleri temizle",
@@ -3036,6 +3037,7 @@
   "m_088935dae9ef5d": "Torrent dizinleyicilerinin akış alabilmesi için bir debrid hesabı gerekir.",
   "m_0889ad146e26ca": "Durdur",
   "m_088a38622ece67": "filmler",
+  "m_088b11831faff0": "Arka plan dizinlemeyi durdurun ve yerleşik genel TMDB kitaplıklarını gizleyin.",
   "m_088b2860d10ee0": "Bu kanaldaki değişiklikleriniz kaydedilmedi.",
   "m_088c01ee0e3564": "Sesi kısarak çık",
   "m_088c8917c6816c": "A24",
@@ -4032,6 +4034,7 @@
   "m_0b4f952ff360b5": "Bitirildi",
   "m_0b500d3ad17980": "Henüz seçim yapılmadı.",
   "m_0b504e1368facd": "Plan",
+  "m_0b50caa3f93ca1": "Arka plan film dizinlemeyi durdurur ve varsayılan Filmler kitaplığını gizler.",
   "m_0b5412f9bb849e": "İzleyici seç…",
   "m_0b55ba7601fc22": "OMDb bağlı",
   "m_0b55c237cebf50": "Depolama arka ucu",
@@ -4111,6 +4114,7 @@
   "m_0b8e8ab35589a2": "’{decade}'lar",
   "m_0b8f12467b7010": "Diğer satırlardaki başlıklar",
   "m_0b8f8a9a8e1191": "Aranıyor…",
+  "m_0b924311938f27": "Varsayılan Filmler kitaplığını devre dışı bırak",
   "m_0b934f1c11c129": "Cihazınızda Plex uygulamasını açın ve Plex hesabınızla oturum açın.",
   "m_0b93bf7d2c5fdc": "Sunucu, başladığından veya en son temizlendiğinden beri hiçbir şey kaydetmedi.",
   "m_0b96361ebf11d5": "stremio:// bağlantıları da çalışır. Bir eklenti yayınlar, kataloglar, canlı TV kanalları ve altyazılar sunabilir; hangilerini kullanacağınızı siz seçersiniz.",
@@ -7065,6 +7069,7 @@
   "m_13b74ddb61ff98": "{channel}: {title}, {start} – {end}",
   "m_13b7899e118b92": "Kayıtlı sürüm engelleme listesine alınacak ve Ether yeni bir sürüm arayacak.",
   "m_13b801904d8adf": "Devre dışı bırak",
+  "m_13b83bbe57dd9a": "Varsayılan TMDB kitaplıkları",
   "m_13bb3428a18d16": {
     "one": "{count} tanım yüklü, {used} tanesi yukarıdaki dizinleyicileriniz tarafından kullanılıyor.",
     "other": "{count} tanım yüklü, {used} tanesi yukarıdaki dizinleyicileriniz tarafından kullanılıyor."
@@ -10706,6 +10711,7 @@
   "m_1defa28f4620c5": "Kademeler",
   "m_1df074091a41ae": "Dizi bul…",
   "m_1df2efed7030b3": "{service} API belirtecini bul",
+  "m_1df3750e80bc00": "Arka plan dizi dizinlemeyi durdurur ve varsayılan Diziler kitaplığını gizler.",
   "m_1df405ef618055": "Kullanılan alan",
   "m_1df491718a0e6e": "kullanıcılar arkadaşlar hesaplar kişiler",
   "m_1df5a0e4f949d8": "TheTVDB mutlak sıra",
@@ -11440,9 +11446,5 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} şablon",
     "other": "{count} şablon"
-  },
-  "m_13b83bbe57dd9a": "Varsayılan TMDB kitaplıkları",
-  "m_0a68ee228e6bb2": "Yerleşik genel TMDB kitaplıklarını Kitaplıklar ve gezinmeden gizleyin.",
-  "m_0b924311938f27": "Varsayılan Filmler kitaplığını devre dışı bırak",
-  "m_013dd47a459b4f": "Varsayılan TV Dizileri kitaplığını devre dışı bırak"
+  }
 }

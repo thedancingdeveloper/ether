@@ -34,6 +34,10 @@ func (c *Catalog) syncChanges(ctx context.Context) error {
 	if !ok || !c.TMDBConfigured() {
 		return nil
 	}
+	cfg := c.config()
+	if cfg.DisableDefaultMoviesLibrary && cfg.DisableDefaultShowsLibrary {
+		return nil
+	}
 	today := c.now().UTC().Truncate(24 * time.Hour)
 	since, err := time.Parse("2006-01-02", c.getMeta(ctx, "changes_since"))
 	if err != nil || since.After(today) {
@@ -41,6 +45,9 @@ func (c *Catalog) syncChanges(ctx context.Context) error {
 	}
 	c.setProgress(func(p *SyncProgress) { p.Phase = "changes" })
 	for _, tv := range []bool{false, true} {
+		if defaultTMDBLibraryDisabled(cfg, tv) {
+			continue
+		}
 		ids, err := c.changedIDs(ctx, src, tv, since, today)
 		if err != nil {
 			return err
