@@ -390,6 +390,10 @@ func (c *Catalog) RefreshRatings(ctx context.Context, limit int) (int, error) {
 	if !ok || !c.TMDBConfigured() || limit <= 0 || c.getMeta(ctx, ratingModelKey) == ratingModel {
 		return 0, nil
 	}
+	typeExpr, _ := enabledDefaultTypeFilter(c.config())
+	if typeExpr == "" {
+		return 0, nil
+	}
 	if err := c.rankRatings(ctx); err != nil {
 		return 0, err
 	}
@@ -399,7 +403,7 @@ func (c *Catalog) RefreshRatings(ctx context.Context, limit int) (int, error) {
 		cursor, _ = strconv.ParseInt(key, 10, 64)
 	}
 	rows, err := c.db.QueryContext(ctx, `SELECT key,type,tmdb_id FROM catalog_titles
-		WHERE key>? AND type IN ('movie','show') AND detail=1 AND tmdb_id>0 AND manual_type=''
+		WHERE key>? AND `+typeExpr+` AND detail=1 AND tmdb_id>0 AND manual_type=''
 		ORDER BY key ASC LIMIT ?`, cursor, limit)
 	if err != nil {
 		return 0, err

@@ -640,6 +640,7 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 		a.Close()
 		return nil, fmt.Errorf("libraries: migrate config rules: %w", err)
 	}
+	a.reconcileDefaultTMDBLibraryState(ctx, cfg.Catalog)
 	// Recheck after the shared settings overlay and override migration, before
 	// constructing services. Role/address settings remain node-local.
 	if err := a.validateRuntimeSettings(cfg.Server, dbCfg); err != nil {
@@ -768,6 +769,7 @@ func (a *App) applyConfig(c config.Config) {
 	a.debrid.UpdateConfig(c.Debrid)
 	a.resolver.UpdateConfig(c)
 	a.catalog.UpdateConfig(c.Catalog)
+	a.syncDefaultTMDBLibraryHidden(c.Catalog)
 	a.configureCache(c.Cache)
 	c.Cache = a.runningCacheConfig()
 	a.engine.UpdatePlaybackReadAhead(c.Cache.PlaybackReadAhead())
@@ -800,6 +802,65 @@ func (a *App) applyConfig(c config.Config) {
 	a.publishLibrarySections()
 	a.registrar.Trigger()
 	a.publishDashboard()
+}
+
+func (a *App) setDefaultTMDBLibraryDisabled(id core.LibraryID, disabled bool) error {
+	if a == nil || a.cfg == nil {
+		return nil
+	}
+	if id != core.LibraryMovies && id != core.LibraryShows {
+		return nil
+	}
+	return a.cfg.Update(func(cfg *config.Config) error {
+		if id == core.LibraryMovies {
+			cfg.Catalog.DisableDefaultMoviesLibrary = disabled
+		} else {
+			cfg.Catalog.DisableDefaultShowsLibrary = disabled
+		}
+		return nil
+	})
+}
+
+func (a *App) syncDefaultTMDBLibraryHidden(cat config.Catalog) {
+	if a == nil || a.libraries == nil {
+		return
+	}
+	ctx := context.Background()
+	for _, pair := range []struct {
+		id       core.LibraryID
+		disabled bool
+	}{
+		{core.LibraryMovies, cat.DisableDefaultMoviesLibrary},
+		{core.LibraryShows, cat.DisableDefaultShowsLibrary},
+	} {
+		lib, err := a.libraries.Get(ctx, pair.id)
+		if err == nil && lib.Hidden != pair.disabled {
+			_ = a.libraries.SetHidden(ctx, pair.id, pair.disabled)
+		}
+	}
+}
+
+func (a *App) reconcileDefaultTMDBLibraryState(ctx context.Context, cat config.Catalog) {
+	if a == nil || a.libraries == nil {
+		return
+	}
+	for _, pair := range []struct {
+		id       core.LibraryID
+		disabled bool
+	}{
+		{core.LibraryMovies, cat.DisableDefaultMoviesLibrary},
+		{core.LibraryShows, cat.DisableDefaultShowsLibrary},
+	} {
+		lib, err := a.libraries.Get(ctx, pair.id)
+		if err != nil {
+			continue
+		}
+		if lib.Hidden && !pair.disabled {
+			_ = a.setDefaultTMDBLibraryDisabled(pair.id, true)
+		} else if pair.disabled && !lib.Hidden {
+			_ = a.libraries.SetHidden(ctx, pair.id, true)
+		}
+	}
 }
 
 // protectedReleases is every release that must survive cache eviction:

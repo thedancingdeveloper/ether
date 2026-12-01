@@ -650,8 +650,25 @@ func (c *Catalog) syncNewReleases(ctx context.Context) {
 // whose detail TTL has expired. New releases (<120 days old) are warmed first,
 // followed by the most popular and most-voted titles. Settled titles are
 // marked detail=1 and never re-queried.
+func enabledDefaultTypeFilter(cfg config.Catalog) (sqlExpr string, includeShows bool) {
+	switch {
+	case cfg.DisableDefaultMoviesLibrary && cfg.DisableDefaultShowsLibrary:
+		return "", false
+	case cfg.DisableDefaultMoviesLibrary:
+		return "type='show'", true
+	case cfg.DisableDefaultShowsLibrary:
+		return "type='movie'", false
+	default:
+		return "type IN ('movie','show')", true
+	}
+}
+
 func (c *Catalog) WarmDetails(ctx context.Context, limit int) (int, error) {
 	if !c.TMDBConfigured() || limit <= 0 {
+		return 0, nil
+	}
+	typeExpr, includeShows := enabledDefaultTypeFilter(c.config())
+	if typeExpr == "" {
 		return 0, nil
 	}
 	start := time.Now()
@@ -665,10 +682,8 @@ func (c *Catalog) WarmDetails(ctx context.Context, limit int) (int, error) {
 	// series by detail time, so only the stale ones are read). One query
 	// ordering all three read every browsable title on every pass: 1.3M
 	// rows every 90 seconds on a full mirror.
-	const eligible = ` browsable=1 AND adult=0 AND type IN ('movie','show') AND release_known=1 AND released_ts<=?`
-	var keys []core.RatingKey
-	seen := map[core.RatingKey]bool{}
-	for _, q := range []struct {
+	eligible := ` browsable=1 AND adult=0 AND ` + typeExpr + ` AND release_known=1 AND released_ts<=?`
+	queries := []struct {
 		sql  string
 		args []any
 	}{
@@ -676,9 +691,17 @@ func (c *Catalog) WarmDetails(ctx context.Context, limit int) (int, error) {
 			ORDER BY popularity DESC, vote_count DESC, key ASC LIMIT ?`, []any{now.Unix(), recentCutoff}},
 		{`SELECT key FROM catalog_titles` + c.indexHint("catalog_titles_browse_warm") + ` WHERE detail=0 AND` + eligible + `
 			ORDER BY popularity DESC, vote_count DESC, key ASC LIMIT ?`, []any{now.Unix()}},
-		{`SELECT key FROM catalog_titles` + c.indexHint("catalog_titles_warm_stale") + ` WHERE type='show' AND status='Returning Series' AND detail=1 AND detail_at>0 AND detail_at<? AND` + eligible + `
-			ORDER BY popularity DESC, vote_count DESC, key ASC LIMIT ?`, []any{staleCutoff, now.Unix()}},
-	} {
+	}
+	if includeShows {
+		queries = append(queries, struct {
+			sql  string
+			args []any
+		}{`SELECT key FROM catalog_titles` + c.indexHint("catalog_titles_warm_stale") + ` WHERE type='show' AND status='Returning Series' AND detail=1 AND detail_at>0 AND detail_at<? AND` + eligible + `
+			ORDER BY popularity DESC, vote_count DESC, key ASC LIMIT ?`, []any{staleCutoff, now.Unix()}})
+	}
+	var keys []core.RatingKey
+	seen := map[core.RatingKey]bool{}
+	for _, q := range queries {
 		if len(keys) >= limit {
 			break
 		}

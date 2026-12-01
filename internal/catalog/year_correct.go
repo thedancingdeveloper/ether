@@ -79,8 +79,10 @@ func (c *Catalog) correctMovieYears(ctx context.Context) {
 			continue
 		}
 		c.drainMovieYearViews(ctx)
-		if !c.TMDBConfigured() {
-			c.noteYearError(ctx, errors.New("catalog: movie year refresh waiting for TMDB"))
+		if !c.TMDBConfigured() || c.config().DisableDefaultMoviesLibrary {
+			if !c.TMDBConfigured() {
+				c.noteYearError(ctx, errors.New("catalog: movie year refresh waiting for TMDB"))
+			}
 			if !waitGap(ctx, 30*time.Second) {
 				return
 			}

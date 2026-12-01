@@ -628,6 +628,12 @@ func (c *librariesConsole) handler() http.Handler {
 				libError(w, libErrStatus(err), "Could not update the library")
 				return
 			}
+			if (lib.ID == core.LibraryMovies || lib.ID == core.LibraryShows) && c.app != nil && c.app.cfg != nil {
+				if err := c.app.setDefaultTMDBLibraryDisabled(lib.ID, *body.Hidden); err != nil {
+					libError(w, http.StatusInternalServerError, "Could not update catalog settings")
+					return
+				}
+			}
 			sectionsChanged = true
 		}
 		if body.Sort != nil {
@@ -748,6 +754,12 @@ func (c *librariesConsole) handler() http.Handler {
 		if err := c.app.libraries.Delete(r.Context(), lib.ID); err != nil {
 			libError(w, libErrStatus(err), "Could not delete the library")
 			return
+		}
+		if (lib.ID == core.LibraryMovies || lib.ID == core.LibraryShows) && c.app != nil && c.app.cfg != nil {
+			if err := c.app.setDefaultTMDBLibraryDisabled(lib.ID, true); err != nil {
+				libError(w, http.StatusInternalServerError, "Could not update catalog settings")
+				return
+			}
 		}
 		c.app.cleanupLibraryQualityRules(lib.ID)
 		if lib.Source == core.LibraryPlugin && c.app.pluginsRT != nil && c.app.pluginsRT.pluginitems != nil {

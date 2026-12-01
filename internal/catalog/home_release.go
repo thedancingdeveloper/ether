@@ -224,7 +224,7 @@ func (c *Catalog) HomeReleases(ctx context.Context, keys []core.RatingKey) (map[
 // Recently reached dates are rechecked daily; settled dates are revisited
 // after 90 days to pick up later corrections.
 func (c *Catalog) BackfillHomeReleases(ctx context.Context, limit int) (int, error) {
-	if !c.TMDBConfigured() || limit <= 0 {
+	if !c.TMDBConfigured() || limit <= 0 || c.config().DisableDefaultMoviesLibrary {
 		return 0, nil
 	}
 	now := c.now().Unix()

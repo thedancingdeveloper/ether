@@ -155,7 +155,8 @@ func (c *Catalog) reapTailFiles() {
 // refreshTail builds a new version when the export (or the names file)
 // is newer than the current index, and runs the monthly names walk.
 func (c *Catalog) refreshTail(ctx context.Context) error {
-	if !c.TMDBConfigured() {
+	cfg := c.config()
+	if !c.TMDBConfigured() || (cfg.DisableDefaultMoviesLibrary && cfg.DisableDefaultShowsLibrary) {
 		return nil
 	}
 	day, err := c.tailExportDay(ctx)
