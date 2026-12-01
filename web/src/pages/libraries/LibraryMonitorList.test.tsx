@@ -695,7 +695,61 @@ describe("LibraryMonitorList", () => {
     expect(
       calls(fake, "GET", "/library/monitors").some((c) => c.path.includes("media_type=show")),
     ).toBe(true);
+    expect(screen.getByRole("tab", { name: "All" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Movies" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Shows", selected: true })).toBeInTheDocument();
+  });
+
+  it("mounts unified All view at /libraries/all and searches across movies and shows", async () => {
+    const duneTitle = movieTitles.get(String(readyMovie.catalog_key))!;
+    const { fake } = renderAppWith("/libraries/all", (method, path) => {
+      if (method === "GET" && path === "/library/monitors") {
+        return { items: [readyMovie, sampleShow], total: 2 };
+      }
+      if (method === "GET" && path === `/library/monitors/${readyMovie.catalog_key}`) {
+        return {
+          monitor: readyMovie,
+          episodes: [],
+          releases: [],
+          queue: [],
+        };
+      }
+      if (method === "GET" && path === `/library/monitors/${sampleShow.catalog_key}`) {
+        return {
+          monitor: sampleShow,
+          episodes: makeShowEpisodes(),
+          releases: [sampleShowRelease],
+          queue: [],
+        };
+      }
+      if (method === "POST" && path === `/catalog/title/${readyMovie.catalog_key}`) {
+        return duneTitle;
+      }
+      if (method === "POST" && path === `/catalog/title/${sampleShow.catalog_key}`) {
+        return sampleShowTitle;
+      }
+      return undefined;
+    });
+
+    expect(await screen.findByText("Dune: Part Two", {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(await screen.findByText("Severance", {}, { timeout: 10000 })).toBeInTheDocument();
+    expect(
+      calls(fake, "GET", "/library/monitors").some((c) => !c.path.includes("media_type=")),
+    ).toBe(true);
+
+    const tablist = screen.getByRole("tablist", { name: "Libraries sections" });
+    expect(within(tablist).getByRole("tab", { name: "Overview" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "All", selected: true })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Movies" })).toBeInTheDocument();
+    expect(within(tablist).getByRole("tab", { name: "Shows" })).toBeInTheDocument();
+
+    const searchInput = screen.getByLabelText("Filter monitored titles");
+    fireEvent.change(searchInput, { target: { value: "Severance" } });
+    expect(screen.queryByText("Dune: Part Two")).not.toBeInTheDocument();
+    expect(screen.getByText("Severance")).toBeInTheDocument();
+
+    fireEvent.change(searchInput, { target: { value: "Dune" } });
+    expect(screen.getByText("Dune: Part Two")).toBeInTheDocument();
+    expect(screen.queryByText("Severance")).not.toBeInTheDocument();
   });
 });
