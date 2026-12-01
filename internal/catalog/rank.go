@@ -426,6 +426,9 @@ func (c *Catalog) rebuildRank(ctx context.Context) (RankRebuild, error) {
 	c.rankReady.Store(true)
 	c.writeGen.Add(1)
 	out.Side, out.Took, out.Built = idle, time.Since(began), start
+	if c.log != nil {
+		c.log.DebugContext(ctx, "catalog: rank rebuild", "side", out.Side, "took", out.Took)
+	}
 	return out, nil
 }
 

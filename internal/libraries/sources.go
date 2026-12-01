@@ -40,6 +40,9 @@ func (s *Service) SetSources(ctx context.Context, id core.LibraryID, sources []s
 	_, err = s.db.ExecContext(ctx, `UPDATE libraries SET sources=?, updated_at=? WHERE id=?`, string(data), s.now().Unix(), int64(id))
 	if err == nil {
 		s.gen.Add(1)
+		if s.log != nil {
+			s.log.DebugContext(ctx, "libraries: updated sources", "library_id", id, "sources", sources)
+		}
 	}
 	return err
 }
@@ -95,6 +98,9 @@ func (s *Service) SetCollection(ctx context.Context, id core.LibraryID, collecti
 	_, err = s.db.ExecContext(ctx, `UPDATE libraries SET collection_id=?, sources=?, updated_at=? WHERE id=?`, collectionID, string(data), s.now().Unix(), int64(id))
 	if err == nil {
 		s.gen.Add(1)
+		if s.log != nil {
+			s.log.DebugContext(ctx, "libraries: updated collection", "library_id", id, "collection_id", collectionID)
+		}
 	}
 	return err
 }
@@ -117,5 +123,8 @@ func (s *Service) SetMetadataSource(ctx context.Context, id core.LibraryID, sour
 		return core.ErrNotFound
 	}
 	s.gen.Add(1)
+	if s.log != nil {
+		s.log.DebugContext(ctx, "libraries: updated metadata source", "library_id", id, "source", source)
+	}
 	return nil
 }

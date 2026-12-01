@@ -36,6 +36,9 @@ func (c *Catalog) syncChanges(ctx context.Context) error {
 	}
 	cfg := c.config()
 	if cfg.DisableDefaultMoviesLibrary && cfg.DisableDefaultShowsLibrary {
+		if c.log != nil {
+			c.log.DebugContext(ctx, "catalog: changes sync skipped", "reason", "default_libraries_disabled")
+		}
 		return nil
 	}
 	today := c.now().UTC().Truncate(24 * time.Hour)
@@ -46,6 +49,9 @@ func (c *Catalog) syncChanges(ctx context.Context) error {
 	c.setProgress(func(p *SyncProgress) { p.Phase = "changes" })
 	for _, tv := range []bool{false, true} {
 		if defaultTMDBLibraryDisabled(cfg, tv) {
+			if c.log != nil {
+				c.log.DebugContext(ctx, "catalog: changes sync skipped", "tv", tv, "reason", "default_library_disabled")
+			}
 			continue
 		}
 		ids, err := c.changedIDs(ctx, src, tv, since, today)
@@ -134,6 +140,7 @@ func (c *Catalog) refreshChanged(ctx context.Context, tv bool, ids []int64) erro
 // refreshDetails refetches full details, fillWorkers at a time. A title
 // gone from TMDB keeps its stored row.
 func (c *Catalog) refreshDetails(ctx context.Context, tv bool, ids []int64) error {
+	start := time.Now()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	jobs := make(chan int64)
@@ -178,6 +185,9 @@ func (c *Catalog) refreshDetails(ctx context.Context, tv bool, ids []int64) erro
 	}
 	close(jobs)
 	wg.Wait()
+	if c.log != nil {
+		c.log.DebugContext(ctx, "catalog: detail refresh batch", "tv", tv, "requested", len(ids), "failures", failures, "took", time.Since(start), "err", firstErr)
+	}
 	if failures >= 20 || errors.Is(firstErr, tmdb.ErrUnavailable) {
 		return fmt.Errorf("catalog: refresh changed details: %w", firstErr)
 	}
