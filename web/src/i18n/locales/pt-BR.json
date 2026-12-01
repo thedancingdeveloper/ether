@@ -61,6 +61,7 @@
   "m_00329e8b360615": "{used} · {count} downloads de indexador evitados",
   "m_0032d23e8669b3": "Qualquer {field}",
   "m_003494c27ec3f3": "Séries",
+  "m_0035023292cace": "Limite atingido",
   "m_00355a0c3f28ba": "Escada de bitrate adaptativo · Direct Stream",
   "m_0038bf09111a88": "Nenhum título correspondente",
   "m_0039d671b34cc9": "Barras de cor",
@@ -122,8 +123,8 @@
   "m_006ed7b12b7883": "Colocar em uso",
   "m_006f15a2fe0e48": "Abrir um filme ou episódio prepara a fonte e os bytes iniciais. As séries aquecem o episódio da fila (Na fila) quando houver suporte.",
   "m_006f296fdf61fe": {
-    "one": "{bad} de {count} conta requer atenção",
     "many": "{bad} de {count} contas requerem atenção",
+    "one": "{bad} de {count} conta requer atenção",
     "other": "{bad} de {count} contas requerem atenção"
   },
   "m_006f34a5d403cd": "Tom Hanks",
@@ -206,8 +207,8 @@
   "m_00a51fc8e10bdb": "Mapa de segmentos",
   "m_00a72b3854aacc": "Escolha uma posição diferente para visualizar os novos números de canal.",
   "m_00a9975262bc83": {
-    "one": "{count} formato não suportado",
     "many": "{count} formatos não suportados",
+    "one": "{count} formato não suportado",
     "other": "{count} formatos não suportados"
   },
   "m_00a9da3b136805": "A carga não está disponível: {error}",
@@ -231,9 +232,9 @@
   "m_00bb6cd9596e43": "manutenção do servidor",
   "m_00bbc90a578050": "Adicionar à TV ao vivo",
   "m_00bc914bd1b046": {
+    "many": "Tudo destas fontes",
     "one": "Tudo desta fonte",
-    "other": "Tudo destas fontes",
-    "many": "Tudo destas fontes"
+    "other": "Tudo destas fontes"
   },
   "m_00bcc1f24cfc24": "Filtro de séries",
   "m_00bcdb5c15020b": "{count} títulos sincronizados",
@@ -441,8 +442,8 @@
   "m_01452573229b4c": "Remover {key}",
   "m_0145c328253926": "{title} por dia",
   "m_0145ebdb46515f": {
-    "one": "{count} intervalo contíguo",
     "many": "{count} intervalos contíguos",
+    "one": "{count} intervalo contíguo",
     "other": "{count} intervalos contíguos"
   },
   "m_014657c47655e4": "O provedor recusou a conexão. Verifique o endereço e tente novamente.",
@@ -706,6 +707,7 @@
   "m_020893f458fa49": "Escolha um ponto de partida. Você recebe o código, dados ao vivo e uma pré-visualização; nada muda até você instalar.",
   "m_02089a9513f120": "blocos",
   "m_02099c12b48fd1": "Fonte original",
+  "m_020a24aab93847": "Não foi possível atualizar a atividade da biblioteca. Exibindo o estado anterior.",
   "m_020a2747c4bb6d": "M3U & XMLTV",
   "m_020a6041613f3f": "Lançamentos de 2024 com melhor classificação nas escolhas de final de ano do Rotten Tomatoes.",
   "m_020c3f05565618": "Para dar um nó na cabeça",
@@ -737,8 +739,8 @@
   "m_021a60272b2db8": "Nenhum catálogo no momento",
   "m_021d7efc432814": "Espectadores",
   "m_021d88855e24a3": {
-    "one": "{count} liga",
     "many": "{count} ligas",
+    "one": "{count} liga",
     "other": "{count} ligas"
   },
   "m_021e31189b8c13": "Clipe de {name}",
@@ -768,8 +770,8 @@
   "m_022efd1e6fba41": "Manual",
   "m_02311216505643": "Adicionar à página",
   "m_0231e3c13cea6a": {
-    "one": "{count} título nesta biblioteca",
     "many": "{count} de títulos nesta biblioteca",
+    "one": "{count} título nesta biblioteca",
     "other": "{count} títulos nesta biblioteca"
   },
   "m_02322244877703": "Transmite torrents em cache por HTTPS de uma conta de debrid do proprietário.",
@@ -780,6 +782,7 @@
   "m_02379d7d5b6cb1": "Nova regra",
   "m_0237e52728336d": "e",
   "m_023831c1488b5a": "Usa o logo de canto do visual.",
+  "m_0238f1a9879852": "{used} / {cap} chamadas",
   "m_023933942676a1": "Nenhum evento de recuperação informado",
   "m_023a095572578c": "Séries documentais",
   "m_023a291a196d41": "Console",
@@ -890,8 +893,8 @@
   "m_027c976eda4fe2": "cancelado",
   "m_027e9229c5c0d4": "crítico",
   "m_027fa840e7598e": {
-    "one": "{count} linha de registro de rotina oculta",
     "many": "{count} linhas de registro de rotina ocultas",
+    "one": "{count} linha de registro de rotina oculta",
     "other": "{count} linhas de registro de rotina ocultas"
   },
   "m_0280693fea6e31": "As exibições mais recentes primeiro.",
@@ -1173,6 +1176,7 @@
   "m_033eaa02935eb0": "Cada espectador vê na primeira vez que assiste a um título, e não vê de novo naquele título.",
   "m_033fe4a1feed79": "Escolha quais títulos de {name} aparecem nesta visualização salva.",
   "m_0341c2a4ae6ddb": "Reinicializações: {count}",
+  "m_03421739f2aeda": "Inicial",
   "m_03425c22b18728": "Adicionar IPTV",
   "m_03427a393e9337": "Criar conexão",
   "m_0343ef1e1bddd9": "31 out. – 2 nov.",
@@ -1182,8 +1186,8 @@
   "m_0347c9a3c79c2c": "Vale a partir da próxima vez que um canal começar.",
   "m_034855c10e2c86": "Acompanhar e validar lançamentos para este filme automaticamente.",
   "m_0349534866c71e": {
-    "one": "{count} título · mostrando os primeiros {shown}",
     "many": "{count} títulos · mostrando os primeiros {shown}",
+    "one": "{count} título · mostrando os primeiros {shown}",
     "other": "{count} títulos · mostrando os primeiros {shown}"
   },
   "m_034a20a010fdb9": "Horas entre exibições",
@@ -1196,6 +1200,7 @@
   "m_03511d39db6f7f": "Limite de resolução aprimorada",
   "m_03528b1ef82f18": "Concluindo as solicitações em andamento e parando…",
   "m_0352d0984331bd": "Testar SubSource",
+  "m_035657e73fdfe5": "Lançamento bloqueado e substituição colocada na fila",
   "m_035753a3d0ed4f": "Sai hoje",
   "m_0357bc87b226c4": "Arquivo pronto para importar",
   "m_0357fb2663d875": "Import users from connected Plex servers",
@@ -1393,13 +1398,13 @@
   "m_03e35d9163e3bf": "Os menus de versão podem listar lançamentos acima do perfil. Desativado mantém o teto definido. Limites de HDR e tamanho de arquivo continuam valendo.",
   "m_03e4bdf575ca2a": "Proporção máxima por série (%)",
   "m_03e6f7cfbcd0e2": {
-    "one": "{count} item nesta biblioteca",
     "many": "{count} itens nesta biblioteca",
+    "one": "{count} item nesta biblioteca",
     "other": "{count} itens nesta biblioteca"
   },
   "m_03e75464dd158f": {
-    "one": "{count} título em andamento",
     "many": "{count} de títulos em andamento",
+    "one": "{count} título em andamento",
     "other": "{count} títulos em andamento"
   },
   "m_03e87ee2b55e59": "Todos os tipos",
@@ -1699,6 +1704,7 @@
   "m_04b7bc773723ab": "Apenas os primeiros {limit} títulos desta lista são sincronizados. Aumente “Títulos por lista” nos limites do plugin para sincronizar mais.",
   "m_04b9995d1432f4": "Composições simétricas, cores pastéis e humor seco.",
   "m_04bac6b658c7fd": "Aguardando a reprodução neste servidor terminar",
+  "m_04bcda10381f8a": "Orçamentos diários de indexadores",
   "m_04bd8a3ad13d48": "Não foi possível cancelar a restauração",
   "m_04be3d1f7b43fd": "Por que um título ainda aparece?",
   "m_04be42f1f72c23": "Nenhum",
@@ -1845,8 +1851,10 @@
     "other": "{count} sites"
   },
   "m_0516c9fdbc8f6e": "Apenas simulação: drenar {node}, reiniciá-lo e verificar sua nova função ({role}). Nenhuma alteração real é feita.",
+  "m_051730705da149": "Tarefas de busca e validação em segundo plano aparecem aqui conforme os títulos monitorados são verificados.",
   "m_0517488f47c268": "Aba {label} removida",
   "m_0517b14f9f8cfc": "Remover este servidor? As marcações de visto já sincronizadas continuam como estão.",
+  "m_0518055426c270": "Lançamentos degradados ou com falha que precisam de nova verificação ou substituição aparecem aqui.",
   "m_0518f6f3080c40": "Não foi possível atualizar o Marketplace",
   "m_05194a49d7f46e": "Aprovar",
   "m_05196394439827": "pré-estreia",
@@ -1992,8 +2000,8 @@
   "m_057fb8297f1038": "O Ether ainda não chamou {name}.",
   "m_0580723cde1d9a": "Desativado",
   "m_0580ad937f38bb": {
-    "one": "{count} sinal correspondente",
     "many": "{count} sinais correspondentes",
+    "one": "{count} sinal correspondente",
     "other": "{count} sinais correspondentes"
   },
   "m_05842b6a134b0a": "Os 100 filmes mais populares do IMDb MovieMeter no momento, sincronizados do MDBList.",
@@ -2206,8 +2214,8 @@
   "m_0621d6397c8b58": "Só os espectadores para quem você liberar podem assistir, inclusive pessoas adicionadas depois.",
   "m_0622597fab673c": "Nenhum título monitorado ainda",
   "m_0622cf421a2c90": {
-    "one": "{count} entrada de histórico neste servidor Plex para esta conta.",
     "many": "{count} de entradas de histórico neste servidor Plex para esta conta.",
+    "one": "{count} entrada de histórico neste servidor Plex para esta conta.",
     "other": "{count} entradas de histórico neste servidor Plex para esta conta."
   },
   "m_0623d3b48034e2": "Nenhum episódio exibido recentemente para verificar. Escolha um em Episódios.",
@@ -2278,8 +2286,8 @@
   "m_06542c50409d66": "Grandes sucessos amplamente apreciados em ação, comédia e aventura.",
   "m_0655156147c8ce": "Como aparece em",
   "m_065702f0456471": {
-    "one": "Excluir {count} coleção?",
     "many": "Excluir {count} coleções?",
+    "one": "Excluir {count} coleção?",
     "other": "Excluir {count} coleções?"
   },
   "m_0657d995feca00": "{size} GB",
@@ -2402,8 +2410,8 @@
   "m_06ae57f84b5535": "Status de reprodução",
   "m_06ae60db36da63": "Máximo de dias por semana",
   "m_06aea8a708e811": {
-    "one": "{count} erro de feed",
     "many": "{count} erros de feed",
+    "one": "{count} erro de feed",
     "other": "{count} erros de feed"
   },
   "m_06af05c5006c47": "Família da época da Páscoa e filmes reflexivos, sincronizados do MDBList.",
@@ -2459,8 +2467,8 @@
   "m_06daee10a7d943": "Stream direto",
   "m_06db1db5e3ffe9": "o perfil ou nível de vídeo",
   "m_06dbf5595dccde": {
-    "one": "{count} título em {rows} fileiras",
     "many": "{count} títulos em {rows} fileiras",
+    "one": "{count} título em {rows} fileiras",
     "other": "{count} títulos em {rows} fileiras"
   },
   "m_06dc2e2fd1555c": "Pode acessar na sua rede: {hosts}",
@@ -2486,8 +2494,8 @@
   "m_06e67f07247fd1": "Verificações de cache por dia, em cache e fora do cache",
   "m_06e7e6ba1cbc20": "Todos os filmes dirigidos por Christopher Nolan.",
   "m_06e97c672b2b6c": {
-    "one": "{count} item importado",
     "many": "{count} itens importados",
+    "one": "{count} item importado",
     "other": "{count} itens importados"
   },
   "m_06ea465bb2726a": "Regra {n}",
@@ -2566,8 +2574,8 @@
   "m_0724be615305cc": "Não foi possível acessar",
   "m_07251bc64966ab": "Pré-visualização da arte",
   "m_0726ede16a501d": {
-    "one": "{count} evento",
     "many": "{count} eventos",
+    "one": "{count} evento",
     "other": "{count} eventos"
   },
   "m_07277983bdf032": "Permitir aquecimento da abertura e da retomada",
@@ -2630,6 +2638,7 @@
   "m_074ba2f160c506": "Tipo",
   "m_074bcf8ff5b5ab": "+{hours} h de crédito de repetição antes de liberar espaço",
   "m_074d26e8c6e228": "Ordem aleatória",
+  "m_074e0fd4d82262": "O uso diário de chamadas de API e as reservas interativas aparecem aqui quando os indexadores processam verificações da biblioteca.",
   "m_074eafe6042c9f": "Já tem uma conta? Entrar",
   "m_07502413c9650c": "Nunca reproduzido",
   "m_075101ab9abaeb": "Perfis da lista",
@@ -2711,8 +2720,8 @@
   "m_079d39a66746c2": "Comédias atraindo o maior público no momento.",
   "m_079ed9d3884b16": "Bungee",
   "m_079fcbd0a55079": {
-    "one": "Salvar e sincronizar {count} coleção",
     "many": "Salvar e sincronizar {count} coleções",
+    "one": "Salvar e sincronizar {count} coleção",
     "other": "Salvar e sincronizar {count} coleções"
   },
   "m_079fedc9a350bf": "Detalhes: {details}",
@@ -2859,8 +2868,8 @@
   "m_08087856a4b701": "Como aprende",
   "m_0808e1e92c9314": "Ocultos: {count}",
   "m_08093bffeca9d5": {
-    "one": "Remover o {count} item ausente",
     "many": "Remover os {count} itens ausentes",
+    "one": "Remover o {count} item ausente",
     "other": "Remover os {count} itens ausentes"
   },
   "m_08099822651b95": "Política",
@@ -2950,8 +2959,8 @@
   "m_084a024fa2b0cc": "Peso na rotação",
   "m_084a35c2624661": "Dolby Vision {profiles}",
   "m_084a691cd60798": {
-    "one": "{count} opção para assistir",
     "many": "{count} opções para assistir",
+    "one": "{count} opção para assistir",
     "other": "{count} opções para assistir"
   },
   "m_084b4ce87e2a05": "Vincule a conta do Trakt deste espectador.",
@@ -2995,8 +3004,8 @@
   "m_08683fff1d1af4": "A reprodução trava {rate} sem outra causa clara. A conexão pode estar lenta demais; tente um limite de Mbps nos {limits}.",
   "m_0868b4c1c10cb3": "Cada capítulo da saga de ação de John Wick.",
   "m_0868c97e33d986": {
-    "one": "{count} coleção em {name}",
     "many": "{count} coleções em {name}",
+    "one": "{count} coleção em {name}",
     "other": "{count} coleções em {name}"
   },
   "m_086914f97fbd05": "Cole o endereço da instância do Zilean. O Ether consulta a API Torznab dela e transmite os torrents que ela indexa pela sua conta debrid.",
@@ -3112,6 +3121,7 @@
   "m_08b40b2239b503": "Perfis de compatibilidade enviam os cabeçalhos desse app para indexadores que aceitam apenas apps específicos. Os parâmetros de solicitação do Ether permanecem inalterados.",
   "m_08b54d2a231cdb": "Ether → Plex",
   "m_08b5a31a54e109": "Buscar valores ou digitar um novo…",
+  "m_08b5dd00439da0": "Todos os lançamentos validados estão saudáveis",
   "m_08b5fa148b2af7": "Próximo",
   "m_08b6d94f1e82a3": "Envie este link",
   "m_08b6f2ab0a0742": "Remover correção de {name}",
@@ -3129,8 +3139,8 @@
   "m_08bf46a23df1cf": "Mais bem avaliados",
   "m_08c02cf5ab2b6f": "Salvar e ativar",
   "m_08c17ad4feb3e0": {
-    "one": "{count} usuário compartilhado",
     "many": "{count} usuários compartilhados",
+    "one": "{count} usuário compartilhado",
     "other": "{count} usuários compartilhados"
   },
   "m_08c3a703cdee30": "Velocidade de pré-carregamento",
@@ -3143,8 +3153,8 @@
   "m_08c85cf69d7b6a": "O que foi assistido de novo recentemente, os favoritos compartilhados e os interesses por gênero orientam a prateleira. O que foi assistido há mais tempo perde peso; sem histórico, vale a popularidade do catálogo.",
   "m_08c948d9088f1e": "Igual ao de casa",
   "m_08cadcb30a0aa0": {
-    "one": "{count} solicitação de API",
     "many": "{count} solicitações de API",
+    "one": "{count} solicitação de API",
     "other": "{count} solicitações de API"
   },
   "m_08cb1516c8fd2e": "Episódio piloto",
@@ -3156,8 +3166,8 @@
   },
   "m_08d115ca003bb0": "Inferior esquerdo",
   "m_08d1dd43d63637": {
-    "one": "{count} item aberto, reproduzido, favoritado ou pesquisado está protegido e será mantido.",
     "many": "{count} itens abertos, reproduzidos, favoritados ou pesquisados estão protegidos e serão mantidos.",
+    "one": "{count} item aberto, reproduzido, favoritado ou pesquisado está protegido e será mantido.",
     "other": "{count} itens abertos, reproduzidos, favoritados ou pesquisados estão protegidos e serão mantidos."
   },
   "m_08d25c5fa7e27e": "âmbar",
@@ -3291,9 +3301,9 @@
   "m_0931f6c8f585c5": "Palavra-chave",
   "m_0933839a7171d6": "Último erro {when}",
   "m_0933f18fb2cb6b": {
+    "many": "Falha ao importar {count} espectadores do Plex",
     "one": "Falha ao importar {count} espectador do Plex",
-    "other": "Falha ao importar {count} espectadores do Plex",
-    "many": "Falha ao importar {count} espectadores do Plex"
+    "other": "Falha ao importar {count} espectadores do Plex"
   },
   "m_0935070f4ec668": "Como as reproduções foram entregues",
   "m_0935278611ddff": "Exclusão {n}",
@@ -3310,8 +3320,8 @@
   },
   "m_093a5f7e10e22f": "Página do catálogo: {catalog}",
   "m_093b40d933fd83": {
-    "one": "{count} restaurada",
     "many": "{count} restauradas",
+    "one": "{count} restaurada",
     "other": "{count} restauradas"
   },
   "m_093c803b88903e": "Trocar título",
@@ -3349,6 +3359,7 @@
   "m_095adb0a287837": "Adicionar condição",
   "m_095bdb232c99ea": "Suas configurações, banco de dados e chaves atuais são movidos primeiro para uma pasta de reversão, para que você possa desfazer esta restauração.",
   "m_095c74cfacfc8a": "Mapeamento de tons por hardware",
+  "m_095c838304b43f": "Lançamentos degradados",
   "m_095de5e49a661b": "Oculta classificações: {list}",
   "m_095e69ba4ce0cb": "Quem pode assistir ao mesmo tempo",
   "m_095f5c021fbaa9": "Configure aqui",
@@ -3383,8 +3394,8 @@
   "m_0979157965c9ae": "{name} excluído",
   "m_0979dfed1bb260": "Quando assiste",
   "m_097c710bf915cb": {
-    "one": "{count} arquivo guardado para abrir rápido",
     "many": "{count} arquivos guardados para abrir rápido",
+    "one": "{count} arquivo guardado para abrir rápido",
     "other": "{count} arquivos guardados para abrir rápido"
   },
   "m_097d56af87a7cb": "Monocromático",
@@ -3529,8 +3540,8 @@
   "m_09e88a00029af2": "Progresso da inicialização",
   "m_09e91caed1abc3": "Abrir configurações da fonte",
   "m_09e94abad407a2": {
-    "one": "{count} canal seguinte é deslocado ({range})",
     "many": "{count} canais seguintes são deslocados ({range})",
+    "one": "{count} canal seguinte é deslocado ({range})",
     "other": "{count} canais seguintes são deslocados ({range})"
   },
   "m_09ea055ef69e07": "Pesquisar por nome da conta ou usuário do Plex",
@@ -3549,8 +3560,8 @@
   "m_09f1740cbb9332": "Menor resolução preferida e maior permitida.",
   "m_09f1fc5c5efbfc": "Pronto: {title}",
   "m_09f3a08f9d5109": {
-    "one": "{count} complemento",
     "many": "{count} complementos",
+    "one": "{count} complemento",
     "other": "{count} complementos"
   },
   "m_09f3e9677d5d7c": {
@@ -3603,8 +3614,8 @@
   "m_0a141542ab8f97": "O Silo só oferece suporte a bibliotecas de filmes e séries de TV.",
   "m_0a1475bc8c5c4f": "Gatilhos mais disparados",
   "m_0a160f4a0850c9": {
-    "one": "{count} transmissão ao vivo",
     "many": "{count} transmissões ao vivo",
+    "one": "{count} transmissão ao vivo",
     "other": "{count} transmissões ao vivo"
   },
   "m_0a177c91e32a5c": "Ordem dos canais restaurada",
@@ -3680,8 +3691,8 @@
   "m_0a4a1b399fca4e": "Endereço do servidor indisponível. Peça ao proprietário do servidor para definir um endereço de servidor acessível e tente novamente.",
   "m_0a4b00e1abca29": "Dispositivo VA-API",
   "m_0a4c67a79d0d73": {
-    "one": "Adiciona {count} linha na posição #{at}",
     "many": "Adiciona {count} linhas a partir da posição #{at}: {names}",
+    "one": "Adiciona {count} linha na posição #{at}",
     "other": "Adiciona {count} linhas a partir da posição #{at}: {names}"
   },
   "m_0a4f49f814a682": "Ether → Trakt",
@@ -3733,8 +3744,8 @@
   "m_0a6b302f60b1c7": "Compartilhada",
   "m_0a6b3703078971": "Ainda não publicado no plex.tv",
   "m_0a6bc7c9b727a1": {
-    "one": "{count} item",
     "many": "{count} itens",
+    "one": "{count} item",
     "other": "{count} itens"
   },
   "m_0a6cd6e2be65bc": "Parte do orçamento total, não armazenamento adicional.",
@@ -3786,6 +3797,7 @@
   "m_0a89da3d8ff204": "Digite o endereço do servidor, como http://192.168.1.10:32400",
   "m_0a8b3e36c6ab80": "Todos os episódios",
   "m_0a8cbefa7ce2f7": "Excluir este flow",
+  "m_0a8cc6a0e45004": "Substituição por degradação",
   "m_0a8d86a682445d": "Esta é a página de {host}. Quando ela fornecer um link de instalação, o Ether o pega.",
   "m_0a8de1969c020f": "Nenhum espectador escolhido ainda, então todos veem.",
   "m_0a8e04efcf11ae": "Verificações simultâneas",
@@ -3851,6 +3863,7 @@
   "m_0abbb5b47e562a": "Buscar canais ou guias",
   "m_0abc235ed158ec": "Bloquear e substituir {code}?",
   "m_0abc686f94c34e": "{count} descartadas pelas suas regras",
+  "m_0abcd9ad91c7c6": "Orçamento baixo",
   "m_0abce084240d5f": "personalizada",
   "m_0abd37a346cd74": "Começar a gravar",
   "m_0abe527dca8fa6": "Ativar",
@@ -3966,8 +3979,8 @@
   "m_0b0662bdf388ab": "todas exceto {names}",
   "m_0b08ce610eb981": "Acertos no cache de streams",
   "m_0b08d87b671933": {
-    "one": "{count} título neste servidor não correspondeu ao Ether e foi ignorado.",
     "many": "{count} títulos neste servidor não corresponderam ao Ether e foram ignorados.",
+    "one": "{count} título neste servidor não correspondeu ao Ether e foi ignorado.",
     "other": "{count} títulos neste servidor não corresponderam ao Ether e foram ignorados."
   },
   "m_0b08ee7d4474bd": "O plano de fundo do título principal com o nome sobreposto.",
@@ -4053,8 +4066,8 @@
   "m_0b41b4284dc188": "Testar conexão",
   "m_0b445c67b71bf0": "Semana da quarta quinta-feira de novembro",
   "m_0b46174a77ad78": {
-    "one": "{count} alteração",
     "many": "{count} alterações",
+    "one": "{count} alteração",
     "other": "{count} alterações"
   },
   "m_0b46dbaeba1f0b": "{date}: mês",
@@ -4280,14 +4293,14 @@
   "m_0bfc7658453980": "Com guia",
   "m_0bfd7d3c21685d": "Livre no disco",
   "m_0bfe71fd60d55f": {
-    "one": "{count} flow no total",
     "many": "{count} flows no total",
+    "one": "{count} flow no total",
     "other": "{count} flows no total"
   },
   "m_0bfe766c72f0f1": "Idioma original",
   "m_0bfeffde869ae6": {
-    "one": "{count} etapa",
     "many": "{count} etapas",
+    "one": "{count} etapa",
     "other": "{count} etapas"
   },
   "m_0c006c1d66cfeb": "Buscar no catálogo…",
@@ -4295,9 +4308,9 @@
   "m_0c01416b79ed6e": "omdb mdblist imdb rotten selos",
   "m_0c01b885a4b465": "Escolha quais membros da casa compartilham suas atividades com este plugin.",
   "m_0c022d91ab3641": {
+    "many": "Incluir todos os títulos destas fontes.",
     "one": "Incluir todos os títulos desta fonte.",
-    "other": "Incluir todos os títulos destas fontes.",
-    "many": "Incluir todos os títulos destas fontes."
+    "other": "Incluir todos os títulos destas fontes."
   },
   "m_0c02f383c64fc7": "Insira um nome e horários de início e término válidos.",
   "m_0c03b744339177": "Ainda não salva",
@@ -4704,8 +4717,8 @@
   "m_0d3634eded2073": "ex.: AIOMetadata, Sazonal…",
   "m_0d367971ab47d5": "Novos lançamentos",
   "m_0d37ac5194fcc0": {
-    "one": "{count} execução em 24 h",
     "many": "{count} execuções em 24 h",
+    "one": "{count} execução em 24 h",
     "other": "{count} execuções em 24 h"
   },
   "m_0d3a5b5dede848": "Vincule o Plex para entrar aqui com sua conta Plex da próxima vez.",
@@ -4776,8 +4789,8 @@
   "m_0d5b16a55abd92": "Nova sessão após",
   "m_0d5b33590096d0": "Todo o resto, fora de casa",
   "m_0d5bbe6074b8c7": {
-    "one": "{bad} de {count} fonte com falha ao atualizar",
     "many": "{bad} de {count} fontes com falha ao atualizar",
+    "one": "{bad} de {count} fonte com falha ao atualizar",
     "other": "{bad} de {count} fontes com falha ao atualizar"
   },
   "m_0d5ece67cd84b7": "regra {n}",
@@ -4818,8 +4831,8 @@
   "m_0d73e689bad5af": "Aprimoramentos simultâneos",
   "m_0d74d87ba972c9": "Prepara outras reproduções prováveis quando há espaço no cache.",
   "m_0d7660daf6e8de": {
-    "one": "Posição {position}, canal #{number}; {count} canal seguinte é deslocado.",
     "many": "Posição {position}, canal #{number}; {count} canais seguintes são deslocados.",
+    "one": "Posição {position}, canal #{number}; {count} canal seguinte é deslocado.",
     "other": "Posição {position}, canal #{number}; {count} canais seguintes são deslocados."
   },
   "m_0d77aa0fae3efd": "Aguardando um backup antes de organizar a biblioteca: {error}",
@@ -5074,8 +5087,8 @@
   "m_0e459609e60a5f": "Predefinição do Ether",
   "m_0e463c646903d0": "Aguardando indexação",
   "m_0e4710443c5635": {
-    "one": "{count} pessoa em {name}",
     "many": "{count} pessoas em {name}",
+    "one": "{count} pessoa em {name}",
     "other": "{count} pessoas em {name}"
   },
   "m_0e47a4c7b93c4b": "Ocioso",
@@ -5179,8 +5192,8 @@
   "m_0e8704aedd74d4": "Abriu uma fonte para reproduzir",
   "m_0e87af8186e354": "Acesso e dispositivos",
   "m_0e87c9a4876cb6": {
-    "one": "no último dia",
     "many": "nos últimos {count} dias",
+    "one": "no último dia",
     "other": "nos últimos {count} dias"
   },
   "m_0e88e299d98fe1": "legendas que precisam ser gravadas no vídeo ({format})",
@@ -5321,8 +5334,8 @@
   "m_0ee883b536fd73": "Nenhum grupo corresponde.",
   "m_0ee993ff04e4e4": "inicia convertido para uma imagem limpa",
   "m_0eed2840fbbd9b": {
-    "one": "{count} segmento em cache",
     "many": "{count} segmentos em cache",
+    "one": "{count} segmento em cache",
     "other": "{count} segmentos em cache"
   },
   "m_0eeda415ed46ed": "Sem atividade",
@@ -5349,8 +5362,8 @@
   "m_0eff0df0e297c9": "Série de TV",
   "m_0effbf5081c31e": "Modelo indisponível",
   "m_0effecd65b4482": {
-    "one": "{count} evento recente em cache",
     "many": "{count} eventos recentes em cache",
+    "one": "{count} evento recente em cache",
     "other": "{count} eventos recentes em cache"
   },
   "m_0f00189c3341fa": "Bis",
@@ -5380,8 +5393,8 @@
   "m_0f1240fe640c73": "Notas da versão {version}",
   "m_0f126311ea1bc3": "A última verificação do banco de dados encontrou um problema",
   "m_0f142846edd441": {
-    "one": "{count} precisa de um filtro obrigatório",
     "many": "{count} precisam de um filtro obrigatório",
+    "one": "{count} precisa de um filtro obrigatório",
     "other": "{count} precisam de um filtro obrigatório"
   },
   "m_0f15245ed2adec": "Buscando releases para cada episódio…",
@@ -5405,8 +5418,8 @@
   "m_0f23e8b6156914": "Ele deixa de passar na hora, e o vídeo e a atividade dele são removidos.",
   "m_0f24f85421aaa8": "Os horários fixos têm prioridade sobre os blocos de programação.",
   "m_0f261b47c83f5f": {
-    "one": "{count} artigo ausente ou com falha",
     "many": "{count} artigos ausentes ou com falha",
+    "one": "{count} artigo ausente ou com falha",
     "other": "{count} artigos ausentes ou com falha"
   },
   "m_0f279839df03b9": "Plugin · {id}",
@@ -5423,8 +5436,10 @@
   "m_0f2ecb998df08f": "Testar conexão e continuar",
   "m_0f2f70dabc3d1f": "Nada programado nestas semanas.",
   "m_0f2fdaba101bed": "Filtrar por dispositivo",
+  "m_0f2fe7f1abe860": "Nenhuma tarefa de validação",
   "m_0f3123cfd3f2fa": "Sem reprises por (dias)",
   "m_0f327ec6f96f92": "Destino da regra",
+  "m_0f33e0b46eb8bb": "Reverificação",
   "m_0f36a2f4a10ced": "A conta da fonte precisa de atenção",
   "m_0f37003b86eac4": "Todos os filmes do MCU, do Homem de Ferro em diante, em ordem de lançamento.",
   "m_0f372079c46d04": "Todos os perfis",
@@ -5573,8 +5588,8 @@
   "m_0f8edfd5434ec0": "Não foi possível carregar as opções: {error}",
   "m_0f90618417a9de": "Aquecimento e pré-busca",
   "m_0f9117ecd1e50e": {
-    "one": "{count} canal escolhido manualmente incluído",
     "many": "{count} canais escolhidos manualmente incluídos",
+    "one": "{count} canal escolhido manualmente incluído",
     "other": "{count} canais escolhidos manualmente incluídos"
   },
   "m_0f9143cea488d9": "Escolha {server} nas suas bibliotecas (endereço local: {address}).",
@@ -5643,6 +5658,7 @@
   "m_0fbc52ced90cf3": "Sincronizando… {checked} verificados",
   "m_0fbcbe25112127": "Excluído pela regra de catálogo “{rule}”",
   "m_0fbdfd94d70347": "Solte um vídeo aqui ou {choose}",
+  "m_0fbeac594e33ed": "Interativo: {used} · Reserva: {reserve} ({calls} chamadas)",
   "m_0fbee6bdb6fc63": "Avaliado por espectador",
   "m_0fbfe016e5b6e6": "Leonardo DiCaprio",
   "m_0fbff3fa79049b": "Remover mensagem da fila",
@@ -5714,8 +5730,8 @@
   "m_0fe7ad3bb23d6f": "Enviar as fontes por um proxy",
   "m_0fe7ff39356b29": "Conectar um aplicativo de IA",
   "m_0fe952fce7e285": {
-    "one": "Abaixo do piso de popularidade ({count} voto; piso {floor})",
     "many": "Abaixo do piso de popularidade ({count} de votos; piso {floor})",
+    "one": "Abaixo do piso de popularidade ({count} voto; piso {floor})",
     "other": "Abaixo do piso de popularidade ({count} votos; piso {floor})"
   },
   "m_0fe9edfc50142f": "Usa seus indexadores. Nenhuma configuração é salva e nenhuma mídia é baixada. Os limites do dispositivo valem na reprodução.",
@@ -5737,8 +5753,8 @@
   "m_1000d5da1b1b1b": "O Ether instalou uma atualização sozinho e ela está funcionando bem; um alerta por versão.",
   "m_100301b70a8468": "Testando…",
   "m_10033bfc57a96d": {
-    "one": "{missing} de {count} indexador sem definição",
     "many": "{missing} de {count} indexadores sem definição",
+    "one": "{missing} de {count} indexador sem definição",
     "other": "{missing} de {count} indexadores sem definição"
   },
   "m_10037dfcec018d": "Marketplace",
@@ -5772,6 +5788,11 @@
   "m_10173d0ea81b0c": "Vai ao ar hoje",
   "m_101854fa410ce8": "Menos",
   "m_10185f6592bc5c": "Os apps do Plex normalmente não confiam em certificados autoassinados.",
+  "m_1019e20ec7bc18": {
+    "many": "{count} tentativas",
+    "one": "{count} tentativa",
+    "other": "{count} tentativas"
+  },
   "m_1019e9ee965558": "Arte oficial da franquia quando a fonte é uma coleção do TMDB.",
   "m_101c9c94687ae0": "Crime obscuro da Escandinávia.",
   "m_101d0fc9bcf4fd": "Importado de {name}",
@@ -5782,8 +5803,8 @@
   "m_1020794538ec97": "Nenhum estilo ainda",
   "m_1021c7524bd598": "Qualquer um exceto {names}",
   "m_1022627b8ecb16": {
-    "one": "Histórico completo deste servidor: {count} entrada lida…",
     "many": "Histórico completo deste servidor: {count} de entradas lidas…",
+    "one": "Histórico completo deste servidor: {count} entrada lida…",
     "other": "Histórico completo deste servidor: {count} entradas lidas…"
   },
   "m_102497b4b8aa6f": "No máximo uma vez (0)",
@@ -5792,8 +5813,8 @@
   "m_102613aefd7c9e": "Granulação",
   "m_1026ebb7e632a9": "O melhor dos anos 2000",
   "m_1028b172c4e021": {
-    "one": "{count} atualizada",
     "many": "{count} atualizadas",
+    "one": "{count} atualizada",
     "other": "{count} atualizadas"
   },
   "m_1028fbb9a6fd50": "Quanto este espectador pode baixar: um número de títulos ou uma quantidade de dados, por dia ou por mês. O padrão do servidor segue as configurações de Downloads em Apps.",
@@ -5922,6 +5943,7 @@
   "m_1076646fca01f5": "Nenhuma correspondência no guia {guide}, então estes resultados são de todos os guias.",
   "m_10766b55dc10a3": "Notas e duração",
   "m_1077c285e14ee3": "Aceitar convite",
+  "m_107a44295bf75f": "Também exibir o catálogo completo do TMDB Discover no Plex com resolução na reprodução.",
   "m_107ab58c3c38bc": "Abrir",
   "m_107bc8b81584dd": "Todos os longas-metragens de Hayao Miyazaki.",
   "m_107c55bf7f5fde": "Colore a arte gerada. Automático combina com o pôster principal.",
@@ -6016,8 +6038,8 @@
   "m_10bccf6c804b7e": "Editar mensagem na fila",
   "m_10bda438fc4f4d": "Intel Quick Sync",
   "m_10bf1a595b1b85": {
-    "one": "{count} feed de eventos ao vivo está falhando",
     "many": "{count} feeds de eventos ao vivo estão falhando",
+    "one": "{count} feed de eventos ao vivo está falhando",
     "other": "{count} feeds de eventos ao vivo estão falhando"
   },
   "m_10bff7d9eed0a7": "Para acessar este console pelo seu próprio domínio ou proxy reverso quando você estiver fora. Só a conta Plex dona deste servidor pode entrar. Desligado o limita à sua rede doméstica e VPN.",
@@ -6332,8 +6354,8 @@
   "m_118ba06042b0ba": "Proporção de todas as reproduções",
   "m_118d42baa3e140": "Ver Compatibilidade dos apps",
   "m_118ecb7446b93d": {
-    "one": "{count} canal seguinte deslocado.",
     "many": "{count} canais seguintes deslocados.",
+    "one": "{count} canal seguinte deslocado.",
     "other": "{count} canais seguintes deslocados."
   },
   "m_118ef55b43c4df": "Cabo",
@@ -6356,8 +6378,8 @@
   "m_11996e22e6ab84": "Alterna {size} por semana",
   "m_1199ca12592c5e": "Não é possível importar",
   "m_1199da3d0b3b5e": {
-    "one": "{count} busca em indexador",
     "many": "{count} buscas em indexadores",
+    "one": "{count} busca em indexador",
     "other": "{count} buscas em indexadores"
   },
   "m_119af205587009": "Técnico",
@@ -6380,9 +6402,9 @@
   "m_11a9d15384aef3": "Avisos",
   "m_11aa364ddda301": "Buscado quando a reprodução mudou para outra versão.",
   "m_11aa679dbc6616": {
+    "many": "Não foi possível conceder acesso às bibliotecas do Plex para {count} espectadores",
     "one": "Não foi possível conceder acesso às bibliotecas do Plex para {count} espectador",
-    "other": "Não foi possível conceder acesso às bibliotecas do Plex para {count} espectadores",
-    "many": "Não foi possível conceder acesso às bibliotecas do Plex para {count} espectadores"
+    "other": "Não foi possível conceder acesso às bibliotecas do Plex para {count} espectadores"
   },
   "m_11aa77925d1f70": "Conectar um sidecar",
   "m_11ab3a98f25294": "Trailer ao focar",
@@ -6395,8 +6417,8 @@
   "m_11ad1b8b864fd0": "Estes computadores chegam aos indexadores e ao debrid a partir de endereços públicos diferentes ({detail}). Uma conta de debrid pode ser limitada quando é usada a partir de mais de um endereço.",
   "m_11ad4bbeced31b": "Tamanho",
   "m_11ad6ead7037b0": {
-    "one": "{count} título assistido",
     "many": "{count} de títulos assistidos",
+    "one": "{count} título assistido",
     "other": "{count} títulos assistidos"
   },
   "m_11ad9fef45e261": "Deixe em 0. O Ether já escolhe um primeiro byte rápido e o quanto ler adiante. Mude só se a reprodução travar.",
@@ -6502,6 +6524,7 @@
   "m_11f9a9d143a590": "Status da série",
   "m_11fa217947316d": "Confiável para os apps do Plex",
   "m_11fa3ec4bd23a8": "A limpeza do cache está em modo seguro: {path} está em {type}",
+  "m_11fa4214692a47": "Recém-exibido",
   "m_11fa5fe4a07c10": "Em todos os lugares",
   "m_11fb87be0af61c": "Não conectado",
   "m_11fb8cbbf0c06c": "{name} contém uma quebra de linha não suportada.",
@@ -6583,8 +6606,8 @@
   "m_1230c0243d510e": "Ative ou desative o monitoramento por temporada ou episódio, ou inspecione o lançamento validado de cada episódio.",
   "m_1231063b3396c7": "Filtrar por categoria",
   "m_12312b40c250c8": {
-    "one": "Importar {count} coleção",
     "many": "Importar {count} coleções",
+    "one": "Importar {count} coleção",
     "other": "Importar {count} coleções"
   },
   "m_123144704536a4": "Paramount+",
@@ -6737,8 +6760,8 @@
   "m_128ff0d8fb7b2c": "Nenhuma fonte configurada",
   "m_129060a2bccbd9": "O Ether tenta novamente sozinho em {time}.",
   "m_129192ef5ea47c": {
-    "one": "Catch-up: {count} dia",
     "many": "Catch-up: {count} dias",
+    "one": "Catch-up: {count} dia",
     "other": "Catch-up: {count} dias"
   },
   "m_129228a903b15e": "A última varredura não retornou {missing} de {total} itens existentes. Isso acontece com APIs de busca ou rotativas, ou em falhas temporárias. O Ether manteve seus itens por padrão.",
@@ -6905,8 +6928,8 @@
   "m_13062388f7c23c": "Horário nobre",
   "m_1306c6836b22bc": "Refine sua pesquisa",
   "m_13076323eb2a81": {
-    "one": "{count} desativado",
     "many": "{count} desativados",
+    "one": "{count} desativado",
     "other": "{count} desativados"
   },
   "m_130779e5140072": "Servido apenas pela superfície de app do próprio plugin",
@@ -7014,8 +7037,8 @@
   "m_1355470f858659": "ex.: pacote Blu-ray remux com áudio original",
   "m_13555a930fce5c": "Seu servidor agora usa o backup criado em {date}.",
   "m_1355deb2ffbb2c": {
-    "one": "{count} execução",
     "many": "{count} execuções",
+    "one": "{count} execução",
     "other": "{count} execuções"
   },
   "m_1355f04cafa4b7": "Pré-visualizar relatório semanal",
@@ -7053,6 +7076,7 @@
   "m_136cdc6fa81abe": "Nenhum título corresponde ainda",
   "m_136e14868797f3": "Os trailers são armazenados em cache ao serem abertos. 0 usa 512 MiB.",
   "m_136e26eeb23a7e": "Como aparece",
+  "m_136e6ba31cb9c8": "Segundo plano: {used} / {limit} ({remaining} restantes)",
   "m_136f0519467044": "As séries futuras são séries novas, pela data da primeira exibição; episódios futuros de séries já existentes não estão incluídos. As datas podem mudar.",
   "m_136f7b7ce54d36": "Nenhum espectador corresponde a este filtro",
   "m_136fc8a8d21aaa": "O Ether recoloca os dados que tinha antes da última restauração e inicia novamente. Os dados restaurados são mantidos em uma pasta de reversão.",
@@ -7085,8 +7109,8 @@
   "m_13863804e8c79c": "ainda não executado",
   "m_138775af9b7765": "Dispositivo {device}",
   "m_138805c1637a07": {
-    "one": "{count} reprodução com falha",
     "many": "{count} reproduções com falha",
+    "one": "{count} reprodução com falha",
     "other": "{count} reproduções com falha"
   },
   "m_1388384abfec51": "Abrir a aprovação do Plex",
@@ -7148,8 +7172,8 @@
   "m_13af3c06bafc0c": "Deixe vazio para usar todos os canais ativos. Pode mudar por etapa depois.",
   "m_13b0554174d1c7": "domingo",
   "m_13b09f3379f908": {
-    "one": "{count} h",
     "many": "{count} h",
+    "one": "{count} h",
     "other": "{count} h"
   },
   "m_13b11e20647a30": "O aplicativo Emby para TV não é compatível.",
@@ -7323,8 +7347,8 @@
   "m_143b6b6831a54a": "Adicione pelo menos um indexador.",
   "m_143df1590001ae": "Pesquisar fixações",
   "m_143e42d7030e08": {
-    "one": "{count} conta saudável",
     "many": "{count} de contas saudáveis",
+    "one": "{count} conta saudável",
     "other": "{count} contas saudáveis"
   },
   "m_144011db29b6ab": "Atividade de pré-carregamento",
@@ -7462,8 +7486,8 @@
   "m_14a9006bec8541": "Mês corrente, para os limites do plano",
   "m_14a95e6dcec81f": "Tags dos indexadores",
   "m_14ab74d89e2826": {
-    "one": "{count} fonte saudável",
     "many": "{count} de fontes saudáveis",
+    "one": "{count} fonte saudável",
     "other": "{count} fontes saudáveis"
   },
   "m_14ab8cefda3cf9": "Mover para baixo",
@@ -7555,6 +7579,7 @@
   "m_14e7df5b4ad6f9": "O lançamento falhou na verificação e foi marcado como degradado.",
   "m_14e861b571863d": "Configurar Simkl",
   "m_14e8ec26354927": "Mostrada como biblioteca de séries com temporadas",
+  "m_14eb76c1e38a2a": "fila de validação limites de indexadores lançamentos degradados",
   "m_14ec64a5544a2f": "Período do limite de downloads",
   "m_14ed1f55ccadd8": "Novo episódio hoje",
   "m_14edc14616e78d": "Criando…",
@@ -7602,6 +7627,7 @@
   "m_1509ec8aa39729": "Filmes vencedores do Oscar em todas as categorias, sincronizados do MDBList.",
   "m_150a293e9bd9af": "Insira uma chave de API do TheTVDB.",
   "m_150aadbf3acfba": "Espectador",
+  "m_150af5c8fac713": "Lançamentos que precisam de atenção",
   "m_150b1cd15040c6": "Adicionar {title} à biblioteca",
   "m_150c4330d87bc8": "Nova sequência",
   "m_150d892baf85f4": "O que deve acontecer?",
@@ -7765,8 +7791,8 @@
   "m_1577bb7fd79b85": "O Ether não tem onde pesquisar até que um indexador seja ativado.",
   "m_15780173fe6829": "Adiciona uma categoria {type}",
   "m_157859d6bc635b": {
-    "one": "{count} canal seguinte será deslocado:",
     "many": "{count} canais seguintes serão deslocados:",
+    "one": "{count} canal seguinte será deslocado:",
     "other": "{count} canais seguintes serão deslocados:"
   },
   "m_1579e395f4bf1f": "Enviar imagem",
@@ -7933,8 +7959,8 @@
   "m_15f1faa3e6dd42": "O backup restaurado tem os próprios logins, então entre novamente para continuar. O relatório da restauração está na página Backups.",
   "m_15f246fc492423": "Deixe um serviço independente avisar você quando o Ether não conseguir enviar nada.",
   "m_15f411b45f1ec2": {
-    "one": "{count} canal no ar",
     "many": "{count} canais no ar",
+    "one": "{count} canal no ar",
     "other": "{count} canais no ar"
   },
   "m_15f5a111e30a74": "Nada oculto",
@@ -8068,11 +8094,12 @@
   "m_164401e3994673": "Todos os canais ao vivo estão recebendo programação.",
   "m_1646bf68db3a87": "Legendas de referência",
   "m_16477ac47ab128": {
-    "one": "{count} removido",
     "many": "{count} removidos",
+    "one": "{count} removido",
     "other": "{count} removidos"
   },
   "m_16477fb3cd3dc2": "Mover {name} para a posição…",
+  "m_164891f5569bf3": "Aguardando validação",
   "m_1648ae10d066f3": "Permitir",
   "m_1648d202cb82dc": "Outras contas",
   "m_164995f875ce81": "Executar o assistente de configuração",
@@ -8081,6 +8108,7 @@
   "m_164d261b21295c": "Ocultar canais adultos",
   "m_164d33d55a43a9": "as próprias configurações de qualidade do app",
   "m_164d6c6750edf3": "Escolha um indexador para esta regra.",
+  "m_164fe5eedd4b81": "Verificar novamente",
   "m_16500fa0779510": "Inícios com falha",
   "m_16502f642c2b30": "Não foi possível exportar o estilo",
   "m_1650c1548cef9c": "Só em casa",
@@ -8198,8 +8226,8 @@
   "m_16a1c41f5084b6": "Começar do zero",
   "m_16a2472f848958": "Falha no login. Tente novamente.",
   "m_16a33864c33717": {
-    "one": "Você está editando a página só para {viewer}. Ela tem {count} alteração em relação à versão para Todos. As linhas adicionadas aqui são só para {viewer}.",
     "many": "Você está editando a página só para {viewer}. Ela tem {count} alterações em relação à versão para Todos. As linhas adicionadas aqui são só para {viewer}.",
+    "one": "Você está editando a página só para {viewer}. Ela tem {count} alteração em relação à versão para Todos. As linhas adicionadas aqui são só para {viewer}.",
     "other": "Você está editando a página só para {viewer}. Ela tem {count} alterações em relação à versão para Todos. As linhas adicionadas aqui são só para {viewer}."
   },
   "m_16a58fe1e37c09": "Ativar som da prévia",
@@ -8211,6 +8239,7 @@
   "m_16aadf8f8bd31e": "a pesquisa levou {duration}",
   "m_16ab409af3db0a": "Remover vídeo",
   "m_16ab9199274135": "Escolha os dias em que a hora de dormir começa. Sem seleção, vale todos os dias.",
+  "m_16ac3237ff327d": "Nenhum orçamento de indexador ainda",
   "m_16ac3b3a51af4e": "Nova",
   "m_16acaba60fe71e": "tmdb idioma região pouco conhecidos lançamentos reproduzível digital",
   "m_16add43a913729": "Não instalado",
@@ -8315,10 +8344,12 @@
   "m_16ebe8ae6e6f1b": "{code} verificado e saudável.",
   "m_16ec87a029703d": "Ocultar senha",
   "m_16ed54d292cb20": "Regras que se aplicam aqui",
+  "m_16edaf5b39231e": "Lançamento verificado como reproduzível",
   "m_16ee3f68ee6f3a": "Retomar a aplicação dos limites de navegação",
   "m_16ee611b6923dc": "1990s",
   "m_16ee7907e9a91c": "Associadas pelo ID do guia e, depois, pelo nome do canal.",
   "m_16eec3930503f2": "Limite diferente para a TV ao vivo",
+  "m_16ef3f11fe0d86": "Não foi possível substituir o lançamento",
   "m_16f11d7bc7b7b4": "Atualizar",
   "m_16f22f073660c1": "Balanço",
   "m_16f388543b98cf": "Editar grupo",
@@ -8360,8 +8391,8 @@
   "m_1715f6c892adb8": "Alterar o armazenamento ou a pasta dele exige reiniciar o nó. Os bytes já em cache permanecem na pasta original.",
   "m_17167efa86027e": "O Simkl não conseguiu identificar um item do histórico.",
   "m_17168f1a170c0e": {
-    "one": "{count} reprodução registrada",
     "many": "{count} reproduções registradas",
+    "one": "{count} reprodução registrada",
     "other": "{count} reproduções registradas"
   },
   "m_17174cc7c5fd49": "O Ether não consegue se conectar a {host}. Verifique se o PostgreSQL está em execução e acessível a partir desta máquina e se a ETHER_DATABASE_URL está correta.",
@@ -8445,8 +8476,8 @@
   "m_1751c4fe6eeac1": "Reparo",
   "m_1753ff6fe51d13": "Abas do plugin restauradas",
   "m_17545503d770a4": {
-    "one": "{count} execução em andamento",
     "many": "{count} execuções em andamento",
+    "one": "{count} execução em andamento",
     "other": "{count} execuções em andamento"
   },
   "m_175538e0876479": "Títulos da lista de acompanhamento do espectador.",
@@ -8511,8 +8542,8 @@
   "m_178159d32daf8c": "Testar antes de salvar",
   "m_1781f3648b89f6": "Reprodução encerrada",
   "m_17822ca411eceb": {
-    "one": "+{count} edição",
     "many": "+{count} edições",
+    "one": "+{count} edição",
     "other": "+{count} edições"
   },
   "m_1783da56f9a14e": "Não foi possível carregar o catálogo",
@@ -8554,6 +8585,7 @@
   "m_179304571830d1": "Verifique a chave de API e a assinatura e tente novamente.",
   "m_1793e713b693fc": "Em alta e populares",
   "m_17958334682d45": "Não compila",
+  "m_1795851693f1f4": "Sem erros na fila",
   "m_17974440a17035": "Busca artigos diretamente nos provedores NNTP principais e de reserva.",
   "m_179782cd126a7a": "Escolha onde sincronizar o status de exibição e os pontos de retomada deste espectador.",
   "m_1798257d73583a": "Idiomas",
@@ -8605,8 +8637,8 @@
   "m_17bb600bdc7d38": "Desligado mantém o teto definido. Os limites de HDR e de tamanho de arquivo continuam valendo.",
   "m_17bc9324ce259c": "Filmes e episódios das últimas duas semanas e séries ou temporadas com episódio que foi ao ar nessa janela.",
   "m_17be9ad3c1de32": {
-    "one": "{count} entidade",
     "many": "{count} entidades",
+    "one": "{count} entidade",
     "other": "{count} entidades"
   },
   "m_17bef9ae6fb13e": "A seguir às {time} · {title}",
@@ -8711,8 +8743,8 @@
   "m_1807efac30bd23": "Temas e idiomas",
   "m_18082512b29f87": "Mover {title} para antes",
   "m_1808d9fcb4ae17": {
-    "one": "{name} movido para o canal #{number}. {count} canal seguinte foi deslocado.",
     "many": "{name} movido para o canal #{number}. {count} canais seguintes foram deslocados.",
+    "one": "{name} movido para o canal #{number}. {count} canal seguinte foi deslocado.",
     "other": "{name} movido para o canal #{number}. {count} canais seguintes foram deslocados."
   },
   "m_18092c40b4b3e9": "um dispositivo",
@@ -8811,8 +8843,8 @@
   "m_184fa8e85128b7": "Telefones, TVs e navegadores que permanecem conectados.",
   "m_185014b2f15258": "Original reproduz o idioma próprio de cada título junto com os idiomas de áudio do espectador. Qualquer aceita todos os idiomas.",
   "m_1850bc9040b107": {
-    "one": "{paused} de {count} indexador pausado após falhas",
     "many": "{paused} de {count} indexadores pausados após falhas",
+    "one": "{paused} de {count} indexador pausado após falhas",
     "other": "{paused} de {count} indexadores pausados após falhas"
   },
   "m_1852a96180315f": "Ordene por Nº do canal para reordenar arrastando",
@@ -8874,6 +8906,7 @@
   "m_187d88266f91b9": "Velocidade",
   "m_187eb956b12544": "Lido de {host}. As alterações são testadas antes de serem salvas.",
   "m_187f3eebdf5970": "Opções da conversa",
+  "m_1880771ee3aeef": "Tarefas com falha",
   "m_188145a46cc907": "Carregando pessoas",
   "m_188271574d39e2": "O que é registrado",
   "m_18829eed8220cb": "Oculta os títulos correspondentes apenas nesta biblioteca. Eles continuam visíveis em bibliotecas personalizadas, coleções, busca e reprodução.",
@@ -8962,8 +8995,8 @@
   "m_18bc29dc70eab2": "Os apps podem pedir menos em suas próprias configurações de qualidade.",
   "m_18bd55e69b5f1d": "Exceto quando alguma corresponder",
   "m_18bd61d9fec216": {
-    "one": "{count} precisa de guia",
     "many": "{count} precisam de guia",
+    "one": "{count} precisa de guia",
     "other": "{count} precisam de guia"
   },
   "m_18bd817048dd75": "Token do proprietário (X-Plex-Token)",
@@ -9014,8 +9047,8 @@
   "m_18d387af3402f4": "por mês",
   "m_18d41fc05d1c56": "Os novos bytes de mídia não passam pelo disco. Os bytes existentes sem proteção são liberados; os bytes em reprodução e os fixados continuam protegidos.",
   "m_18d4cc43de690d": {
-    "one": "Segundo",
     "many": "Segundos",
+    "one": "Segundo",
     "other": "Segundos"
   },
   "m_18d4f38ded7c87": "Notificações",
@@ -9025,8 +9058,8 @@
   "m_18d833679ad093": "Adicionar aba",
   "m_18da9ddb008a3e": "Selecionar a página",
   "m_18daf1dae0c775": {
-    "one": "{count} perfil encontrado",
     "many": "{count} perfis encontrados",
+    "one": "{count} perfil encontrado",
     "other": "{count} perfis encontrados"
   },
   "m_18db3874c51a79": "Data de exibição",
@@ -9158,6 +9191,7 @@
   "m_193478b55a35a3": "Carregando backups…",
   "m_19359a57972af6": "Como conectar",
   "m_1936a6f99de7a0": "Carregar a outra versão",
+  "m_193708a40de27f": "Visibilidade da biblioteca no Plex",
   "m_1937ac93da7bc8": "Não revisado pelo Ether",
   "m_1937e082d341dd": "Entrega de mídia",
   "m_19381224b9b5e9": "Não foi possível carregar {language}. Verifique sua conexão e tente novamente.",
@@ -9256,13 +9290,13 @@
   "m_19773e710c1ca5": "Expressão regular",
   "m_19781b1ab256cf": "Progresso",
   "m_197aaa92200393": {
-    "one": "{count} dentro",
     "many": "{count} dentro",
+    "one": "{count} dentro",
     "other": "{count} dentro"
   },
   "m_197bbb46bc00c3": {
-    "one": "Uma linha agrupada com as demais. Até {max} bibliotecas.",
     "many": "{count} linhas agrupadas, uma por biblioteca. Até {max} bibliotecas.",
+    "one": "Uma linha agrupada com as demais. Até {max} bibliotecas.",
     "other": "{count} linhas agrupadas, uma por biblioteca. Até {max} bibliotecas."
   },
   "m_197c46ade6d75f": "Fundo",
@@ -9515,6 +9549,7 @@
   "m_1a3532ab03c3f1": "HDR permitido",
   "m_1a361f49e13082": "Celular ou tablet",
   "m_1a36344e9c2328": "Carga dos servidores",
+  "m_1a367045e97328": "Expor TMDB Discover no Plex",
   "m_1a37632c11d41d": "O que passa antes de um filme ou episódio começar: seus pre-rolls e os trailers de cinema.",
   "m_1a376b8916349d": "Música tema",
   "m_1a3853d76454b3": "Nenhum canal corresponde ainda.",
@@ -9522,8 +9557,8 @@
   "m_1a398cdd93409b": "Números dos canais",
   "m_1a3a3f14648f50": "URL do endpoint",
   "m_1a3c3bd0b44186": {
-    "one": "Voltar a TV ao vivo em até {count} minuto",
     "many": "Voltar a TV ao vivo em até {count} minutos",
+    "one": "Voltar a TV ao vivo em até {count} minuto",
     "other": "Voltar a TV ao vivo em até {count} minutos"
   },
   "m_1a3c710193f62d": "{name} (cópia)",
@@ -9644,8 +9679,8 @@
   "m_1a964aa02e1950": "Sem sinopse",
   "m_1a971c74a8e145": "São consultados em ordem quando alguém toca em Reproduzir. O Ether segue automaticamente os limites de cada serviço.",
   "m_1a97bc0138da3b": {
-    "one": "{count} coleção criada",
     "many": "{count} coleções criadas",
+    "one": "{count} coleção criada",
     "other": "{count} coleções criadas"
   },
   "m_1a9837dbcefa0a": "Loop",
@@ -9829,6 +9864,7 @@
   "m_1b10517158eec8": "Pérola",
   "m_1b10de14ad4e2a": "Filme",
   "m_1b11407702da1f": "O perfil mudou durante a importação. Nada foi adicionado.",
+  "m_1b11db5003156b": "Não foi possível verificar o lançamento novamente",
   "m_1b12223f2489f8": "Escolha um modelo",
   "m_1b1240e6a14370": "Novo provedor",
   "m_1b16af437af022": "Manter espaço livre em disco",
@@ -9991,8 +10027,8 @@
   "m_1b9a15507342cc": "Calendário de quem",
   "m_1b9a5bdf089518": "Um espectador busca legendas e escolhe a faixa feita a partir do áudio. Nada é criado até essa escolha.",
   "m_1b9ac9e4e167d5": {
-    "one": "Cobre {count} episódio",
     "many": "Cobre {count} episódios",
+    "one": "Cobre {count} episódio",
     "other": "Cobre {count} episódios"
   },
   "m_1b9bf3c36df248": "Desde que o Ether iniciou",
@@ -10031,12 +10067,13 @@
   "m_1bb5fa24d90bf6": "Copiar caminho de troca",
   "m_1bb65e264e929e": "Contraste do texto: {ratio}:1",
   "m_1bb6c9d6bac9a6": {
-    "one": "{count} título no conjunto",
     "many": "{count} títulos no conjunto",
+    "one": "{count} título no conjunto",
     "other": "{count} títulos no conjunto"
   },
   "m_1bb6ee1903edda": "Pessoas e empresas",
   "m_1bb7e84ab0676a": "Filtrar filmes monitorados…",
+  "m_1bb7ea3d8d9a2f": "O lançamento continua degradado e precisa de substituição",
   "m_1bb9036b125044": "Cancelar esta execução",
   "m_1bb961e2b8b420": "Conta debrid",
   "m_1bba4cd38607f5": "Filmes na seleção",
@@ -10116,8 +10153,8 @@
   "m_1bf44e91694cfb": "Conta do Plex {id}",
   "m_1bf506077cfed6": "Fonte (ativado)",
   "m_1bf5204522d7ce": {
-    "one": "{count} candidato classificado",
     "many": "{count} candidatos classificados",
+    "one": "{count} candidato classificado",
     "other": "{count} candidatos classificados"
   },
   "m_1bf546065c97eb": "Pesquisar um título",
@@ -10219,6 +10256,7 @@
     "other": "{count} atualizações falhando"
   },
   "m_1c495344ef5d03": "Ative este plugin para publicar esta tela.",
+  "m_1c498d831f2363": "Estado da fila",
   "m_1c4aa3d867a3a8": "Todos os domingos às 00:00",
   "m_1c4aa581dd8d8a": "De {pack}",
   "m_1c4b1545e174f0": "Legendas preferidas",
@@ -10415,8 +10453,8 @@
   "m_1cd85b38f1d05e": "Removido do complemento",
   "m_1cd8959444c1c6": "Prévia no Vela",
   "m_1cd8df6bc39e0b": {
-    "one": "{count} episódio fixado",
     "many": "{count} episódios fixados",
+    "one": "{count} episódio fixado",
     "other": "{count} episódios fixados"
   },
   "m_1cdc1c0cf82e91": "Paleta de etapas",
@@ -10462,6 +10500,7 @@
   "m_1cf2f6815e6c59": "Nenhum aviso ou erro foi registrado. Ative Mostrar tudo para inspecionar os registros da sessão.",
   "m_1cf3bee1218779": "Às",
   "m_1cf4486d4ff77a": "0 adapta a leitura antecipada à velocidade de download medida. Defina até 32 blocos para fixar a janela; -1 desativa a leitura antecipada.",
+  "m_1cf644f26d4c07": "Por padrão, as seções Filmes e Séries do Plex exibem apenas títulos adicionados à sua Biblioteca.",
   "m_1cf64f72efcada": "Cor do texto",
   "m_1cf7487c0cb0b5": "Não foi possível carregar as definições",
   "m_1cf7560824cf3d": "não escolhido",
@@ -10489,8 +10528,8 @@
   "m_1d088977412efb": "Rótulo",
   "m_1d08976f097275": "Criar exceção",
   "m_1d08aafa7babb4": {
-    "one": "{count} regra de filtro",
     "many": "{count} regras de filtro",
+    "one": "{count} regra de filtro",
     "other": "{count} regras de filtro"
   },
   "m_1d0903d3f51db9": "Aclamado pela crítica",
@@ -10551,8 +10590,8 @@
   "m_1d300c71911652": "Loading Plex accounts…",
   "m_1d30c2ff28ee20": "Máximo de verificações em segundo plano que cada plugin pode executar por dia (0 desativa). A reprodução pelos espectadores nunca conta para esse limite.",
   "m_1d31cf9996623d": {
-    "one": "{count} fileira na página",
     "many": "{count} fileiras na página",
+    "one": "{count} fileira na página",
     "other": "{count} fileiras na página"
   },
   "m_1d31e5ac3adcb1": "Outro",
@@ -10739,8 +10778,8 @@
   "m_1da612ecf55101": "Condição da regra",
   "m_1da6b950f54397": "agora mesmo",
   "m_1da6ba26822c95": {
-    "one": "{count} ignorada",
     "many": "{count} ignoradas",
+    "one": "{count} ignorada",
     "other": "{count} ignoradas"
   },
   "m_1da7e5fba2c4e6": "A seguir no feed",
@@ -10793,6 +10832,11 @@
   },
   "m_1dcc61f32741cb": "Abaixo do piso de popularidade (popularidade {popularity}; piso {floor})",
   "m_1dcc9e21e7d2c5": "{open} abertas de {max}",
+  "m_1dcce928cd116e": {
+    "many": "{count} lançamentos com falha",
+    "one": "{count} lançamento com falha",
+    "other": "{count} lançamentos com falha"
+  },
   "m_1dcceb3169eb7c": "Reproduções recentes",
   "m_1dcd4db85ef759": "meses",
   "m_1dd0c728380524": "Publicações retiradas: {count}",
@@ -10981,8 +11025,8 @@
   "m_1e5b8c1f76f17a": "Nomeie os pôsteres da pasta como {id}.jpg ou Title (Year)/poster.jpg.",
   "m_1e5ea221a674fc": "Pesquisar com IA",
   "m_1e5fdd04cb32af": {
-    "one": "{count} catálogo",
     "many": "{count} catálogos",
+    "one": "{count} catálogo",
     "other": "{count} catálogos"
   },
   "m_1e5ff82c6ae19f": "Crie um novo banco de dados PostgreSQL vazio.",
@@ -11170,8 +11214,8 @@
   "m_1eeed5d0903197": "Editar regra de identidade",
   "m_1ef077139ede73": "Apenas limite",
   "m_1ef08fade6d86b": {
-    "one": "{count} edição",
     "many": "{count} edições",
+    "one": "{count} edição",
     "other": "{count} edições"
   },
   "m_1ef14dd160ed1a": "Nenhum evento ao vivo ou programado no momento.",
@@ -11195,8 +11239,8 @@
   "m_1efffbc50076c6": "Executar",
   "m_1f0022e1e428ab": "Pushover",
   "m_1f010a3512751c": {
-    "one": "{count} coleção importada anteriormente não está mais no manifesto deste complemento.",
     "many": "{count} coleções importadas anteriormente não estão mais no manifesto deste complemento.",
+    "one": "{count} coleção importada anteriormente não está mais no manifesto deste complemento.",
     "other": "{count} coleções importadas anteriormente não estão mais no manifesto deste complemento."
   },
   "m_1f019604b8758d": "No ar esta semana",
@@ -11256,8 +11300,8 @@
   "m_1f1c4641ce1dd0": "quem recebe o quê espectador aplicativo dispositivo resolução hdr bitrate",
   "m_1f1c60a240ec46": "Substituir arquivo",
   "m_1f1c7e10cec86e": {
-    "one": "{count} título em {rows} fileiras · mostrando os primeiros {limit} de cada",
     "many": "{count} títulos em {rows} fileiras · mostrando os primeiros {limit} de cada",
+    "one": "{count} título em {rows} fileiras · mostrando os primeiros {limit} de cada",
     "other": "{count} títulos em {rows} fileiras · mostrando os primeiros {limit} de cada"
   },
   "m_1f1d0eade48c2d": "Indexadores do Prowlarr importados",
@@ -11282,6 +11326,7 @@
   "m_1f282be1961243": "Fora de casa",
   "m_1f293b8bd603d6": "Editoras",
   "m_1f2947136796a9": "Transcodificar para compatibilidade",
+  "m_1f29b630d7c522": "Orçamento diário de API",
   "m_1f2a338fdb39ca": "Porta do Vela",
   "m_1f2b998e593ec3": "Perfil de qualidade",
   "m_1f2bcc4e0faccc": "Aceitar filtrados",
@@ -11380,8 +11425,8 @@
   "m_1f65bdff1beff4": "Salvar porta",
   "m_1f664f6b9eec3b": "Conecte a conta do Simkl de um espectador para importar o histórico de reprodução e enviar as reproduções concluídas.",
   "m_1f67562c6bc8ca": {
-    "one": "Fixar {count} episódio",
     "many": "Fixar {count} episódios",
+    "one": "Fixar {count} episódio",
     "other": "Fixar {count} episódios"
   },
   "m_1f67de126c9538": "Restaurar padrões",

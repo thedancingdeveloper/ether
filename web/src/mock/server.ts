@@ -6473,6 +6473,87 @@ export function createFakeServer(opts: FakeOptions = {}) {
         );
       case "GET /insights/activity":
         return json({ days: activity() });
+      case "GET /library/activity": {
+        const stateFilter = q.get("state") ?? "";
+        const nowSec = Math.floor(Date.now() / 1000);
+        const allQueue = [
+          {
+            id: 1,
+            catalog_key: 101,
+            season: 0,
+            episode: 0,
+            reason: "initial",
+            state: "running",
+            attempts: 1,
+            not_before: 0,
+            created_at: nowSec - 120,
+            updated_at: nowSec - 15,
+          },
+          {
+            id: 2,
+            catalog_key: 204,
+            season: 2,
+            episode: 5,
+            reason: "aired",
+            state: "queued",
+            attempts: 0,
+            not_before: 0,
+            created_at: nowSec - 60,
+            updated_at: nowSec - 60,
+          },
+          {
+            id: 3,
+            catalog_key: 309,
+            season: 1,
+            episode: 3,
+            reason: "recheck",
+            state: "failed",
+            attempts: 3,
+            last_error: "all candidates missing required PAR2 blocks",
+            not_before: 0,
+            created_at: nowSec - 900,
+            updated_at: nowSec - 300,
+          },
+        ];
+        const filtered = stateFilter ? allQueue.filter((j) => j.state === stateFilter) : allQueue;
+        return json({
+          queue: filtered,
+          queue_counts: { queued: 1, running: 1, failed: 1, done: 4 },
+          budgets: [
+            {
+              indexer: "NZBgeek",
+              day_utc: new Date().toISOString().slice(0, 10),
+              daily_cap: 100,
+              background_limit: 75,
+              background_calls: 42,
+              interactive_calls: 6,
+              background_remaining: 33,
+              interactive_reserve: 0.25,
+            },
+          ],
+          decayed: [
+            {
+              id: 11,
+              catalog_key: 550,
+              season: 0,
+              episode: 0,
+              release_id: "rel-decayed-1",
+              release_title: "Example.Movie.2024.2160p.WEB-DL.DDP5.1.H.265-GRP",
+              indexer: "NZBgeek",
+              quality_profile: "4K",
+              size_bytes: 18_253_611_008,
+              nzb_blob_key: "nzb/rel-decayed-1",
+              status: "decayed",
+              par2_repairable: false,
+              checked_at: nowSec - 3600,
+              next_check_at: 0,
+              check_stage: 2,
+            },
+          ],
+          failed: [],
+          failed_jobs: allQueue.filter((j) => j.state === "failed"),
+        });
+      }
     }
 
     if (seg[0] === "collections" && seg[1] === "addon-imports" && seg[2]) {

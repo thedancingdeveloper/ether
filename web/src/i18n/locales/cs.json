@@ -61,6 +61,7 @@
   "m_00329e8b360615": "{used} · ušetřeno {count} stažení z indexerů",
   "m_0032d23e8669b3": "Libovolné {field}",
   "m_003494c27ec3f3": "Seriály",
+  "m_0035023292cace": "Limit dosažen",
   "m_00355a0c3f28ba": "Adaptivní bitrate žebříček · Direct Stream",
   "m_0038bf09111a88": "Žádné odpovídající tituly",
   "m_0039d671b34cc9": "Barevné pruhy",
@@ -122,9 +123,9 @@
   "m_006ed7b12b7883": "Spustit naostro",
   "m_006f15a2fe0e48": "Otevřením filmu nebo epizody se připraví jeho zdroj a úvodní data. U seriálů se při podpoře předehřeje epizoda Na řadě.",
   "m_006f296fdf61fe": {
-    "one": "Pozornost vyžaduje {bad} z {count} účtu",
     "few": "Pozornost vyžaduje {bad} z {count} účtů",
     "many": "Pozornost vyžaduje {bad} z {count} účtu",
+    "one": "Pozornost vyžaduje {bad} z {count} účtu",
     "other": "Pozornost vyžaduje {bad} z {count} účtů"
   },
   "m_006f34a5d403cd": "Tom Hanks",
@@ -208,9 +209,9 @@
   "m_00a51fc8e10bdb": "Mapa segmentů",
   "m_00a72b3854aacc": "Zvolte jinou pozici pro náhled nových čísel kanálů.",
   "m_00a9975262bc83": {
-    "one": "{count} formát není podporován",
     "few": "{count} formáty nejsou podporovány",
     "many": "{count} formátu není podporováno",
+    "one": "{count} formát není podporován",
     "other": "{count} formátů není podporováno"
   },
   "m_00a9da3b136805": "Zatížení není k dispozici: {error}",
@@ -234,10 +235,10 @@
   "m_00bb6cd9596e43": "server údržba",
   "m_00bbc90a578050": "Přidat do Živé TV",
   "m_00bc914bd1b046": {
-    "one": "Vše z tohoto zdroje",
-    "other": "Vše z těchto zdrojů",
     "few": "Vše z těchto zdrojů",
-    "many": "Vše z těchto zdrojů"
+    "many": "Vše z těchto zdrojů",
+    "one": "Vše z tohoto zdroje",
+    "other": "Vše z těchto zdrojů"
   },
   "m_00bcc1f24cfc24": "Filtr seriálů",
   "m_00bcdb5c15020b": "Synchronizováno {count} titulů",
@@ -448,9 +449,9 @@
   "m_01452573229b4c": "Odebrat {key}",
   "m_0145c328253926": "{title} podle dnů",
   "m_0145ebdb46515f": {
-    "one": "{count} souvislý rozsah",
     "few": "{count} souvislé rozsahy",
     "many": "{count} souvislého rozsahu",
+    "one": "{count} souvislý rozsah",
     "other": "{count} souvislých rozsahů"
   },
   "m_014657c47655e4": "Poskytovatel odmítl spojení. Zkontrolujte adresu a zkuste to znovu.",
@@ -717,6 +718,7 @@
   "m_020893f458fa49": "Vyberte výchozí bod. Dostanete kód, živá data a náhled; nic se nezmění, dokud nenainstalujete.",
   "m_02089a9513f120": "bloky",
   "m_02099c12b48fd1": "Původní zdroj",
+  "m_020a24aab93847": "Aktivitu knihovny se nepodařilo obnovit. Zobrazuje se předchozí snímek.",
   "m_020a2747c4bb6d": "M3U & XMLTV",
   "m_020a6041613f3f": "Nejlépe hodnocená vydání z roku 2024 od Rotten Tomatoes na konci roku.",
   "m_020c3f05565618": "Zamotá vám hlavu",
@@ -748,9 +750,9 @@
   "m_021a60272b2db8": "Teď žádné katalogy",
   "m_021d7efc432814": "Diváci",
   "m_021d88855e24a3": {
-    "one": "{count} liga",
     "few": "{count} ligy",
     "many": "{count} lig",
+    "one": "{count} liga",
     "other": "{count} lig"
   },
   "m_021e31189b8c13": "Klip {name}",
@@ -780,9 +782,9 @@
   "m_022efd1e6fba41": "Ručně sestavené",
   "m_02311216505643": "Přidat na stránku",
   "m_0231e3c13cea6a": {
-    "one": "{count} titul v této knihovně",
     "few": "{count} tituly v této knihovně",
     "many": "{count} titulu v této knihovně",
+    "one": "{count} titul v této knihovně",
     "other": "{count} titulů v této knihovně"
   },
   "m_02322244877703": "Streamuje uložené torrenty přes HTTPS z debrid účtu vlastníka.",
@@ -793,6 +795,7 @@
   "m_02379d7d5b6cb1": "Nové pravidlo",
   "m_0237e52728336d": "a",
   "m_023831c1488b5a": "Používá rohové logo vzhledu.",
+  "m_0238f1a9879852": "{used} / {cap} volání",
   "m_023933942676a1": "Nejsou hlášeny žádné události obnovy",
   "m_023a095572578c": "Dokumentární seriály",
   "m_023a291a196d41": "Konzole",
@@ -905,9 +908,9 @@
   "m_027c976eda4fe2": "zrušeno",
   "m_027e9229c5c0d4": "kritické",
   "m_027fa840e7598e": {
-    "one": "{count} běžný řádek protokolu skryt",
     "few": "{count} běžné řádky protokolu skryty",
     "many": "{count} běžného řádku protokolu skryto",
+    "one": "{count} běžný řádek protokolu skryt",
     "other": "{count} běžných řádků protokolu skryto"
   },
   "m_0280693fea6e31": "Poslední přehrání, od nejnovějších.",
@@ -1198,6 +1201,7 @@
   "m_033eaa02935eb0": "Každý divák ho uvidí při prvním přehrání titulu a u téhož titulu už ne.",
   "m_033fe4a1feed79": "Vyberte, které tituly z knihovny {name} se zobrazí v tomto uloženém zobrazení.",
   "m_0341c2a4ae6ddb": "Restarty: {count}",
+  "m_03421739f2aeda": "Počáteční",
   "m_03425c22b18728": "Přidat IPTV",
   "m_03427a393e9337": "Vytvořit připojení",
   "m_0343ef1e1bddd9": "31. října – 2. listopadu",
@@ -1207,9 +1211,9 @@
   "m_0347c9a3c79c2c": "Projeví se při příštím spuštění kanálu.",
   "m_034855c10e2c86": "Automaticky sledovat a ověřovat vydání tohoto filmu.",
   "m_0349534866c71e": {
-    "one": "{count} titul · zobrazeno prvních {shown}",
     "few": "{count} tituly · zobrazeno prvních {shown}",
     "many": "{count} titulu · zobrazeno prvních {shown}",
+    "one": "{count} titul · zobrazeno prvních {shown}",
     "other": "{count} titulů · zobrazeno prvních {shown}"
   },
   "m_034a20a010fdb9": "Hodin mezi přehráními",
@@ -1222,6 +1226,7 @@
   "m_03511d39db6f7f": "Limit vylepšeného rozlišení",
   "m_03528b1ef82f18": "Dokončování probíhajících požadavků, poté zastavení…",
   "m_0352d0984331bd": "Otestovat SubSource",
+  "m_035657e73fdfe5": "Vydání bylo zablokováno a náhrada zařazena do fronty",
   "m_035753a3d0ed4f": "Vychází dnes",
   "m_0357bc87b226c4": "Soubor je připraven k importu",
   "m_0357fb2663d875": "Import users from connected Plex servers",
@@ -1420,15 +1425,15 @@
   "m_03e35d9163e3bf": "Nabídka verzí může zobrazit vydání vyšší než profil. Vypnutí zachová nastavený strop. Limity HDR a velikosti souboru stále platí.",
   "m_03e4bdf575ca2a": "Max. podíl jednoho seriálu (%)",
   "m_03e6f7cfbcd0e2": {
-    "one": "{count} položka v této knihovně",
     "few": "{count} položky v této knihovně",
     "many": "{count} položky v této knihovně",
+    "one": "{count} položka v této knihovně",
     "other": "{count} položek v této knihovně"
   },
   "m_03e75464dd158f": {
-    "one": "{count} rozkoukaný titul",
     "few": "{count} rozkoukané tituly",
     "many": "{count} rozkoukaného titulu",
+    "one": "{count} rozkoukaný titul",
     "other": "{count} rozkoukaných titulů"
   },
   "m_03e87ee2b55e59": "Všechny typy",
@@ -1734,6 +1739,7 @@
   "m_04b7bc773723ab": "Synchronizuje se jen prvních {limit} titulů tohoto seznamu. Chcete-li synchronizovat víc, zvyšte „Titulů na seznam“ v limitech pluginu.",
   "m_04b9995d1432f4": "Symetrické kompozice, pastelové barvy a suchý humor.",
   "m_04bac6b658c7fd": "Čeká, až skončí přehrávání na tomto serveru",
+  "m_04bcda10381f8a": "Denní rozpočty indexerů",
   "m_04bd8a3ad13d48": "Obnovu se nepodařilo zrušit",
   "m_04be3d1f7b43fd": "Proč se titul stále zobrazuje?",
   "m_04be42f1f72c23": "Žádné",
@@ -1883,8 +1889,10 @@
     "other": "{count} webů"
   },
   "m_0516c9fdbc8f6e": "Pouze simulace: vyprázdnit {node}, restartovat jej a ověřit novou roli ({role}). Neprovádějí se žádné skutečné změny.",
+  "m_051730705da149": "Úlohy vyhledávání a ověřování na pozadí se zde zobrazují při kontrole sledovaných titulů.",
   "m_0517488f47c268": "Karta {label} odebrána",
   "m_0517b14f9f8cfc": "Odebrat tento server? Už synchronizované značky zhlédnutí zůstanou, jak jsou.",
+  "m_0518055426c270": "Zde se zobrazují poškozená nebo neúspěšná vydání vyžadující nové ověření či náhradu.",
   "m_0518f6f3080c40": "Nepodařilo se obnovit tržiště",
   "m_05194a49d7f46e": "Schválit",
   "m_05196394439827": "premiéra",
@@ -2032,9 +2040,9 @@
   "m_057fb8297f1038": "Ether zatím nevolal {name}.",
   "m_0580723cde1d9a": "Vypnuto",
   "m_0580ad937f38bb": {
-    "one": "{count} odpovídající přenos",
     "few": "{count} odpovídající přenosy",
     "many": "{count} odpovídajícího přenosu",
+    "one": "{count} odpovídající přenos",
     "other": "{count} odpovídajících přenosů"
   },
   "m_05842b6a134b0a": "100 nejpopulárnějších filmů IMDb MovieMeter právě teď, synchronizovaných z MDBList.",
@@ -2249,9 +2257,9 @@
   "m_0621d6397c8b58": "Sledovat mohou jen diváci, kterým ho přidělíte, včetně lidí přidaných později.",
   "m_0622597fab673c": "Zatím žádné sledované tituly",
   "m_0622cf421a2c90": {
-    "one": "{count} položka historie na tomto serveru Plex pro tento účet.",
     "few": "{count} položky historie na tomto serveru Plex pro tento účet.",
     "many": "{count} položky historie na tomto serveru Plex pro tento účet.",
+    "one": "{count} položka historie na tomto serveru Plex pro tento účet.",
     "other": "{count} položek historie na tomto serveru Plex pro tento účet."
   },
   "m_0623d3b48034e2": "Žádný nedávno odvysílaný díl ke kontrole. Vyberte jeden v části Díly.",
@@ -2323,9 +2331,9 @@
   "m_06542c50409d66": "Velké, široce oblíbené hity napříč akcí, komedií a dobrodružstvím.",
   "m_0655156147c8ce": "Jak se zobrazuje v",
   "m_065702f0456471": {
-    "one": "Smazat {count} kolekci?",
     "few": "Smazat {count} kolekce?",
     "many": "Smazat {count} kolekcí?",
+    "one": "Smazat {count} kolekci?",
     "other": "Smazat {count} kolekcí?"
   },
   "m_0657d995feca00": "{size} GB",
@@ -2449,9 +2457,9 @@
   "m_06ae57f84b5535": "Stav sledování",
   "m_06ae60db36da63": "Maximálně tolik dní v týdnu",
   "m_06aea8a708e811": {
-    "one": "{count} chyba kanálu",
     "few": "{count} chyby kanálu",
     "many": "{count} chyb kanálu",
+    "one": "{count} chyba kanálu",
     "other": "{count} chyb kanálu"
   },
   "m_06af05c5006c47": "Velikonoční rodinné a reflexní filmy, synchronizované z MDBList.",
@@ -2508,9 +2516,9 @@
   "m_06daee10a7d943": "Přímý stream",
   "m_06db1db5e3ffe9": "profil nebo úroveň videa",
   "m_06dbf5595dccde": {
-    "one": "{count} titul v {rows} řadách",
     "few": "{count} tituly v {rows} řadách",
     "many": "{count} titulu v {rows} řadách",
+    "one": "{count} titul v {rows} řadách",
     "other": "{count} titulů v {rows} řadách"
   },
   "m_06dc2e2fd1555c": "Může přistupovat ve vaší síti: {hosts}",
@@ -2537,9 +2545,9 @@
   "m_06e67f07247fd1": "Kontroly mezipaměti po dnech, v mezipaměti i mimo ni",
   "m_06e7e6ba1cbc20": "Každý film režírovaný Christopherem Nolanem.",
   "m_06e97c672b2b6c": {
-    "one": "{count} naimportovaná položka",
     "few": "{count} naimportované položky",
     "many": "{count} naimportované položky",
+    "one": "{count} naimportovaná položka",
     "other": "{count} naimportovaných položek"
   },
   "m_06ea465bb2726a": "Pravidlo {n}",
@@ -2618,9 +2626,9 @@
   "m_0724be615305cc": "Nelze se připojit",
   "m_07251bc64966ab": "Náhled artworku",
   "m_0726ede16a501d": {
-    "one": "{count} událost",
     "few": "{count} události",
     "many": "{count} událostí",
+    "one": "{count} událost",
     "other": "{count} událostí"
   },
   "m_07277983bdf032": "Povolit předehřívání začátku a bodu pokračování",
@@ -2683,6 +2691,7 @@
   "m_074ba2f160c506": "Typ",
   "m_074bcf8ff5b5ab": "+{hours} h kreditu za opakování před uvolněním místa",
   "m_074d26e8c6e228": "Náhodné pořadí",
+  "m_074e0fd4d82262": "Denní využití volání API a interaktivní rezervy se zde zobrazí, jakmile indexery začnou zpracovávat kontroly knihovny.",
   "m_074eafe6042c9f": "Už máte účet? Přihlaste se",
   "m_07502413c9650c": "Nikdy nepřehráno",
   "m_075101ab9abaeb": "Diváci seznamu",
@@ -2765,9 +2774,9 @@
   "m_079d39a66746c2": "Komedie, které právě teď přitahují největší publikum.",
   "m_079ed9d3884b16": "Bungee",
   "m_079fcbd0a55079": {
-    "one": "Uložit a synchronizovat {count} kolekci",
     "few": "Uložit a synchronizovat {count} kolekce",
     "many": "Uložit a synchronizovat {count} kolekcí",
+    "one": "Uložit a synchronizovat {count} kolekci",
     "other": "Uložit a synchronizovat {count} kolekcí"
   },
   "m_079fedc9a350bf": "Podrobnosti: {details}",
@@ -2918,9 +2927,9 @@
   "m_08087856a4b701": "Jak se učí",
   "m_0808e1e92c9314": "Skryto: {count}",
   "m_08093bffeca9d5": {
-    "one": "Odstranit {count} chybějící položku",
     "few": "Odstranit {count} chybějící položky",
     "many": "Odstranit {count} chybějících položek",
+    "one": "Odstranit {count} chybějící položku",
     "other": "Odstranit {count} chybějících položek"
   },
   "m_08099822651b95": "Zásady",
@@ -3010,9 +3019,9 @@
   "m_084a024fa2b0cc": "Váha v rotaci",
   "m_084a35c2624661": "Dolby Vision {profiles}",
   "m_084a691cd60798": {
-    "one": "{count} cíl sledování",
     "few": "{count} cíle sledování",
     "many": "{count} cílů sledování",
+    "one": "{count} cíl sledování",
     "other": "{count} cílů sledování"
   },
   "m_084b4ce87e2a05": "Propojte účet Trakt tohoto diváka.",
@@ -3056,9 +3065,9 @@
   "m_08683fff1d1af4": "Přehrávání se zasekává {rate} bez jiné zřejmé příčiny. Připojení může být příliš pomalé; zkuste omezení Mb/s v jejich {limits}.",
   "m_0868b4c1c10cb3": "Každá kapitola akční ságy John Wick.",
   "m_0868c97e33d986": {
-    "one": "{count} kolekce v {name}",
     "few": "{count} kolekce v {name}",
     "many": "{count} kolekce v {name}",
+    "one": "{count} kolekce v {name}",
     "other": "{count} kolekcí v {name}"
   },
   "m_086914f97fbd05": "Vložte adresu instance Zilean. Ether se dotazuje jejího rozhraní API Torznab a streamuje torrenty, které indexuje, přes váš účet debridu.",
@@ -3176,6 +3185,7 @@
   "m_08b40b2239b503": "Profily kompatibility posílají hlavičky dané aplikace pro indexery, které přijímají jen konkrétní aplikace. Parametry požadavků Ether zůstávají beze změny.",
   "m_08b54d2a231cdb": "Ether → Plex",
   "m_08b5a31a54e109": "Hledat hodnoty nebo zadat novou…",
+  "m_08b5dd00439da0": "Všechna ověřená vydání jsou v pořádku",
   "m_08b5fa148b2af7": "Další",
   "m_08b6d94f1e82a3": "Pošlete jim tento odkaz",
   "m_08b6f2ab0a0742": "Odebrat opravu pro {name}",
@@ -3193,9 +3203,9 @@
   "m_08bf46a23df1cf": "Nejlépe hodnocené",
   "m_08c02cf5ab2b6f": "Uložit a zapnout",
   "m_08c17ad4feb3e0": {
-    "one": "{count} sdílený uživatel",
     "few": "{count} sdílení uživatelé",
     "many": "{count} sdíleného uživatele",
+    "one": "{count} sdílený uživatel",
     "other": "{count} sdílených uživatelů"
   },
   "m_08c3a703cdee30": "Rychlost předběžného načítání",
@@ -3208,9 +3218,9 @@
   "m_08c85cf69d7b6a": "Polička se řídí nedávným opakovaným sledováním, společnými oblíbenými tituly a zájmem o žánry. Starší sledování slábne; bez historie se použije popularita v katalogu.",
   "m_08c948d9088f1e": "Stejně jako doma",
   "m_08cadcb30a0aa0": {
-    "one": "{count} požadavek API",
     "few": "{count} požadavky API",
     "many": "{count} požadavku API",
+    "one": "{count} požadavek API",
     "other": "{count} požadavků API"
   },
   "m_08cb1516c8fd2e": "Pilotní epizoda",
@@ -3223,9 +3233,9 @@
   },
   "m_08d115ca003bb0": "Vlevo dole",
   "m_08d1dd43d63637": {
-    "one": "{count} otevřená, přehraná, oblíbená nebo vyhledaná položka je chráněná a zůstane.",
     "few": "{count} otevřené, přehrané, oblíbené nebo vyhledané položky jsou chráněné a zůstanou.",
     "many": "{count} otevřených, přehraných, oblíbených nebo vyhledaných položek je chráněných a zůstane.",
+    "one": "{count} otevřená, přehraná, oblíbená nebo vyhledaná položka je chráněná a zůstane.",
     "other": "{count} otevřených, přehraných, oblíbených nebo vyhledaných položek je chráněných a zůstane."
   },
   "m_08d25c5fa7e27e": "jantarová",
@@ -3362,10 +3372,10 @@
   "m_0931f6c8f585c5": "Klíčové slovo",
   "m_0933839a7171d6": "Poslední chyba {when}",
   "m_0933f18fb2cb6b": {
-    "one": "Nepodařilo se importovat {count} diváka z Plexu",
-    "other": "Nepodařilo se importovat {count} diváka z Plexu",
     "few": "Nepodařilo se importovat {count} diváky z Plexu",
-    "many": "Nepodařilo se importovat {count} diváků z Plexu"
+    "many": "Nepodařilo se importovat {count} diváků z Plexu",
+    "one": "Nepodařilo se importovat {count} diváka z Plexu",
+    "other": "Nepodařilo se importovat {count} diváka z Plexu"
   },
   "m_0935070f4ec668": "Způsoby doručení přehrávání",
   "m_0935278611ddff": "Vyloučení {n}",
@@ -3383,9 +3393,9 @@
   },
   "m_093a5f7e10e22f": "Stránka katalogu: {catalog}",
   "m_093b40d933fd83": {
-    "one": "{count} obnovena",
     "few": "{count} obnoveny",
     "many": "{count} obnoveno",
+    "one": "{count} obnovena",
     "other": "{count} obnoveno"
   },
   "m_093c803b88903e": "Změnit titul",
@@ -3424,6 +3434,7 @@
   "m_095adb0a287837": "Přidat podmínku",
   "m_095bdb232c99ea": "Vaše současné nastavení, databáze a klíče se nejprve přesunou do složky pro vrácení zpět, takže tuto obnovu můžete vrátit.",
   "m_095c74cfacfc8a": "Hardwarové mapování tónů",
+  "m_095c838304b43f": "Poškozená vydání",
   "m_095de5e49a661b": "Skrývá hodnocení: {list}",
   "m_095e69ba4ce0cb": "Kdo může sledovat najednou",
   "m_095f5c021fbaa9": "Nastavit zde",
@@ -3458,10 +3469,10 @@
   "m_0979157965c9ae": "Smazáno: {name}",
   "m_0979dfed1bb260": "Kdy se dívají",
   "m_097c710bf915cb": {
-    "one": "{count} soubor uchován pro rychlé otevření",
+    "few": "{count} soubory uchovány pro rychlé otevření",
     "many": "{count} souborů uchováno pro rychlé otevření",
-    "other": "{count} souborů uchováno pro rychlé otevření",
-    "few": "{count} soubory uchovány pro rychlé otevření"
+    "one": "{count} soubor uchován pro rychlé otevření",
+    "other": "{count} souborů uchováno pro rychlé otevření"
   },
   "m_097d56af87a7cb": "Jednobarevné",
   "m_097da1109d0dcd": "Předchozí import se stále používá.",
@@ -3609,9 +3620,9 @@
   "m_09e88a00029af2": "Průběh spouštění",
   "m_09e91caed1abc3": "Otevřít nastavení zdroje",
   "m_09e94abad407a2": {
-    "one": "{count} následující kanál se posune ({range})",
     "few": "{count} následující kanály se posunou ({range})",
     "many": "{count} následujících kanálů se posune ({range})",
+    "one": "{count} následující kanál se posune ({range})",
     "other": "{count} následujících kanálů se posune ({range})"
   },
   "m_09ea055ef69e07": "Hledat podle názvu účtu nebo uživatelského jména Plex",
@@ -3630,9 +3641,9 @@
   "m_09f1740cbb9332": "Nejnižší preferované a nejvyšší povolené rozlišení.",
   "m_09f1fc5c5efbfc": "Připraveno: {title}",
   "m_09f3a08f9d5109": {
-    "one": "{count} doplněk",
     "few": "{count} doplňky",
     "many": "{count} doplňků",
+    "one": "{count} doplněk",
     "other": "{count} doplňků"
   },
   "m_09f3e9677d5d7c": {
@@ -3686,9 +3697,9 @@
   "m_0a141542ab8f97": "Silo podporuje pouze knihovny filmů a seriálů.",
   "m_0a1475bc8c5c4f": "Nejčastější spouštěče",
   "m_0a160f4a0850c9": {
-    "one": "{count} živý přenos",
     "few": "{count} živé přenosy",
     "many": "{count} živého přenosu",
+    "one": "{count} živý přenos",
     "other": "{count} živých přenosů"
   },
   "m_0a177c91e32a5c": "Pořadí kanálů obnoveno",
@@ -3766,9 +3777,9 @@
   "m_0a4a1b399fca4e": "Adresa serveru není k dispozici. Požádejte vlastníka serveru, aby nastavil dosažitelnou adresu serveru, a zkuste to znovu.",
   "m_0a4b00e1abca29": "Zařízení VA-API",
   "m_0a4c67a79d0d73": {
-    "one": "Přidá {count} řádek na #{at}",
     "few": "Přidá {count} řádky na #{at}: {names}",
     "many": "Přidá {count} řádku na #{at}: {names}",
+    "one": "Přidá {count} řádek na #{at}",
     "other": "Přidá {count} řádků na #{at}: {names}"
   },
   "m_0a4f49f814a682": "Ether → Trakt",
@@ -3821,10 +3832,10 @@
   "m_0a6b302f60b1c7": "Sdíleno",
   "m_0a6b3703078971": "Zatím nepublikováno na plex.tv",
   "m_0a6bc7c9b727a1": {
-    "one": "{count} položka",
+    "few": "{count} položky",
     "many": "{count} položek",
-    "other": "{count} položek",
-    "few": "{count} položky"
+    "one": "{count} položka",
+    "other": "{count} položek"
   },
   "m_0a6cd6e2be65bc": "Část celkového rozpočtu, nikoli další úložiště.",
   "m_0a6cd79fe80de1": {
@@ -3876,6 +3887,7 @@
   "m_0a89da3d8ff204": "Zadejte adresu serveru, například http://192.168.1.10:32400",
   "m_0a8b3e36c6ab80": "Všechny epizody",
   "m_0a8cbefa7ce2f7": "Smazat toto flow",
+  "m_0a8cc6a0e45004": "Náhrada poškozeného",
   "m_0a8d86a682445d": "Toto je vlastní stránka {host}. Jakmile poskytne odkaz k instalaci, Ether ho převezme.",
   "m_0a8de1969c020f": "Zatím nejsou vybraní žádní diváci, takže ho uvidí všichni.",
   "m_0a8e04efcf11ae": "Souběžné kontroly",
@@ -3942,6 +3954,7 @@
   "m_0abbb5b47e562a": "Hledat kanály nebo programy",
   "m_0abc235ed158ec": "Zablokovat a nahradit {code}?",
   "m_0abc686f94c34e": "Vyřazeno vašimi pravidly: {count}",
+  "m_0abcd9ad91c7c6": "Nízký rozpočet",
   "m_0abce084240d5f": "vlastní",
   "m_0abd37a346cd74": "Spustit nahrávání",
   "m_0abe527dca8fa6": "Zapnout",
@@ -4059,9 +4072,9 @@
   "m_0b0662bdf388ab": "vše kromě {names}",
   "m_0b08ce610eb981": "Zásahy mezipaměti streamů",
   "m_0b08d87b671933": {
-    "one": "{count} titul na tomto serveru neodpovídal Etheru a byl přeskočen.",
     "few": "{count} tituly na tomto serveru neodpovídaly Etheru a byly přeskočeny.",
     "many": "{count} titulu na tomto serveru neodpovídalo Etheru a bylo přeskočeno.",
+    "one": "{count} titul na tomto serveru neodpovídal Etheru a byl přeskočen.",
     "other": "{count} titulů na tomto serveru neodpovídalo Etheru a bylo přeskočeno."
   },
   "m_0b08ee7d4474bd": "Pozadí hlavního titulu s názvem přes něj.",
@@ -4148,9 +4161,9 @@
   "m_0b41b4284dc188": "Otestovat připojení",
   "m_0b445c67b71bf0": "Týden čtvrtý čtvrtek v listopadu",
   "m_0b46174a77ad78": {
-    "one": "{count} změna",
     "few": "{count} změny",
     "many": "{count} změny",
+    "one": "{count} změna",
     "other": "{count} změn"
   },
   "m_0b46dbaeba1f0b": "{date}: měsíc",
@@ -4378,16 +4391,16 @@
   "m_0bfc7658453980": "S programem",
   "m_0bfd7d3c21685d": "Volné na disku",
   "m_0bfe71fd60d55f": {
-    "one": "Celkem {count} flow",
     "few": "Celkem {count} flows",
     "many": "Celkem {count} flows",
+    "one": "Celkem {count} flow",
     "other": "Celkem {count} flows"
   },
   "m_0bfe766c72f0f1": "Původní jazyk",
   "m_0bfeffde869ae6": {
-    "one": "{count} krok",
     "few": "{count} kroky",
     "many": "{count} kroků",
+    "one": "{count} krok",
     "other": "{count} kroků"
   },
   "m_0c006c1d66cfeb": "Hledat v katalogu…",
@@ -4395,10 +4408,10 @@
   "m_0c01416b79ed6e": "omdb mdblist imdb rotten odznaky",
   "m_0c01b885a4b465": "Vyberte členy domácnosti, kteří s tímto pluginem sdílejí svou aktivitu.",
   "m_0c022d91ab3641": {
-    "one": "Zahrnout všechny tituly z tohoto zdroje.",
-    "other": "Zahrnout všechny tituly z těchto zdrojů.",
     "few": "Zahrnout všechny tituly z těchto zdrojů.",
-    "many": "Zahrnout všechny tituly z těchto zdrojů."
+    "many": "Zahrnout všechny tituly z těchto zdrojů.",
+    "one": "Zahrnout všechny tituly z tohoto zdroje.",
+    "other": "Zahrnout všechny tituly z těchto zdrojů."
   },
   "m_0c02f383c64fc7": "Zadejte název a platné časy začátku a konce.",
   "m_0c03b744339177": "Zatím neuloženo",
@@ -4811,9 +4824,9 @@
   "m_0d3634eded2073": "např. AIOMetadata, Sezónní…",
   "m_0d367971ab47d5": "Nové zprávy",
   "m_0d37ac5194fcc0": {
-    "one": "{count} běh za 24 h",
     "few": "{count} běhy za 24 h",
     "many": "{count} běhů za 24 h",
+    "one": "{count} běh za 24 h",
     "other": "{count} běhů za 24 h"
   },
   "m_0d3a5b5dede848": "Propojte Plex a příště se sem přihlaste účtem Plex.",
@@ -4886,9 +4899,9 @@
   "m_0d5b16a55abd92": "Nová relace po",
   "m_0d5b33590096d0": "Všichni ostatní, mimo domov",
   "m_0d5bbe6074b8c7": {
-    "one": "Obnovení selhává u {bad} z {count} zdroje",
     "few": "Obnovení selhává u {bad} z {count} zdrojů",
     "many": "Obnovení selhává u {bad} z {count} zdroje",
+    "one": "Obnovení selhává u {bad} z {count} zdroje",
     "other": "Obnovení selhává u {bad} z {count} zdrojů"
   },
   "m_0d5ece67cd84b7": "pravidlo {n}",
@@ -4929,9 +4942,9 @@
   "m_0d73e689bad5af": "Souběžná vylepšení",
   "m_0d74d87ba972c9": "Když je v mezipaměti místo, připraví další pravděpodobná přehrání.",
   "m_0d7660daf6e8de": {
-    "one": "Pozice {position}, kanál #{number}; posune se {count} následující kanál.",
     "few": "Pozice {position}, kanál #{number}; posunou se {count} následující kanály.",
     "many": "Pozice {position}, kanál #{number}; posune se {count} následujících kanálů.",
+    "one": "Pozice {position}, kanál #{number}; posune se {count} následující kanál.",
     "other": "Pozice {position}, kanál #{number}; posune se {count} následujících kanálů."
   },
   "m_0d77aa0fae3efd": "Čekání na zálohu před úklidem knihovny: {error}",
@@ -5188,9 +5201,9 @@
   "m_0e459609e60a5f": "Předvolba Ether",
   "m_0e463c646903d0": "Čeká na indexování",
   "m_0e4710443c5635": {
-    "one": "{count} osoba v {name}",
     "few": "{count} osoby v {name}",
     "many": "{count} osoby v {name}",
+    "one": "{count} osoba v {name}",
     "other": "{count} osob v {name}"
   },
   "m_0e47a4c7b93c4b": "Nečinný",
@@ -5295,9 +5308,9 @@
   "m_0e8704aedd74d4": "Otevřel zdroj k přehrání",
   "m_0e87af8186e354": "Přihlášení a zařízení",
   "m_0e87c9a4876cb6": {
-    "one": "za poslední den",
     "few": "za poslední {count} dny",
     "many": "za posledních {count} dne",
+    "one": "za poslední den",
     "other": "za posledních {count} dní"
   },
   "m_0e88e299d98fe1": "titulky, které je nutné vypálit do obrazu ({format})",
@@ -5443,9 +5456,9 @@
   "m_0ee883b536fd73": "Žádná skupina neodpovídá.",
   "m_0ee993ff04e4e4": "spouští se s převodem pro čistý obraz",
   "m_0eed2840fbbd9b": {
-    "one": "{count} uložený segment",
     "few": "{count} uložené segmenty",
     "many": "{count} uloženého segmentu",
+    "one": "{count} uložený segment",
     "other": "{count} uložených segmentů"
   },
   "m_0eeda415ed46ed": "Žádná aktivita",
@@ -5472,9 +5485,9 @@
   "m_0eff0df0e297c9": "Seriál",
   "m_0effbf5081c31e": "Model není dostupný",
   "m_0effecd65b4482": {
-    "one": "{count} nedávná událost v mezipaměti",
     "few": "{count} nedávné události v mezipaměti",
     "many": "{count} nedávných událostí v mezipaměti",
+    "one": "{count} nedávná událost v mezipaměti",
     "other": "{count} nedávných událostí v mezipaměti"
   },
   "m_0f00189c3341fa": "Přídavek",
@@ -5505,9 +5518,9 @@
   "m_0f1240fe640c73": "Poznámky k vydání {version}",
   "m_0f126311ea1bc3": "Poslední kontrola databáze zjistila problém",
   "m_0f142846edd441": {
-    "one": "{count} vyžaduje povinný filtr",
     "few": "{count} vyžadují povinný filtr",
     "many": "{count} vyžaduje povinný filtr",
+    "one": "{count} vyžaduje povinný filtr",
     "other": "{count} vyžaduje povinný filtr"
   },
   "m_0f15245ed2adec": "Vyhledávání vydání pro každou epizodu…",
@@ -5531,9 +5544,9 @@
   "m_0f23e8b6156914": "Okamžitě se přestane přehrávat a jeho video i aktivita budou odstraněny.",
   "m_0f24f85421aaa8": "Pevné vysílací časy mají přednost před programovými bloky.",
   "m_0f261b47c83f5f": {
-    "one": "{count} chybějící nebo selhaný článek",
     "few": "{count} chybějící nebo selhané články",
     "many": "{count} chybějícího nebo selhaného článku",
+    "one": "{count} chybějící nebo selhaný článek",
     "other": "{count} chybějících nebo selhaných článků"
   },
   "m_0f279839df03b9": "Plugin · {id}",
@@ -5550,8 +5563,10 @@
   "m_0f2ecb998df08f": "Otestovat připojení a pokračovat",
   "m_0f2f70dabc3d1f": "V těchto týdnech není nic naplánováno.",
   "m_0f2fdaba101bed": "Filtrovat podle zařízení",
+  "m_0f2fe7f1abe860": "Žádné ověřovací úlohy",
   "m_0f3123cfd3f2fa": "Bez opakování po dobu (dnů)",
   "m_0f327ec6f96f92": "Cíl pravidla",
+  "m_0f33e0b46eb8bb": "Opakovaná kontrola",
   "m_0f36a2f4a10ced": "Účet zdroje vyžaduje pozornost",
   "m_0f37003b86eac4": "Každý film MCU, od Iron Mana dále, v pořadí vydání.",
   "m_0f372079c46d04": "Všechny profily",
@@ -5703,9 +5718,9 @@
   "m_0f8edfd5434ec0": "Možnosti se nepodařilo načíst: {error}",
   "m_0f90618417a9de": "Předehřívání a předběžné načítání",
   "m_0f9117ecd1e50e": {
-    "one": "Zahrnut {count} ručně vybraný kanál",
     "few": "Zahrnuty {count} ručně vybrané kanály",
     "many": "Zahrnuto {count} ručně vybraného kanálu",
+    "one": "Zahrnut {count} ručně vybraný kanál",
     "other": "Zahrnuto {count} ručně vybraných kanálů"
   },
   "m_0f9143cea488d9": "Vyberte {server} ve svých knihovnách (místní adresa: {address}).",
@@ -5776,6 +5791,7 @@
   "m_0fbc52ced90cf3": "Synchronizace… {checked} zkontrolováno",
   "m_0fbcbe25112127": "Vyloučeno pravidlem katalogu „{rule}“",
   "m_0fbdfd94d70347": "Přetáhněte sem video, nebo {choose}",
+  "m_0fbeac594e33ed": "Interaktivní: {used} · Rezerva: {reserve} ({calls} volání)",
   "m_0fbee6bdb6fc63": "Vyhodnocuje se pro každého diváka",
   "m_0fbfe016e5b6e6": "Leonardo DiCaprio",
   "m_0fbff3fa79049b": "Odebrat zprávu z fronty",
@@ -5848,9 +5864,9 @@
   "m_0fe7ad3bb23d6f": "Posílat zdroje přes proxy",
   "m_0fe7ff39356b29": "Připojit aplikaci AI",
   "m_0fe952fce7e285": {
-    "one": "Pod vaším prahem oblíbenosti ({count} hlas; práh {floor})",
     "few": "Pod vaším prahem oblíbenosti ({count} hlasy; práh {floor})",
     "many": "Pod vaším prahem oblíbenosti ({count} hlasu; práh {floor})",
+    "one": "Pod vaším prahem oblíbenosti ({count} hlas; práh {floor})",
     "other": "Pod vaším prahem oblíbenosti ({count} hlasů; práh {floor})"
   },
   "m_0fe9edfc50142f": "Používá vaše indexery. Žádné nastavení se neukládá a žádné médium se nestahuje. Limity zařízení platí při přehrávání.",
@@ -5872,9 +5888,9 @@
   "m_1000d5da1b1b1b": "Ether sám nainstaloval aktualizaci a funguje správně; jedno upozornění na verzi.",
   "m_100301b70a8468": "Testování…",
   "m_10033bfc57a96d": {
-    "one": "{missing} z {count} indexeru postrádá definici",
     "few": "{missing} ze {count} indexerů postrádají definici",
     "many": "{missing} z {count} indexeru postrádá definici",
+    "one": "{missing} z {count} indexeru postrádá definici",
     "other": "{missing} z {count} indexerů postrádá definici"
   },
   "m_10037dfcec018d": "Tržiště",
@@ -5909,6 +5925,12 @@
   "m_10173d0ea81b0c": "Vysílá se dnes",
   "m_101854fa410ce8": "Méně",
   "m_10185f6592bc5c": "Aplikace Plex obvykle nedůvěřují certifikátu podepsanému sám sebou.",
+  "m_1019e20ec7bc18": {
+    "few": "{count} pokusy",
+    "many": "{count} pokusu",
+    "one": "{count} pokus",
+    "other": "{count} pokusů"
+  },
   "m_1019e9ee965558": "Oficiální artwork filmové série, pokud je zdrojem kolekce TMDB.",
   "m_101c9c94687ae0": "Temný zločin ze Skandinávie.",
   "m_101d0fc9bcf4fd": "Importováno z {name}",
@@ -5919,9 +5941,9 @@
   "m_1020794538ec97": "Zatím žádné styly",
   "m_1021c7524bd598": "Vše kromě {names}",
   "m_1022627b8ecb16": {
-    "one": "Úplná historie z tohoto serveru: přečtena {count} položka…",
     "few": "Úplná historie z tohoto serveru: přečteny {count} položky…",
     "many": "Úplná historie z tohoto serveru: přečteno {count} položky…",
+    "one": "Úplná historie z tohoto serveru: přečtena {count} položka…",
     "other": "Úplná historie z tohoto serveru: přečteno {count} položek…"
   },
   "m_102497b4b8aa6f": "Nejvíce jednou (0)",
@@ -5930,9 +5952,9 @@
   "m_102613aefd7c9e": "Zrno",
   "m_1026ebb7e632a9": "Nejlepší z roku 2000",
   "m_1028b172c4e021": {
-    "one": "{count} aktualizována",
     "few": "{count} aktualizovány",
     "many": "{count} aktualizováno",
+    "one": "{count} aktualizována",
     "other": "{count} aktualizováno"
   },
   "m_1028fbb9a6fd50": "Kolik toho může tento divák stáhnout: počet titulů nebo objem dat za den či za měsíc. Výchozí nastavení serveru se řídí nastavením Stahování v sekci Aplikace.",
@@ -6064,6 +6086,7 @@
   "m_1076646fca01f5": "V {guide} nic neodpovídá, proto jsou tyto výsledky ze všech průvodců.",
   "m_10766b55dc10a3": "Hodnocení a délka",
   "m_1077c285e14ee3": "Přijměte pozvání",
+  "m_107a44295bf75f": "Zobrazit v Plexu také celý katalog TMDB Discover s vyhledáváním při přehrávání.",
   "m_107ab58c3c38bc": "Otevřít",
   "m_107bc8b81584dd": "Všechny celovečerní filmy Hayao Miyazakiho.",
   "m_107c55bf7f5fde": "Zabarvuje generovaný artwork. Automaticky se přizpůsobí hlavnímu plakátu.",
@@ -6161,9 +6184,9 @@
   "m_10bccf6c804b7e": "Upravit zprávu ve frontě",
   "m_10bda438fc4f4d": "Intel Quick Sync",
   "m_10bf1a595b1b85": {
-    "one": "{count} kanál živých událostí selhává",
     "few": "{count} kanály živých událostí selhávají",
     "many": "{count} kanálů živých událostí selhává",
+    "one": "{count} kanál živých událostí selhává",
     "other": "{count} kanálů živých událostí selhává"
   },
   "m_10bff7d9eed0a7": "Pro přístup k této konzoli přes vlastní doménu nebo reverzní proxy, když nejste doma. Přihlásit se může jen účet Plex, který tento server vlastní. Vypnuto ji omezí na domácí síť a VPN.",
@@ -6483,9 +6506,9 @@
   "m_118ba06042b0ba": "Podíl všech přehrání",
   "m_118d42baa3e140": "Zkontrolovat Kompatibilitu aplikací",
   "m_118ecb7446b93d": {
-    "one": "{count} následující kanál byl posunut.",
     "few": "{count} následující kanály byly posunuty.",
     "many": "{count} následujících kanálů bylo posunuto.",
+    "one": "{count} následující kanál byl posunut.",
     "other": "{count} následujících kanálů bylo posunuto."
   },
   "m_118ef55b43c4df": "Kabel",
@@ -6508,9 +6531,9 @@
   "m_11996e22e6ab84": "Týdně obměňuje {size}",
   "m_1199ca12592c5e": "Nelze importovat",
   "m_1199da3d0b3b5e": {
-    "one": "{count} hledání v indexerech",
     "few": "{count} hledání v indexerech",
     "many": "{count} hledání v indexerech",
+    "one": "{count} hledání v indexerech",
     "other": "{count} hledání v indexerech"
   },
   "m_119af205587009": "Technické",
@@ -6533,10 +6556,10 @@
   "m_11a9d15384aef3": "Varování",
   "m_11aa364ddda301": "Načteno, když přehrávání přešlo na jiné vydání.",
   "m_11aa679dbc6616": {
-    "one": "Přístup ke knihovnám Plex se nepodařilo udělit {count} divákovi",
-    "other": "Přístup ke knihovnám Plex se nepodařilo udělit {count} diváka",
     "few": "Přístup ke knihovnám Plex se nepodařilo udělit {count} divákům",
-    "many": "Přístup ke knihovnám Plex se nepodařilo udělit {count} divákům"
+    "many": "Přístup ke knihovnám Plex se nepodařilo udělit {count} divákům",
+    "one": "Přístup ke knihovnám Plex se nepodařilo udělit {count} divákovi",
+    "other": "Přístup ke knihovnám Plex se nepodařilo udělit {count} diváka"
   },
   "m_11aa77925d1f70": "Připojit sidecar",
   "m_11ab3a98f25294": "Upoutávka při výběru řádku",
@@ -6550,9 +6573,9 @@
   "m_11ad1b8b864fd0": "Tyto počítače sahají na indexery a debrid z různých veřejných adres ({detail}). Účet debrid může být omezen, když se používá z více než jedné adresy.",
   "m_11ad4bbeced31b": "Velikost",
   "m_11ad6ead7037b0": {
-    "one": "{count} zhlédnutý titul",
     "few": "{count} zhlédnuté tituly",
     "many": "{count} zhlédnutého titulu",
+    "one": "{count} zhlédnutý titul",
     "other": "{count} zhlédnutých titulů"
   },
   "m_11ad9fef45e261": "Nechte je na 0. Ether už volí rychlý první bajt a jak daleko číst dopředu. Měňte je jen když přehrávání zadrhává.",
@@ -6658,6 +6681,7 @@
   "m_11f9a9d143a590": "Stav seriálu",
   "m_11fa217947316d": "Důvěryhodný pro aplikace Plex",
   "m_11fa3ec4bd23a8": "Čištění mezipaměti je v bezpečném režimu: {path} je na {type}",
+  "m_11fa4214692a47": "Nově odvysílané",
   "m_11fa5fe4a07c10": "Všude",
   "m_11fb87be0af61c": "Nepřipojeno",
   "m_11fb8cbbf0c06c": "{name} obsahuje nepodporované zalomení řádku.",
@@ -6740,9 +6764,9 @@
   "m_1230c0243d510e": "Přepínejte sledování po řadách či epizodách nebo prohlížejte ověřené vydání každé epizody.",
   "m_1231063b3396c7": "Filtrovat podle kategorie",
   "m_12312b40c250c8": {
-    "one": "Importovat {count} kolekci",
     "few": "Importovat {count} kolekce",
     "many": "Importovat {count} kolekcí",
+    "one": "Importovat {count} kolekci",
     "other": "Importovat {count} kolekcí"
   },
   "m_123144704536a4": "Paramount+",
@@ -6900,9 +6924,9 @@
   "m_128ff0d8fb7b2c": "Žádný zdroj není nastaven",
   "m_129060a2bccbd9": "Ether to sám zkusí znovu za {time}.",
   "m_129192ef5ea47c": {
-    "one": "Zpětné přehrávání: {count} den",
     "few": "Zpětné přehrávání: {count} dny",
     "many": "Zpětné přehrávání: {count} dne",
+    "one": "Zpětné přehrávání: {count} den",
     "other": "Zpětné přehrávání: {count} dní"
   },
   "m_129228a903b15e": "Poslední průchod nevrátil {missing} z {total} stávajících položek. Stává se to u pluginů s vyhledávacím či obměňujícím se API nebo při dočasné chybě. Ether vaše položky ve výchozím stavu zachoval.",
@@ -7070,9 +7094,9 @@
   "m_13062388f7c23c": "Hlavní vysílací čas",
   "m_1306c6836b22bc": "Upřesněte hledání",
   "m_13076323eb2a81": {
-    "one": "{count} vypnutý",
     "few": "{count} vypnuté",
     "many": "{count} vypnutého",
+    "one": "{count} vypnutý",
     "other": "{count} vypnutých"
   },
   "m_130779e5140072": "Poskytováno pouze přes vlastní povrch aplikace pluginu",
@@ -7182,9 +7206,9 @@
   "m_1355470f858659": "např. balíček Blu-ray remux s původním zvukem",
   "m_13555a930fce5c": "Váš server teď běží na záloze pořízené {date}.",
   "m_1355deb2ffbb2c": {
-    "one": "{count} běh",
     "few": "{count} běhy",
     "many": "{count} běhu",
+    "one": "{count} běh",
     "other": "{count} běhů"
   },
   "m_1355f04cafa4b7": "Náhled týdenního reportu",
@@ -7223,6 +7247,7 @@
   "m_136cdc6fa81abe": "Zatím žádné odpovídající tituly",
   "m_136e14868797f3": "Upoutávky se ukládají do mezipaměti při otevření. Hodnota 0 znamená 512 MiB.",
   "m_136e26eeb23a7e": "Jak se zobrazí",
+  "m_136e6ba31cb9c8": "Na pozadí: {used} / {limit} (zbývá {remaining})",
   "m_136f0519467044": "Připravované seriály jsou nové seriály podle data prvního vysílání; budoucí epizody stávajících seriálů se nezahrnují. Data se mohou změnit.",
   "m_136f7b7ce54d36": "Žádní diváci neodpovídají tomuto filtru",
   "m_136fc8a8d21aaa": "Ether vrátí data, která měl před poslední obnovou, a znovu se spustí. Obnovená data zůstanou ve složce pro vrácení zpět.",
@@ -7255,9 +7280,9 @@
   "m_13863804e8c79c": "zatím nikdy neběželo",
   "m_138775af9b7765": "Zařízení {device}",
   "m_138805c1637a07": {
-    "one": "{count} neúspěšné přehrání",
     "few": "{count} neúspěšná přehrání",
     "many": "{count} neúspěšného přehrání",
+    "one": "{count} neúspěšné přehrání",
     "other": "{count} neúspěšných přehrání"
   },
   "m_1388384abfec51": "Otevřít schválení Plex",
@@ -7320,9 +7345,9 @@
   "m_13af3c06bafc0c": "Nechte prázdné pro použití všech zapnutých kanálů. Později to můžete změnit u každého kroku.",
   "m_13b0554174d1c7": "neděle",
   "m_13b09f3379f908": {
-    "one": "{count} hod",
     "few": "{count} hod",
     "many": "{count} hod",
+    "one": "{count} hod",
     "other": "{count} hod"
   },
   "m_13b11e20647a30": "Aplikace Emby pro TV není podporována.",
@@ -7499,9 +7524,9 @@
   "m_143b6b6831a54a": "Přidejte alespoň jeden indexer.",
   "m_143df1590001ae": "Hledat připnutí",
   "m_143e42d7030e08": {
-    "one": "{count} účet v pořádku",
     "few": "{count} účty v pořádku",
     "many": "{count} účtu v pořádku",
+    "one": "{count} účet v pořádku",
     "other": "{count} účtů v pořádku"
   },
   "m_144011db29b6ab": "Aktivita předběžného načítání",
@@ -7641,9 +7666,9 @@
   "m_14a9006bec8541": "Kalendářní měsíc, pro limity tarifu",
   "m_14a95e6dcec81f": "Štítky indexerů",
   "m_14ab74d89e2826": {
-    "one": "{count} zdroj v pořádku",
     "few": "{count} zdroje v pořádku",
     "many": "{count} zdroje v pořádku",
+    "one": "{count} zdroj v pořádku",
     "other": "{count} zdrojů v pořádku"
   },
   "m_14ab8cefda3cf9": "Posunout dolů",
@@ -7736,6 +7761,7 @@
   "m_14e7df5b4ad6f9": "Ověření vydání selhalo a bylo označeno jako poškozené.",
   "m_14e861b571863d": "Nastavit Simkl",
   "m_14e8ec26354927": "Zobrazuje se jako knihovna seriálů s řadami",
+  "m_14eb76c1e38a2a": "fronta ověřování rozpočty indexerů poškozená vydání",
   "m_14ec64a5544a2f": "Období limitu stahování",
   "m_14ed1f55ccadd8": "Dnes nový díl",
   "m_14edc14616e78d": "Vytváření…",
@@ -7785,6 +7811,7 @@
   "m_1509ec8aa39729": "Filmy oceněné Oscarem napříč kategoriemi, synchronizované z MDBList.",
   "m_150a293e9bd9af": "Zadejte klíč API pro TheTVDB.",
   "m_150aadbf3acfba": "Divák",
+  "m_150af5c8fac713": "Vydání vyžadující pozornost",
   "m_150b1cd15040c6": "Přidat {title} do knihovny",
   "m_150c4330d87bc8": "Nový sestřih",
   "m_150d892baf85f4": "Co se má stát?",
@@ -7952,9 +7979,9 @@
   "m_1577bb7fd79b85": "Ether nemá co prohledávat, dokud nezapnete indexer.",
   "m_15780173fe6829": "Přidává kategorii {type}",
   "m_157859d6bc635b": {
-    "one": "Posune se {count} následující kanál:",
     "few": "Posunou se {count} následující kanály:",
     "many": "Posune se {count} následujících kanálů:",
+    "one": "Posune se {count} následující kanál:",
     "other": "Posune se {count} následujících kanálů:"
   },
   "m_1579e395f4bf1f": "Nahrát obrázek",
@@ -8124,9 +8151,9 @@
   "m_15f1faa3e6dd42": "Obnovená záloha má vlastní přihlášení, proto se pro pokračování přihlaste znovu. Zprávu o obnově najdete na stránce Zálohy.",
   "m_15f246fc492423": "Nechte nezávislou službu upozornit vás, když Ether nemůže nic odeslat.",
   "m_15f411b45f1ec2": {
-    "one": "{count} kanál vysílá",
     "few": "{count} kanály vysílají",
     "many": "{count} kanálu vysílá",
+    "one": "{count} kanál vysílá",
     "other": "{count} kanálů vysílá"
   },
   "m_15f5a111e30a74": "Nic není skryté",
@@ -8263,12 +8290,13 @@
   "m_164401e3994673": "Každý živý kanál dostává pořady.",
   "m_1646bf68db3a87": "Referenční titulky",
   "m_16477ac47ab128": {
-    "one": "{count} odebrán",
     "few": "{count} odebrány",
     "many": "{count} odebráno",
+    "one": "{count} odebrán",
     "other": "{count} odebráno"
   },
   "m_16477fb3cd3dc2": "Přesunout {name} na pozici…",
+  "m_164891f5569bf3": "Čeká na ověření",
   "m_1648ae10d066f3": "Povolit",
   "m_1648d202cb82dc": "Ostatní účty",
   "m_164995f875ce81": "Spustit průvodce nastavením",
@@ -8277,6 +8305,7 @@
   "m_164d261b21295c": "Skrýt kanály pro dospělé",
   "m_164d33d55a43a9": "vlastní nastavení kvality aplikace",
   "m_164d6c6750edf3": "Vyberte indexer pro toto pravidlo.",
+  "m_164fe5eedd4b81": "Znovu ověřit",
   "m_16500fa0779510": "Neúspěšná spuštění",
   "m_16502f642c2b30": "Styl se nepodařilo exportovat",
   "m_1650c1548cef9c": "Jen doma",
@@ -8397,9 +8426,9 @@
   "m_16a1c41f5084b6": "Začít od nuly",
   "m_16a2472f848958": "Přihlášení se nezdařilo. Zkuste to znovu.",
   "m_16a33864c33717": {
-    "one": "Upravit pouze pro {viewer}. Oproti nastavení „Všichni“: {count} změna. Nové řádky se zobrazí jen pro {viewer}.",
     "few": "Upravit pouze pro {viewer}. Oproti nastavení „Všichni“: {count} změny. Nové řádky se zobrazí jen pro {viewer}.",
     "many": "Upravit pouze pro {viewer}. Oproti nastavení „Všichni“: {count} změny. Nové řádky se zobrazí jen pro {viewer}.",
+    "one": "Upravit pouze pro {viewer}. Oproti nastavení „Všichni“: {count} změna. Nové řádky se zobrazí jen pro {viewer}.",
     "other": "Upravit pouze pro {viewer}. Oproti nastavení „Všichni“: {count} změn. Nové řádky se zobrazí jen pro {viewer}."
   },
   "m_16a58fe1e37c09": "Zapnout zvuk náhledu",
@@ -8411,6 +8440,7 @@
   "m_16aadf8f8bd31e": "hledání trvalo {duration}",
   "m_16ab409af3db0a": "Odstranit video",
   "m_16ab9199274135": "Vyberte dny, kdy začíná čas spánku. Pokud nevyberete žádné, platí každý den.",
+  "m_16ac3237ff327d": "Zatím žádné rozpočty indexerů",
   "m_16ac3b3a51af4e": "Nové",
   "m_16acaba60fe71e": "tmdb jazyk region méně známé novinky přehratelné digitální",
   "m_16add43a913729": "Nenainstalováno",
@@ -8517,10 +8547,12 @@
   "m_16ebe8ae6e6f1b": "{code} ověřeno jako v pořádku.",
   "m_16ec87a029703d": "Skrýt heslo",
   "m_16ed54d292cb20": "Pravidla platná zde",
+  "m_16edaf5b39231e": "Vydání bylo ověřeno jako přehratelné",
   "m_16ee3f68ee6f3a": "Pokračovat v používání limitů pro procházení",
   "m_16ee611b6923dc": "1990s",
   "m_16ee7907e9a91c": "Páruje se podle ID průvodce, poté podle názvu kanálu.",
   "m_16eec3930503f2": "Jiný limit pro Živou TV",
+  "m_16ef3f11fe0d86": "Vydání se nepodařilo nahradit",
   "m_16f11d7bc7b7b4": "Obnovit",
   "m_16f22f073660c1": "Vrtění",
   "m_16f388543b98cf": "Upravit skupinu",
@@ -8562,9 +8594,9 @@
   "m_1715f6c892adb8": "Změna úložiště nebo jeho složky vyžaduje restart uzlu. Stávající data v mezipaměti zůstávají v původní složce.",
   "m_17167efa86027e": "Simkl nedokázal rozpoznat položku historie.",
   "m_17168f1a170c0e": {
-    "one": "{count} zaznamenané přehrání",
     "few": "{count} zaznamenaná přehrání",
     "many": "{count} zaznamenaného přehrání",
+    "one": "{count} zaznamenané přehrání",
     "other": "{count} zaznamenaných přehrání"
   },
   "m_17174cc7c5fd49": "Ether se nemůže připojit k {host}. Zkontrolujte, že PostgreSQL běží a je z tohoto počítače dostupný a že je ETHER_DATABASE_URL správně.",
@@ -8649,9 +8681,9 @@
   "m_1751c4fe6eeac1": "Oprava",
   "m_1753ff6fe51d13": "Karty pluginu obnoveny",
   "m_17545503d770a4": {
-    "one": "Právě běží {count} běh",
     "few": "Právě běží {count} běhy",
     "many": "Právě běží {count} běhů",
+    "one": "Právě běží {count} běh",
     "other": "Právě běží {count} běhů"
   },
   "m_175538e0876479": "Tituly ze seznamu diváka ke zhlédnutí.",
@@ -8717,9 +8749,9 @@
   "m_178159d32daf8c": "Vyzkoušet před uložením",
   "m_1781f3648b89f6": "Přehrávání ukončeno",
   "m_17822ca411eceb": {
-    "one": "+{count} úprava",
     "few": "+{count} úpravy",
     "many": "+{count} úpravy",
+    "one": "+{count} úprava",
     "other": "+{count} úprav"
   },
   "m_1783da56f9a14e": "Katalog se nepodařilo načíst",
@@ -8763,6 +8795,7 @@
   "m_179304571830d1": "Zkontrolujte klíč API a předplatné a zkuste to znovu.",
   "m_1793e713b693fc": "Trendy a oblíbené",
   "m_17958334682d45": "Nekompiluje se",
+  "m_1795851693f1f4": "Žádné chyby ve frontě",
   "m_17974440a17035": "Načítá články přímo od primárních a záložních poskytovatelů NNTP.",
   "m_179782cd126a7a": "Zvolte, kam se mají synchronizovat zhlédnuté tituly a pozice přehrávání tohoto diváka.",
   "m_1798257d73583a": "Jazyky",
@@ -8815,9 +8848,9 @@
   "m_17bb600bdc7d38": "Při vypnutí platí nastavený strop. Limity HDR a velikosti souboru stále platí.",
   "m_17bc9324ce259c": "Filmy a epizody z posledních dvou týdnů a seriály nebo série s epizodou, která se vysílala v tomto okně.",
   "m_17be9ad3c1de32": {
-    "one": "{count} entita",
     "few": "{count} entity",
     "many": "{count} entit",
+    "one": "{count} entita",
     "other": "{count} entit"
   },
   "m_17bef9ae6fb13e": "Příště v {time} · {title}",
@@ -8923,9 +8956,9 @@
   "m_1807efac30bd23": "Témata a jazyky",
   "m_18082512b29f87": "Posunout {title} dříve",
   "m_1808d9fcb4ae17": {
-    "one": "Kanál {name} byl přesunut na číslo #{number}. {count} následující kanál se posunul.",
     "few": "Kanál {name} byl přesunut na číslo #{number}. {count} následující kanály se posunuly.",
     "many": "Kanál {name} byl přesunut na číslo #{number}. {count} následujících kanálů se posunulo.",
+    "one": "Kanál {name} byl přesunut na číslo #{number}. {count} následující kanál se posunul.",
     "other": "Kanál {name} byl přesunut na číslo #{number}. {count} následujících kanálů se posunulo."
   },
   "m_18092c40b4b3e9": "jedno zařízení",
@@ -9025,9 +9058,9 @@
   "m_184fa8e85128b7": "Telefony, televize a prohlížeče, které zůstávají přihlášené.",
   "m_185014b2f15258": "Původní přehrává vlastní jazyk každého titulu společně s jazyky zvuku diváka. Libovolné přijímá každý jazyk.",
   "m_1850bc9040b107": {
-    "one": "{paused} z {count} indexeru pozastaven po selháních",
     "few": "{paused} ze {count} indexerů pozastaveny po selháních",
     "many": "{paused} z {count} indexeru pozastaveno po selháních",
+    "one": "{paused} z {count} indexeru pozastaven po selháních",
     "other": "{paused} z {count} indexerů pozastaveno po selháních"
   },
   "m_1852a96180315f": "Seřaďte podle Čísla kanálu pro přetahování",
@@ -9090,6 +9123,7 @@
   "m_187d88266f91b9": "Rychlost",
   "m_187eb956b12544": "Načteno z {host}. Změny se před uložením vyzkouší.",
   "m_187f3eebdf5970": "Možnosti konverzace",
+  "m_1880771ee3aeef": "Neúspěšné úlohy",
   "m_188145a46cc907": "Načítání osob",
   "m_188271574d39e2": "Co se zaznamenává",
   "m_18829eed8220cb": "Skryje odpovídající tituly jen v této knihovně. Ve vlastních knihovnách, kolekcích, vyhledávání a při přehrávání zůstanou viditelné.",
@@ -9181,9 +9215,9 @@
   "m_18bc29dc70eab2": "Aplikace si mohou ve svém nastavení kvality říct o méně.",
   "m_18bd55e69b5f1d": "Kromě případu, kdy některá odpovídá",
   "m_18bd61d9fec216": {
-    "one": "{count} potřebuje program",
     "few": "{count} potřebují program",
     "many": "{count} potřebuje program",
+    "one": "{count} potřebuje program",
     "other": "{count} potřebuje program"
   },
   "m_18bd817048dd75": "Token vlastníka (X-Plex-Token)",
@@ -9237,9 +9271,9 @@
   "m_18d387af3402f4": "za měsíc",
   "m_18d41fc05d1c56": "Nová data médií obcházejí disk. Nechráněná stávající data se uvolní; data přehrávání a připnutá data zůstávají chráněná.",
   "m_18d4cc43de690d": {
-    "one": "Sekunda",
     "few": "Sekundy",
     "many": "Sekundy",
+    "one": "Sekunda",
     "other": "Sekund"
   },
   "m_18d4f38ded7c87": "Oznámení",
@@ -9249,9 +9283,9 @@
   "m_18d833679ad093": "Přidat kartu",
   "m_18da9ddb008a3e": "Vybrat stránku",
   "m_18daf1dae0c775": {
-    "one": "Nalezen {count} profil",
     "few": "Nalezeny {count} profily",
     "many": "Nalezeno {count} profilu",
+    "one": "Nalezen {count} profil",
     "other": "Nalezeno {count} profilů"
   },
   "m_18db3874c51a79": "Datum vysílání",
@@ -9386,6 +9420,7 @@
   "m_193478b55a35a3": "Načítání záloh…",
   "m_19359a57972af6": "Jak se připojí",
   "m_1936a6f99de7a0": "Načtěte jejich verzi",
+  "m_193708a40de27f": "Viditelnost knihovny v Plexu",
   "m_1937ac93da7bc8": "Neprověřeno Etherem",
   "m_1937e082d341dd": "Přenos médií",
   "m_19381224b9b5e9": "Jazyk {language} se nepodařilo načíst. Zkontrolujte připojení a zkuste to znovu.",
@@ -9486,15 +9521,15 @@
   "m_19773e710c1ca5": "Regulární výraz",
   "m_19781b1ab256cf": "Průběh",
   "m_197aaa92200393": {
-    "one": "{count} uvnitř",
+    "few": "{count} uvnitř",
     "many": "{count} uvnitř",
-    "other": "{count} uvnitř",
-    "few": "{count} uvnitř"
+    "one": "{count} uvnitř",
+    "other": "{count} uvnitř"
   },
   "m_197bbb46bc00c3": {
-    "one": "Jedna řada, držená pohromadě s ostatními. Až do {max} knihoven.",
     "few": "{count} řádky pohromadě, jeden na knihovnu. Až do {max} knihoven.",
     "many": "{count} řádků pohromadě, jeden na knihovnu. Až do {max} knihoven.",
+    "one": "Jedna řada, držená pohromadě s ostatními. Až do {max} knihoven.",
     "other": "{count} řádků pohromadě, jeden na knihovnu. Až do {max} knihoven."
   },
   "m_197c46ade6d75f": "Pozadí",
@@ -9749,6 +9784,7 @@
   "m_1a3532ab03c3f1": "HDR povoleno",
   "m_1a361f49e13082": "Telefon nebo tablet",
   "m_1a36344e9c2328": "Zátěž serverů",
+  "m_1a367045e97328": "Zobrazit TMDB Discover v Plexu",
   "m_1a37632c11d41d": "Co se přehraje před začátkem filmu nebo dílu: vaše pre-rolly a filmové upoutávky.",
   "m_1a376b8916349d": "Hudba ze seriálu",
   "m_1a3853d76454b3": "Zatím neodpovídají žádné kanály.",
@@ -9756,9 +9792,9 @@
   "m_1a398cdd93409b": "Čísla kanálů",
   "m_1a3a3f14648f50": "URL koncového bodu",
   "m_1a3c3bd0b44186": {
-    "one": "Přetáčet živou TV až o {count} minutu",
     "few": "Přetáčet živou TV až o {count} minuty",
     "many": "Přetáčet živou TV až o {count} minuty",
+    "one": "Přetáčet živou TV až o {count} minutu",
     "other": "Přetáčet živou TV až o {count} minut"
   },
   "m_1a3c710193f62d": "{name} (kopie)",
@@ -9880,9 +9916,9 @@
   "m_1a964aa02e1950": "Bez popisu",
   "m_1a971c74a8e145": "Prohledávají se v pořadí, když někdo stiskne Přehrát. Ether automaticky dodržuje limity každé služby.",
   "m_1a97bc0138da3b": {
-    "one": "Vytvořena {count} kolekce",
     "few": "Vytvořeny {count} kolekce",
     "many": "Vytvořeno {count} kolekcí",
+    "one": "Vytvořena {count} kolekce",
     "other": "Vytvořeno {count} kolekcí"
   },
   "m_1a9837dbcefa0a": "Smyčka",
@@ -10068,6 +10104,7 @@
   "m_1b10517158eec8": "Perlová",
   "m_1b10de14ad4e2a": "Film",
   "m_1b11407702da1f": "Profil se během importu změnil. Nic nebylo přidáno.",
+  "m_1b11db5003156b": "Vydání se nepodařilo znovu ověřit",
   "m_1b12223f2489f8": "Vyberte model",
   "m_1b1240e6a14370": "Nový poskytovatel",
   "m_1b16af437af022": "Ponechat volné místo na disku",
@@ -10231,9 +10268,9 @@
   "m_1b9a15507342cc": "Čí kalendář",
   "m_1b9a5bdf089518": "Divák hledá titulky a vybere stopu vytvořenou ze zvuku. Nic se nevytvoří, dokud ji nevybere.",
   "m_1b9ac9e4e167d5": {
-    "one": "Pokrývá {count} epizodu",
     "few": "Pokrývá {count} epizody",
     "many": "Pokrývá {count} epizody",
+    "one": "Pokrývá {count} epizodu",
     "other": "Pokrývá {count} epizod"
   },
   "m_1b9bf3c36df248": "Od spuštění Etheru",
@@ -10272,13 +10309,14 @@
   "m_1bb5fa24d90bf6": "Kopírovat cestu pro výměnu",
   "m_1bb65e264e929e": "Kontrast textu: {ratio}:1",
   "m_1bb6c9d6bac9a6": {
-    "one": "{count} titul v sadě",
     "few": "{count} tituly v sadě",
     "many": "{count} titulu v sadě",
+    "one": "{count} titul v sadě",
     "other": "{count} titulů v sadě"
   },
   "m_1bb6ee1903edda": "Lidé a společnosti",
   "m_1bb7e84ab0676a": "Filtrovat sledované filmy…",
+  "m_1bb7ea3d8d9a2f": "Vydání je stále poškozené a vyžaduje náhradu",
   "m_1bb9036b125044": "Zrušit tento běh",
   "m_1bb961e2b8b420": "Účet debridu",
   "m_1bba4cd38607f5": "Filmy ve výběru",
@@ -10358,9 +10396,9 @@
   "m_1bf44e91694cfb": "Účet Plex {id}",
   "m_1bf506077cfed6": "Použít výchozí zdroj (zapnuto)",
   "m_1bf5204522d7ce": {
-    "one": "{count} hodnocený kandidát",
     "few": "{count} hodnocení kandidáti",
     "many": "{count} hodnoceného kandidáta",
+    "one": "{count} hodnocený kandidát",
     "other": "{count} hodnocených kandidátů"
   },
   "m_1bf546065c97eb": "Vyhledat titul",
@@ -10464,6 +10502,7 @@
     "other": "{count} obnovení selhává"
   },
   "m_1c495344ef5d03": "Zapněte tento plugin pro publikování této obrazovky.",
+  "m_1c498d831f2363": "Stav fronty",
   "m_1c4aa3d867a3a8": "Každou neděli v 00:00",
   "m_1c4aa581dd8d8a": "Z {pack}",
   "m_1c4b1545e174f0": "Preferované titulky",
@@ -10664,9 +10703,9 @@
   "m_1cd85b38f1d05e": "Odebráno z doplňku",
   "m_1cd8959444c1c6": "Náhled Vela",
   "m_1cd8df6bc39e0b": {
-    "one": "Připnuta {count} epizoda",
     "few": "Připnuty {count} epizody",
     "many": "Připnuto {count} epizody",
+    "one": "Připnuta {count} epizoda",
     "other": "Připnuto {count} epizod"
   },
   "m_1cdc1c0cf82e91": "Paleta kroků",
@@ -10712,6 +10751,7 @@
   "m_1cf2f6815e6c59": "Nebyla zaznamenána žádná varování ani chyby. Zapněte Zobrazit vše pro zobrazení protokolů relace.",
   "m_1cf3bee1218779": "Čas",
   "m_1cf4486d4ff77a": "0 přizpůsobí čtení dopředu naměřené rychlosti stahování. Nastavte až 32 bloků pro pevné okno; -1 čtení dopředu vypne.",
+  "m_1cf644f26d4c07": "Ve výchozím nastavení zobrazují sekce Filmy a Seriály v Plexu pouze tituly přidané do vaší knihovny.",
   "m_1cf64f72efcada": "Barva textu",
   "m_1cf7487c0cb0b5": "Definice se nepodařilo načíst",
   "m_1cf7560824cf3d": "nevybráno",
@@ -10739,9 +10779,9 @@
   "m_1d088977412efb": "Popisek",
   "m_1d08976f097275": "Vytvořit výjimku",
   "m_1d08aafa7babb4": {
-    "one": "{count} pravidlo filtru",
     "few": "{count} pravidla filtru",
     "many": "{count} pravidla filtru",
+    "one": "{count} pravidlo filtru",
     "other": "{count} pravidel filtru"
   },
   "m_1d0903d3f51db9": "Kriticky uznávané",
@@ -10802,9 +10842,9 @@
   "m_1d300c71911652": "Loading Plex accounts…",
   "m_1d30c2ff28ee20": "Maximální počet kontrol na pozadí, které může každý plugin denně provést (0 zakáže). Přehrávání diváky se do tohoto limitu nikdy nezapočítává.",
   "m_1d31cf9996623d": {
-    "one": "{count} řada na stránce",
     "few": "{count} řady na stránce",
     "many": "{count} řady na stránce",
+    "one": "{count} řada na stránce",
     "other": "{count} řad na stránce"
   },
   "m_1d31e5ac3adcb1": "Jiné",
@@ -10995,9 +11035,9 @@
   "m_1da612ecf55101": "Podmínka pravidla",
   "m_1da6b950f54397": "právě teď",
   "m_1da6ba26822c95": {
-    "one": "{count} přeskočena",
     "few": "{count} přeskočeny",
     "many": "{count} přeskočeno",
+    "one": "{count} přeskočena",
     "other": "{count} přeskočeno"
   },
   "m_1da7e5fba2c4e6": "Další v jeho kanálu",
@@ -11052,6 +11092,12 @@
   },
   "m_1dcc61f32741cb": "Pod vaším prahem oblíbenosti (oblíbenost {popularity}; práh {floor})",
   "m_1dcc9e21e7d2c5": "{open} otevřeno z {max}",
+  "m_1dcce928cd116e": {
+    "few": "{count} neúspěšná vydání",
+    "many": "{count} neúspěšného vydání",
+    "one": "{count} neúspěšné vydání",
+    "other": "{count} neúspěšných vydání"
+  },
   "m_1dcceb3169eb7c": "Nedávná přehrání",
   "m_1dcd4db85ef759": "měsíců",
   "m_1dd0c728380524": "Skryto: {count}",
@@ -11242,9 +11288,9 @@
   "m_1e5b8c1f76f17a": "Plakáty ve složce pojmenujte {id}.jpg nebo Title (Year)/poster.jpg.",
   "m_1e5ea221a674fc": "Hledat pomocí AI",
   "m_1e5fdd04cb32af": {
-    "one": "{count} katalog",
     "few": "{count} katalogy",
     "many": "{count} katalogů",
+    "one": "{count} katalog",
     "other": "{count} katalogů"
   },
   "m_1e5ff82c6ae19f": "Vytvořte novou prázdnou databázi PostgreSQL.",
@@ -11435,9 +11481,9 @@
   "m_1eeed5d0903197": "Upravit pravidlo identity",
   "m_1ef077139ede73": "Pouze limit",
   "m_1ef08fade6d86b": {
-    "one": "{count} úprava",
     "few": "{count} úpravy",
     "many": "{count} úpravy",
+    "one": "{count} úprava",
     "other": "{count} úprav"
   },
   "m_1ef14dd160ed1a": "Právě teď nejsou žádné živé ani nadcházející události.",
@@ -11461,9 +11507,9 @@
   "m_1efffbc50076c6": "Spustit",
   "m_1f0022e1e428ab": "Pushover",
   "m_1f010a3512751c": {
-    "one": "{count} dříve importovaná kolekce už není v manifestu tohoto doplňku.",
     "few": "{count} dříve importované kolekce už nejsou v manifestu tohoto doplňku.",
     "many": "{count} dříve importovaných kolekcí už není v manifestu tohoto doplňku.",
+    "one": "{count} dříve importovaná kolekce už není v manifestu tohoto doplňku.",
     "other": "{count} dříve importovaných kolekcí už není v manifestu tohoto doplňku."
   },
   "m_1f019604b8758d": "Tento týden ve vysílání",
@@ -11523,9 +11569,9 @@
   "m_1f1c4641ce1dd0": "kdo co dostane divák aplikace zařízení rozlišení hdr bitrate viewer device",
   "m_1f1c60a240ec46": "Nahradit soubor",
   "m_1f1c7e10cec86e": {
-    "one": "{count} titul v {rows} řadách · zobrazeno prvních {limit} z každé",
     "few": "{count} tituly v {rows} řadách · zobrazeno prvních {limit} z každé",
     "many": "{count} titulu v {rows} řadách · zobrazeno prvních {limit} z každé",
+    "one": "{count} titul v {rows} řadách · zobrazeno prvních {limit} z každé",
     "other": "{count} titulů v {rows} řadách · zobrazeno prvních {limit} z každé"
   },
   "m_1f1d0eade48c2d": "Indexery z Prowlarru importovány",
@@ -11550,6 +11596,7 @@
   "m_1f282be1961243": "Mimo domov",
   "m_1f293b8bd603d6": "Vydavatelé",
   "m_1f2947136796a9": "Překódovat kvůli kompatibilitě",
+  "m_1f29b630d7c522": "Denní rozpočet API",
   "m_1f2a338fdb39ca": "Port Vely",
   "m_1f2b998e593ec3": "Profil kvality",
   "m_1f2bcc4e0faccc": "Přijmout filtrované",
@@ -11653,9 +11700,9 @@
   "m_1f65bdff1beff4": "Uložit port",
   "m_1f664f6b9eec3b": "Připojte účet Simkl diváka, abyste mohli importovat historii sledování a odesílat dokončená přehrávání.",
   "m_1f67562c6bc8ca": {
-    "one": "Připnout {count} epizodu",
     "few": "Připnout {count} epizody",
     "many": "Připnout {count} epizody",
+    "one": "Připnout {count} epizodu",
     "other": "Připnout {count} epizod"
   },
   "m_1f67de126c9538": "Obnovit výchozí",

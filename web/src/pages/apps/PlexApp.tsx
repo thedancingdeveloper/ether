@@ -22,6 +22,7 @@ import { useAsync } from "../../lib/hooks";
 import type { EtherConfig } from "../../lib/types";
 import { SchemaField, type FieldDef } from "../settings/SchemaForm";
 import * as schema from "../settings/schema";
+import { PlexDiscoverSettings } from "../settings/PlexDiscoverSettings";
 import { PlexStatus } from "../settings/sections";
 import { claimFailureMessage, plexAccountClaimed, translatePlexFieldError } from "./plex-account";
 import { StatusRow, ConnectionStatusRow } from "../../components/AppStatusList";
@@ -368,10 +369,12 @@ export function PlexApp({
       hidden={hidden || active !== "downloads"}
     />
   );
+  const plexDiscover = <PlexDiscoverSettings hidden={hidden || active !== "account"} />;
   if (hidden)
     return (
       <>
         {saveBar}
+        {plexDiscover}
         {downloads}
       </>
     );
@@ -466,6 +469,7 @@ export function PlexApp({
       {active === "account" ? (
         <>
           <PlexMetadata claimed={plexAccountClaimed(plex)} />
+          {plexDiscover}
           <OptionGroup
             group={compatibility}
             value={draft.plex}
@@ -473,7 +477,9 @@ export function PlexApp({
             onChange={setPlex}
           />
         </>
-      ) : null}
+      ) : (
+        plexDiscover
+      )}
       {active === "remote" ? (
         <>
           <PlexStatus remote={dashboard?.sections?.remote} />
