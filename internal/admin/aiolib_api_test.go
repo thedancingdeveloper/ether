@@ -1138,3 +1138,119 @@ func TestAIOLibActivityQueryCountBounded(t *testing.T) {
 		t.Fatalf("expected constant query count across %d monitors: base=%d many=%d", monitorCount, baseQueries, manyQueries)
 	}
 }
+
+func TestAIOLibTVShowStatusReadyWithPartialEpisodes(t *testing.T) {
+	h := newAIOLibHarness(t)
+	ctx := context.Background()
+	now := h.clock.now().Unix()
+
+	showKey := int64(core.ShowKey(1399))
+	h.episodes[showKey] = []aiolib.EpisodeInfo{
+		{Season: 0, Episode: 1, AirDate: now - 86400},
+		{Season: 1, Episode: 1, AirDate: now - 864000},
+		{Season: 2, Episode: 1, AirDate: now - 3600},
+		{Season: 2, Episode: 2, AirDate: now - 1800},
+	}
+
+	rec := h.do(http.MethodPost, "/api/library/monitors", `{
+		"media_type": "show",
+		"tmdb_id": 1399,
+		"tvdb_id": 121361,
+		"monitor_mode": "latest_season",
+		"monitor_specials": true,
+		"quality_profile": "hd-1080p",
+		"search_now": true
+	}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST show: %d %s", rec.Code, rec.Body)
+	}
+
+	// Initially 3 monitored episodes are queued and 0 are ready -> status=queued.
+	getShow := func() (status string, epMonitored, relReady int) {
+		t.Helper()
+		r := h.do(http.MethodGet, "/api/library/monitors", "")
+		if r.Code != http.StatusOK {
+			t.Fatalf("GET monitors: %d %s", r.Code, r.Body)
+		}
+		var listResp struct {
+			Items []struct {
+				CatalogKey        int64  `json:"catalog_key"`
+				Status            string `json:"status"`
+				EpisodesMonitored int    `json:"episodes_monitored"`
+				ReleasesReady     int    `json:"releases_ready"`
+			} `json:"items"`
+		}
+		decode(t, r, &listResp)
+		for _, item := range listResp.Items {
+			if item.CatalogKey == showKey {
+				return item.Status, item.EpisodesMonitored, item.ReleasesReady
+			}
+		}
+		t.Fatalf("show %d not found in monitors list", showKey)
+		return "", 0, 0
+	}
+
+	status, epMonitored, relReady := getShow()
+	if status != "queued" || epMonitored != 3 || relReady != 0 {
+		t.Fatalf("initial show status=%q monitored=%d ready=%d want queued/3/0", status, epMonitored, relReady)
+	}
+
+	// Attach one ready validated release (1 of 3 monitored episodes) alongside queued/decayed/failed items.
+	// The show must immediately be marked "ready" while preserving exact episode coverage counts.
+	if _, err := h.store.UpsertValidatedRelease(ctx, aiolib.ValidatedRelease{
+		CatalogKey:     showKey,
+		Season:         2,
+		Episode:        1,
+		ReleaseID:      "rel-s2e1",
+		ReleaseTitle:   "Show.S02E01.1080p",
+		Indexer:        "nzbgeek",
+		QualityProfile: "hd-1080p",
+		NZBBlobKey:     "blob:rel-s2e1",
+		Status:         aiolib.ReleaseReady,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.UpsertValidatedRelease(ctx, aiolib.ValidatedRelease{
+		CatalogKey:     showKey,
+		Season:         2,
+		Episode:        2,
+		ReleaseID:      "rel-s2e2-decayed",
+		ReleaseTitle:   "Show.S02E02.1080p",
+		Indexer:        "nzbgeek",
+		QualityProfile: "hd-1080p",
+		NZBBlobKey:     "blob:rel-s2e2",
+		Status:         aiolib.ReleaseDecayed,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	status, epMonitored, relReady = getShow()
+	if status != "ready" || epMonitored != 3 || relReady != 1 {
+		t.Fatalf("partial ready show status=%q monitored=%d ready=%d want ready/3/1", status, epMonitored, relReady)
+	}
+
+	// Status filter ?status=ready must include the show; ?status=queued must not.
+	rec = h.do(http.MethodGet, "/api/library/monitors?status=ready", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET monitors status=ready: %d %s", rec.Code, rec.Body)
+	}
+	var readyList struct {
+		Total int `json:"total"`
+	}
+	decode(t, rec, &readyList)
+	if readyList.Total != 1 {
+		t.Fatalf("expected 1 show in status=ready, got %d", readyList.Total)
+	}
+
+	rec = h.do(http.MethodGet, "/api/library/monitors?status=queued", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET monitors status=queued: %d %s", rec.Code, rec.Body)
+	}
+	var queuedList struct {
+		Total int `json:"total"`
+	}
+	decode(t, rec, &queuedList)
+	if queuedList.Total != 0 {
+		t.Fatalf("expected 0 shows in status=queued, got %d", queuedList.Total)
+	}
+}
