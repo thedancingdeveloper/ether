@@ -445,30 +445,69 @@ func browserClient(pr *Request) bool {
 	return pr != nil && strings.Contains(strings.ToLower(pr.Product), "plex web")
 }
 
+func (p playRequest) normalizedSettings() playRequest {
+	p.client = requestClient{}
+	p.profileResult = nil
+	p.offset = 0
+	p.offsetSet = false
+	p.caps = frontend.ClientCaps{}
+	p.sourceLimits = nil
+	p.listAllTracks = false
+	p.variantRelease = ""
+	p.mediaID = 0
+	p.softText = false
+	p.subNamed = false
+	p.coldSubtitleOff = false
+	p.restartEncoder = false
+	return p
+}
+
 // sameSettings compares playback controls, excluding the seek position (DASH
 // spans the title) and device capabilities (clients may omit their profile on
 // subsequent starts). Quality limits from the query are also in opts. Keep the
 // original options since prepare adds owner limits and track preferences.
 func (p playRequest) sameSettings(other playRequest) bool {
-	p.client, other.client = requestClient{}, requestClient{}
-	p.profileResult, other.profileResult = nil, nil
-	p.offset, other.offset = 0, 0
-	p.offsetSet, other.offsetSet = false, false
-	p.caps, other.caps = frontend.ClientCaps{}, frontend.ClientCaps{}
-	p.sourceLimits, other.sourceLimits = nil, nil
-	p.listAllTracks, other.listAllTracks = false, false
-	p.variantRelease, other.variantRelease = "", ""
-	p.mediaID, other.mediaID = 0, 0
-	p.softText, other.softText = false, false
-	p.subNamed, other.subNamed = false, false
-	p.coldSubtitleOff, other.coldSubtitleOff = false, false
-	p.restartEncoder, other.restartEncoder = false, false
+	p, other = p.normalizedSettings(), other.normalizedSettings()
 	// The burn option is compared in opts. Of the remaining modes, only
 	// none changes what the encoder delivers.
 	if (p.subtitles == "none") == (other.subtitles == "none") {
 		p.subtitles, other.subtitles = "", ""
 	}
 	return reflect.DeepEqual(p, other)
+}
+
+// settingsDiff returns the playRequest field names that differ under
+// sameSettings, for diagnostics when start re-prepares after a decision.
+func (p playRequest) settingsDiff(other playRequest) []string {
+	p, other = p.normalizedSettings(), other.normalizedSettings()
+	if (p.subtitles == "none") == (other.subtitles == "none") {
+		p.subtitles, other.subtitles = "", ""
+	}
+	var diff []string
+	check := func(name string, equal bool) {
+		if !equal {
+			diff = append(diff, name)
+		}
+	}
+	check("manualSubtitle", p.manualSubtitle == other.manualSubtitle)
+	check("key", p.key == other.key)
+	check("collection", p.collection == other.collection)
+	check("opts", reflect.DeepEqual(p.opts, other.opts))
+	check("sessionID", p.sessionID == other.sessionID)
+	check("protocol", p.protocol == other.protocol)
+	check("copyTimestamps", p.copyTimestamps == other.copyTimestamps)
+	check("audioSel", p.audioSel == other.audioSel)
+	check("audioStream", reflect.DeepEqual(p.audioStream, other.audioStream))
+	check("subSel", p.subSel == other.subSel)
+	check("subSet", p.subSet == other.subSet)
+	check("subStream", reflect.DeepEqual(p.subStream, other.subStream))
+	check("mediaIndex", p.mediaIndex == other.mediaIndex)
+	check("partReleaseID", p.partReleaseID == other.partReleaseID)
+	check("requestedPart", p.requestedPart == other.requestedPart)
+	check("mde", p.mde == other.mde)
+	check("ownerBitrateCap", p.ownerBitrateCap == other.ownerBitrateCap)
+	check("subtitles", p.subtitles == other.subtitles)
+	return diff
 }
 
 // sessionEntryForStart finds the decision binding a start or subtitle request
@@ -2092,6 +2131,14 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 	priorEntry, _ := s.sessionEntryForStart(pr, p.sessionID, p.key)
 	startPR := mergeSessionProfile(pr, priorEntry)
 	entry, ok := s.transcodes.get(p.sessionID)
+	reboundPrior := false
+	if (!ok || entry.key != p.key || entry.userID != pr.User.ID) && priorEntry != nil && priorEntry.key == p.key && priorEntry.userID == pr.User.ID {
+		cloned := *priorEntry
+		cloned.id = p.sessionID
+		cloned.requested.sessionID = p.sessionID
+		entry, ok = &cloned, true
+		reboundPrior = true
+	}
 	var ps *frontend.PlaySession
 	if ok && entry.key == p.key && entry.userID == pr.User.ID {
 		ps, ok = s.playback().Session(entry.playID)
@@ -2103,7 +2150,16 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if !ok || ps == nil || !p.sameSettings(entryExpectedStart(entry)) {
+	expected := entryExpectedStart(entry)
+	if reboundPrior {
+		expected.sessionID = p.sessionID
+	}
+	if !ok || ps == nil || !p.sameSettings(expected) {
+		var diff []string
+		if ok && entry != nil {
+			diff = p.settingsDiff(expected)
+		}
+		s.log.Info("start re-preparing", "key", p.key, "session", p.sessionID, "hasEntry", ok, "hasSession", ps != nil, "reboundPrior", reboundPrior, "diff", diff)
 		// A client can change quality or tracks in start itself, without a
 		// preceding decision request. Reapply the normal policy and decision
 		// path before deciding whether a running encoder can be reused.
