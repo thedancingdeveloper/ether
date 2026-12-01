@@ -15,6 +15,7 @@ import (
 const (
 	addrRefreshTTL        = 5 * time.Minute
 	addrMaxRaceCandidates = 6
+	addrV4HeadStart       = 150 * time.Millisecond
 	addrRepinCooldown     = 30 * time.Second
 	addrRepinMinSamples   = 4
 	addrRepinMinBytes     = 64 << 10
@@ -30,11 +31,12 @@ type addrRateStat struct {
 // reachability blacklisting, parallel TCP dial racing across up to 6
 // resolved IPs, and warm BODY throughput repinning for one provider pool.
 type addrPlan struct {
-	host   string
-	port   int
-	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
-	dial   func(ctx context.Context, network, addr string) (net.Conn, error)
-	now    func() time.Time
+	host        string
+	port        int
+	lookup      func(ctx context.Context, host string) ([]netip.Addr, error)
+	dial        func(ctx context.Context, network, addr string) (net.Conn, error)
+	now         func() time.Time
+	v4HeadStart time.Duration
 
 	mu          sync.Mutex
 	addrs       []netip.Addr
@@ -60,9 +62,10 @@ func newAddrPlan(host string, port int, tls bool) *addrPlan {
 		lookup: func(ctx context.Context, h string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", h)
 		},
-		dial:  d.DialContext,
-		now:   time.Now,
-		rates: make(map[netip.Addr]addrRateStat),
+		dial:        d.DialContext,
+		now:         time.Now,
+		v4HeadStart: addrV4HeadStart,
+		rates:       make(map[netip.Addr]addrRateStat),
 	}
 }
 
@@ -135,6 +138,12 @@ func (ap *addrPlan) candidates(ctx context.Context) ([]netip.Addr, error) {
 	slices.SortStableFunc(out, func(a, b netip.Addr) int {
 		if (a == pref) != (b == pref) {
 			if a == pref {
+				return -1
+			}
+			return 1
+		}
+		if a.Is4() != b.Is4() {
+			if a.Is4() {
 				return -1
 			}
 			return 1
@@ -240,30 +249,102 @@ func (ap *addrPlan) race(ctx context.Context, network string, cands []netip.Addr
 		err  error
 	}
 	ch := make(chan res, len(cands))
-	for _, ip := range cands {
-		ip := ip
+	launch := func(ip netip.Addr) {
 		go func() {
 			c, err := ap.dial(rctx, network, net.JoinHostPort(ip.String(), portStr))
 			ch <- res{ip: ip, conn: c, err: err}
 		}()
 	}
 
-	var (
-		lastErr error
-		v4Fails int
-		v6Fails int
-		v4Tried int
-		v6Tried int
-	)
+	var v4Cands, v6Cands []netip.Addr
 	for _, ip := range cands {
 		if ip.Is4() {
-			v4Tried++
+			v4Cands = append(v4Cands, ip)
 		} else {
-			v6Tried++
+			v6Cands = append(v6Cands, ip)
 		}
 	}
-	for i := 0; i < len(cands); i++ {
-		r := <-ch
+
+	// Happy Eyeballs with IPv4 head-start: when both families are present and
+	// we have not explicitly repinned to IPv6, dial IPv4 first and only start
+	// IPv6 if IPv4 hasn't connected within v4HeadStart (or all IPv4 dials fail).
+	deferV6 := len(v4Cands) > 0 && len(v6Cands) > 0 && ap.v4HeadStart > 0 && !ap.preferredIP().Is6()
+
+	var (
+		launched int
+		v4Tried  int
+		v6Tried  int
+	)
+	if deferV6 {
+		for _, ip := range v4Cands {
+			launch(ip)
+		}
+		launched = len(v4Cands)
+		v4Tried = len(v4Cands)
+	} else {
+		for _, ip := range cands {
+			launch(ip)
+		}
+		launched = len(cands)
+		v4Tried = len(v4Cands)
+		v6Tried = len(v6Cands)
+	}
+
+	var (
+		v6Timer *time.Timer
+		v6Ch    <-chan time.Time
+	)
+	if deferV6 {
+		v6Timer = time.NewTimer(ap.v4HeadStart)
+		defer v6Timer.Stop()
+		v6Ch = v6Timer.C
+	}
+	startV6 := func() {
+		if !deferV6 {
+			return
+		}
+		deferV6 = false
+		if v6Timer != nil {
+			v6Timer.Stop()
+		}
+		v6Ch = nil
+		for _, ip := range v6Cands {
+			launch(ip)
+		}
+		launched += len(v6Cands)
+		v6Tried += len(v6Cands)
+	}
+
+	var (
+		lastErr  error
+		v4Fails  int
+		v6Fails  int
+		received int
+	)
+	for received < launched || deferV6 {
+		var r res
+		if deferV6 {
+			select {
+			case r = <-ch:
+			case <-v6Ch:
+				startV6()
+				continue
+			case <-ctx.Done():
+				cancel()
+				go func(rem int) {
+					for j := 0; j < rem; j++ {
+						late := <-ch
+						if late.err == nil && late.conn != nil {
+							_ = late.conn.Close()
+						}
+					}
+				}(launched - received)
+				return nil, ctx.Err()
+			}
+		} else {
+			r = <-ch
+		}
+		received++
 		if r.err == nil && r.conn != nil {
 			cancel()
 			go func(rem int) {
@@ -273,7 +354,7 @@ func (ap *addrPlan) race(ctx context.Context, network string, cands []netip.Addr
 						_ = late.conn.Close()
 					}
 				}
-			}(len(cands) - 1 - i)
+			}(launched - received)
 			ap.mu.Lock()
 			if ctx.Err() == nil {
 				if v4Tried > 0 && v4Fails == v4Tried {
@@ -292,6 +373,9 @@ func (ap *addrPlan) race(ctx context.Context, network string, cands []netip.Addr
 		lastErr = r.err
 		if r.ip.Is4() {
 			v4Fails++
+			if deferV6 && v4Fails == v4Tried {
+				startV6()
+			}
 		} else {
 			v6Fails++
 		}
