@@ -267,6 +267,12 @@ func (p *ProbeCacher) OpenBlob(key string) (blobcache.ByteSource, error) {
 	return p.ns.Open(blobcache.Ref(key))
 }
 
+// Probe implements ReleaseProber so *ProbeCacher plugs directly into
+// QueueWorker and RSSSyncer.
+func (p *ProbeCacher) Probe(ctx context.Context, rel core.Release, nzbData []byte, _ Verdict) (ProbeResult, error) {
+	return p.ProbeAndCache(ctx, releaseIDFor(rel), nzbData)
+}
+
 // ValidateAndCache runs full STAT/PAR2 validation via v and, only when the
 // verdict is playable (Complete or Repairable), probes and caches the release's
 // head/tail windows and container metadata.

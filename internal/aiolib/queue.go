@@ -415,6 +415,7 @@ type QueueWorkerDeps struct {
 	Indexers  IndexerProvider
 	Validator ReleaseValidator
 	NZBStore  NZBStore
+	Prober    ReleaseProber    // optional; fetches head/tail & container probe before marking ready
 	Blocklist ReleaseBlocklist // optional; recommended in production (*resolver.Service)
 	Ranker    CandidateRanker  // optional; defaults to DefaultRankCandidates
 	Targets   TargetResolver   // optional; defaults to Monitor-based target resolution
@@ -463,6 +464,7 @@ type QueueWorker struct {
 	indexers  IndexerProvider
 	validator ReleaseValidator
 	nzbStore  NZBStore
+	prober    ReleaseProber
 	blocklist ReleaseBlocklist
 	ranker    CandidateRanker
 	targets   TargetResolver
@@ -532,6 +534,7 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 		indexers:  deps.Indexers,
 		validator: deps.Validator,
 		nzbStore:  deps.NZBStore,
+		prober:    deps.Prober,
 		blocklist: deps.Blocklist,
 		ranker:    ranker,
 		targets:   deps.Targets,
@@ -825,6 +828,27 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 			continue
 		}
 
+		// Optional head/tail container probe before persisting ready row.
+		var probeRes ProbeResult
+		if w.prober != nil {
+			pr, perr := w.prober.Probe(ctx, fetchedCopy, nzbData, verdict)
+			if ctx.Err() != nil {
+				w.deferShutdown(job.ID)
+				return res, ctx.Err()
+			}
+			if perr != nil {
+				if errors.Is(perr, ErrProbeRejected) || IsProbeRejection(perr) {
+					reason := perr.Error()
+					lastBadReason = reason
+					w.markBad(ctx, cand.ID, reason)
+					continue
+				}
+				lastTransientErr = perr
+				continue
+			}
+			probeRes = pr
+		}
+
 		// Passed validation: persist .nzb and upsert ready row in validated_releases.
 		storedID := releaseIDFor(fetchedCopy)
 		blobKey, perr := w.nzbStore.PutNZB(ctx, storedID, nzbData)
@@ -837,7 +861,7 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 			return w.failTransient(ctx, res, fmt.Sprintf("store nzb blob: %v", perr))
 		}
 		now := w.opts.Now()
-		stored, uerr := w.store.UpsertValidatedRelease(ctx, ValidatedRelease{
+		vrel := ValidatedRelease{
 			CatalogKey:     job.CatalogKey,
 			Season:         job.Season,
 			Episode:        job.Episode,
@@ -852,7 +876,9 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 			CheckedAt:      now.Unix(),
 			NextCheckAt:    now.Add(w.opts.InitialRecheckInterval).Unix(),
 			CheckStage:     0,
-		})
+		}
+		probeRes.ApplyTo(&vrel)
+		stored, uerr := w.store.UpsertValidatedRelease(ctx, vrel)
 		if uerr != nil {
 			res.CandidatesTried = tried
 			return w.failTransient(ctx, res, fmt.Sprintf("upsert validated release: %v", uerr))

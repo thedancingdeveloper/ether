@@ -11,9 +11,13 @@ import (
 // titles (aio_library.library_monitors). Plex uses it to show only Library
 // titles unless plex.exposeTmdbDiscover is on.
 func (a *App) libraryMonitorKeys(ctx context.Context) ([]core.RatingKey, error) {
-	st, err := aiolib.NewStore(a.db, nil)
-	if err != nil {
-		return nil, err
+	st := a.aiolibStore
+	if st == nil {
+		var err error
+		st, err = aiolib.NewStore(a.db, nil)
+		if err != nil {
+			return nil, err
+		}
 	}
 	monitors, err := st.ListMonitors(ctx, aiolib.MonitorFilter{})
 	if err != nil {

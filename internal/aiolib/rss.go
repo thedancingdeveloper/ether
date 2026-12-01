@@ -344,18 +344,10 @@ func (f MonitorMetadataResolverFunc) ResolveMonitorMetadata(ctx context.Context,
 	return f(ctx, mon)
 }
 
-// ProbeResult holds the cached container probe JSON and head/tail blob keys
-// produced by a ReleaseProber before a validated release is committed.
-type ProbeResult struct {
-	ProbeJSON   string
-	HeadBlobKey string
-	TailBlobKey string
-}
-
 // ReleaseProber optionally fetches head/tail container ranges and validates
 // container tracks/codecs for a release that passed STAT + PAR2 checks.
-// Errors wrapping ErrProbeRejected are treated as permanent release failures
-// and cause RSSSyncer to blocklist the candidate in resolver_bad.
+// Errors wrapping ErrProbeRejected or RejectionError are treated as permanent
+// release failures and cause RSSSyncer to blocklist the candidate in resolver_bad.
 type ReleaseProber interface {
 	Probe(ctx context.Context, rel core.Release, nzbData []byte, verdict Verdict) (ProbeResult, error)
 }
@@ -1513,7 +1505,7 @@ func (r *RSSSyncer) processMatchedTarget(ctx context.Context, tgt rssTarget, mat
 			}
 			if perr != nil {
 				r.cleanupStagedBlobs(ctx, "", pr.HeadBlobKey, pr.TailBlobKey)
-				if errors.Is(perr, ErrProbeRejected) {
+				if errors.Is(perr, ErrProbeRejected) || IsProbeRejection(perr) {
 					reason := perr.Error()
 					lastBadReason = reason
 					r.markBad(ctx, cand.ID, reason, &res)

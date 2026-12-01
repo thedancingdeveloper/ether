@@ -7,8 +7,8 @@ import (
 	"github.com/braedonsaunders/ether/internal/blobcache"
 )
 
-// NZBLoader reads a stored .nzb by its validated_releases.nzb_blob_key.
-type NZBLoader func(ctx context.Context, blobKey string) ([]byte, error)
+// NZBLoadFunc reads a stored .nzb by its validated_releases.nzb_blob_key.
+type NZBLoadFunc func(ctx context.Context, blobKey string) ([]byte, error)
 
 // Library is the play-time view of the validated library: the resolver
 // fast-path reads ready releases and reports playback misses through it,
@@ -16,7 +16,7 @@ type NZBLoader func(ctx context.Context, blobKey string) ([]byte, error)
 // cached head/tail windows from ProbeBlobs when present.
 type Library struct {
 	Store      *Store
-	Load       NZBLoader
+	Load       NZBLoadFunc
 	ProbeBlobs *blobcache.Namespace
 }
 
