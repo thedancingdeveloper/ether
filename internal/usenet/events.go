@@ -25,14 +25,12 @@ func (p *pool) wireEvents() {
 		connectFailures := p.brk.connectFailCount()
 		if curState == StateOK {
 			p.log.Info("usenet: provider breaker state changed",
-				"provider", provName,
 				"state", curState,
 				"last_error", errText,
 				"connect_failures", connectFailures,
 			)
 		} else {
 			p.log.Warn("usenet: provider breaker state changed",
-				"provider", provName,
 				"state", curState,
 				"last_error", errText,
 				"connect_failures", connectFailures,

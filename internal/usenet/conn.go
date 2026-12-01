@@ -493,7 +493,7 @@ func (c *Conn) StatMany(ctx context.Context, messageIDs []string) (map[string]bo
 		code, msg, readErr := c.readStatus()
 		if readErr != nil {
 			c.broken = true
-			return nil, fmt.Errorf("nntp: STAT pipeline reply %d/%d: %w", i+1, len(ids), end(readErr))
+			return out, fmt.Errorf("nntp: STAT pipeline reply %d/%d: %w", i+1, len(ids), end(readErr))
 		}
 		switch code {
 		case 223:
@@ -502,7 +502,7 @@ func (c *Conn) StatMany(ctx context.Context, messageIDs []string) (map[string]bo
 			out[messageIDs[i]] = false
 		default:
 			c.broken = true
-			return nil, fmt.Errorf("nntp: STAT pipeline: %w", end(&ProtocolError{Cmd: "STAT", Code: code, Msg: msg}))
+			return out, fmt.Errorf("nntp: STAT pipeline: %w", end(&ProtocolError{Cmd: "STAT", Code: code, Msg: msg}))
 		}
 	}
 	c.lastRTT = time.Since(start)

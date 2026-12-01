@@ -651,6 +651,39 @@ func TestPooledStatManyThenBodyAndTimeoutRecovery(t *testing.T) {
 	}
 }
 
+func TestStatManyFallsBackToSequentialOnMidPipelineDrop(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{Username: "user", Password: "pass"})
+	addSeg(t, s, "a@x", []byte("a"))
+	addSeg(t, s, "b@x", []byte("b"))
+	addSeg(t, s, "c@x", []byte("c"))
+	addSeg(t, s, "d@x", []byte("d"))
+	// Simulate a server that drops mid-pipeline on the second article the first
+	// time it sees a pipelined batch, then answers sequential STATs cleanly.
+	var droppedOnce atomic.Bool
+	s.SetFault(func(cmd, arg string) nntptest.Fault {
+		if cmd == "STAT" && arg == "b@x" && droppedOnce.CompareAndSwap(false, true) {
+			return nntptest.Fault{Drop: true}
+		}
+		return nntptest.Fault{}
+	})
+	p := s.Provider("primary", 1)
+	f := New([]config.UsenetProvider{p}, Options{CommandTimeout: 2 * time.Second, FailThreshold: 1, Retries: 0})
+	t.Cleanup(func() { _ = f.Close() })
+
+	got, err := f.StatMany(context.Background(), []string{"a@x", "b@x", "c@x", "d@x"})
+	if err != nil {
+		t.Fatalf("StatMany after mid-pipeline drop: %v", err)
+	}
+	for _, id := range []string{"a@x", "b@x", "c@x", "d@x"} {
+		if !got[id] {
+			t.Fatalf("expected %s present, got %v", id, got)
+		}
+	}
+	if st := f.Stats()[0]; st.State != StateOK {
+		t.Fatalf("mid-pipeline fallback should not trip breaker; state=%s lastErr=%q", st.State, st.LastError)
+	}
+}
+
 func TestConcurrentWarmDoesNotMultiplyPerProviderLimit(t *testing.T) {
 	s := nntptest.Start(t, nntptest.Options{MaxConns: 8})
 	f := newFetcher(t, []config.UsenetProvider{s.Provider("primary", 8)}, Options{})
