@@ -496,6 +496,27 @@ func TestSectionPatchPreservesUnsetAndSecrets(t *testing.T) {
 	}
 }
 
+func TestCatalogPatchDisableDefaultTMDBLibraries(t *testing.T) {
+	store := newStore(t, seededConfig)
+	h := admin.NewHandler(admin.Deps{Config: store, IsOwnerToken: storedOwner(store)})
+	rec := serve(h, req(http.MethodPatch, "/ether/api/config/catalog", `{"disableDefaultMoviesLibrary":true,"disableDefaultShowsLibrary":true}`))
+	if rec.Code != 200 {
+		t.Fatalf("patch: %d %s", rec.Code, rec.Body)
+	}
+	got := store.Get()
+	if !got.Catalog.DisableDefaultMoviesLibrary || !got.Catalog.DisableDefaultShowsLibrary {
+		t.Fatalf("disable default TMDB library flags not persisted: %+v", got.Catalog)
+	}
+	rec = serve(h, req(http.MethodPatch, "/ether/api/config/catalog", `{"disableDefaultMoviesLibrary":false}`))
+	if rec.Code != 200 {
+		t.Fatalf("patch re-enable: %d %s", rec.Code, rec.Body)
+	}
+	got = store.Get()
+	if got.Catalog.DisableDefaultMoviesLibrary || !got.Catalog.DisableDefaultShowsLibrary {
+		t.Fatalf("unexpected flags after partial patch: %+v", got.Catalog)
+	}
+}
+
 type fakePlex struct {
 	polled   bool
 	claimErr error

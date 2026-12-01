@@ -3060,9 +3060,16 @@ export function createFakeServer(opts: FakeOptions = {}) {
               .map((lib) => ({ id: lib.id, name: lib.name })),
           })),
       });
+    const catCfg = state.config.catalog as Record<string, unknown>;
+    const isDisabledDefaultTMDB = (lib: Record<string, unknown>) =>
+      (Boolean(catCfg.disableDefaultMoviesLibrary) && lib.id === 1) ||
+      (Boolean(catCfg.disableDefaultShowsLibrary) && lib.id === 2);
     if (seg[1] === "list" && method === "POST") {
       return json({
-        libraries: [...mockLibs].map(hydrateLib).sort((a, z) => Number(a.sort) - Number(z.sort)),
+        libraries: [...mockLibs]
+          .filter((l) => !isDisabledDefaultTMDB(l))
+          .map(hydrateLib)
+          .sort((a, z) => Number(a.sort) - Number(z.sort)),
       });
     }
     if (!seg[1]) {

@@ -433,6 +433,7 @@
   "m_013c127b1a503a": "Leave out genres",
   "m_013c3c2f1adb49": "Release rules",
   "m_013d84cc4c5f54": "Imports existing watched history once. Ongoing sync sends what this viewer finishes and never removes watched items.",
+  "m_013dd47a459b4f": "Disable default TV Shows library",
   "m_013f3df7424d63": "Installed Stremio add-ons",
   "m_013ff9ffe21da5": "Start speed",
   "m_01428a9995ed72": "Clear filters",
@@ -3690,6 +3691,7 @@
   "m_0a67cd1d2c97a9": "This channel's source",
   "m_0a67fd5c0cf752": "Discard unsaved changes?",
   "m_0a68c0c4b1285f": "Find a viewer…",
+  "m_0a68ee228e6bb2": "Hide the built-in global TMDB libraries from Libraries and navigation.",
   "m_0a6b302f60b1c7": "Shared",
   "m_0a6b3703078971": "Not yet published to plex.tv",
   "m_0a6bc7c9b727a1": {
@@ -4107,6 +4109,7 @@
   "m_0b8e8ab35589a2": "’{decade}s",
   "m_0b8f12467b7010": "Titles other rows show",
   "m_0b8f8a9a8e1191": "Searching…",
+  "m_0b924311938f27": "Disable default Movies library",
   "m_0b934f1c11c129": "Open the Plex app on your device and sign in with your Plex account.",
   "m_0b93bf7d2c5fdc": "The server hasn't logged anything since it started or was last cleared.",
   "m_0b96361ebf11d5": "stremio:// links work too. One plugin can give streams, catalogs, Live TV channels and subtitles; you choose which.",
@@ -7078,6 +7081,7 @@
   "m_13b74ddb61ff98": "{channel}: {title}, {start} to {end}",
   "m_13b7899e118b92": "The stored release will be blocklisted and Ether will search for a replacement.",
   "m_13b801904d8adf": "Disable",
+  "m_13b83bbe57dd9a": "Default TMDB libraries",
   "m_13bb3428a18d16": {
     "one": "{count} definition installed, {used} used by your indexers above.",
     "other": "{count} definitions installed, {used} used by your indexers above."

@@ -509,6 +509,11 @@ type Catalog struct {
 	TVDBKey           string                  `json:"tvdbKey"`
 	TMDBKey           string                  `json:"tmdbKey"`      // owner override
 	TMDBDisabled      bool                    `json:"tmdbDisabled"` // explicit opt-out, including the bundled key
+	// DisableDefaultMoviesLibrary and DisableDefaultShowsLibrary hide the
+	// seeded global TMDB "Movies" (1) and "TV Shows" (2) libraries from
+	// /ether/libraries and navigation.
+	DisableDefaultMoviesLibrary bool `json:"disableDefaultMoviesLibrary,omitempty"`
+	DisableDefaultShowsLibrary  bool `json:"disableDefaultShowsLibrary,omitempty"`
 	Language          string                  `json:"language"`     // TMDB language, e.g. "en-US"
 	Region            string                  `json:"region"`
 	MinPopularity     float64                 `json:"minPopularity"`

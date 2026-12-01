@@ -385,6 +385,23 @@ export const CATALOG: FieldGroup[] = localized(() => [
       { key: "minVotes", label: t("Minimum votes"), kind: "number", min: 0, step: 10 },
     ],
   },
+  {
+    id: "defaultLibraries",
+    title: t("Default TMDB libraries"),
+    description: t("Hide the built-in global TMDB libraries from Libraries and navigation."),
+    fields: [
+      {
+        key: "disableDefaultMoviesLibrary",
+        label: t("Disable default Movies library"),
+        kind: "bool",
+      },
+      {
+        key: "disableDefaultShowsLibrary",
+        label: t("Disable default TV Shows library"),
+        kind: "bool",
+      },
+    ],
+  },
 ]);
 
 /** How many same-quality copies apps list after Auto. Edited on Releases › Profiles. */
