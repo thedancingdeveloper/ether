@@ -170,7 +170,10 @@ func (s *ArrSyncScheduler) SyncDue(ctx context.Context) int {
 // SyncSource runs one immediate sync for src and updates its recorded status.
 func (s *ArrSyncScheduler) SyncSource(ctx context.Context, src ArrSyncSourceConfig) (ArrImportResult, error) {
 	now := s.now().UTC()
+	started := time.Now()
 	key := arrSyncKey(src)
+	appType := strings.ToLower(strings.TrimSpace(src.Type))
+	s.log.Info("aiolib: arr ongoing sync started", "source_id", key, "type", appType)
 	res, err := ImportFromArr(ctx, s.deps.Store, ArrImportRequest{
 		Type:           src.Type,
 		URL:            src.URL,
@@ -181,18 +184,25 @@ func (s *ArrSyncScheduler) SyncSource(ctx context.Context, src ArrSyncSourceConf
 	}, ArrImportOptions{
 		HTTPClient: s.deps.HTTPClient,
 		IDResolver: s.deps.IDResolver,
+		Logger:     s.log,
 	})
+	durMS := time.Since(started).Milliseconds()
 
 	s.mu.Lock()
 	st := s.status[key]
 	st.ID = key
-	st.Type = strings.ToLower(strings.TrimSpace(src.Type))
+	st.Type = appType
 	st.LastSyncAt = &now
 	if err != nil {
 		st.LastError = err.Error()
 		s.status[key] = st
 		s.mu.Unlock()
-		s.log.Warn("aiolib arr ongoing sync failed", "source_id", key, "type", st.Type, "err", err)
+		s.log.Warn("aiolib arr ongoing sync failed",
+			"source_id", key,
+			"type", st.Type,
+			"duration_ms", durMS,
+			"err", err,
+		)
 		return ArrImportResult{}, err
 	}
 	st.LastSuccessAt = &now
@@ -215,7 +225,12 @@ func (s *ArrSyncScheduler) SyncSource(ctx context.Context, src ArrSyncSourceConf
 		"imported", res.Imported,
 		"created", res.Created,
 		"updated", res.Updated,
+		"episodes_imported", res.EpisodesImported,
 		"queued", res.Queued,
+		"skipped_unmonitored", res.SkippedUnmonitored,
+		"skipped_missing_id", res.SkippedMissingID,
+		"warnings", len(res.Warnings),
+		"duration_ms", durMS,
 	)
 	return res, nil
 }

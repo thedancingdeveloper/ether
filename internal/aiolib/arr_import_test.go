@@ -1,9 +1,11 @@
 package aiolib
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -398,5 +400,43 @@ func TestImportFromArrStripsAPIKeyOnCrossOriginRedirect(t *testing.T) {
 	}
 	if leakedKey != "" {
 		t.Fatalf("X-Api-Key leaked to cross-origin redirect target: %q", leakedKey)
+	}
+}
+
+func TestImportFromArrStructuredLoggingNoSecretLeak(t *testing.T) {
+	const secret = "super-secret-arr-key-do-not-log"
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	st := newArrTestStore(t, &now)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":1,"title":"Dune","year":2021,"tmdbId":438631,"monitored":true}]`))
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	_, err := ImportFromArr(context.Background(), st, ArrImportRequest{
+		Type:   ArrTypeRadarr,
+		URL:    srv.URL,
+		APIKey: secret,
+	}, ArrImportOptions{
+		HTTPClient: srv.Client(),
+		Logger:     logger,
+	})
+	if err != nil {
+		t.Fatalf("ImportFromArr: %v", err)
+	}
+
+	out := buf.String()
+	if !strings.Contains(out, "aiolib: arr import started") {
+		t.Fatalf("expected start log, got: %s", out)
+	}
+	if !strings.Contains(out, "aiolib: arr import completed") {
+		t.Fatalf("expected completed log, got: %s", out)
+	}
+	if strings.Contains(out, secret) {
+		t.Fatalf("API key leaked into structured logs: %s", out)
 	}
 }
