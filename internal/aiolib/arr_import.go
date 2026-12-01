@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -25,9 +26,10 @@ const (
 )
 
 const (
-	defaultArrTimeout = 30 * time.Second
-	maxArrBodyBytes   = 32 << 20 // 32 MiB — accommodates large Sonarr/Radarr libraries safely
-	maxArrWarnings    = 100
+	defaultArrTimeout      = 30 * time.Second
+	maxArrBodyBytes        = 32 << 20 // 32 MiB — accommodates large Sonarr/Radarr libraries safely
+	maxArrWarnings         = 100
+	arrProgressLogInterval = 100
 )
 
 // Sentinel errors returned by ImportFromArr so HTTP handlers can map upstream
@@ -62,6 +64,9 @@ type ArrImportOptions struct {
 
 	// IDResolver optionally resolves missing TMDB IDs from TVDB or IMDb IDs.
 	IDResolver ArrIDResolver
+
+	// Logger overrides the logger. Nil uses slog.Default().
+	Logger *slog.Logger
 }
 
 // ArrImportItem describes one movie or show imported (or planned in dry-run).
@@ -142,6 +147,18 @@ func ImportFromArr(ctx context.Context, st *Store, req ArrImportRequest, opts Ar
 	}
 	profile := strings.TrimSpace(req.QualityProfile)
 	cl := arrHTTPClient(opts.HTTPClient, base)
+	log := opts.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+
+	started := time.Now()
+	log.Info("aiolib: arr import started",
+		"type", appType,
+		"host", base.Host,
+		"dry_run", req.DryRun,
+		"queue_search", req.QueueSearch,
+	)
 
 	res := ArrImportResult{
 		Type:           appType,
@@ -150,16 +167,40 @@ func ImportFromArr(ctx context.Context, st *Store, req ArrImportRequest, opts Ar
 		Items:          []ArrImportItem{},
 	}
 
+	var importErr error
 	switch appType {
 	case ArrTypeRadarr:
-		if err := importRadarr(ctx, st, cl, base.String(), apiKey, profile, req.QueueSearch, req.DryRun, opts.IDResolver, &res); err != nil {
-			return ArrImportResult{}, err
-		}
+		importErr = importRadarr(ctx, st, cl, base.String(), apiKey, profile, req.QueueSearch, req.DryRun, opts.IDResolver, log, &res)
 	case ArrTypeSonarr:
-		if err := importSonarr(ctx, st, cl, base.String(), apiKey, profile, req.QueueSearch, req.DryRun, opts.IDResolver, &res); err != nil {
-			return ArrImportResult{}, err
-		}
+		importErr = importSonarr(ctx, st, cl, base.String(), apiKey, profile, req.QueueSearch, req.DryRun, opts.IDResolver, log, &res)
 	}
+	durMS := time.Since(started).Milliseconds()
+	if importErr != nil {
+		log.Warn("aiolib: arr import failed",
+			"type", appType,
+			"host", base.Host,
+			"dry_run", req.DryRun,
+			"duration_ms", durMS,
+			"err", importErr,
+		)
+		return ArrImportResult{}, importErr
+	}
+	log.Info("aiolib: arr import completed",
+		"type", appType,
+		"host", base.Host,
+		"dry_run", req.DryRun,
+		"fetched", res.Fetched,
+		"imported", res.Imported,
+		"created", res.Created,
+		"updated", res.Updated,
+		"episodes_imported", res.EpisodesImported,
+		"episodes_monitored", res.EpisodesMonitored,
+		"queued", res.Queued,
+		"skipped_unmonitored", res.SkippedUnmonitored,
+		"skipped_missing_id", res.SkippedMissingID,
+		"warnings", len(res.Warnings),
+		"duration_ms", durMS,
+	)
 	return res, nil
 }
 
@@ -263,6 +304,7 @@ func importRadarr(
 	baseURL, apiKey, profile string,
 	queueSearch, dryRun bool,
 	resolver ArrIDResolver,
+	log *slog.Logger,
 	res *ArrImportResult,
 ) error {
 	data, err := arrGET(ctx, cl, ArrTypeRadarr, baseURL+"/api/v3/movie", apiKey, "movie list")
@@ -275,14 +317,32 @@ func importRadarr(
 	}
 
 	seenKeys := make(map[int64]bool, len(movies))
-	for _, mv := range movies {
+	for i, mv := range movies {
 		res.Fetched++
+		if i > 0 && i%arrProgressLogInterval == 0 {
+			log.Info("aiolib: arr import progress",
+				"type", ArrTypeRadarr,
+				"processed", i,
+				"total", len(movies),
+				"imported", res.Imported,
+				"created", res.Created,
+				"updated", res.Updated,
+				"skipped_unmonitored", res.SkippedUnmonitored,
+				"skipped_missing_id", res.SkippedMissingID,
+			)
+		}
 		if !mv.Monitored {
 			res.SkippedUnmonitored++
 			continue
 		}
 		catalogKey, tmdbID, ok, err := resolveArrTitleID(ctx, MediaMovie, mv.TMDBID, 0, mv.IMDBID, resolver)
 		if err != nil {
+			log.Warn("aiolib: arr title ID lookup failed",
+				"type", ArrTypeRadarr,
+				"title", arrTitleLabel(mv.Title, mv.ID),
+				"tmdb_id", mv.TMDBID,
+				"err", err,
+			)
 			appendArrWarning(res, fmt.Sprintf("Skipped movie %q: ID lookup failed", arrTitleLabel(mv.Title, mv.ID)))
 			res.SkippedMissingID++
 			continue
@@ -381,6 +441,7 @@ func importSonarr(
 	baseURL, apiKey, profile string,
 	queueSearch, dryRun bool,
 	resolver ArrIDResolver,
+	log *slog.Logger,
 	res *ArrImportResult,
 ) error {
 	data, err := arrGET(ctx, cl, ArrTypeSonarr, baseURL+"/api/v3/series", apiKey, "series list")
@@ -393,14 +454,34 @@ func importSonarr(
 	}
 
 	seenKeys := make(map[int64]bool, len(seriesList))
-	for _, s := range seriesList {
+	for i, s := range seriesList {
 		res.Fetched++
+		if i > 0 && i%arrProgressLogInterval == 0 {
+			log.Info("aiolib: arr import progress",
+				"type", ArrTypeSonarr,
+				"processed", i,
+				"total", len(seriesList),
+				"imported", res.Imported,
+				"created", res.Created,
+				"updated", res.Updated,
+				"episodes_imported", res.EpisodesImported,
+				"skipped_unmonitored", res.SkippedUnmonitored,
+				"skipped_missing_id", res.SkippedMissingID,
+			)
+		}
 		if !s.Monitored {
 			res.SkippedUnmonitored++
 			continue
 		}
 		catalogKey, tmdbID, ok, err := resolveArrTitleID(ctx, MediaShow, s.TMDBID, s.TVDBID, s.IMDBID, resolver)
 		if err != nil {
+			log.Warn("aiolib: arr title ID lookup failed",
+				"type", ArrTypeSonarr,
+				"title", arrTitleLabel(s.Title, s.ID),
+				"tmdb_id", s.TMDBID,
+				"tvdb_id", s.TVDBID,
+				"err", err,
+			)
 			appendArrWarning(res, fmt.Sprintf("Skipped series %q: ID lookup failed", arrTitleLabel(s.Title, s.ID)))
 			res.SkippedMissingID++
 			continue
@@ -429,10 +510,22 @@ func importSonarr(
 				if errors.Is(epErr, ErrArrUnauthorized) {
 					return epErr
 				}
+				log.Warn("aiolib: arr series episodes skipped",
+					"type", ArrTypeSonarr,
+					"series_id", s.ID,
+					"title", arrTitleLabel(s.Title, s.ID),
+					"err", epErr,
+				)
 				appendArrWarning(res, fmt.Sprintf("Imported series %q without episodes: failed to fetch episodes", arrTitleLabel(s.Title, s.ID)))
 			} else {
 				var rawEps []sonarrEpisode
 				if err := json.Unmarshal(epData, &rawEps); err != nil {
+					log.Warn("aiolib: arr series episodes skipped",
+						"type", ArrTypeSonarr,
+						"series_id", s.ID,
+						"title", arrTitleLabel(s.Title, s.ID),
+						"reason", "invalid episode response",
+					)
 					appendArrWarning(res, fmt.Sprintf("Imported series %q without episodes: invalid episode response", arrTitleLabel(s.Title, s.ID)))
 				} else {
 					episodes = mapSonarrEpisodes(catalogKey, rawEps)
