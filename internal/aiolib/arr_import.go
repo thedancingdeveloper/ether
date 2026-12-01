@@ -391,7 +391,11 @@ func importRadarr(
 
 		queuedCount := 0
 		if queueSearch && !dryRun {
-			_, created, err := st.Enqueue(ctx, catalogKey, 0, 0, ReasonInitial, 0)
+			var sortDate int64
+			if mv.Year > 0 {
+				sortDate = time.Date(mv.Year, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+			}
+			_, created, err := st.EnqueueWithSortDate(ctx, catalogKey, 0, 0, ReasonInitial, 0, sortDate)
 			if err != nil {
 				return err
 			}

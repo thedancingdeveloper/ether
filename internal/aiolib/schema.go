@@ -7,7 +7,10 @@ package aiolib
 
 import "github.com/braedonsaunders/ether/internal/store"
 
-func init() { store.Register("aio_library", 1, schemaV1) }
+func init() {
+	store.Register("aio_library", 1, schemaV1)
+	store.Register("aio_library", 2, schemaV2)
+}
 
 // schemaV1 is standard SQLite DDL; internal/store translates it for PostgreSQL.
 const schemaV1 = `
@@ -75,6 +78,11 @@ CREATE TABLE indexer_budget_usage (
 	interactive_calls INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (indexer, day_utc)
 );
+`
+
+const schemaV2 = `
+ALTER TABLE validation_queue ADD COLUMN sort_date INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX validation_queue_claim_newest ON validation_queue(state, not_before, sort_date DESC, season DESC, episode DESC, id DESC);
 `
 
 // Media types.
@@ -180,6 +188,7 @@ type QueueItem struct {
 	NotBefore  int64
 	CreatedAt  int64
 	UpdatedAt  int64
+	SortDate   int64
 }
 
 // BudgetUsage is a row of indexer_budget_usage.

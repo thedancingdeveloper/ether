@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -14,8 +16,11 @@ var ErrNotFound = errors.New("aiolib: not found")
 
 // Store is the typed access layer for the aio_library tables.
 type Store struct {
-	db  *sql.DB
-	now func() time.Time
+	db                 *sql.DB
+	now                func() time.Time
+	hasCatalog         atomic.Bool
+	claimMu            sync.Mutex
+	lastClaimMediaType string
 }
 
 // NewStore wraps a migrated database. now may be nil (time.Now).
@@ -444,11 +449,11 @@ func affected(res sql.Result, err error) error {
 
 // ---- validation queue ----
 
-const queueCols = `id, catalog_key, season, episode, reason, state, attempts, last_error, not_before, created_at, updated_at`
+const queueCols = `id, catalog_key, season, episode, reason, state, attempts, last_error, not_before, created_at, updated_at, sort_date`
 
 func scanQueue(r scanner) (QueueItem, error) {
 	var q QueueItem
-	err := r.Scan(&q.ID, &q.CatalogKey, &q.Season, &q.Episode, &q.Reason, &q.State, &q.Attempts, &q.LastError, &q.NotBefore, &q.CreatedAt, &q.UpdatedAt)
+	err := r.Scan(&q.ID, &q.CatalogKey, &q.Season, &q.Episode, &q.Reason, &q.State, &q.Attempts, &q.LastError, &q.NotBefore, &q.CreatedAt, &q.UpdatedAt, &q.SortDate)
 	return q, err
 }
 
@@ -460,13 +465,77 @@ func validReason(r string) bool {
 	return false
 }
 
+func (s *Store) hasCatalogTitles(ctx context.Context) bool {
+	if s.hasCatalog.Load() {
+		return true
+	}
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM catalog_titles LIMIT 1`).Scan(&one)
+	if err == nil || errors.Is(err, sql.ErrNoRows) {
+		s.hasCatalog.Store(true)
+		return true
+	}
+	return false
+}
+
+func (s *Store) resolveSortDate(ctx context.Context, tx *sql.Tx, catalogKey int64, season, episode int, hasCatalog bool) int64 {
+	if season > 0 || episode > 0 {
+		var airDate int64
+		if err := tx.QueryRowContext(ctx, `SELECT air_date FROM library_episode_monitors WHERE catalog_key=? AND season=? AND episode=?`, catalogKey, season, episode).Scan(&airDate); err == nil && airDate != 0 {
+			return airDate
+		}
+	}
+	if !hasCatalog {
+		return 0
+	}
+	var releasedTS int64
+	var year int
+	var err error
+	if season > 0 || episode > 0 {
+		err = tx.QueryRowContext(ctx, `SELECT released_ts, year FROM catalog_titles WHERE show_key=? AND season=? AND episode=? AND type='episode' LIMIT 1`, catalogKey, season, episode).Scan(&releasedTS, &year)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT released_ts, year FROM catalog_titles WHERE key=?`, catalogKey).Scan(&releasedTS, &year)
+	}
+	if err != nil {
+		return 0
+	}
+	if releasedTS != 0 {
+		return releasedTS
+	}
+	if year > 0 {
+		return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	}
+	return 0
+}
+
+func queueOrderClauses(hasCatalog bool) (joins, sortDateExpr string) {
+	if !hasCatalog {
+		joins = `LEFT JOIN library_episode_monitors lem ON lem.catalog_key=vq.catalog_key AND lem.season=vq.season AND lem.episode=vq.episode`
+		sortDateExpr = `COALESCE(NULLIF(vq.sort_date, 0), lem.air_date, 0)`
+		return joins, sortDateExpr
+	}
+	joins = `LEFT JOIN library_episode_monitors lem ON lem.catalog_key=vq.catalog_key AND lem.season=vq.season AND lem.episode=vq.episode
+LEFT JOIN catalog_titles ct_ep ON (vq.season>0 OR vq.episode>0) AND ct_ep.show_key=vq.catalog_key AND ct_ep.season=vq.season AND ct_ep.episode=vq.episode AND ct_ep.type='episode'
+LEFT JOIN catalog_titles ct_mv ON vq.season=0 AND vq.episode=0 AND ct_mv.key=vq.catalog_key`
+	sortDateExpr = `COALESCE(NULLIF(vq.sort_date, 0), NULLIF(lem.air_date, 0), NULLIF(ct_ep.released_ts, 0), NULLIF(ct_mv.released_ts, 0), CASE WHEN COALESCE(NULLIF(ct_ep.year, 0), NULLIF(ct_mv.year, 0), 0)>0 THEN CAST((COALESCE(NULLIF(ct_ep.year, 0), NULLIF(ct_mv.year, 0)) - 1970) AS BIGINT) * 31536000 ELSE 0 END, 0)`
+	return joins, sortDateExpr
+}
+
 // Enqueue adds a validation job for a title/episode. If a queued or running
 // job already exists for the same target, that job is returned instead
 // (created=false). notBefore is unix seconds, 0 for immediately.
 func (s *Store) Enqueue(ctx context.Context, catalogKey int64, season, episode int, reason string, notBefore int64) (item QueueItem, created bool, err error) {
+	return s.EnqueueWithSortDate(ctx, catalogKey, season, episode, reason, notBefore, 0)
+}
+
+// EnqueueWithSortDate is like Enqueue but records an explicit sortDate (unix
+// seconds) when non-zero; otherwise sortDate is derived from episode air_date
+// or catalog_titles release metadata when available.
+func (s *Store) EnqueueWithSortDate(ctx context.Context, catalogKey int64, season, episode int, reason string, notBefore, sortDate int64) (item QueueItem, created bool, err error) {
 	if !validReason(reason) {
 		return QueueItem{}, false, fmt.Errorf("aiolib: invalid queue reason %q", reason)
 	}
+	hasCatalog := s.hasCatalogTitles(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return QueueItem{}, false, err
@@ -480,10 +549,13 @@ func (s *Store) Enqueue(ctx context.Context, catalogKey int64, season, episode i
 	if !errors.Is(err, sql.ErrNoRows) {
 		return QueueItem{}, false, err
 	}
+	if sortDate == 0 {
+		sortDate = s.resolveSortDate(ctx, tx, catalogKey, season, episode, hasCatalog)
+	}
 	now := s.unix()
 	var id int64
-	if err := tx.QueryRowContext(ctx, `INSERT INTO validation_queue(catalog_key,season,episode,reason,state,attempts,last_error,not_before,created_at,updated_at)
-VALUES(?,?,?,?,?,0,'',?,?,?) RETURNING id`, catalogKey, season, episode, reason, QueueQueued, notBefore, now, now).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, `INSERT INTO validation_queue(catalog_key,season,episode,reason,state,attempts,last_error,not_before,created_at,updated_at,sort_date)
+VALUES(?,?,?,?,?,0,'',?,?,?,?) RETURNING id`, catalogKey, season, episode, reason, QueueQueued, notBefore, now, now, sortDate).Scan(&id); err != nil {
 		return QueueItem{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -526,16 +598,22 @@ func (s *Store) ListQueue(ctx context.Context, state string) ([]QueueItem, error
 	return out, rows.Err()
 }
 
-// ClaimNext atomically moves the oldest runnable queued job (not_before has
-// passed) to running, increments its attempts and returns it. It returns
-// ErrNotFound when nothing is runnable.
+// ClaimNext atomically moves the newest runnable queued job (not_before has
+// passed) to running, ordering newest-first by release/air date with fallback
+// season DESC, episode DESC, id DESC. It returns ErrNotFound when nothing is
+// runnable.
 func (s *Store) ClaimNext(ctx context.Context) (QueueItem, error) {
 	now := s.unix()
+	joins, sortDateExpr := queueOrderClauses(s.hasCatalogTitles(ctx))
+	query := `SELECT vq.id FROM validation_queue vq ` + joins + `
+WHERE vq.state=? AND vq.not_before<=?
+ORDER BY CASE WHEN ` + sortDateExpr + `<>0 THEN 0 ELSE 1 END ASC, ` + sortDateExpr + ` DESC, vq.season DESC, vq.episode DESC, vq.id DESC
+LIMIT 1`
 	// The conditional UPDATE makes the claim safe against concurrent
 	// claimers: only one wins a given row, the others retry on the next.
 	for i := 0; i < 5; i++ {
 		var id int64
-		err := s.db.QueryRowContext(ctx, `SELECT id FROM validation_queue WHERE state=? AND not_before<=? ORDER BY not_before, id LIMIT 1`, QueueQueued, now).Scan(&id)
+		err := s.db.QueryRowContext(ctx, query, QueueQueued, now).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return QueueItem{}, ErrNotFound
 		}

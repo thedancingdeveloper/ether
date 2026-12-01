@@ -83,28 +83,85 @@ func ReasonPriority(reason string) int {
 	}
 }
 
+func (s *Store) preferredMediaOrder(ctx context.Context) (first, second string) {
+	var runningMovie, runningShow int
+	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(lm.media_type, ''), COUNT(*)
+FROM validation_queue vq
+LEFT JOIN library_monitors lm ON lm.catalog_key = vq.catalog_key
+WHERE vq.state=?
+GROUP BY COALESCE(lm.media_type, '')`, QueueRunning)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var mt string
+			var cnt int
+			if rows.Scan(&mt, &cnt) == nil {
+				switch mt {
+				case MediaMovie:
+					runningMovie = cnt
+				case MediaShow:
+					runningShow = cnt
+				}
+			}
+		}
+	}
+
+	if runningMovie < runningShow {
+		return MediaMovie, MediaShow
+	}
+	if runningShow < runningMovie {
+		return MediaShow, MediaMovie
+	}
+
+	s.claimMu.Lock()
+	last := s.lastClaimMediaType
+	s.claimMu.Unlock()
+	if last == MediaMovie {
+		return MediaShow, MediaMovie
+	}
+	return MediaMovie, MediaShow
+}
+
 // ClaimNextPrioritized atomically claims the highest-priority runnable queued
 // job (not_before <= now), ordering by manual > decay_replace > aired >
-// initial > recheck, then not_before, then id. Returns ErrNotFound when no
+// initial > recheck, then balancing across media_type (movie vs show) so
+// libraries scan in parallel, then newest-first by release/air date with
+// fallback season DESC, episode DESC, id DESC. Returns ErrNotFound when no
 // runnable job is available.
 func (s *Store) ClaimNextPrioritized(ctx context.Context) (QueueItem, error) {
 	now := s.unix()
-	for i := 0; i < 5; i++ {
-		var id int64
-		err := s.db.QueryRowContext(ctx, `SELECT id FROM validation_queue
-WHERE state=? AND not_before<=?
-ORDER BY CASE reason
+	joins, sortDateExpr := queueOrderClauses(s.hasCatalogTitles(ctx))
+	query := `SELECT vq.id, COALESCE(lm.media_type, '') FROM validation_queue vq
+LEFT JOIN library_monitors lm ON lm.catalog_key = vq.catalog_key
+` + joins + `
+WHERE vq.state=? AND vq.not_before<=?
+ORDER BY CASE vq.reason
 	WHEN ? THEN 0
 	WHEN ? THEN 1
 	WHEN ? THEN 2
 	WHEN ? THEN 3
 	WHEN ? THEN 4
 	ELSE 5
-END, not_before, id
-LIMIT 1`,
+END ASC,
+CASE COALESCE(lm.media_type, '')
+	WHEN ? THEN 0
+	WHEN ? THEN 1
+	ELSE 2
+END ASC,
+CASE WHEN ` + sortDateExpr + `<>0 THEN 0 ELSE 1 END ASC,
+` + sortDateExpr + ` DESC,
+vq.season DESC, vq.episode DESC, vq.id DESC
+LIMIT 1`
+
+	for i := 0; i < 5; i++ {
+		firstMedia, secondMedia := s.preferredMediaOrder(ctx)
+		var id int64
+		var mediaType string
+		err := s.db.QueryRowContext(ctx, query,
 			QueueQueued, now,
 			ReasonManual, ReasonDecayReplace, ReasonAired, ReasonInitial, ReasonRecheck,
-		).Scan(&id)
+			firstMedia, secondMedia,
+		).Scan(&id, &mediaType)
 		if errors.Is(err, sql.ErrNoRows) {
 			return QueueItem{}, ErrNotFound
 		}
@@ -120,6 +177,11 @@ LIMIT 1`,
 		if n, err := res.RowsAffected(); err != nil {
 			return QueueItem{}, err
 		} else if n == 1 {
+			if mediaType != "" {
+				s.claimMu.Lock()
+				s.lastClaimMediaType = mediaType
+				s.claimMu.Unlock()
+			}
 			return s.GetQueueItem(ctx, id)
 		}
 	}

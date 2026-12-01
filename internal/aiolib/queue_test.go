@@ -636,7 +636,8 @@ func TestQueueWorkerBudgetExhaustionDeferralAndInteractiveReserve(t *testing.T) 
 	}
 
 	// Verify deferred job state: queued, not_before set, attempts unchanged (0).
-	j5, err := s.GetQueueItem(ctx, jobs[4].ID)
+	deferredID := res.Job.ID
+	j5, err := s.GetQueueItem(ctx, deferredID)
 	if err != nil || j5.State != QueueQueued || j5.NotBefore != wantMidnight || j5.Attempts != 0 {
 		t.Fatalf("unexpected deferred queue row: %+v %v", j5, err)
 	}
@@ -670,7 +671,7 @@ func TestQueueWorkerBudgetExhaustionDeferralAndInteractiveReserve(t *testing.T) 
 	// Advance clock to next UTC midnight: budget resets and job 5 runs and succeeds!
 	c.t = nextUTCMidnight(c.t)
 	res, worked, err = worker.RunOnce(ctx)
-	if err != nil || !worked || res.Outcome != OutcomeValidated || res.Job.ID != jobs[4].ID {
+	if err != nil || !worked || res.Outcome != OutcomeValidated || res.Job.ID != deferredID {
 		t.Fatalf("after midnight reset: res=%+v worked=%v err=%v", res, worked, err)
 	}
 	u, _ = s.BudgetFor(ctx, "nzbgeek")
@@ -1441,5 +1442,349 @@ func TestQueueWorker_PlaybackThrottlesParallelRun(t *testing.T) {
 
 	if gotPeak := int(peak.Load()); gotPeak != 1 {
 		t.Fatalf("expected playback-throttled peak=1, got %d", gotPeak)
+	}
+}
+
+func TestQueueNewestFirstOrderingMoviesAndEpisodes(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t)
+
+	// 1. Movies with explicit sort_date (e.g. 2015, 2026, 2021, pre-1970, unknown).
+	m2015, _, err := s.EnqueueWithSortDate(ctx, 101, 0, 0, ReasonInitial, 0, time.Date(2015, 5, 1, 0, 0, 0, 0, time.UTC).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mUnknown, _, err := s.EnqueueWithSortDate(ctx, 102, 0, 0, ReasonInitial, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2026, _, err := s.EnqueueWithSortDate(ctx, 103, 0, 0, ReasonInitial, 0, time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m1968, _, err := s.EnqueueWithSortDate(ctx, 104, 0, 0, ReasonInitial, 0, time.Date(1968, 4, 2, 0, 0, 0, 0, time.UTC).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2021, _, err := s.EnqueueWithSortDate(ctx, 105, 0, 0, ReasonInitial, 0, time.Date(2021, 10, 22, 0, 0, 0, 0, time.UTC).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Manual job on an older movie must still beat initial backfill.
+	mManualOld, _, err := s.EnqueueWithSortDate(ctx, 106, 0, 0, ReasonManual, 0, time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantMovieOrder := []int64{mManualOld.ID, m2026.ID, m2021.ID, m2015.ID, m1968.ID, mUnknown.ID}
+	for i, wantID := range wantMovieOrder {
+		got, err := s.ClaimNextPrioritized(ctx)
+		if err != nil {
+			t.Fatalf("movie claim %d: %v", i, err)
+		}
+		if got.ID != wantID {
+			t.Fatalf("movie claim %d: got id=%d (key=%d sort=%d), want id=%d", i, got.ID, got.CatalogKey, got.SortDate, wantID)
+		}
+		if err := s.Ack(ctx, got.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 2. Episodes with air_date in library_episode_monitors and fallback season/episode/id DESC.
+	if err := s.SetEpisodeMonitors(ctx, []EpisodeMonitor{
+		{CatalogKey: 200, Season: 1, Episode: 1, Monitored: true, AirDate: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC).Unix()},
+		{CatalogKey: 200, Season: 3, Episode: 2, Monitored: true, AirDate: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC).Unix()},
+		{CatalogKey: 200, Season: 2, Episode: 4, Monitored: true, AirDate: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC).Unix()},
+		// Unknown air_date (0): should fall back to season DESC, episode DESC, id DESC.
+		{CatalogKey: 201, Season: 1, Episode: 1, Monitored: true, AirDate: 0},
+		{CatalogKey: 201, Season: 5, Episode: 10, Monitored: true, AirDate: 0},
+		{CatalogKey: 201, Season: 5, Episode: 2, Monitored: true, AirDate: 0},
+		{CatalogKey: 201, Season: 2, Episode: 5, Monitored: true, AirDate: 0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ep1, _, _ := s.Enqueue(ctx, 200, 1, 1, ReasonInitial, 0)
+	ep2, _, _ := s.Enqueue(ctx, 200, 3, 2, ReasonInitial, 0)
+	ep3, _, _ := s.Enqueue(ctx, 200, 2, 4, ReasonInitial, 0)
+	fb1, _, _ := s.Enqueue(ctx, 201, 1, 1, ReasonInitial, 0)
+	fb2, _, _ := s.Enqueue(ctx, 201, 5, 2, ReasonInitial, 0)
+	fb3, _, _ := s.Enqueue(ctx, 201, 2, 5, ReasonInitial, 0)
+	fb4, _, _ := s.Enqueue(ctx, 201, 5, 10, ReasonInitial, 0)
+
+	wantEpOrder := []int64{ep2.ID, ep3.ID, ep1.ID, fb4.ID, fb2.ID, fb3.ID, fb1.ID}
+	for i, wantID := range wantEpOrder {
+		got, err := s.ClaimNextPrioritized(ctx)
+		if err != nil {
+			t.Fatalf("episode claim %d: %v", i, err)
+		}
+		if got.ID != wantID {
+			t.Fatalf("episode claim %d: got id=%d (key=%d S%02dE%02d), want id=%d", i, got.ID, got.CatalogKey, got.Season, got.Episode, wantID)
+		}
+		if err := s.Ack(ctx, got.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 3. Verify catalog_titles integration when catalog_titles table exists.
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE catalog_titles (
+		key INTEGER PRIMARY KEY,
+		type TEXT NOT NULL,
+		show_key INTEGER NOT NULL DEFAULT 0,
+		season INTEGER NOT NULL DEFAULT 0,
+		episode INTEGER NOT NULL DEFAULT 0,
+		year INTEGER NOT NULL DEFAULT 0,
+		released_ts INTEGER NOT NULL DEFAULT 0
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO catalog_titles(key,type,year,released_ts) VALUES
+		(301,'movie',2010,0),
+		(302,'movie',2026,?)`, time.Date(2026, 7, 4, 0, 0, 0, 0, time.UTC).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	catOld, _, err := s.Enqueue(ctx, 301, 0, 0, ReasonInitial, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catNew, _, err := s.Enqueue(ctx, 302, 0, 0, ReasonInitial, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got1, err := s.ClaimNextPrioritized(ctx)
+	if err != nil || got1.ID != catNew.ID {
+		t.Fatalf("catalog_titles claim 1: got %+v err=%v, want id=%d", got1, err, catNew.ID)
+	}
+	_ = s.Ack(ctx, got1.ID)
+	got2, err := s.ClaimNextPrioritized(ctx)
+	if err != nil || got2.ID != catOld.ID {
+		t.Fatalf("catalog_titles claim 2: got %+v err=%v, want id=%d", got2, err, catOld.ID)
+	}
+}
+
+func TestQueueParallelCrossLibraryMovieAndTV(t *testing.T) {
+	ctx := context.Background()
+	s, c := newTestStore(t)
+
+	// Enqueue 12 TV episodes (2026) BEFORE 4 movies (2015). Without
+	// cross-library balancing, all 12 TV episodes would drain before any movie.
+	if _, err := s.UpsertMonitor(ctx, Monitor{
+		CatalogKey:     5000,
+		MediaType:      MediaShow,
+		TMDBID:         5000,
+		QualityProfile: "hd",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var epMonitors []EpisodeMonitor
+	for ep := 1; ep <= 12; ep++ {
+		epMonitors = append(epMonitors, EpisodeMonitor{
+			CatalogKey: 5000,
+			Season:     1,
+			Episode:    ep,
+			Monitored:  true,
+			AirDate:    time.Date(2026, 5, ep, 0, 0, 0, 0, time.UTC).Unix(),
+		})
+	}
+	if err := s.SetEpisodeMonitors(ctx, epMonitors); err != nil {
+		t.Fatal(err)
+	}
+	for ep := 1; ep <= 12; ep++ {
+		if _, _, err := s.Enqueue(ctx, 5000, 1, ep, ReasonInitial, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 4; i++ {
+		key := int64(6000 + i)
+		if _, err := s.UpsertMonitor(ctx, Monitor{
+			CatalogKey:     key,
+			MediaType:      MediaMovie,
+			TMDBID:         key,
+			QualityProfile: "hd",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.EnqueueWithSortDate(ctx, key, 0, 0, ReasonInitial, 0, time.Date(2015, 1, 1+i, 0, 0, 0, 0, time.UTC).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Claim 4 concurrent jobs (simulating 4 workers) without Acking: must
+	// balance 2 movies and 2 shows.
+	var claimed []QueueItem
+	movies, shows := 0, 0
+	for i := 0; i < 4; i++ {
+		job, err := s.ClaimNextPrioritized(ctx)
+		if err != nil {
+			t.Fatalf("concurrent claim %d: %v", i, err)
+		}
+		claimed = append(claimed, job)
+		if job.CatalogKey >= 6000 {
+			movies++
+		} else {
+			shows++
+		}
+	}
+	if movies != 2 || shows != 2 {
+		t.Fatalf("expected 2 movies and 2 shows in first 4 concurrent claims, got movies=%d shows=%d", movies, shows)
+	}
+
+	// Return all 4 jobs to queued via Ack/Re-enqueue? Easier: test QueueWorker.Run
+	// directly with a fresh store so we verify real concurrent worker execution.
+	for _, j := range claimed {
+		_ = s.Ack(ctx, j.ID)
+	}
+	// Drain remaining 2 movies and 10 shows to ensure all workers stay busy when
+	// only shows remain.
+	remMovies, remShows := 0, 0
+	for {
+		j, err := s.ClaimNextPrioritized(ctx)
+		if errors.Is(err, ErrNotFound) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.CatalogKey >= 6000 {
+			remMovies++
+		} else {
+			remShows++
+		}
+		_ = s.Ack(ctx, j.ID)
+	}
+	if remMovies != 2 || remShows != 10 {
+		t.Fatalf("expected remaining 2 movies and 10 shows, got movies=%d shows=%d", remMovies, remShows)
+	}
+
+	// Part 2: Concurrent QueueWorker.Run with 20 TV episodes (queued first, 2026)
+	// and 4 Movies (queued after, 2015) and 4 workers.
+	s2, c2 := newTestStore(t)
+	_ = c
+	if _, err := s2.UpsertMonitor(ctx, Monitor{
+		CatalogKey:     7000,
+		MediaType:      MediaShow,
+		TMDBID:         7000,
+		QualityProfile: "hd",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var epMon2 []EpisodeMonitor
+	for ep := 1; ep <= 20; ep++ {
+		epMon2 = append(epMon2, EpisodeMonitor{
+			CatalogKey: 7000,
+			Season:     1,
+			Episode:    ep,
+			Monitored:  true,
+			AirDate:    time.Date(2026, 6, ep, 0, 0, 0, 0, time.UTC).Unix(),
+		})
+	}
+	if err := s2.SetEpisodeMonitors(ctx, epMon2); err != nil {
+		t.Fatal(err)
+	}
+	for ep := 1; ep <= 20; ep++ {
+		if _, _, err := s2.Enqueue(ctx, 7000, 1, ep, ReasonInitial, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 4; i++ {
+		key := int64(8000 + i)
+		if _, err := s2.UpsertMonitor(ctx, Monitor{
+			CatalogKey:     key,
+			MediaType:      MediaMovie,
+			TMDBID:         key,
+			QualityProfile: "hd",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s2.EnqueueWithSortDate(ctx, key, 0, 0, ReasonInitial, 0, time.Date(2015, 2, 1+i, 0, 0, 0, 0, time.UTC).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var mu sync.Mutex
+	var startOrder []int64
+	const totalJobs = 24
+	var done atomic.Int32
+	allDone := make(chan struct{})
+
+	idx := &fakeIndexer{
+		name:     "nzbgeek",
+		dailyCap: 0,
+		searchHook: func(_ context.Context, req core.SearchRequest) ([]core.Release, error) {
+			mu.Lock()
+			startOrder = append(startOrder, req.IDs.TMDB)
+			mu.Unlock()
+			return []core.Release{{
+				ID:       fmt.Sprintf("rel-%d-%d-%d", req.IDs.TMDB, req.Season, req.Episode),
+				Name:     fmt.Sprintf("Title.%d.S%02dE%02d.1080p", req.IDs.TMDB, req.Season, req.Episode),
+				Protocol: core.ProtocolUsenet,
+				Size:     1 << 30,
+				Score:    100,
+			}}, nil
+		},
+		nzbs: map[string][]byte{},
+	}
+	for ep := 1; ep <= 20; ep++ {
+		idx.nzbs[fmt.Sprintf("rel-%d-%d-%d", 7000, 1, ep)] = []byte("<nzb/>")
+	}
+	for i := 0; i < 4; i++ {
+		idx.nzbs[fmt.Sprintf("rel-%d-%d-%d", 8000+i, 0, 0)] = []byte("<nzb/>")
+	}
+
+	val := &fakeCapacityValidator{
+		validate: func(_ context.Context, _ []byte) (Verdict, error) {
+			time.Sleep(15 * time.Millisecond)
+			if done.Add(1) == totalJobs {
+				close(allDone)
+			}
+			return Verdict{Status: StatusComplete}, nil
+		},
+	}
+	val.conns.Store(400)
+
+	nzbStore, _ := newTestBlobNZBStore(t)
+	worker, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s2,
+		Indexers:  StaticIndexers(idx),
+		Validator: val,
+		NZBStore:  nzbStore,
+	}, QueueWorkerOptions{
+		Now:          c2.now,
+		PollInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	runErr := make(chan error, 1)
+	go func() {
+		runErr <- worker.Run(runCtx)
+	}()
+
+	select {
+	case <-allDone:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("timed out waiting for parallel movie+tv jobs")
+	}
+	cancel()
+	<-runErr
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(startOrder) != totalJobs {
+		t.Fatalf("expected %d started jobs, got %d", totalJobs, len(startOrder))
+	}
+	// At least one movie (TMDBID >= 8000) must start within the first 4 jobs
+	// rather than being starved behind all 20 TV episodes.
+	movieInFirst4 := false
+	for _, id := range startOrder[:4] {
+		if id >= 8000 {
+			movieInFirst4 = true
+			break
+		}
+	}
+	if !movieInFirst4 {
+		t.Fatalf("movies starved behind TV episodes; first 8 started TMDB IDs: %v", startOrder[:8])
 	}
 }
