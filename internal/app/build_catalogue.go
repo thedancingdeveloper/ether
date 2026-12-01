@@ -49,7 +49,12 @@ func (a *App) buildCatalogue(ctx context.Context, cfg config.Config) error {
 	log := a.log
 	var err error
 	// Catalogue.
-	a.tmdb = tmdb.NewFromConfig(cfg.Catalog, log.With("component", "tmdb"), parityTMDBOptions()...)
+	var tmdbOpts []tmdb.Option
+	if a.opts.DataDir != "" {
+		tmdbOpts = append(tmdbOpts, tmdb.WithCacheDir(filepath.Join(a.opts.DataDir, "cache", "tmdb")))
+	}
+	tmdbOpts = append(tmdbOpts, parityTMDBOptions()...)
+	a.tmdb = tmdb.NewFromConfig(cfg.Catalog, log.With("component", "tmdb"), tmdbOpts...)
 	parityConfigureTMDB(a.tmdb)
 	a.closers = append(a.closers, a.tmdb.Close)
 	opts := append(a.catalogOptions(),
