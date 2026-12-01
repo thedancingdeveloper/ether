@@ -177,15 +177,33 @@ func (f *fakeRunner) Run(ctx context.Context, cmd Command) error {
 	case argValue(args, "-h") == "filter=vpp_qsv":
 		w(cmd.Stdout, "  tonemap <int> Perform tonemapping (0=disable tonemapping, 1=enable tonemapping)\n")
 		return nil
+	case strings.HasPrefix(argValue(args, "-h"), "filter=overlay_"):
+		name := strings.TrimPrefix(argValue(args, "-h"), "filter=")
+		f.mu.Lock()
+		missing := f.failEncode["help:"+name]
+		f.mu.Unlock()
+		if missing {
+			w(cmd.Stdout, "  x <string> Overlay x position\n")
+		} else {
+			w(cmd.Stdout, "  eof_action <int> Action at secondary EOF\n  repeatlast <boolean> Repeat the last overlay frame\n")
+		}
+		return nil
 	case argValue(args, "-f") == "lavfi":
 		enc := argValue(args, "-c:v")
 		rc := argValue(args, "-rc_mode")
 		vf := argValue(args, "-vf")
+		graph := argValue(args, "-filter_complex")
 		f.mu.Lock()
 		fail := f.failEncode[enc] ||
 			(rc != "" && (f.failEncode["rc:"+rc] || f.failEncode[enc+":"+rc])) ||
+			(f.failEncode[enc+":"+argValue(args, "-profile:v")]) ||
 			(f.failEncode["scale_vaapi"] && strings.Contains(vf, "scale_vaapi")) ||
 			(f.failEncode["tonemap_vaapi"] && strings.Contains(vf, "tonemap_vaapi"))
+		for name, shouldFail := range f.failEncode {
+			if shouldFail && strings.HasPrefix(name, "filter:") && strings.Contains(vf+graph, strings.TrimPrefix(name, "filter:")) {
+				fail = true
+			}
+		}
 		f.mu.Unlock()
 		if fail {
 			w(cmd.Stderr, "Error while opening encoder - maybe incorrect parameters")

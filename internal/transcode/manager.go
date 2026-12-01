@@ -590,6 +590,8 @@ func (m *Manager) Capability() Capability {
 			if !m.hw.NoGPUTonemap && m.feat.qsvToneMap != nil {
 				avail = m.feat.qsvToneMap.method(m.hw, m.feat, true) != qsvToneMapNone
 			}
+		case AccelAMF:
+			avail = m.hw.AMFToneMap != ""
 		}
 		hwToneMap = &avail
 	}
@@ -650,7 +652,7 @@ func (m *Manager) limitation(vaapiHDR bool) string {
 }
 
 func featureLine(f features) string {
-	names := []string{"zscale", "colorspace", "scale", "libplacebo", "tonemap", "tonemapx", "tonemap_opencl", "tonemap_vaapi", "tonemap_videotoolbox", "scale_vt", "tonemap_cuda"}
+	names := []string{"zscale", "colorspace", "scale", "libplacebo", "tonemap", "tonemapx", "tonemap_opencl", "tonemap_vaapi", "tonemap_videotoolbox", "scale_vt", "tonemap_cuda", "tonemap_d3d11", "scale_d3d11", "vpp_amf", "deinterlace_qsv", "bwdif_d3d11", "yadif_d3d11", "overlay_vaapi", "overlay_qsv", "overlay_vulkan", "overlay_d3d11"}
 	parts := make([]string, len(names))
 	for i, name := range names {
 		bit := "0"
@@ -663,7 +665,7 @@ func featureLine(f features) string {
 }
 
 func encoderLine(f features) string {
-	names := []string{"libx264", "libx265", "h264_videotoolbox", "hevc_videotoolbox", "h264_nvenc", "hevc_nvenc", "h264_vaapi", "hevc_vaapi", "h264_qsv", "hevc_qsv"}
+	names := []string{"libx264", "libx265", "h264_videotoolbox", "hevc_videotoolbox", "h264_nvenc", "hevc_nvenc", "h264_vaapi", "hevc_vaapi", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf", "av1_amf"}
 	var parts []string
 	for _, name := range names {
 		if f.hasEncoder(name) {

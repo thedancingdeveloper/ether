@@ -1105,7 +1105,7 @@ func looksLikeEncoderFailure(stderr string, spec runSpec) bool {
 	l := strings.ToLower(stderr)
 	enc, _ := videoEncoder(spec.Decision.VideoCodec, spec.Accel, spec.Features)
 	for _, k := range []string{strings.ToLower(enc), "encoder", "hwaccel", "hwupload", "hw_frames", "hardware",
-		"device", "vaapi", "cuda", "nvenc", "qsv", "videotoolbox", "scale_vt", "tonemap_vaapi", "impossible to convert",
+		"device", "vaapi", "cuda", "nvenc", "qsv", "videotoolbox", "amf", "d3d11", "dxva2", "scale_vt", "tonemap_vaapi", "tonemap_d3d11", "impossible to convert",
 		"function not implemented", "filter", "pixel format"} {
 		if strings.Contains(l, k) {
 			return true

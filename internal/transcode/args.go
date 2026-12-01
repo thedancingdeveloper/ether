@@ -146,6 +146,11 @@ func (s runSpec) videoEncoder() (string, bool) {
 			return videoEncoder(codec, core.HWAccel{}, s.Features)
 		}
 	}
+	if s.Accel.Name == AccelAMF && codec == "hevc" && !s.Accel.AMFMain10 {
+		if v := s.Info.Video(); v != nil && planPicture(s, v, codec).tenBit {
+			return videoEncoder(codec, core.HWAccel{}, s.Features)
+		}
+	}
 	return videoEncoder(codec, s.Accel, s.Features)
 }
 
@@ -1723,13 +1728,15 @@ func planFilterChain(s runSpec, v *core.StreamInfo, pic picturePlan, accel strin
 	// A cold asynchronous capability result previously disabled decoding for
 	// the entire first HDR run, even when the hardware supports Main10. Give
 	// this run a small demand-only budget before selecting the GPU graph.
-	if s.waitDecode && !decodeOK && pic.tonemap && !s.SoftwareDecode && (accel == AccelVideoToolbox || accel == AccelNVENC || accel == AccelQSV || accel == AccelVAAPI) {
+	if s.waitDecode && !decodeOK && pic.tonemap && !s.SoftwareDecode && (accel == AccelVideoToolbox || accel == AccelNVENC || accel == AccelQSV || accel == AccelVAAPI || accel == AccelAMF) {
 		if cache, ok := s.Features.decode.(*decodeProbeCache); ok {
 			decodeOK = cache.supportsWithin(s.Accel, v, 300*time.Millisecond)
 		}
 	}
 
-	gpuOff := !decodeOK || v.Interlaced || s.PictureCrop != nil || pic.pad || pic.convert != "" || (pic.tonemap && pic.tenBit && !p010CUDA)
+	hardwareDeinterlace := (accel == AccelAMF && s.Accel.AMFDeinterlace != "" && s.gpuDecodeRoute(v) == "d3d11va") ||
+		(accel == AccelQSV && s.Accel.QSVDeinterlace)
+	gpuOff := !decodeOK || (v.Interlaced && !hardwareDeinterlace) || s.PictureCrop != nil || pic.pad || pic.convert != "" || (pic.tonemap && pic.tenBit && !p010CUDA)
 	dv5 := pic.tonemap && v.DolbyVision && v.DolbyVisionProfile == 5
 	gpuInput, gpuFilters, gpuOK := gpuPipeline(s, accel, pic.w, pic.h, pic.tonemap, pic.tenBit, burn)
 	if accel == AccelVAAPI && pic.tonemap && !dv5 && pic.convert == "" && pic.w > 0 && pic.h > 0 {
@@ -1809,6 +1816,9 @@ func planFilterChain(s runSpec, v *core.StreamInfo, pic picturePlan, accel strin
 		inputArgs = append(inputArgs, "-hwaccel", "cuda")
 	case accel == AccelQSV && s.Features.hwaccels["qsv"] && decodeOK:
 		inputArgs = append(inputArgs, "-hwaccel", "qsv")
+	case accel == AccelAMF && decodeOK:
+		route := s.gpuDecodeRoute(v)
+		inputArgs = append(inputArgs, "-hwaccel", route)
 	case accel == AccelVAAPI:
 		dev := vaapiDevice(s.Accel)
 		decodeDevice := dev
@@ -1976,6 +1986,22 @@ func planEncodeArgs(s runSpec, pic picturePlan, enc, codec string, hwFrames bool
 			e = append(e, "-profile:v", "high")
 		} else if enc == "hevc_qsv" && pic.tenBit {
 			e = append(e, "-profile:v", "main10")
+		}
+	case "h264_amf", "hevc_amf", "av1_amf":
+		quality := "balanced"
+		if s.FastStart {
+			quality = "speed"
+		}
+		e = append(e, "-usage", "transcoding", "-quality", quality, "-rc", "vbr_peak", "-b:v", b, "-maxrate", maxr, "-bufsize", buf)
+		if enc == "h264_amf" {
+			e = append(e, "-profile:v", "high")
+		} else if enc == "hevc_amf" {
+			if pic.tenBit {
+				e = append(e, "-profile:v", "main10")
+			}
+			e = append(e, "-header_insertion_mode", "gop", "-gops_per_idr", "1")
+		} else {
+			e = append(e, "-header_insertion_mode", "gop")
 		}
 	case "h264_vaapi", "hevc_vaapi":
 		rcKey := enc
@@ -2162,7 +2188,7 @@ func planVideo(s runSpec, v *core.StreamInfo) videoPlan {
 	}
 	// For bitmap burns, scale on VAAPI before downloading for the software
 	// overlay. Upload the result back to the same device for encoding.
-	vaapiBitmap := burn && IsImageSubtitle(sub.Codec) && !sub.External && accel == AccelVAAPI &&
+	vaapiBitmap := !bitmapHW && burn && IsImageSubtitle(sub.Codec) && !sub.External && accel == AccelVAAPI &&
 		slices.Contains(chainInput, "-hwaccel") && !v.Interlaced && !s.Accel.NoGPUScale && s.Features.hasFilter("scale_vaapi") &&
 		pic.w > 0 && pic.h > 0 && s.PictureCrop == nil && !pic.pad && pic.convert == "" && !pic.tonemap && !pic.tenBit && pic.setSAR == ""
 	if vaapiBitmap {

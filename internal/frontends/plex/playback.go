@@ -3247,6 +3247,8 @@ func hwAccelEncoderToken(accel string) string {
 		return "vaapi"
 	case "qsv":
 		return "qsv"
+	case "amf":
+		return "amf"
 	default:
 		return ""
 	}
@@ -3262,6 +3264,8 @@ func hwDecoderForEncoder(enc string) string {
 		return "vaapi"
 	case "qsv":
 		return "vaapi"
+	case "amf":
+		return "d3d11va"
 	default:
 		return ""
 	}
@@ -3279,6 +3283,8 @@ func hwAccelTitle(token string) string {
 		return "VAAPI"
 	case "qsv":
 		return "Intel Quick Sync Video"
+	case "amf":
+		return "AMD AMF"
 	case "d3d11va":
 		return "Direct3D 11"
 	case "dxva2":

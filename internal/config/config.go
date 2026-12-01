@@ -856,7 +856,7 @@ type Transcode struct {
 	VideoTranscoding       string `json:"videoTranscoding"` // "on" (default) or "off" (movies and shows only; Live TV is unaffected)
 	FFmpegPath             string `json:"ffmpegPath"`       // empty = bundled, then PATH
 	FFprobePath            string `json:"ffprobePath"`
-	HWAccel                string `json:"hwAccel"` // "auto", "none", "videotoolbox", "nvenc", "qsv", "vaapi"
+	HWAccel                string `json:"hwAccel"` // "auto", "none", "videotoolbox", "nvenc", "qsv", "vaapi", "amf"
 	VAAPIDevice            string `json:"vaapiDevice"`
 	TempDir                string `json:"tempDir"`
 	PauseReleaseMinutes    int    `json:"pauseReleaseMinutes"` // 0 uses the 15-minute default

@@ -875,6 +875,12 @@
                   "label": {
                     "source": "VA-API (Linux)"
                   }
+                },
+                {
+                  "value": "amf",
+                  "label": {
+                    "source": "AMF (AMD Windows)"
+                  }
                 }
               ]
             }

@@ -533,6 +533,8 @@ func plexHWEncoderName(accel string) string {
 		return "vaapi"
 	case AccelQSV:
 		return "qsv"
+	case AccelAMF:
+		return "amf"
 	default:
 		return ""
 	}

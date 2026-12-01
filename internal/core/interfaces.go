@@ -1202,7 +1202,7 @@ func (d *Decision) EncodesVideo(info MediaInfo) bool {
 }
 
 type HWAccel struct {
-	Name     string   `json:"name"` // "videotoolbox", "nvenc", "qsv", "vaapi", "none"
+	Name     string   `json:"name"` // "videotoolbox", "nvenc", "qsv", "vaapi", "amf", "none"
 	Encoders []string `json:"encoders"`
 	Device   string   `json:"device,omitempty"`
 	// NoGPUScale: the encoder works but the device's video processing
@@ -1216,11 +1216,23 @@ type HWAccel struct {
 	// QSV modes are ordered, successfully probed rate-control choices for Device.
 	QSVQualityModes map[string][]string `json:"qsvQualityModes,omitempty"`
 	QSVBitrateModes map[string][]string `json:"qsvBitrateModes,omitempty"`
+	QSVDeinterlace  bool                `json:"qsvDeinterlace,omitempty"`
+	// BitmapOverlay is the exact hardware overlay graph admitted by an
+	// execution probe for this device (overlay_vaapi/qsv/vulkan).
+	BitmapOverlay string `json:"bitmapOverlay,omitempty"`
 	// VAAPIQualityRC / VAAPIBitrateRC record the probed VAAPI rate-control
 	// modes ("QVBR", "VBR", "CBR", "CQP") per encoder ("h264_vaapi",
 	// "hevc_vaapi"); nil/empty falls back to the default QVBR/VBR modes.
 	VAAPIQualityRC map[string]string `json:"vaapiQualityRc,omitempty"`
 	VAAPIBitrateRC map[string]string `json:"vaapiBitrateRc,omitempty"`
+	// AMF processing filters are populated only after the installed Windows
+	// driver executes the corresponding D3D11 graph. Empty means that stage
+	// stays in software while the confirmed AMF encoder remains usable.
+	AMFScale       string `json:"amfScale,omitempty"`
+	AMFDeinterlace string `json:"amfDeinterlace,omitempty"`
+	AMFToneMap     string `json:"amfToneMap,omitempty"`
+	AMFOverlay     string `json:"amfOverlay,omitempty"`
+	AMFMain10      bool   `json:"amfMain10,omitempty"`
 }
 
 // DelegationAuth issues expiring, server-local casting credentials. Implementations
