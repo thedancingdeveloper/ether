@@ -221,9 +221,10 @@ var mixedSections = map[string]map[string]Scope{
 	"debrid": {
 		// The owner's accounts and acceptance policy are one decision for
 		// the cluster.
-		"providers":      Shared,
-		"cachedOnly":     Shared,
-		"removeUncached": Shared,
+		"providers":                   Shared,
+		"cachedOnly":                  Shared,
+		"removeUncached":              Shared,
+		"realDebridAddSpacingSeconds": Shared,
 		// Range-request tuning follows this node's network.
 		"chunkBytes":      Local,
 		"readAheadChunks": Local,

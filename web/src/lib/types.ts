@@ -277,6 +277,8 @@ export interface DebridConfig {
   readAheadChunks?: number;
   /** 0 = 4; max 16. */
   maxConnections?: number;
+  /** Seconds between Real-Debrid adds per account. 0 = 20; max 300. */
+  realDebridAddSpacingSeconds?: number;
 }
 
 /** GET /status/debrid. */

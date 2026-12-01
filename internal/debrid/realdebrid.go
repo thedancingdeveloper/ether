@@ -95,6 +95,14 @@ func (p *realDebrid) request(ctx context.Context, r apiRequest, out any) error {
 	}
 	var e rdError
 	_ = decodeJSON("real-debrid", body, &e)
+	if r.path == "/torrents/addMagnet" && (status == http.StatusUnavailableForLegalReasons || e.ErrorCode == 35) {
+		if held, until := p.pace.noteRDAddDecline(time.Now()); held {
+			if p.pace.onAddPause != nil {
+				p.pace.onAddPause(p.pace, until)
+			}
+			return errRDAddPaused
+		}
+	}
 	code := ""
 	if e.ErrorCode != 0 {
 		code = strconv.Itoa(e.ErrorCode)
@@ -198,6 +206,7 @@ func (p *realDebrid) Find(ctx context.Context, hash string) (string, error) {
 }
 
 var errRDAddUnconfirmed = fmt.Errorf("real-debrid: torrent add could not be confirmed: %w", core.ErrSourceUnavailable)
+var errRDAddPaused = fmt.Errorf("real-debrid: adds may be temporarily paused for this account: %w", ErrTransient)
 
 // reconcileAdd bypasses the list snapshot and considers pending torrents as
 // well as downloaded ones; both can be the result of a committed POST.

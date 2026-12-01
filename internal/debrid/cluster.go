@@ -226,7 +226,7 @@ func (l *limiter) signalLocked() {
 // ---------------------------------------------------------------------------
 // Back-off broadcast.
 
-// backoffEvent is a provider pause (State "backoff", "auth_failed" or "rate_limited", Until
+// backoffEvent is a provider pause (State "backoff", "auth_failed", "rate_limited" or "add_paused", Until
 // in Unix milliseconds) or, with State empty, the end of one.
 type backoffEvent struct {
 	Provider string `json:"provider"`
@@ -275,6 +275,25 @@ func (s *Service) publishAccountPause(p *accountPacer, until time.Time) {
 	}
 }
 
+func (s *Service) publishAccountAddPause(p *accountPacer, until time.Time) {
+	s.notifyChange()
+	if s.clusterNode() == nil {
+		return
+	}
+	s.mu.RLock()
+	var id string
+	for _, e := range s.entries {
+		if provider, ok := e.p.(pacedProvider); ok && provider.accountPace() == p {
+			id = e.serviceRef().ID
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if id != "" {
+		s.publishBackoff(backoffEvent{Provider: id, State: "add_paused", Until: until.UnixMilli()})
+	}
+}
+
 func (s *Service) publishBackoff(ev backoffEvent) {
 	node := s.clusterNode()
 	if node == nil {
@@ -317,6 +336,10 @@ func (s *Service) onBackoff(msg []byte) {
 	if ev.State == "rate_limited" {
 		if p, ok := e.p.(pacedProvider); ok {
 			p.accountPace().applyPause(time.UnixMilli(ev.Until))
+		}
+	} else if ev.State == "add_paused" {
+		if p, ok := e.p.(pacedProvider); ok {
+			p.accountPace().applyAddPause(time.UnixMilli(ev.Until))
 		}
 	} else {
 		e.applyRemote(s.now(), ev)

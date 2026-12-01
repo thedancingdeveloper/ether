@@ -745,6 +745,7 @@ function DebridSettings({
       chunkBytes: 0,
       readAheadChunks: 0,
       maxConnections: 0,
+      realDebridAddSpacingSeconds: 0,
       ...rest,
     };
   }, [debrid]);
@@ -779,7 +780,12 @@ function DebridSettings({
   // Connection knobs stay under More options whether the schema lists them as
   // ordinary fields or on FieldGroup.more. omit is not used here: the draft
   // still saves every key.
-  const power = new Set(["chunkBytes", "readAheadChunks", "maxConnections"]);
+  const power = new Set([
+    "chunkBytes",
+    "readAheadChunks",
+    "maxConnections",
+    "realDebridAddSpacingSeconds",
+  ]);
   const collapsed = new Map<string, FieldDef>();
   for (const group of DEBRID) {
     for (const item of [...group.fields, ...(group.more ?? [])]) {

@@ -1567,6 +1567,22 @@
               "max": 16,
               "min": 0,
               "step": 1
+            },
+            {
+              "help": {
+                "source": "Minimum time between adds on each Real-Debrid account. Reads are unaffected. 0 = 20 seconds; at most 300 seconds."
+              },
+              "key": "realDebridAddSpacingSeconds",
+              "kind": "number",
+              "label": {
+                "source": "Real-Debrid add spacing"
+              },
+              "max": 300,
+              "min": 0,
+              "step": 1,
+              "unit": {
+                "source": "seconds"
+              }
             }
           ],
           "title": {

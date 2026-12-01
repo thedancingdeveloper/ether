@@ -1662,6 +1662,23 @@ export const descriptors: Descriptor<SettingsSchemaMeta>[] = [
                 max: 16,
                 step: 1,
               },
+              {
+                key: "realDebridAddSpacingSeconds",
+                label: {
+                  source: "Real-Debrid add spacing",
+                },
+                help: {
+                  source:
+                    "Minimum time between adds on each Real-Debrid account. Reads are unaffected. 0 = 20 seconds; at most 300 seconds.",
+                },
+                kind: "number",
+                min: 0,
+                max: 300,
+                step: 1,
+                unit: {
+                  source: "seconds",
+                },
+              },
             ],
           },
         ],

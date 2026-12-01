@@ -141,6 +141,51 @@ func TestRealDebridRefusalFailsOverToNextAccount(t *testing.T) {
 	}
 }
 
+// The first isolated 451/code 35 remains a per-hash verdict. A second recent
+// decline is treated as a possible account hold: it pauses only adds, records
+// no verdict for that hash, and later releases fail over without waiting.
+func TestRealDebridRecentAddDeclinesPauseWithoutVerdict(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	h1, h2, h3 := hashN(11), hashN(12), hashN(13)
+	f, rd := newRefusingRD(t, h1, h2)
+	tb := newFakeProvider("torbox", newMediaServer(t, 1<<10), movieFiles(1<<30))
+	tb.cached[h1], tb.cached[h2], tb.cached[h3] = true, true, true
+	svc := refusalService(t, rd, tb, true, &now)
+	rd.pace.configureRDAdds(time.Millisecond, []time.Duration{time.Minute, time.Minute, time.Minute})
+
+	play := func(id, hash string) {
+		t.Helper()
+		rel := core.Release{ID: id, Name: "Movie.2024.1080p.WEB-DL-GRP", Protocol: core.ProtocolTorrent, InfoHash: hash}
+		b, err := svc.Acquire(t.Context(), rel)
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		if p, _ := DecodePayload(b); p.Provider != "tb" {
+			t.Fatalf("%s served by %q", id, p.Provider)
+		}
+	}
+
+	play("first", h1)
+	play("second", h2)
+	started := time.Now()
+	play("held", h3)
+	if elapsed := time.Since(started); elapsed >= 100*time.Millisecond {
+		t.Fatalf("held add waited instead of failing over: %s", elapsed)
+	}
+	if f.addCount(h1) != 1 || f.addCount(h2) != 1 || f.addCount(h3) != 0 {
+		t.Fatalf("Real-Debrid adds h1=%d h2=%d h3=%d", f.addCount(h1), f.addCount(h2), f.addCount(h3))
+	}
+	if got := rd.pace.answer(t.Context(), answerKey{hash: h1}, time.Now()); got.verdict != answerBlockedHash {
+		t.Fatalf("isolated decline verdict = %q", got.verdict)
+	}
+	if got := rd.pace.answer(t.Context(), answerKey{hash: h2}, time.Now()); got.verdict != "" {
+		t.Fatalf("possible hold recorded verdict %q", got.verdict)
+	}
+	if st := svc.Stats()[0]; st.Blocked != 1 || st.Failures != 0 {
+		t.Fatalf("Real-Debrid stats %+v", st)
+	}
+}
+
 // With cached-only off, a torrent Real-Debrid refused is not reported as
 // sent to download, and it is never queued on Real-Debrid again: the
 // download goes to an account that accepted it.

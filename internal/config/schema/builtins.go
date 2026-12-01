@@ -202,6 +202,7 @@ func Builtins() []Builtin {
 				{Key: "chunkBytes", Label: extend.T("Largest range request"), Kind: KindBytes, Help: extend.T("Requests start at 512 KiB for a fast first byte and grow up to this size. 0 = 8 MiB; at most 64 MiB."), Unit: extend.Text{Source: "MiB"}},
 				{Key: "readAheadChunks", Label: extend.T("Fixed read-ahead"), Kind: KindNumber, Help: extend.T("0 adapts read-ahead to the measured download speed. Set up to 32 chunks to fix the window; -1 turns read-ahead off."), Min: F(-1), Max: F(32), Step: F(1), Unit: extend.T("chunks")},
 				{Key: "maxConnections", Label: extend.T("Connections per file"), Kind: KindNumber, Help: extend.T("Concurrent range requests per open file. 0 = 4; at most 16."), Min: F(0), Max: F(16), Step: F(1)},
+				{Key: "realDebridAddSpacingSeconds", Label: extend.T("Real-Debrid add spacing"), Kind: KindNumber, Help: extend.T("Minimum time between adds on each Real-Debrid account. Reads are unaffected. 0 = 20 seconds; at most 300 seconds."), Min: F(0), Max: F(300), Step: F(1), Unit: extend.T("seconds")},
 			}},
 		}}},
 		// DOWNLOADS

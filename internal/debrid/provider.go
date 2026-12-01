@@ -288,6 +288,9 @@ type ProviderOptions struct {
 	PollInterval time.Duration // 0 = 500ms
 	ReadyPolls   int           // 0 = 6: how long a cached torrent may take to report ready
 	Now          func() time.Time
+	// RealDebridAddSpacing overrides the configured production interval in
+	// focused provider tests. Zero follows config (whose zero means 20s).
+	RealDebridAddSpacing time.Duration
 }
 
 func (o ProviderOptions) withDefaults(base string) ProviderOptions {

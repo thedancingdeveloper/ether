@@ -81,6 +81,10 @@ type Debrid struct {
 	ReadAheadChunks int `json:"readAheadChunks,omitempty"`
 	// MaxConnections caps concurrent range requests per open file (0 = 4).
 	MaxConnections int `json:"maxConnections,omitempty"`
+	// RealDebridAddSpacingSeconds spaces mutations of Real-Debrid's add
+	// endpoint per account (0 = 20 seconds, capped at 5 minutes). Reads are
+	// never delayed by it.
+	RealDebridAddSpacingSeconds int `json:"realDebridAddSpacingSeconds,omitempty"`
 }
 
 // DebridProvider is one debrid account.

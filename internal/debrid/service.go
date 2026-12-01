@@ -334,7 +334,7 @@ func NewService(cfg config.Debrid, opts Options) *Service {
 		opts.ProviderOptions.Now = opts.Now
 	}
 	s := &Service{opts: opts, log: opts.Logger, db: opts.DB, now: opts.Now, known: map[string]knownState{}, payloadMeta: map[string]CachedFileMeta{}}
-	s.opts.ProviderOptions.paces = &accountPaces{onPause: s.publishAccountPause, share: s.slotsFor, answers: &answerStore{db: opts.DB}}
+	s.opts.ProviderOptions.paces = &accountPaces{onPause: s.publishAccountPause, onAddPause: s.publishAccountAddPause, share: s.slotsFor, answers: &answerStore{db: opts.DB}}
 	s.direct.guard = opts.DirectGuard
 	s.UpdateConfig(cfg)
 	s.preloadPayloadMeta()
@@ -372,6 +372,9 @@ func (s *Service) UpdateConfig(cfg config.Debrid) {
 			e.mu.Lock()
 			e.cfg.Store(&pc)
 			e.mu.Unlock()
+			if pc.Kind == config.DebridRealDebrid && e.api != nil {
+				e.api.configureRDAdds(s.realDebridAddSpacing(cfg.RealDebridAddSpacingSeconds), nil)
+			}
 			next = append(next, e)
 			continue
 		}
@@ -384,6 +387,9 @@ func (s *Service) UpdateConfig(cfg config.Debrid) {
 				e.api = p.accountPace()
 			case interface{ apiAccount() *accountPacer }:
 				e.api = p.apiAccount()
+			}
+			if pc.Kind == config.DebridRealDebrid && e.api != nil {
+				e.api.configureRDAdds(s.realDebridAddSpacing(cfg.RealDebridAddSpacingSeconds), nil)
 			}
 		}
 		next = append(next, e)
@@ -399,6 +405,16 @@ func (s *Service) UpdateConfig(cfg config.Debrid) {
 	sort.SliceStable(next, func(i, j int) bool { return next[i].config().Priority < next[j].config().Priority })
 	s.cfg = cfg
 	s.entries = next
+}
+
+func (s *Service) realDebridAddSpacing(seconds int) time.Duration {
+	if spacing := s.opts.ProviderOptions.RealDebridAddSpacing; spacing > 0 {
+		return spacing
+	}
+	if seconds <= 0 {
+		return defaultRDAddSpacing
+	}
+	return time.Duration(min(seconds, 300)) * time.Second
 }
 
 // Config returns the current debrid section.

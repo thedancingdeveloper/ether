@@ -102,3 +102,53 @@ func TestNextEpisodeTrialAddYieldsToForeground(t *testing.T) {
 		t.Fatalf("an inactive preceding episode should prevent an add, got %v", err)
 	}
 }
+
+func TestRealDebridAddSpacingDoesNotDelayReads(t *testing.T) {
+	var pacer accountPacer
+	pacer.configureRDAdds(25*time.Millisecond, nil)
+	var adds []time.Time
+	call := func(add bool) error {
+		_, err := pacedCall(t.Context(), &pacer, apiRequest{}, add, func(context.Context, apiRequest) (struct{}, error) {
+			if add {
+				adds = append(adds, time.Now())
+			}
+			return struct{}{}, nil
+		})
+		return err
+	}
+	if err := call(true); err != nil {
+		t.Fatal(err)
+	}
+	readAt := time.Now()
+	if err := call(false); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(readAt); elapsed >= 15*time.Millisecond {
+		t.Fatalf("read waited on add spacing for %s", elapsed)
+	}
+	if err := call(true); err != nil {
+		t.Fatal(err)
+	}
+	if gap := adds[1].Sub(adds[0]); gap < 20*time.Millisecond {
+		t.Fatalf("adds only %s apart", gap)
+	}
+}
+
+func TestRealDebridAddHoldEscalatesAndDecays(t *testing.T) {
+	var pacer accountPacer
+	at := time.Unix(1_800_000_000, 0)
+	if held, _ := pacer.noteRDAddDecline(at); held {
+		t.Fatal("isolated decline started a hold")
+	}
+	for _, want := range defaultRDAddHoldSteps {
+		at = at.Add(time.Second)
+		held, until := pacer.noteRDAddDecline(at)
+		if !held || until.Sub(at) != want {
+			t.Fatalf("hold = %v until %s, want %s", held, until.Sub(at), want)
+		}
+		at = until
+	}
+	if held, _ := pacer.noteRDAddDecline(at.Add(rdAddDeclineRecentWindow + time.Second)); held {
+		t.Fatal("decline history did not decay")
+	}
+}

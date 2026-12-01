@@ -939,6 +939,18 @@ export const DEBRID: FieldGroup[] = localized(() => [
         step: 1,
         help: t("Concurrent range requests per open file. 0 = 4; at most 16."),
       },
+      {
+        key: "realDebridAddSpacingSeconds",
+        label: t("Real-Debrid add spacing"),
+        kind: "number",
+        min: 0,
+        max: 300,
+        step: 1,
+        unit: t("seconds"),
+        help: t(
+          "Minimum time between adds on each Real-Debrid account. Reads are unaffected. 0 = 20 seconds; at most 300 seconds.",
+        ),
+      },
     ],
   },
 ]);
