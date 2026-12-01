@@ -85,6 +85,10 @@
   "m_004b75b2cb0bec": "Trakt verbinden",
   "m_004b7d6d1ecb73": "Newznab oder Torznab",
   "m_004d60638818df": "Ausführung abgebrochen",
+  "m_004d6c39271782": {
+    "one": "{count} eingereiht",
+    "other": "{count} eingereiht"
+  },
   "m_00502a8a21c8e7": "Plugin-Quellen",
   "m_005122fd02243f": "Qualitätsregel verschieben",
   "m_005176dac18cfa": "Goldenes Licht, samtige Schatten und jeden Abend eine Premiere.",
@@ -143,6 +147,7 @@
   },
   "m_0075233c93a1d2": "Stündlich aktualisieren",
   "m_0077d15392668b": "Präferenz: {order}",
+  "m_007859a5c7e502": "Importiere überwachte Filme von einem Radarr-v3-Server in deine Bibliothek.",
   "m_0079aa17abfb4d": "Vorschau als",
   "m_007c775a4910fb": "Vorschau abbrechen",
   "m_007c7c19291a12": "zeigt {shown} von {total} Kanälen.",
@@ -450,6 +455,10 @@
   "m_014f0a55186cc3": "Täglich",
   "m_014f4c1c11af5d": "App-Symbol",
   "m_0152bbbd7a10b9": "{title} entfernen",
+  "m_0152c685dfab8d": {
+    "one": "{count} überwachte Episode",
+    "other": "{count} überwachte Episoden"
+  },
   "m_0153af05954972": "Regulärer Ausdruck, standardmäßig ohne Groß-/Kleinschreibung.",
   "m_0154110238c4de": "{name} deinstalliert",
   "m_0155088baf3091": "Xtream-Anbieter",
@@ -862,6 +871,10 @@
   "m_0271e8f8b2bd14": "Wiedergabe von außerhalb deines Heimnetzwerks sperren.",
   "m_0272e68fb0cdfa": "Beschreibe deinen Sender",
   "m_0273cfdc145402": "Klicke auf ein Genre, um es zu korrigieren",
+  "m_027479faf19021": {
+    "one": "{count} Titel ohne TMDB-ID übersprungen",
+    "other": "{count} Titel ohne TMDB-ID übersprungen"
+  },
   "m_0275b9328d6d05": "Specials ausblenden",
   "m_0276076ba3ba50": "Auswahl für das lokale Regal",
   "m_027617cb889af2": "Wird für die Playlist, das Programm und die Streams dieser Quelle verwendet. Wird nie an andere Anbieter gesendet.",
@@ -1188,6 +1201,10 @@
   "m_035a34326b9b35": "{name} gleichrangig mit der Zeile darüber einstufen",
   "m_035b0918a35903": "Keine Apps",
   "m_035b49e567d44c": "Helle Wortmarke entfernen",
+  "m_035b85f957ad84": {
+    "one": "{count} neu",
+    "other": "{count} neu"
+  },
   "m_035bf6597b0bf1": "Wähle aus, welche Episoden Ether für diese Serie überwacht und validiert.",
   "m_035cfb6bf85dc4": "Änderung beschreiben",
   "m_035df9907a70ed": "Desktop-App",
@@ -1316,6 +1333,7 @@
   "m_03c22b2ed43923": "Dieses Budget ist größer als der freie Speicher auf diesem Datenträger.",
   "m_03c232d926fc55": "Alltag",
   "m_03c2373cc9990e": "Bildschirme",
+  "m_03c344c3c34434": "Einmalige Migration deiner überwachten Filme, Serien und Episoden. Keine dauerhafte Verbindung und kein API-Schlüssel werden gespeichert.",
   "m_03c3666b990c2a": "Nachtprogramm",
   "m_03c3fbd5cb0806": "Folgen",
   "m_03c468b716bc7f": "Änderungen hier gelten nur für {viewer}: Nur das Aussehen und die Platzierung ändern sich.",
@@ -1671,6 +1689,7 @@
   "m_04bac6b658c7fd": "Wartet, bis die Wiedergabe auf diesem Server endet",
   "m_04bcda10381f8a": "Tägliche Indexer-Budgets",
   "m_04bd8a3ad13d48": "Wiederherstellung konnte nicht abgebrochen werden",
+  "m_04bdf87840014c": "Importiere überwachte Serien und Episoden von einem Sonarr-v3-Server in deine Bibliothek.",
   "m_04be3d1f7b43fd": "Warum wird ein Titel noch angezeigt?",
   "m_04be42f1f72c23": "Keine",
   "m_04be7bebad335d": "Keine weiteren Regeln.",
@@ -2567,6 +2586,7 @@
   "m_074149f9ada182": "Vorschau-Zuschauer",
   "m_0741f08fff5273": "Wird jede Stunde neu erstellt",
   "m_07427004c15a81": "Für gleichzeitige Videokonvertierungen ist auf diesem Server kein Limit festgelegt.",
+  "m_0742f2e998a466": "Optionales Qualitätsprofil für importierte Titel.",
   "m_074318b4ea323f": "Verbinde Zuschauerkonten, um den Wiedergabeverlauf zu synchronisieren.",
   "m_0743b8515ca318": "Editor wird geladen…",
   "m_074575790afe3b": "{address} leitet Besucheradressen weiter, aber Ether vertraut ihm nicht. Vertraue ihm nur, wenn es dein eigener Reverse-Proxy ist.",
@@ -2731,6 +2751,8 @@
   "m_07c79bc350bda3": "{name} wird von Ether verwaltet und kann nicht bearbeitet werden.",
   "m_07c7a1f3c5bb7f": "Kleinkinder",
   "m_07c8a3f615112d": "Durch die Cache-Aufbewahrung freigegeben",
+  "m_07c9af3930ea3e": "Wird einmalig für diesen Import verwendet und nie gespeichert.",
+  "m_07cc3bea9fb87e": "Sonarr und Radarr",
   "m_07cc52af7da1ed": "Die Altersfreigabe des Titels liegt innerhalb der Grenze.",
   "m_07cca1160d7b16": {
     "one": "{count} Kanal",
@@ -3371,6 +3393,7 @@
   "m_099b3543883538": "Serverweites Limit",
   "m_099bab7b6a1c8e": "Zuschauer ansehen",
   "m_099bcbe9582d29": "Gilt nur für Downloads bis zum Downloadlimit des Servers. Lege für diesen Zuschauer eine {link} fest, um die Wiedergabequalität zu begrenzen.",
+  "m_099c1850b85f75": "Filme importieren",
   "m_099e4877001931": "Zertifikatsprüfung fehlgeschlagen",
   "m_099e9a4e314811": "Von Memories of Murder bis Parasite.",
   "m_09a0335f4c3309": "Sie legen ihr eigenes Passwort fest oder verknüpfen ihr Plex-Konto auf /ether/me.",
@@ -3487,6 +3510,7 @@
     "one": "Von {count} Kanal verwendet",
     "other": "Von {count} Kanälen verwendet"
   },
+  "m_09f43b9b4ea3c5": "Direkt nach dem Import Releases suchen und validieren.",
   "m_09f484e8eb8eed": "Zu Hause in Ihrem Netzwerk.",
   "m_09f5c0c3a7b66e": "Einstellungen von {source} auf {name} kopieren?",
   "m_09f5e5f32dba07": "Serverbesitzer & Home-Benutzer",
@@ -4244,6 +4268,7 @@
   "m_0c1da7a789b543": "Immer Filme / Serien hinzufügen",
   "m_0c1e50b4ce1c4a": "Vorschau-Sender",
   "m_0c1ecab91ffd6d": "Keine Titel",
+  "m_0c1ed7f6bece3d": "Quell-App",
   "m_0c205873578fa3": "Titel aus dieser Datei erstellen",
   "m_0c209b7776d993": "Mitternachts-Horror",
   "m_0c20cbdc98e14c": "Videoanpassung",
@@ -4367,6 +4392,10 @@
   "m_0c837c66658625": "Ist einer von",
   "m_0c83a240cc97d8": "Alien-Saga",
   "m_0c83fbe8a3a2f4": "Lokalisiertes Artwork",
+  "m_0c855ff306f55c": {
+    "one": "{count} überwachter Titel importiert",
+    "other": "{count} überwachte Titel importiert"
+  },
   "m_0c860a6795171c": "Was durchsuchbar ist",
   "m_0c8612ece5aff4": "{channel} · {time} · {viewer}",
   "m_0c8661b9421c53": "Nach der Wiedergabe",
@@ -5809,6 +5838,7 @@
   "m_107def225fc2ee": "Gib einen öffentlich zugänglichen Weblink ein.",
   "m_107e66090c813c": "Diese Adresse gehört zu einem anderen Plex Media Server. Füge ihn stattdessen als neuen Server hinzu.",
   "m_107f8830a04486": "Nach wiederholten Fehlern pausiert · erneuter Versuch automatisch nach {time}",
+  "m_107fd36f930e4c": "Serien importieren",
   "m_108053987222b8": "NZBGet hat das Passwort ausgeblendet. Verwende die Konfigurationsdatei oder melde dich als Administrator an.",
   "m_10815a5071e78a": "Fernsteuerung ist von diesem Server aus nicht verfügbar.",
   "m_10816f12b17447": "Watchlists von Freunden",
@@ -6491,6 +6521,7 @@
   "m_1248334604c2e7": "Für dieses Profil wurde kein passendes Release gefunden.",
   "m_1248ae5a120f81": "{names} +{count}",
   "m_12495c8b36cb68": "Nicht bewertete Titel werden angezeigt",
+  "m_124989e076f91c": "Validierungssuchen einreihen",
   "m_124a16c9959977": "Verkleinern",
   "m_124a2a575bd184": "persönliche Eignung",
   "m_124acf7e8b9a2e": "{app}-Poster unter Metadaten › Artwork verwenden.",
@@ -6758,6 +6789,10 @@
   "m_1301dc6d318105": "Die genaueste Regel gewinnt: Indexer, exakter Host, Platzhalter-Host, dann Download-Art oder alle Suchen (ein Medientyp schlägt „Beliebig“ auf derselben Stufe). Zum Entscheiden bei Gleichstand ziehen.",
   "m_13020ee42957cc": "{watched} und {inProgress} in Ether für diesen Zuschauer.",
   "m_13039d5da0df3f": "Wie Ether Sammlungen benennt, wenn Kataloge denselben Titel tragen.",
+  "m_1303f196387de5": {
+    "one": "Und {count} weiterer Titel",
+    "other": "Und {count} weitere Titel"
+  },
   "m_1304f40a57da57": "Ein abspielbarer Titel von der Liste erscheint auf der Startseite. Ein Erscheinungsdatum allein reicht nicht.",
   "m_13056a3dde2955": "Listen-URL",
   "m_1305e2cff2cb25": "Testtitel",
@@ -7336,6 +7371,7 @@
   "m_14b9cd39a773e6": "Nach links scrollen",
   "m_14bab34ea65f34": "Dieser Katalog wird von {addon} nicht mehr aufgeführt. Die vorhandenen Titel bleiben erhalten, bis du diese Sammlung bearbeitest oder löschst oder den Katalog im Add-on wiederherstellst.",
   "m_14bb99d66c3165": "Überblendung",
+  "m_14bd668e7c07cb": "Nur einmaliger Import. Ether behält keine dauerhafte Verbindung zu dieser App.",
   "m_14bdf8cfdc4eac": "Fluch der Karibik",
   "m_14be794d59295c": "Aus deinem Standardprofil für Serien",
   "m_14bf2a8b32f772": "Integriertes TMDB verwenden",
@@ -7447,6 +7483,7 @@
   "m_150aadbf3acfba": "Zuschauer",
   "m_150af5c8fac713": "Releases, die Aufmerksamkeit erfordern",
   "m_150b1cd15040c6": "{title} zur Mediathek hinzufügen",
+  "m_150b9240fedbdc": "Kopiere überwachte Titel einmalig in deine Bibliothek. Dein API-Schlüssel wird nie gespeichert.",
   "m_150c4330d87bc8": "Neue Clipfolge",
   "m_150d892baf85f4": "Was soll passieren?",
   "m_150e05dae35831": "Vom letzten zum ersten",
@@ -7554,6 +7591,7 @@
   "m_15563b465ac932": "schließen",
   "m_1556715d06bea9": "Usenet-Anbieter hinzufügen",
   "m_155707558a6c63": "Dein Server läuft wieder mit den Daten von vor der Wiederherstellung.",
+  "m_1557bd74d499a2": "Aus Sonarr oder Radarr importieren",
   "m_155814cdac93b8": "Adresse kopieren",
   "m_155820c658a706": "Sammlung finden…",
   "m_15593a1559961f": "Zuletzt ausgestrahlt",
@@ -9324,6 +9362,10 @@
   "m_1a38e94dd3c401": "In Apps ausgeblendet",
   "m_1a398cdd93409b": "Kanalnummern",
   "m_1a3a3f14648f50": "Endpunkt-URL",
+  "m_1a3bfafafe7bb0": {
+    "one": "{count} nicht überwachter Titel übersprungen",
+    "other": "{count} nicht überwachte Titel übersprungen"
+  },
   "m_1a3c3bd0b44186": {
     "one": "Live-TV bis zu {count} Minute zurückspulen",
     "other": "Live-TV bis zu {count} Minuten zurückspulen"
@@ -9630,6 +9672,10 @@
   "m_1b11db5003156b": "Release konnte nicht erneut geprüft werden",
   "m_1b12223f2489f8": "Modell auswählen",
   "m_1b1240e6a14370": "Neuer Anbieter",
+  "m_1b15d1631700c7": {
+    "one": "{count} überwachter Titel bereit zum Import",
+    "other": "{count} überwachte Titel bereit zum Import"
+  },
   "m_1b16af437af022": "Festplattenplatz freihalten",
   "m_1b184d7d96c250": "Es gibt keinen anderen Zuschauer zum Zusammenführen.",
   "m_1b1af82f5c1ba2": "Erstelle ein portables Backup der Datenbank, der Einstellungen und des Zugangsdatenschlüssels dieses Servers.",
@@ -9753,6 +9799,7 @@
   "m_1b748924eee84b": "Verwendet App-Namen",
   "m_1b74be63570f97": "Katalog durchsuchen…",
   "m_1b764c63b7f82e": "Wartet",
+  "m_1b76bdcd6ee52a": "Bereits in der Bibliothek",
   "m_1b77b19b3065d0": "Eigene Poster",
   "m_1b77de89e282f8": "Kino",
   "m_1b78133c8a3fe4": "Releases ausgewählt von {plugin}",
@@ -10031,6 +10078,7 @@
   "m_1c5341a31122fd": "Mediathek-Synchronisierung",
   "m_1c535a8a66a6f0": "Keine Quellen",
   "m_1c5370eb668f63": "Stellt jeden Titel in die Warteschlange, den dieser Zuschauer in Ether gesehen, begonnen oder bewertet hat. Neue Änderungen werden automatisch gesendet.",
+  "m_1c53f53205a1d5": "Überwachte Serien aus Sonarr importiert",
   "m_1c570854c0c190": "Senderliste",
   "m_1c57c168df25d4": "Anerkannte Filme aus Südkorea.",
   "m_1c58035fa97d7f": "Noch kein installiertes Plugin bietet einen Film- oder Serienkatalog.",
@@ -10897,6 +10945,7 @@
   "m_1ebd3eddecb1f0": "Legende",
   "m_1ebd53efa3b06d": "{country} (keine)",
   "m_1ec00fba6be639": "Qualität",
+  "m_1ec0316dc246ba": "Einmaliger Import",
   "m_1ec1460770eaa0": "Nach oben",
   "m_1ec1631f9ca88a": "Modus",
   "m_1ec1b9de066e9e": "Die Wiedergabebereitschaft wird nicht gemeldet.",
@@ -10933,6 +10982,7 @@
   "m_1ed9056cd67e2b": "Nach Release-Titel, Indexer oder Qualität filtern…",
   "m_1ed996f0fb8ca4": "Vollständige Pfade zu Videodateien auf diesem Computer.",
   "m_1edc8de2b51ca3": "Titel erstellt",
+  "m_1eddefa0f0959c": "Überwachte Filme aus Radarr importiert",
   "m_1ede646612abce": "Dateien vergessen nach",
   "m_1edff2217cd510": "Untertitel suchen…",
   "m_1ee06813ca8f3b": "Deine Filme und Serien erscheinen hier, sobald der Katalog bereit ist.",
