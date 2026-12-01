@@ -233,6 +233,7 @@
   "m_00b9b249122bc4": "Upload definition",
   "m_00ba1827498e95": "How Ether searches",
   "m_00ba2990005a61": "Limit reached",
+  "m_00bb1fa3b0e1a0": "Profile: {profile}",
   "m_00bb6cd9596e43": "server maintenance",
   "m_00bbc90a578050": "Add to Live TV",
   "m_00bc914bd1b046": {
@@ -2746,6 +2747,7 @@
   "m_07b87283be36d8": "Daily play rate",
   "m_07b8f7e9728519": "Sign in with the Plex account that owns this server.",
   "m_07b9f28c339c85": "Backups on this server",
+  "m_07ba2e86a6e153": "Synced",
   "m_07babb59c749a7": "Use \"{value}\"",
   "m_07bb5b4cdfcc1a": "Add an M3U source to bring in IPTV channels.",
   "m_07bc250f08ec59": "Video transcoding is already turned off for the whole server.",
@@ -3228,6 +3230,7 @@
   "m_0915a84211eb28": "Applies to NZB and torrent downloads from this source.",
   "m_0918ecfc53f1b8": "1080p",
   "m_09196a57fd2e83": "Right to left",
+  "m_091ad38be85fa0": "{ready} ready · {missing} missing",
   "m_091b5bbfdeea15": "Loading source kinds…",
   "m_091d0da83025e0": "Chat ID",
   "m_091e11fa2ccef5": "App compatibility sections",
@@ -3426,6 +3429,10 @@
   "m_09ac7c244189c5": {
     "one": "{count} definition installed, all used by your indexers above.",
     "other": "{count} definitions installed, all used by your indexers above."
+  },
+  "m_09ad1d28726a87": {
+    "one": "{count} monitored",
+    "other": "{count} monitored"
   },
   "m_09ad3fecb5d6a6": "Downloads today",
   "m_09ad4113ba8bcb": "Seen recently",
@@ -3740,6 +3747,7 @@
   "m_0a8607bc0f87c8": "Rows on {device}",
   "m_0a867824c16274": "Browse row warming",
   "m_0a86d991437e78": "Jelly Twin",
+  "m_0a87c685625236": "Synced Radarr & Sonarr libraries",
   "m_0a8994e6a9300a": "Event bus",
   "m_0a89da3d8ff204": "Enter the server address, like http://192.168.1.10:32400",
   "m_0a8b3e36c6ab80": "All episodes",
@@ -4698,6 +4706,7 @@
   "m_0d46f53b3c9c28": "Increase text contrast",
   "m_0d475e67862e2f": "Previously selected viewer (unavailable)",
   "m_0d47f3c4d9a49e": "List",
+  "m_0d48ead542dbd8": "View shows",
   "m_0d48eeb9e6163d": "Internet upload speed",
   "m_0d48f7ab4ec6aa": "Ether keeps trying by itself. The details below can help if it keeps failing.",
   "m_0d4960c56870b7": "Add an event trigger",
@@ -7508,6 +7517,7 @@
   "m_1506442f50ac00": "Gap",
   "m_150663e51eee21": "Release channel",
   "m_1506990d0886a5": "Exit fullscreen",
+  "m_15079d5c9709f6": "View movies",
   "m_1509452664b9d7": "Served locally",
   "m_1509ec8aa39729": "Academy Award winning films across categories, synced from MDBList.",
   "m_150a293e9bd9af": "Enter a TheTVDB API key.",
@@ -9020,6 +9030,7 @@
   "m_1923a1a39346b0": "Select {channel}",
   "m_1924fb5aeba7f0": "Search apps…",
   "m_19258e5926421f": "Show title",
+  "m_192636138e2db4": "Monitored collections synced from Radarr and Sonarr.",
   "m_1927d175e78352": "Channels stay in your lineup; only this group is removed.",
   "m_192a2510a273e9": "Recurring",
   "m_192adf4cf2e21b": "Works, but slow: about {seconds} s per answer",

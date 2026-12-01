@@ -325,6 +325,35 @@ export interface GrabCandidateRequest {
   quality_profile?: string;
 }
 
+export interface ArrSyncSource {
+  id?: string;
+  type: "sonarr" | "radarr" | string;
+  name?: string;
+  url: string;
+  enabled: boolean;
+  intervalMinutes?: number;
+  qualityProfile?: string;
+  queueSearch?: boolean;
+}
+
+export interface ArrSyncSourceStatus {
+  id: string;
+  type: string;
+  last_sync_at?: string;
+  last_success_at?: string;
+  last_error?: string;
+  last_fetched?: number;
+  last_imported?: number;
+  last_created?: number;
+  last_updated?: number;
+  last_queued?: number;
+}
+
+export interface ArrSyncResponse {
+  sources: ArrSyncSource[];
+  status: Record<string, ArrSyncSourceStatus>;
+}
+
 export interface GrabCandidateResponse {
   release: LibraryValidatedRelease;
   verdict: LibraryVerdict;
@@ -525,4 +554,20 @@ export const libraryMonitorsApi = {
         body: JSON.stringify(body),
       },
     ),
+
+  arrSyncSafe: async (signal?: AbortSignal): Promise<ArrSyncResponse> => {
+    try {
+      const res = await apiFetch<ArrSyncResponse>("/library/arr/sync", { signal });
+      return {
+        sources: Array.isArray(res?.sources) ? res.sources : [],
+        status: res?.status && typeof res.status === "object" ? res.status : {},
+      };
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") throw e;
+      if (e instanceof ApiError && (e.status === 404 || e.status === 501 || e.status === 503)) {
+        return { sources: [], status: {} };
+      }
+      return { sources: [], status: {} };
+    }
+  },
 };
