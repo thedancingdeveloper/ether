@@ -614,6 +614,15 @@ func (s *singleStatFetcher) Body(_ context.Context, _ string, _ []string, _ core
 	return nil, core.ErrArticleMissing
 }
 
+type capRecordingBatchFetcher struct {
+	*recordingBatchFetcher
+	prefetch int
+}
+
+func (c *capRecordingBatchFetcher) PrefetchConnections() int {
+	return c.prefetch
+}
+
 func TestValidatorBatchingAndFallback(t *testing.T) {
 	srv := nntptest.Start(t, nntptest.Options{})
 	post, err := srv.Post(map[string][]byte{"movie.mkv": makePayload(150*256, 5)}, 256, nntptest.PostOptions{})
@@ -658,6 +667,57 @@ func TestValidatorBatchingAndFallback(t *testing.T) {
 		verdict, err := v.Validate(context.Background(), post.NZB)
 		if err != nil || verdict.Status != StatusComplete || sf.calls != 150 {
 			t.Fatalf("unexpected fallback result: verdict=%+v err=%v calls=%d", verdict, err, sf.calls)
+		}
+	})
+
+	t.Run("scales default batch size with PrefetchConnections", func(t *testing.T) {
+		if DefaultStatBatchSize != 512 {
+			t.Fatalf("DefaultStatBatchSize = %d, want 512", DefaultStatBatchSize)
+		}
+		largeSrv := nntptest.Start(t, nntptest.Options{})
+		largePost, err := largeSrv.Post(map[string][]byte{"big.mkv": makePayload(1500*256, 5)}, 256, nntptest.PostOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		largePresent := make(map[string]bool, 1500)
+		for _, seg := range largePost.Files[0].Segments {
+			largePresent[seg.MessageID] = true
+		}
+
+		cf := &capRecordingBatchFetcher{
+			recordingBatchFetcher: &recordingBatchFetcher{present: largePresent},
+			prefetch:              20,
+		}
+		v, err := NewValidator(cf, ValidatorOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, err := v.Validate(context.Background(), largePost.NZB)
+		if err != nil || verdict.Status != StatusComplete {
+			t.Fatalf("unexpected verdict=%+v err=%v", verdict, err)
+		}
+		// 64 * 20 = 1280 for the first batch, 220 for the remainder.
+		want := []int{1280, 220}
+		if len(cf.batches) != len(want) || cf.batches[0] != want[0] || cf.batches[1] != want[1] {
+			t.Fatalf("batches=%v, want %v", cf.batches, want)
+		}
+
+		// When playback reduces PrefetchConnections to 5, effective batch size
+		// falls back to DefaultStatBatchSize (512).
+		cf.batches = nil
+		cf.prefetch = 5
+		verdict, err = v.Validate(context.Background(), largePost.NZB)
+		if err != nil || verdict.Status != StatusComplete {
+			t.Fatalf("unexpected playback-pared verdict=%+v err=%v", verdict, err)
+		}
+		wantPared := []int{512, 512, 476}
+		if len(cf.batches) != len(wantPared) {
+			t.Fatalf("pared batches=%v, want %v", cf.batches, wantPared)
+		}
+		for i := range wantPared {
+			if cf.batches[i] != wantPared[i] {
+				t.Fatalf("pared batch %d=%d, want %d (all=%v)", i, cf.batches[i], wantPared[i], cf.batches)
+			}
 		}
 	})
 }

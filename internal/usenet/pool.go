@@ -161,6 +161,7 @@ func newPool(key string, cfg config.UsenetProvider, o *Options, log *slog.Logger
 		stop:          make(chan struct{}),
 	}
 	p.sem.reserveLive = true
+	p.sem.idlePrefetch = true
 	p.brk.onChange = o.OnStateChange
 	p.brk.hasHealthy = func() bool { return p.establishedCount() > 0 }
 	p.wireEvents()
@@ -932,7 +933,14 @@ func (p *pool) stat(ctx context.Context, id string) (bool, error) {
 	return ok, nil
 }
 
-const defaultStatPipelineLimit = 8
+const defaultStatPipelineLimit = 64
+
+func stepDownStatPipelineLimit(current int) int {
+	if current > 16 {
+		return 16
+	}
+	return 1
+}
 
 func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, error) {
 	result := make(map[string]bool, len(ids))
@@ -1014,8 +1022,11 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 				}
 				remaining = append(unchecked, rest...)
 				stalled = true
-				if prev := p.statPipeLimit.Swap(1); prev > 1 {
-					p.log.Info("usenet: STAT pipeline stalled mid-batch; falling back to sequential STAT",
+				nextLimit := stepDownStatPipelineLimit(limit)
+				if p.statPipeLimit.CompareAndSwap(int32(limit), int32(nextLimit)) {
+					p.log.Info("usenet: STAT pipeline stalled mid-batch; stepping down STAT pipeline limit",
+						"from", limit,
+						"to", nextLimit,
 						"received", len(partial),
 						"batch_size", len(sub),
 						"err", e.Error(),

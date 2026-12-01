@@ -16,7 +16,7 @@ import (
 
 const (
 	// DefaultStatBatchSize is the number of articles pipelined per STAT batch.
-	DefaultStatBatchSize = 64
+	DefaultStatBatchSize = 512
 
 	// defaultMaxPar2IndexBytes caps bytes read for PAR2 index metadata.
 	defaultMaxPar2IndexBytes = 8 << 20
@@ -91,7 +91,9 @@ type PrefetchCapacityProvider interface {
 // ValidatorOptions configures a Validator. Zero fields take defaults.
 type ValidatorOptions struct {
 	// BatchSize is how many message-IDs are pipelined per STAT batch.
-	// Defaults to DefaultStatBatchSize (64).
+	// Defaults to DefaultStatBatchSize (512), or 64 * PrefetchConnections()
+	// when larger so all available prefetch connections stream full 64-deep
+	// STAT bursts.
 	BatchSize int
 	// MaxPar2IndexBytes caps bytes fetched for a PAR2 index file (default 8 MiB).
 	MaxPar2IndexBytes int64
@@ -107,8 +109,9 @@ type ValidatorOptions struct {
 // Validator performs full-NZB pipelined STAT and PAR2 repairability checks
 // completely off the playback path (background/prefetch priority).
 type Validator struct {
-	fetcher ArticleFetcher
-	opts    ValidatorOptions
+	fetcher       ArticleFetcher
+	opts          ValidatorOptions
+	autoBatchSize bool
 }
 
 // NewValidator returns a Validator backed by fetcher.
@@ -116,7 +119,8 @@ func NewValidator(fetcher ArticleFetcher, opts ValidatorOptions) (*Validator, er
 	if fetcher == nil {
 		return nil, errors.New("aiolib: article fetcher required")
 	}
-	if opts.BatchSize <= 0 {
+	autoBatchSize := opts.BatchSize <= 0
+	if autoBatchSize {
 		opts.BatchSize = DefaultStatBatchSize
 	}
 	if opts.MaxPar2IndexBytes <= 0 {
@@ -131,7 +135,7 @@ func NewValidator(fetcher ArticleFetcher, opts ValidatorOptions) (*Validator, er
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Validator{fetcher: fetcher, opts: opts}, nil
+	return &Validator{fetcher: fetcher, opts: opts, autoBatchSize: autoBatchSize}, nil
 }
 
 // MaxConnections returns the underlying fetcher's configured NNTP connection
@@ -305,6 +309,15 @@ func (v *Validator) validateNZB(ctx context.Context, doc *nzb.NZB, started time.
 	return v.finish(started, verdict)
 }
 
+func (v *Validator) effectiveBatchSize() int {
+	if v.autoBatchSize {
+		if conns := v.PrefetchConnections(); conns > 0 {
+			return max(DefaultStatBatchSize, 64*conns)
+		}
+	}
+	return v.opts.BatchSize
+}
+
 func (v *Validator) statBatches(ctx context.Context, ids []string) (map[string]bool, int, error) {
 	results := make(map[string]bool, len(ids))
 	checked := 0
@@ -312,12 +325,14 @@ func (v *Validator) statBatches(ctx context.Context, ids []string) (map[string]b
 		return results, 0, nil
 	}
 	statter, hasBatch := v.fetcher.(BatchStatter)
-	for start := 0; start < len(ids); start += v.opts.BatchSize {
+	for start := 0; start < len(ids); {
 		if err := ctx.Err(); err != nil {
 			return results, checked, err
 		}
-		end := min(start+v.opts.BatchSize, len(ids))
+		batchSize := max(1, v.effectiveBatchSize())
+		end := min(start+batchSize, len(ids))
 		batch := ids[start:end]
+		start = end
 		if hasBatch {
 			res, err := statter.StatMany(ctx, batch)
 			if err != nil {

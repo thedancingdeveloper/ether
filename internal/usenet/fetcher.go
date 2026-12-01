@@ -662,7 +662,15 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 		if untrusted {
 			claimedSet = make(map[string]bool)
 		}
-		workers := max(1, min(4, p.target(), len(ids)))
+		pipeLimit := max(1, int(p.statPipeLimit.Load()))
+		connBudget := p.target()
+		if commandPriority(ctx) == core.PriorityPrefetch {
+			if pm := p.sem.stats().PrefetchMax; pm > 0 {
+				connBudget = min(connBudget, pm)
+			}
+		}
+		maxUseful := max(1, (len(ids)+pipeLimit-1)/pipeLimit)
+		workers := max(1, min(connBudget, maxUseful, len(ids)))
 		chunks := make([][]string, workers)
 		for i, id := range ids {
 			chunks[i%workers] = append(chunks[i%workers], id)
@@ -1154,12 +1162,13 @@ func (f *Fetcher) ReadAheadConnections() int {
 
 // PrefetchConnections reports how many PriorityPrefetch connections usable
 // top-tier primary providers can serve concurrently on this node. Each
-// top-tier primary pool contributes its semaphore's prefetch limit
-// (reflecting cluster shares, learned server caps, and PrefetchFraction,
-// leaving headroom for live playback and readahead). Lower-priority backup
-// tiers are excluded because validation STAT passes always hit the primary
-// tier first. Backfill (block) accounts and unreachable/disabled pools
-// contribute 0.
+// top-tier primary pool contributes its semaphore's current prefetch limit
+// (which scales up to ~85% of the pool when no playback/interactive requests
+// are active or waiting, and immediately pares back to PrefetchFraction when
+// playback is active, while reflecting cluster shares and learned server caps).
+// Lower-priority backup tiers are excluded because validation STAT passes
+// always hit the primary tier first. Backfill (block) accounts and
+// unreachable/disabled pools contribute 0.
 func (f *Fetcher) PrefetchConnections() int {
 	if f == nil {
 		return 0
