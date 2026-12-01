@@ -572,7 +572,11 @@ type Host struct {
 	Subtitles  SubtitleCatalog
 	Config     func() Settings
 	HostConfig func() HostConfig
-	Now        func() time.Time
+	// LibraryMonitorKeys returns the catalogue keys of the owner's monitored
+	// Library titles. Nil means no Library store is wired, so Plex's
+	// Library-only scope (plex.exposeTmdbDiscover=false) cannot be applied.
+	LibraryMonitorKeys func(context.Context) ([]RatingKey, error)
+	Now                func() time.Time
 	// TracePlayback logs HLS/transcode diagnostics when ETHER_TRACE_PLAYBACK=1.
 	TracePlayback bool
 	// ServerIdentity describes how this server presents its machine and build identity.

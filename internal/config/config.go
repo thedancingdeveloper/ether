@@ -257,6 +257,10 @@ type Plex struct {
 	// eligible TorBox part read with a temporary file URL after admission.
 	// The player fetches the bytes directly. Unrecognised values relay.
 	Delivery string `json:"delivery,omitempty"`
+	// ExposeTmdbDiscover, when true, also shows the full TMDB Discover
+	// catalogue (with play-time resolution) in Plex Movies and TV sections.
+	// Off by default: Plex lists only titles the owner added to the Library.
+	ExposeTmdbDiscover bool `json:"exposeTmdbDiscover"`
 	// Remote access
 	RemoteAccess bool     `json:"remoteAccess"`
 	UseUPnP      bool     `json:"useUpnp"`
