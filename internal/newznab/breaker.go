@@ -23,9 +23,10 @@ import (
 // Newznab/Torznab indexers also time out adaptively, at a margin over the
 // indexer's own recent p95.
 const (
-	breakerThreshold = 3
-	breakerBasePause = 2 * time.Minute
-	breakerMaxPause  = 30 * time.Minute
+	breakerThreshold           = 3
+	backgroundBreakerThreshold = 5
+	breakerBasePause           = 2 * time.Minute
+	breakerMaxPause            = 30 * time.Minute
 
 	breakerRampStart = 2
 	breakerRampMax   = 4
@@ -47,6 +48,7 @@ type breakerTicket struct {
 
 type breaker struct {
 	mu        sync.Mutex
+	threshold int // consecutive failures before opening; 0 = breakerThreshold
 	failures  int // consecutive transient failures
 	trips     int // consecutive trips, for the pause back-off
 	openUntil time.Time
@@ -184,7 +186,11 @@ func (b *breaker) done(now time.Time, tk breakerTicket, failed bool, sample time
 		return 0
 	}
 	b.failures++
-	if !tk.probe && b.rampLimit == 0 && (b.failures < breakerThreshold || now.Before(b.openUntil)) {
+	thresh := b.threshold
+	if thresh <= 0 {
+		thresh = breakerThreshold
+	}
+	if !tk.probe && b.rampLimit == 0 && (b.failures < thresh || now.Before(b.openUntil)) {
 		return 0
 	}
 	pause := min(breakerMaxPause, breakerBasePause<<min(b.trips, 8))
@@ -266,14 +272,17 @@ func isSearchCeiling(ctx context.Context) bool {
 
 // callerLeft reports whether ctx ended because the caller cancelled or set a
 // shorter deadline than our indexer search ceiling. A DeadlineExceeded at the
-// search ceiling (or after defaultHTTPTimeout) means the indexer itself timed
-// out and must count against the circuit breaker.
-func callerLeft(ctx context.Context, elapsed time.Duration) bool {
+// search ceiling (or after ceiling / defaultHTTPTimeout) means the indexer
+// itself timed out and must count against the circuit breaker.
+func callerLeft(ctx context.Context, elapsed, ceiling time.Duration) bool {
 	err := ctx.Err()
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, context.DeadlineExceeded) && (isSearchCeiling(ctx) || elapsed >= defaultHTTPTimeout) {
+	if ceiling <= 0 {
+		ceiling = defaultHTTPTimeout
+	}
+	if errors.Is(err, context.DeadlineExceeded) && (isSearchCeiling(ctx) || elapsed >= ceiling) {
 		return false
 	}
 	return true
@@ -331,7 +340,7 @@ func (c *Client) guardSearch(ctx context.Context, hostURL string, adaptive bool,
 	res, err := do(rctx)
 	elapsed := time.Since(started)
 	releaseHost()
-	if err != nil && (errors.Is(err, core.ErrBudgetExhausted) || callerLeft(ctx, elapsed)) {
+	if err != nil && (errors.Is(err, core.ErrBudgetExhausted) || callerLeft(ctx, elapsed, ceiling)) {
 		// The caller went away, or a budget or rate-limit pause (which
 		// has its own back-off) refused the request: no verdict.
 		settled = true
