@@ -201,6 +201,53 @@ func (s *Store) ListEpisodeMonitors(ctx context.Context, catalogKey int64, onlyM
 	return out, rows.Err()
 }
 
+// ListEpisodeMonitorsByKeys returns episode monitors for all requested catalog
+// keys in batched queries, grouped by catalog_key in season/episode order.
+func (s *Store) ListEpisodeMonitorsByKeys(ctx context.Context, catalogKeys []int64, onlyMonitored bool) (map[int64][]EpisodeMonitor, error) {
+	out := make(map[int64][]EpisodeMonitor, len(catalogKeys))
+	if len(catalogKeys) == 0 {
+		return out, nil
+	}
+	const chunkSize = 5000
+	for start := 0; start < len(catalogKeys); start += chunkSize {
+		end := start + chunkSize
+		if end > len(catalogKeys) {
+			end = len(catalogKeys)
+		}
+		chunk := catalogKeys[start:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(chunk))
+		for i, k := range chunk {
+			args[i] = k
+		}
+		q := `SELECT catalog_key,season,episode,monitored,air_date FROM library_episode_monitors WHERE catalog_key IN (` + placeholders + `)`
+		if onlyMonitored {
+			q += ` AND monitored<>0`
+		}
+		rows, err := s.db.QueryContext(ctx, q+` ORDER BY catalog_key, season, episode`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var e EpisodeMonitor
+			var mon int
+			if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &mon, &e.AirDate); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			e.Monitored = mon != 0
+			out[e.CatalogKey] = append(out[e.CatalogKey], e)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
 // ApplyMonitorMode expands the monitor's mode over the supplied episode list
 // and stores the result, replacing the title's episode monitors.
 func (s *Store) ApplyMonitorMode(ctx context.Context, catalogKey int64, eps []EpisodeInfo) ([]EpisodeMonitor, error) {
@@ -295,6 +342,38 @@ func (s *Store) ReadyRelease(ctx context.Context, catalogKey int64, season, epis
 // episode and profile.
 func (s *Store) ListValidatedReleases(ctx context.Context, catalogKey int64) ([]ValidatedRelease, error) {
 	return s.queryReleases(ctx, `SELECT `+releaseCols+` FROM validated_releases WHERE catalog_key=? ORDER BY season, episode, quality_profile`, catalogKey)
+}
+
+// ListValidatedReleasesByKeys returns validated releases for all requested
+// catalog keys in batched queries, grouped by catalog_key in season, episode,
+// and quality_profile order.
+func (s *Store) ListValidatedReleasesByKeys(ctx context.Context, catalogKeys []int64) (map[int64][]ValidatedRelease, error) {
+	out := make(map[int64][]ValidatedRelease, len(catalogKeys))
+	if len(catalogKeys) == 0 {
+		return out, nil
+	}
+	const chunkSize = 5000
+	for start := 0; start < len(catalogKeys); start += chunkSize {
+		end := start + chunkSize
+		if end > len(catalogKeys) {
+			end = len(catalogKeys)
+		}
+		chunk := catalogKeys[start:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(chunk))
+		for i, k := range chunk {
+			args[i] = k
+		}
+		rels, err := s.queryReleases(ctx, `SELECT `+releaseCols+` FROM validated_releases WHERE catalog_key IN (`+placeholders+`) ORDER BY catalog_key, season, episode, quality_profile`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rels {
+			out[r.CatalogKey] = append(out[r.CatalogKey], r)
+		}
+	}
+	return out, nil
 }
 
 // ListDueReleases returns ready releases whose next_check_at has passed.

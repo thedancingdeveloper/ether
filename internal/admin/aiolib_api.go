@@ -267,6 +267,61 @@ func (h *Handler) aiolibTitleTags(ctx context.Context, catalogKey int64) ([]stri
 	return nil, nil
 }
 
+func (h *Handler) aiolibTitleTagsBatch(ctx context.Context, catalogKeys []int64) (map[int64][]string, error) {
+	out := make(map[int64][]string, len(catalogKeys))
+	if len(catalogKeys) == 0 {
+		return out, nil
+	}
+	if d := h.aiolibDeps(); d != nil && d.TitleTags != nil {
+		for _, k := range catalogKeys {
+			tags, err := d.TitleTags(ctx, k)
+			if err != nil {
+				h.log.Warn("aiolib title tags", "catalog_key", k, "err", err)
+				continue
+			}
+			out[k] = tags
+		}
+		return out, nil
+	}
+	if batchTagger, ok := h.deps.CatalogHelper.(interface {
+		TitleTagsBatch(context.Context, []core.RatingKey) (map[core.RatingKey][]string, error)
+	}); ok {
+		rks := make([]core.RatingKey, 0, len(catalogKeys))
+		for _, k := range catalogKeys {
+			rk := core.RatingKey(k)
+			if rk.Valid() {
+				rks = append(rks, rk)
+			}
+		}
+		if len(rks) == 0 {
+			return out, nil
+		}
+		byRK, err := batchTagger.TitleTagsBatch(ctx, rks)
+		if err != nil {
+			return nil, err
+		}
+		for rk, tags := range byRK {
+			out[int64(rk)] = tags
+		}
+		return out, nil
+	}
+	if tagger, ok := h.deps.CatalogHelper.(catalogTagger); ok {
+		for _, k := range catalogKeys {
+			rk := core.RatingKey(k)
+			if !rk.Valid() {
+				continue
+			}
+			tags, err := tagger.TitleTags(ctx, rk)
+			if err != nil {
+				h.log.Warn("aiolib title tags", "catalog_key", k, "err", err)
+				continue
+			}
+			out[k] = tags
+		}
+	}
+	return out, nil
+}
+
 func (h *Handler) aiolibWakeWorker() {
 	if d := h.aiolibDeps(); d != nil && d.Worker != nil {
 		d.Worker.Wake()
@@ -692,30 +747,44 @@ func (h *Handler) handleAIOLibListMonitors(w http.ResponseWriter, r *http.Reques
 		jobsByKey[j.CatalogKey] = append(jobsByKey[j.CatalogKey], j)
 	}
 
+	allKeys := make([]int64, 0, len(monitors))
+	showKeys := make([]int64, 0)
+	for _, m := range monitors {
+		allKeys = append(allKeys, m.CatalogKey)
+		if m.MediaType == aiolib.MediaShow {
+			showKeys = append(showKeys, m.CatalogKey)
+		}
+	}
+
+	tagsByKey, err := h.aiolibTitleTagsBatch(ctx, allKeys)
+	if err != nil {
+		h.log.Warn("aiolib title tags batch", "err", err)
+		tagsByKey = nil
+	}
+	epsByKey, err := st.ListEpisodeMonitorsByKeys(ctx, showKeys, false)
+	if err != nil {
+		h.log.Warn("aiolib list episode monitors batch", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to list episode monitors")
+		return
+	}
+	relsByKey, err := st.ListValidatedReleasesByKeys(ctx, allKeys)
+	if err != nil {
+		h.log.Warn("aiolib list validated releases batch", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to list validated releases")
+		return
+	}
+
 	items := make([]aiolibMonitorView, 0, len(monitors))
 	for _, m := range monitors {
-		tags, err := h.aiolibTitleTags(ctx, m.CatalogKey)
-		if err != nil {
-			h.log.Warn("aiolib title tags", "catalog_key", m.CatalogKey, "err", err)
-		}
+		tags := tagsByKey[m.CatalogKey]
 		if tagFilter != "" && !hasTagFold(tags, tagFilter) {
 			continue
 		}
 		var eps []aiolib.EpisodeMonitor
 		if m.MediaType == aiolib.MediaShow {
-			eps, err = st.ListEpisodeMonitors(ctx, m.CatalogKey, false)
-			if err != nil {
-				h.log.Warn("aiolib list episode monitors", "catalog_key", m.CatalogKey, "err", err)
-				writeError(w, http.StatusInternalServerError, "internal", "failed to list episode monitors")
-				return
-			}
+			eps = epsByKey[m.CatalogKey]
 		}
-		rels, err := st.ListValidatedReleases(ctx, m.CatalogKey)
-		if err != nil {
-			h.log.Warn("aiolib list validated releases", "catalog_key", m.CatalogKey, "err", err)
-			writeError(w, http.StatusInternalServerError, "internal", "failed to list validated releases")
-			return
-		}
+		rels := relsByKey[m.CatalogKey]
 		view := buildMonitorView(m, eps, rels, jobsByKey[m.CatalogKey], tags)
 		if statusFilter != "" && view.Status != statusFilter {
 			continue

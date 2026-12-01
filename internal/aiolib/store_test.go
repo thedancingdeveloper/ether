@@ -537,3 +537,82 @@ func TestMigrationTranslatesToPostgres(t *testing.T) {
 		t.Fatalf("aio_library registered at version %d, want 1", v)
 	}
 }
+
+func TestBatchLookupByKeys(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.UpsertMonitor(ctx, Monitor{CatalogKey: 100, MediaType: MediaShow, MonitorMode: ModeAll}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertMonitor(ctx, Monitor{CatalogKey: 200, MediaType: MediaShow, MonitorMode: ModeAll}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertMonitor(ctx, Monitor{CatalogKey: 300, MediaType: MediaMovie}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.SetEpisodeMonitors(ctx, []EpisodeMonitor{
+		{CatalogKey: 100, Season: 1, Episode: 2, Monitored: false},
+		{CatalogKey: 100, Season: 1, Episode: 1, Monitored: true},
+		{CatalogKey: 200, Season: 2, Episode: 1, Monitored: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	epsAll, err := s.ListEpisodeMonitorsByKeys(ctx, []int64{100, 200, 300}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(epsAll[100]) != 2 || epsAll[100][0].Episode != 1 || epsAll[100][1].Episode != 2 {
+		t.Fatalf("epsAll[100] = %+v", epsAll[100])
+	}
+	if len(epsAll[200]) != 1 || epsAll[200][0].Season != 2 {
+		t.Fatalf("epsAll[200] = %+v", epsAll[200])
+	}
+	if len(epsAll[300]) != 0 {
+		t.Fatalf("epsAll[300] = %+v, want empty", epsAll[300])
+	}
+
+	epsMon, err := s.ListEpisodeMonitorsByKeys(ctx, []int64{100, 200}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(epsMon[100]) != 1 || epsMon[100][0].Episode != 1 {
+		t.Fatalf("epsMon[100] = %+v", epsMon[100])
+	}
+
+	if _, err := s.UpsertValidatedRelease(ctx, ValidatedRelease{
+		CatalogKey: 100, Season: 1, Episode: 1, ReleaseID: "r1", NZBBlobKey: "b1", QualityProfile: "hd",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertValidatedRelease(ctx, ValidatedRelease{
+		CatalogKey: 300, Season: 0, Episode: 0, ReleaseID: "r2", NZBBlobKey: "b2", QualityProfile: "4k",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rels, err := s.ListValidatedReleasesByKeys(ctx, []int64{100, 200, 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rels[100]) != 1 || rels[100][0].ReleaseID != "r1" {
+		t.Fatalf("rels[100] = %+v", rels[100])
+	}
+	if len(rels[200]) != 0 {
+		t.Fatalf("rels[200] = %+v, want empty", rels[200])
+	}
+	if len(rels[300]) != 1 || rels[300][0].ReleaseID != "r2" {
+		t.Fatalf("rels[300] = %+v", rels[300])
+	}
+
+	emptyEps, err := s.ListEpisodeMonitorsByKeys(ctx, nil, false)
+	if err != nil || len(emptyEps) != 0 {
+		t.Fatalf("empty eps: %v %v", emptyEps, err)
+	}
+	emptyRels, err := s.ListValidatedReleasesByKeys(ctx, nil)
+	if err != nil || len(emptyRels) != 0 {
+		t.Fatalf("empty rels: %v %v", emptyRels, err)
+	}
+}
