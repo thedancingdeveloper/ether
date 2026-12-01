@@ -78,6 +78,7 @@ func (a *App) buildAdmin() http.Handler {
 		Config:           a.cfg,
 		Frontends:        a.frontends.control,
 		FrontendAPIKeys:  a.mustAPIKeyStore(),
+		AdminTokens:      a.mustAdminTokenStore(),
 		Vela:             a.velaManager(),
 		VelaSkins:        a.velaSkinsAdmin(),
 		Extensions:       a.extensionHandlers(),

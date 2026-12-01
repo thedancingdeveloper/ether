@@ -136,6 +136,7 @@ type Deps struct {
 	UploadVelaIcon     func(context.Context, io.Reader) (VelaAppIcon, error)
 	Frontends          FrontendAdmin
 	FrontendAPIKeys    FrontendAPIKeys
+	AdminTokens        AdminTokenStore
 	FavoritesMirror    FavoritesMirror
 	NotInterested      NotInterestedPortal
 	ViewerAlerts       ViewerAlertPreferences
@@ -536,6 +537,9 @@ func (h *Handler) routes() *route.Mux {
 	api("PUT /api/frontends/{id}/enabled", h.frontendToggle)
 	api("GET /api/frontends/{id}/api-keys", h.frontendAPIKeys)
 	api("DELETE /api/frontends/{id}/api-keys/{keyId}", h.frontendAPIKeyRevoke)
+	api("GET /api/admin/tokens", h.handleListAdminTokens)
+	api("POST /api/admin/tokens", h.handleCreateAdminToken)
+	api("DELETE /api/admin/tokens/{id}", h.handleRevokeAdminToken)
 	api("GET /api/poster-folders", h.posterFolders)
 	api("GET /api/posters/status", h.posterStatus)
 	api("POST /api/posters/clear", h.clearPosters)

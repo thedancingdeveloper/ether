@@ -187,6 +187,7 @@ type App struct {
 	prowlarrMu     sync.Mutex
 	apiKeysMu      sync.Mutex
 	apiKeys        *identity.APIKeys
+	adminTokens    *identity.AdminTokens
 	prowlarrState  string
 	prowlarrKept   bool
 	proxyGen       uint64

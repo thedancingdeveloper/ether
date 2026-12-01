@@ -33,6 +33,23 @@ func (a *App) mustAPIKeyStore() *identity.APIKeys {
 	return k
 }
 
+func (a *App) mustAdminTokenStore() *identity.AdminTokens {
+	a.apiKeysMu.Lock()
+	defer a.apiKeysMu.Unlock()
+	if a.adminTokens != nil {
+		return a.adminTokens
+	}
+	if a.db == nil || a.users == nil {
+		return nil
+	}
+	t, err := identity.NewAdminTokens(a.db, a.users, nil)
+	if err != nil {
+		return nil
+	}
+	a.adminTokens = t
+	return t
+}
+
 func (a *App) viewerAdmin(local *identity.Local, grants *identity.Grants) frontend.ViewerAdmin {
 	if a == nil || a.users == nil || local == nil {
 		return nil
