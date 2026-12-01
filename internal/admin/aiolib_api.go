@@ -194,6 +194,8 @@ func (h *Handler) aiolibRoutes(api func(string, http.HandlerFunc)) {
 	api("POST /api/library/import/arr", h.handleAIOLibImportArr)
 	api("GET /api/library/arr/sync", h.handleAIOLibGetArrSync)
 	api("PUT /api/library/arr/sync", h.handleAIOLibPutArrSync)
+	api("POST /api/library/arr/sync/{id}/test", h.handleAIOLibTestArrSync)
+	api("POST /api/library/arr/sync/{id}/run", h.handleAIOLibRunArrSync)
 }
 
 func (h *Handler) aiolibDeps() *AIOLibraryDeps {

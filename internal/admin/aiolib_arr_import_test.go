@@ -226,3 +226,120 @@ func TestAIOLibImportArrRadarrAndSonarrEndpoints(t *testing.T) {
 		t.Fatalf("logs leaked api key: %s", logs.String())
 	}
 }
+
+func TestAIOLibArrSyncEndpoints(t *testing.T) {
+	const radarrSecret = "env-radarr-secret-xyz"
+	radarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != radarrSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/api/v3/movie" {
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"title": "Arrival", "year": 2016, "tmdbId": 329865, "monitored": true},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer radarr.Close()
+
+	t.Setenv("ETHER_RADARR_URL", radarr.URL)
+	t.Setenv("ETHER_RADARR_API_KEY", radarrSecret)
+
+	clk := newAIOLibClock()
+	aioStore, err := aiolib.NewStore(store.OpenTest(t), clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgStore := newStore(t, func(c *config.Config) {
+		seededConfig(c)
+		c.SetupComplete = true
+	})
+	sched, err := aiolib.NewArrSyncScheduler(aiolib.ArrSyncDeps{
+		Store:      aioStore,
+		Sources:    func() []aiolib.ArrSyncSourceConfig { return nil },
+		HTTPClient: radarr.Client(),
+	}, aiolib.ArrSyncOptions{Now: clk.now})
+	if err != nil {
+		t.Fatalf("NewArrSyncScheduler: %v", err)
+	}
+
+	h := admin.NewHandler(admin.Deps{
+		Config:       cfgStore,
+		IsOwnerToken: storedOwner(cfgStore),
+		AIOLibrary: &admin.AIOLibraryDeps{
+			Store:         aioStore,
+			Now:           clk.now,
+			ArrHTTPClient: radarr.Client(),
+			ArrSync:       sched,
+		},
+	})
+
+	doAuthed := func(method, path string) *httptest.ResponseRecorder {
+		r := req(method, path, "")
+		r.Header.Set("Authorization", "Bearer "+ownerToken)
+		return serve(h, r)
+	}
+
+	// GET /ether/api/library/arr/sync returns env-radarr with envManaged=true.
+	rec := doAuthed(http.MethodGet, "/ether/api/library/arr/sync")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /ether/api/library/arr/sync status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), radarrSecret) {
+		t.Fatalf("GET /ether/api/library/arr/sync leaked secret")
+	}
+	var listResp struct {
+		Sources []struct {
+			ID         string `json:"id"`
+			Type       string `json:"type"`
+			URL        string `json:"url"`
+			EnvManaged bool   `json:"envManaged"`
+		} `json:"sources"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(listResp.Sources) != 1 || listResp.Sources[0].ID != "env-radarr" || !listResp.Sources[0].EnvManaged {
+		t.Fatalf("unexpected sources: %+v", listResp.Sources)
+	}
+
+	// POST /ether/api/library/arr/sync/env-radarr/test succeeds.
+	rec = doAuthed(http.MethodPost, "/ether/api/library/arr/sync/env-radarr/test")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST test status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var testResp struct {
+		OK      bool `json:"ok"`
+		Fetched int  `json:"fetched"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &testResp); err != nil {
+		t.Fatalf("decode test: %v", err)
+	}
+	if !testResp.OK || testResp.Fetched != 1 {
+		t.Fatalf("unexpected test response: %+v", testResp)
+	}
+
+	// POST /ether/api/library/arr/sync/env-radarr/run syncs and updates status.
+	rec = doAuthed(http.MethodPost, "/ether/api/library/arr/sync/env-radarr/run")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST run status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var runResp struct {
+		Result aiolib.ArrImportResult      `json:"result"`
+		Status *aiolib.ArrSyncSourceStatus `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &runResp); err != nil {
+		t.Fatalf("decode run: %v", err)
+	}
+	if runResp.Result.Imported != 1 || runResp.Status == nil || runResp.Status.LastImported != 1 {
+		t.Fatalf("unexpected run response: %+v", runResp)
+	}
+
+	// Unknown ID returns 404.
+	rec = doAuthed(http.MethodPost, "/ether/api/library/arr/sync/nonexistent/test")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown id status = %d, want 404", rec.Code)
+	}
+}

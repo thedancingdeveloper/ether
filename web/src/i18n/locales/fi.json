@@ -2007,6 +2007,7 @@
   "m_058ff13cc83d1a": "Esto poistettu",
   "m_05903207c8a59d": "Aakkosjärjestys",
   "m_0592c35d2e4f1f": "Näytä kokoelmat napsautettavina kortteina.",
+  "m_05932e5109361a": "Määritetty ympäristömuuttujilla",
   "m_0593ded0e23c31": "Bebas Neue",
   "m_05949b92a15002": "Sulje keskeytetty suoratoisto ajan jälkeen",
   "m_0594cadb79b819": "Lähteen järjestys",
@@ -3697,6 +3698,7 @@
   "m_0a67cd1d2c97a9": "Tämän kanavan lähde",
   "m_0a67fd5c0cf752": "Hylätäänkö tallentamattomat muutokset?",
   "m_0a68c0c4b1285f": "Etsi katselijaa…",
+  "m_0a68ee228e6bb2": "Piilota sisäänrakennetut globaalit TMDB-kirjastot Kirjastoista ja navigoinnista.",
   "m_0a6b302f60b1c7": "Jaettu",
   "m_0a6b3703078971": "Ei vielä julkaistu plex.tv:hen",
   "m_0a6bc7c9b727a1": {
@@ -3999,6 +4001,7 @@
   "m_0b3867a3945520": "Jätä tyhjäksi käyttääksesi osoitetta {url}.",
   "m_0b38fa169ff9ad": "Oppaan tyyppi",
   "m_0b38fa475ec208": "Anna kokonaisluku väliltä 1–1000 tai jätä tyhjäksi.",
+  "m_0b3a0ccb95c7f0": "Synkronoi seurattuja elokuvia Radarrista kirjastoosi.",
   "m_0b3a247731b7b5": "Vaiheen asetukset",
   "m_0b3aac19ec5f77": "{held}/{aired} esitettyä jaksoa on palvelimella {server}. Puuttuu:",
   "m_0b3c22e442c0c0": "Käyttäjätunnukset",
@@ -4230,6 +4233,7 @@
   "m_0beab1918acd6a": "Synkronoidaan… {titles} nimikettä tarkistettu",
   "m_0bebaf64f71c56": "Välimuisti täynnä",
   "m_0bec4250e4671f": "Flow luotu — ”{channel}” hälyttää nyt sen kautta",
+  "m_0bec9c4e0144b2": "Viimeksi synkronoitu {time}",
   "m_0bed4b4174ddce": "Juliste ({language})",
   "m_0bedaccd8d53b7": "kuka tahansa, mikä tahansa laite",
   "m_0beddd3717dc16": "Kaikki katselijat käyttävät näitä, ellei heidän profiilinsa määritä omia.",
@@ -4364,6 +4368,10 @@
   "m_0c52b7d0d875d5": "Lähteet",
   "m_0c533ec1005ec9": "Kaikki ajettiin ongelmitta",
   "m_0c5348edd7d945": "Kaverit ({count})",
+  "m_0c535002b77e6d": {
+    "one": "Sonarr yhdistetty ({count} sarja)",
+    "other": "Sonarr yhdistetty ({count} sarjaa)"
+  },
   "m_0c540cc8b9d797": "Ei näy juuri nyt · {count}",
   "m_0c548d5439a602": "Vela näyttää jokaisen ryhmän ohjelmaoppaan välilehtenä.",
   "m_0c578150f64ddb": "Ihmiset kirjautuvat sisään Ether-katselijatilillään.",
@@ -5556,6 +5564,7 @@
   "m_0fa624d3677616": "Solmun paino",
   "m_0fa628f1526390": "Asennetaan tänä yönä klo {start}–{end}, kun kukaan ei katso.",
   "m_0fa746418ab0ee": "asetukset integraatiot",
+  "m_0fa7a8d3fe2fe5": "Yhdistetyt Sonarr- ja Radarr-instanssit synkronoivat seurattuja nimikkeitä kirjastoosi.",
   "m_0fa949053bdee8": "Omat kokoelmasi",
   "m_0faa7000050bfb": "Lionsgate",
   "m_0fabc6579714ef": "Ota uudet ryhmät mukaan automaattisesti",
@@ -5718,6 +5727,7 @@
     "other": "{count} yritystä"
   },
   "m_1019e9ee965558": "Virallinen elokuvasarjan kuvitus, kun lähde on TMDB-kokoelma.",
+  "m_101ac7091582cc": "Synkronointivirhe",
   "m_101c9c94687ae0": "Pimeä rikos Skandinaviasta.",
   "m_101d0fc9bcf4fd": "Tuotu lähteestä {name}",
   "m_101e6e06889968": "Miten tämä kanava näkyy jokaisen katselijan oppaassa heidän nimellään.",
@@ -6754,6 +6764,10 @@
   "m_12d0e70c86102c": "Ladattu data",
   "m_12d19c79b0d777": "Identiteetti",
   "m_12d3a2a1fe8cc3": "Kohteen {name} toiminnot",
+  "m_12d412f8abb18d": {
+    "one": "Synkronoitiin {count} elokuva Radarrista",
+    "other": "Synkronoitiin {count} elokuvaa Radarrista"
+  },
   "m_12d47acfbc19a4": "Kääntyy; asennustarkistuksessa on huomautuksia",
   "m_12d4b052fd24e2": "Valitse elokuva tai sarja. Ether selittää tarkalleen, miksi se on piilotettu Plex-sovelluksissa tai näkyy edelleen, sen perusteella mitä se tietää palvelimesta {server}.",
   "m_12d529b2914296": "Poista tumma sanalogo",
@@ -7764,6 +7778,10 @@
   "m_15ba4477efba7e": "Se on pois päältä, joten Ether ei käytä sitä.",
   "m_15ba73a802eb25": "henkilö",
   "m_15bc9a7fd2b8a1": "Aatto ja kolme päivää",
+  "m_15bdbc4517350a": {
+    "one": "Radarr yhdistetty ({count} elokuva)",
+    "other": "Radarr yhdistetty ({count} elokuvaa)"
+  },
   "m_15bdefc0e245b4": {
     "one": "Poistetaanko {count} nimike kirjastosta?",
     "other": "Poistetaanko {count} nimikettä kirjastosta?"
@@ -9223,6 +9241,10 @@
   "m_19b37237967b11": "Nyt",
   "m_19b3d1fd661233": "Painotettu yhdistelmä",
   "m_19b437fd0d1112": "Siirry: Plex Media Server -synkronointi",
+  "m_19b5a8a1cdf789": {
+    "one": "Synkronoitiin {count} sarja Sonarrista",
+    "other": "Synkronoitiin {count} sarjaa Sonarrista"
+  },
   "m_19b7186a33efa5": "Ei tilitietoja",
   "m_19b79a9bda836d": "{viewer} TV",
   "m_19b7ddc9dbfacf": "{count}× aikana {window}",
@@ -11012,6 +11034,7 @@
   "m_1ecb48a4115435": "enintään {height}",
   "m_1ecbc1fa7361a1": "Nimike ei ole saatavilla",
   "m_1ecbf8dc2a3a7d": "{field} on jokin näistä: {value}",
+  "m_1ecc16d36d8c7e": "Synkronoi seurattuja tv-sarjoja ja jaksoja Sonarrista kirjastoosi.",
   "m_1eccf0a5743c0b": "Tuntematon laite",
   "m_1ecdb016bcc205": "sekuntia",
   "m_1ed17baa717b59": "violetti",

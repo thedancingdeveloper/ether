@@ -2007,6 +2007,7 @@
   "m_058ff13cc83d1a": "Spärr rensad",
   "m_05903207c8a59d": "Alfabetisk",
   "m_0592c35d2e4f1f": "Visa samlingar som klickbara kort.",
+  "m_05932e5109361a": "Konfigurerad via miljö",
   "m_0593ded0e23c31": "Bebas Neue",
   "m_05949b92a15002": "Stäng en pausad ström efter",
   "m_0594cadb79b819": "Källans ordning",
@@ -3697,6 +3698,7 @@
   "m_0a67cd1d2c97a9": "Den här kanalens källa",
   "m_0a67fd5c0cf752": "Förkasta osparade ändringar?",
   "m_0a68c0c4b1285f": "Hitta en tittare…",
+  "m_0a68ee228e6bb2": "Dölj de inbyggda globala TMDB-biblioteken från Bibliotek och navigering.",
   "m_0a6b302f60b1c7": "Delad",
   "m_0a6b3703078971": "Inte publicerad på plex.tv ännu",
   "m_0a6bc7c9b727a1": {
@@ -3999,6 +4001,7 @@
   "m_0b3867a3945520": "Lämna tomt för att använda {url}.",
   "m_0b38fa169ff9ad": "Guidetyp",
   "m_0b38fa475ec208": "Ange ett heltal från 1 till 1000 eller lämna tomt.",
+  "m_0b3a0ccb95c7f0": "Synkroniserar bevakade filmer från Radarr till ditt bibliotek.",
   "m_0b3a247731b7b5": "Steginställningar",
   "m_0b3aac19ec5f77": "{held} av {aired} sända avsnitt finns på {server}. Saknas:",
   "m_0b3c22e442c0c0": "Användarnamn",
@@ -4230,6 +4233,7 @@
   "m_0beab1918acd6a": "Synkroniserar… {titles} titlar kontrollerade",
   "m_0bebaf64f71c56": "Cachen är full",
   "m_0bec4250e4671f": "Flow skapat — ”{channel}” varnar nu via det",
+  "m_0bec9c4e0144b2": "Senast synkroniserad {time}",
   "m_0bed4b4174ddce": "Affisch ({language})",
   "m_0bedaccd8d53b7": "alla, valfri enhet",
   "m_0beddd3717dc16": "Alla tittare använder dessa om inte deras profil anger egna.",
@@ -4364,6 +4368,10 @@
   "m_0c52b7d0d875d5": "Källor",
   "m_0c533ec1005ec9": "Allt kördes utan fel",
   "m_0c5348edd7d945": "Vänner ({count})",
+  "m_0c535002b77e6d": {
+    "one": "Sonarr ansluten ({count} serie)",
+    "other": "Sonarr ansluten ({count} serier)"
+  },
   "m_0c540cc8b9d797": "Visas inte just nu · {count}",
   "m_0c548d5439a602": "Vela visar varje grupp som en flik i guiden.",
   "m_0c578150f64ddb": "Personer loggar in med sitt Ether-tittarkonto.",
@@ -5556,6 +5564,7 @@
   "m_0fa624d3677616": "Nodens vikt",
   "m_0fa628f1526390": "Installeras i natt mellan {start} och {end}, när ingen tittar.",
   "m_0fa746418ab0ee": "inställningar integrationer",
+  "m_0fa7a8d3fe2fe5": "Anslutna Sonarr- och Radarr-instanser som synkroniserar bevakade titlar till ditt bibliotek.",
   "m_0fa949053bdee8": "Dina samlingar",
   "m_0faa7000050bfb": "Lionsgate",
   "m_0fabc6579714ef": "Ta med nya grupper automatiskt",
@@ -5718,6 +5727,7 @@
     "other": "{count} försök"
   },
   "m_1019e9ee965558": "Officiellt franchiseomslag när källan är en TMDB-samling.",
+  "m_101ac7091582cc": "Synkroniseringsfel",
   "m_101c9c94687ae0": "Mörk kriminalitet från Skandinavien.",
   "m_101d0fc9bcf4fd": "Importerat från {name}",
   "m_101e6e06889968": "Hur den här kanalen visas i varje tittares guide med deras namn.",
@@ -6754,6 +6764,10 @@
   "m_12d0e70c86102c": "Nedladdad data",
   "m_12d19c79b0d777": "Identitet",
   "m_12d3a2a1fe8cc3": "Åtgärder för {name}",
+  "m_12d412f8abb18d": {
+    "one": "Synkroniserade {count} film från Radarr",
+    "other": "Synkroniserade {count} filmer från Radarr"
+  },
   "m_12d47acfbc19a4": "Kompilerar; installationskontrollen har anmärkningar",
   "m_12d4b052fd24e2": "Välj en film eller serie. Ether förklarar exakt varför den är dold i Plex-appar eller fortfarande visas, utifrån vad den vet om {server}.",
   "m_12d529b2914296": "Ta bort mörkt ordmärke",
@@ -7764,6 +7778,10 @@
   "m_15ba4477efba7e": "Det är avstängt, så Ether använder det inte.",
   "m_15ba73a802eb25": "person",
   "m_15bc9a7fd2b8a1": "Högtidsaftonen och tre högtidsdagar",
+  "m_15bdbc4517350a": {
+    "one": "Radarr ansluten ({count} film)",
+    "other": "Radarr ansluten ({count} filmer)"
+  },
   "m_15bdefc0e245b4": {
     "one": "Ta bort {count} titel från biblioteket?",
     "other": "Ta bort {count} titlar från biblioteket?"
@@ -9223,6 +9241,10 @@
   "m_19b37237967b11": "Nu",
   "m_19b3d1fd661233": "Viktad blandning",
   "m_19b437fd0d1112": "Gå till Plex Media Server-synkronisering",
+  "m_19b5a8a1cdf789": {
+    "one": "Synkroniserade {count} serie från Sonarr",
+    "other": "Synkroniserade {count} serier från Sonarr"
+  },
   "m_19b7186a33efa5": "Inga kontouppgifter",
   "m_19b79a9bda836d": "{viewer} TV",
   "m_19b7ddc9dbfacf": "{count}× inom {window}",
@@ -11012,6 +11034,7 @@
   "m_1ecb48a4115435": "upp till {height}",
   "m_1ecbc1fa7361a1": "Otillgänglig titel",
   "m_1ecbf8dc2a3a7d": "{field} är någon av {value}",
+  "m_1ecc16d36d8c7e": "Synkroniserar bevakade TV-serier och avsnitt från Sonarr till ditt bibliotek.",
   "m_1eccf0a5743c0b": "Okänd enhet",
   "m_1ecdb016bcc205": "sekunder",
   "m_1ed17baa717b59": "violett",

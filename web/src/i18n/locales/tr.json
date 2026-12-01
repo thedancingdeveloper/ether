@@ -2007,6 +2007,7 @@
   "m_058ff13cc83d1a": "Kilitleme temizlendi",
   "m_05903207c8a59d": "Alfabetik",
   "m_0592c35d2e4f1f": "Koleksiyonları tıklanabilir kartlar olarak göster.",
+  "m_05932e5109361a": "Ortam değişkenleriyle yapılandırıldı",
   "m_0593ded0e23c31": "Bebas Neue",
   "m_05949b92a15002": "Duraklatılmış yayını şu süreden sonra kapat",
   "m_0594cadb79b819": "Kaynak sırası",
@@ -3697,6 +3698,7 @@
   "m_0a67cd1d2c97a9": "Bu kanalın kaynağı",
   "m_0a67fd5c0cf752": "Kaydedilmemiş değişiklikler atılsın mı?",
   "m_0a68c0c4b1285f": "İzleyici bul…",
+  "m_0a68ee228e6bb2": "Yerleşik genel TMDB kitaplıklarını Kitaplıklar ve gezinmeden gizleyin.",
   "m_0a6b302f60b1c7": "Paylaşılan",
   "m_0a6b3703078971": "Henüz plex.tv'de yayımlanmadı",
   "m_0a6bc7c9b727a1": {
@@ -3999,6 +4001,7 @@
   "m_0b3867a3945520": "{url} kullanmak için boş bırakın.",
   "m_0b38fa169ff9ad": "Rehber türü",
   "m_0b38fa475ec208": "1 ile 1000 arasında bir tam sayı girin veya boş bırakın.",
+  "m_0b3a0ccb95c7f0": "Radarr'daki izlenen filmleri kitaplığınızla eşitler.",
   "m_0b3a247731b7b5": "Adım ayarları",
   "m_0b3aac19ec5f77": "Yayınlanan {aired} bölümün {held} tanesi {server} üzerinde. Eksik:",
   "m_0b3c22e442c0c0": "Kullanıcı adları",
@@ -4230,6 +4233,7 @@
   "m_0beab1918acd6a": "Eşitleniyor… {titles} içerik kontrol edildi",
   "m_0bebaf64f71c56": "Önbellek dolu",
   "m_0bec4250e4671f": "Flow oluşturuldu — “{channel}” artık bunun üzerinden uyarıyor",
+  "m_0bec9c4e0144b2": "Son eşitleme: {time}",
   "m_0bed4b4174ddce": "Poster ({language})",
   "m_0bedaccd8d53b7": "herkes, herhangi bir cihaz",
   "m_0beddd3717dc16": "Profili kendininkini belirlemedikçe her izleyici bunları kullanır.",
@@ -4358,6 +4362,10 @@
   "m_0c52b7d0d875d5": "Kaynaklar",
   "m_0c533ec1005ec9": "Her şey sorunsuz çalıştı",
   "m_0c5348edd7d945": "Arkadaşlar ({count})",
+  "m_0c535002b77e6d": {
+    "one": "Sonarr bağlandı ({count} dizi)",
+    "other": "Sonarr bağlandı ({count} dizi)"
+  },
   "m_0c540cc8b9d797": "Şu anda gösterilmiyor · {count}",
   "m_0c548d5439a602": "Vela her grubu bir rehber sekmesi olarak gösterir.",
   "m_0c578150f64ddb": "Kişiler Ether izleyici hesaplarıyla oturum açar.",
@@ -5547,6 +5555,7 @@
   "m_0fa624d3677616": "Düğüm ağırlığı",
   "m_0fa628f1526390": "Bu gece {start} ile {end} arasında, kimse izlemediğinde yüklenir.",
   "m_0fa746418ab0ee": "ayarlar entegrasyonlar",
+  "m_0fa7a8d3fe2fe5": "İzlenen içerikleri kitaplığınızla eşitleyen bağlı Sonarr ve Radarr örnekleri.",
   "m_0fa949053bdee8": "Koleksiyonlarınız",
   "m_0faa7000050bfb": "Lionsgate",
   "m_0fabc6579714ef": "Yeni grupları otomatik dahil et",
@@ -5709,6 +5718,7 @@
     "other": "{count} deneme"
   },
   "m_1019e9ee965558": "Kaynak bir TMDB koleksiyonuysa resmi seri görseli.",
+  "m_101ac7091582cc": "Eşitleme hatası",
   "m_101c9c94687ae0": "İskandinavya'dan kara suç.",
   "m_101d0fc9bcf4fd": "{name} kaynağından içe aktarıldı",
   "m_101e6e06889968": "Bu kanalın her izleyicinin rehberinde kendi adıyla nasıl görüneceği.",
@@ -6745,6 +6755,10 @@
   "m_12d0e70c86102c": "İndirilen veri",
   "m_12d19c79b0d777": "Kimlik",
   "m_12d3a2a1fe8cc3": "{name} işlemleri",
+  "m_12d412f8abb18d": {
+    "one": "Radarr'dan {count} film eşitlendi",
+    "other": "Radarr'dan {count} film eşitlendi"
+  },
   "m_12d47acfbc19a4": "Derleniyor; kurulum denetiminde notlar var",
   "m_12d4b052fd24e2": "Bir film veya dizi seçin. Ether, {server} hakkında bildiklerine dayanarak neden Plex uygulamalarında gizli olduğunu veya hâlâ göründüğünü tam olarak açıklar.",
   "m_12d529b2914296": "Koyu yazı logosunu kaldır",
@@ -7755,6 +7769,10 @@
   "m_15ba4477efba7e": "Kapalı, bu yüzden Ether onu kullanmıyor.",
   "m_15ba73a802eb25": "kişi",
   "m_15bc9a7fd2b8a1": "Arife ve bayramın üç günü",
+  "m_15bdbc4517350a": {
+    "one": "Radarr bağlandı ({count} film)",
+    "other": "Radarr bağlandı ({count} film)"
+  },
   "m_15bdefc0e245b4": {
     "one": "{count} başlık kitaplıktan kaldırılsın mı?",
     "other": "{count} başlık kitaplıktan kaldırılsın mı?"
@@ -9211,6 +9229,10 @@
   "m_19b37237967b11": "Şimdi",
   "m_19b3d1fd661233": "Ağırlıklı karışım",
   "m_19b437fd0d1112": "Plex Media Server senkronizasyonu sayfasına git",
+  "m_19b5a8a1cdf789": {
+    "one": "Sonarr'dan {count} dizi eşitlendi",
+    "other": "Sonarr'dan {count} dizi eşitlendi"
+  },
   "m_19b7186a33efa5": "Hesap bilgisi yok",
   "m_19b79a9bda836d": "{viewer} TV",
   "m_19b7ddc9dbfacf": "{window} içinde {count}×",
@@ -11000,6 +11022,7 @@
   "m_1ecb48a4115435": "en fazla {height}",
   "m_1ecbc1fa7361a1": "Kullanılamayan yapım",
   "m_1ecbf8dc2a3a7d": "{field}: {value} değerlerinden biri",
+  "m_1ecc16d36d8c7e": "Sonarr'daki izlenen dizileri ve bölümleri kitaplığınızla eşitler.",
   "m_1eccf0a5743c0b": "Bilinmeyen cihaz",
   "m_1ecdb016bcc205": "saniye",
   "m_1ed17baa717b59": "menekşe",

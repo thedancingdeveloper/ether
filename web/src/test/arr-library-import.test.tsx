@@ -105,8 +105,12 @@ describe("ArrLibraryImport", () => {
   });
 
   it("opens the Sonarr drawer from the IntegrationAppCard grid and clears API key on close", async () => {
-    const fetch = vi.fn(async () =>
-      jsonResponse({
+    const fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/library/arr/sync")) {
+        return jsonResponse({ sources: [], status: {} });
+      }
+      return jsonResponse({
         type: "sonarr",
         dry_run: false,
         fetched: 1,
@@ -132,13 +136,11 @@ describe("ArrLibraryImport", () => {
             queued: 6,
           },
         ],
-      }),
-    );
+      });
+    });
     vi.stubGlobal("fetch", fetch);
 
     render(<ArrLibraryImportCards />);
-    // Mounting the cards never triggers any background network call.
-    expect(fetch).not.toHaveBeenCalled();
 
     const sonarrCard = screen.getByRole("article", { name: "Sonarr" });
     fireEvent.click(within(sonarrCard).getByRole("button", { name: /Import shows/ }));
@@ -170,6 +172,117 @@ describe("ArrLibraryImport", () => {
     fireEvent.click(within(radarrCard).getByRole("button", { name: /Import movies/ }));
     const reopened = await screen.findByRole("dialog", { name: "Import from Sonarr or Radarr" });
     expect(within(reopened).getByLabelText("API key")).toHaveValue("");
+  });
+
+  it("renders connected Sonarr and Radarr service cards with status, counts, Test, and Sync now", async () => {
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/library/arr/sync") && (!init?.method || init.method === "GET")) {
+        return jsonResponse({
+          sources: [
+            {
+              id: "env-sonarr",
+              type: "sonarr",
+              name: "Sonarr",
+              url: "http://sonarr.internal:8989",
+              enabled: true,
+              envManaged: true,
+            },
+            {
+              id: "radarr-gui",
+              type: "radarr",
+              name: "Radarr",
+              url: "http://radarr.internal:7878",
+              enabled: true,
+              envManaged: false,
+            },
+          ],
+          status: {
+            "env-sonarr": {
+              id: "env-sonarr",
+              type: "sonarr",
+              last_success_at: "2026-12-01T09:00:00Z",
+              last_imported: 12,
+              last_episodes_imported: 140,
+            },
+            "radarr-gui": {
+              id: "radarr-gui",
+              type: "radarr",
+              last_success_at: "2026-12-01T09:05:00Z",
+              last_imported: 42,
+            },
+          },
+        });
+      }
+      if (url.endsWith("/library/arr/sync/env-sonarr/test")) {
+        return jsonResponse({
+          ok: true,
+          id: "env-sonarr",
+          type: "sonarr",
+          fetched: 12,
+          imported: 12,
+          episodes_imported: 140,
+        });
+      }
+      if (url.endsWith("/library/arr/sync/env-sonarr/run")) {
+        return jsonResponse({
+          result: {
+            type: "sonarr",
+            dry_run: false,
+            fetched: 13,
+            imported: 13,
+            created: 1,
+            updated: 12,
+            episodes_imported: 150,
+            episodes_monitored: 150,
+            queued: 1,
+            skipped_unmonitored: 0,
+            skipped_missing_id: 0,
+            items: [],
+          },
+          status: {
+            id: "env-sonarr",
+            type: "sonarr",
+            last_success_at: "2026-12-01T09:30:00Z",
+            last_imported: 13,
+            last_episodes_imported: 150,
+          },
+        });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetch);
+
+    render(<ArrLibraryImportCards />);
+
+    await screen.findByText("Configured via environment");
+    const sonarrCard = screen.getByRole("article", { name: "Sonarr" });
+    expect(within(sonarrCard).getByText("Connected")).toBeInTheDocument();
+    expect(within(sonarrCard).getByText("Configured via environment")).toBeInTheDocument();
+    expect(within(sonarrCard).getByText("http://sonarr.internal:8989")).toBeInTheDocument();
+    expect(within(sonarrCard).getByText(/12 shows/)).toBeInTheDocument();
+    expect(within(sonarrCard).getByText(/140 episodes/)).toBeInTheDocument();
+    expect(within(sonarrCard).queryByRole("switch")).toBeNull();
+
+    const radarrCard = screen.getByRole("article", { name: "Radarr" });
+    expect(within(radarrCard).getByText("Connected")).toBeInTheDocument();
+    expect(within(radarrCard).queryByText("Configured via environment")).toBeNull();
+    expect(within(radarrCard).getByText(/42 movies/)).toBeInTheDocument();
+    expect(within(radarrCard).getByRole("switch")).toBeChecked();
+    expect(within(radarrCard).getByRole("button", { name: /Edit/ })).toBeInTheDocument();
+
+    // Test and Sync now actions on env-sonarr
+    fireEvent.click(within(sonarrCard).getByRole("button", { name: "Test" }));
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringContaining("/library/arr/sync/env-sonarr/test"),
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+
+    fireEvent.click(within(sonarrCard).getByRole("button", { name: "Sync now" }));
+    await within(sonarrCard).findByText(/13 shows/);
+    expect(within(sonarrCard).getByText(/150 episodes/)).toBeInTheDocument();
   });
 
   it("surfaces server errors inline when the Arr server rejects the API key", async () => {

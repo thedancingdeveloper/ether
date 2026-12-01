@@ -2007,6 +2007,7 @@
   "m_058ff13cc83d1a": "Blokkering gewist",
   "m_05903207c8a59d": "Alfabetisch",
   "m_0592c35d2e4f1f": "Collecties tonen als klikbare kaarten.",
+  "m_05932e5109361a": "Geconfigureerd via omgeving",
   "m_0593ded0e23c31": "Bebas Neue",
   "m_05949b92a15002": "Gepauzeerde stream sluiten na",
   "m_0594cadb79b819": "Volgorde van de bron",
@@ -3697,6 +3698,7 @@
   "m_0a67cd1d2c97a9": "Bron van dit kanaal",
   "m_0a67fd5c0cf752": "Niet-opgeslagen wijzigingen negeren?",
   "m_0a68c0c4b1285f": "Een kijker zoeken…",
+  "m_0a68ee228e6bb2": "Verberg de ingebouwde globale TMDB-bibliotheken uit Bibliotheken en navigatie.",
   "m_0a6b302f60b1c7": "Gedeeld",
   "m_0a6b3703078971": "Nog niet gepubliceerd op plex.tv",
   "m_0a6bc7c9b727a1": {
@@ -3999,6 +4001,7 @@
   "m_0b3867a3945520": "Laat leeg om {url} te gebruiken.",
   "m_0b38fa169ff9ad": "Gidstype",
   "m_0b38fa475ec208": "Voer een geheel getal van 1 tot 1000 in of laat dit leeg.",
+  "m_0b3a0ccb95c7f0": "Synchroniseert gevolgde films uit Radarr naar je bibliotheek.",
   "m_0b3a247731b7b5": "Stapinstellingen",
   "m_0b3aac19ec5f77": "{held} van {aired} uitgezonden afleveringen staan op {server}. Ontbreekt:",
   "m_0b3c22e442c0c0": "Gebruikersnamen",
@@ -4230,6 +4233,7 @@
   "m_0beab1918acd6a": "Synchroniseren… {titles} titels gecontroleerd",
   "m_0bebaf64f71c56": "Cache vol",
   "m_0bec4250e4671f": "Flow gemaakt — “{channel}” meldt nu via deze Flow",
+  "m_0bec9c4e0144b2": "Laatst gesynchroniseerd: {time}",
   "m_0bed4b4174ddce": "Poster ({language})",
   "m_0bedaccd8d53b7": "iedereen, elk apparaat",
   "m_0beddd3717dc16": "Elke kijker gebruikt deze, tenzij het profiel eigen keuzes instelt.",
@@ -4364,6 +4368,10 @@
   "m_0c52b7d0d875d5": "Bronnen",
   "m_0c533ec1005ec9": "Alles is zonder fouten verlopen",
   "m_0c5348edd7d945": "Vrienden ({count})",
+  "m_0c535002b77e6d": {
+    "one": "Sonarr verbonden ({count} serie)",
+    "other": "Sonarr verbonden ({count} series)"
+  },
   "m_0c540cc8b9d797": "Nu niet getoond · {count}",
   "m_0c548d5439a602": "Vela toont elke groep als een tabblad in de gids.",
   "m_0c578150f64ddb": "Mensen melden zich aan met hun Ether-kijkersaccount.",
@@ -5556,6 +5564,7 @@
   "m_0fa624d3677616": "Nodegewicht",
   "m_0fa628f1526390": "Wordt vannacht tussen {start} en {end} geïnstalleerd, zodra niemand kijkt.",
   "m_0fa746418ab0ee": "instellingen integraties",
+  "m_0fa7a8d3fe2fe5": "Verbonden Sonarr- en Radarr-instanties die gevolgde titels naar je bibliotheek synchroniseren.",
   "m_0fa949053bdee8": "Je collecties",
   "m_0faa7000050bfb": "Lionsgate",
   "m_0fabc6579714ef": "Nieuwe groepen automatisch opnemen",
@@ -5718,6 +5727,7 @@
     "other": "{count} pogingen"
   },
   "m_1019e9ee965558": "Officieel franchise-artwork wanneer de bron een TMDB-collectie is.",
+  "m_101ac7091582cc": "Synchronisatiefout",
   "m_101c9c94687ae0": "Duistere misdaad uit Scandinavië.",
   "m_101d0fc9bcf4fd": "Geïmporteerd uit {name}",
   "m_101e6e06889968": "Hoe dit kanaal met hun naam in de gids van elke kijker verschijnt.",
@@ -6754,6 +6764,10 @@
   "m_12d0e70c86102c": "Gedownloade data",
   "m_12d19c79b0d777": "Identiteit",
   "m_12d3a2a1fe8cc3": "Acties voor {name}",
+  "m_12d412f8abb18d": {
+    "one": "{count} film gesynchroniseerd vanuit Radarr",
+    "other": "{count} films gesynchroniseerd vanuit Radarr"
+  },
   "m_12d47acfbc19a4": "Compileert; de installatiecontrole heeft opmerkingen",
   "m_12d4b052fd24e2": "Kies een film of serie. Ether legt precies uit waarom die verborgen is in Plex-apps of nog zichtbaar is, op basis van wat het over {server} weet.",
   "m_12d529b2914296": "Donker woordmerk verwijderen",
@@ -7764,6 +7778,10 @@
   "m_15ba4477efba7e": "Het staat uit, dus Ether gebruikt het niet.",
   "m_15ba73a802eb25": "persoon",
   "m_15bc9a7fd2b8a1": "De vooravond en drie feestdagen",
+  "m_15bdbc4517350a": {
+    "one": "Radarr verbonden ({count} film)",
+    "other": "Radarr verbonden ({count} films)"
+  },
   "m_15bdefc0e245b4": {
     "one": "{count} titel uit bibliotheek verwijderen?",
     "other": "{count} titels uit bibliotheek verwijderen?"
@@ -9223,6 +9241,10 @@
   "m_19b37237967b11": "Nu",
   "m_19b3d1fd661233": "Gewogen mix",
   "m_19b437fd0d1112": "Naar Plex Media Server-synchronisatie",
+  "m_19b5a8a1cdf789": {
+    "one": "{count} serie gesynchroniseerd vanuit Sonarr",
+    "other": "{count} series gesynchroniseerd vanuit Sonarr"
+  },
   "m_19b7186a33efa5": "Geen accountgegevens",
   "m_19b79a9bda836d": "{viewer} TV",
   "m_19b7ddc9dbfacf": "{count}× binnen {window}",
@@ -11012,6 +11034,7 @@
   "m_1ecb48a4115435": "tot {height}",
   "m_1ecbc1fa7361a1": "Niet beschikbare titel",
   "m_1ecbf8dc2a3a7d": "{field} is een van {value}",
+  "m_1ecc16d36d8c7e": "Synchroniseert gevolgde tv-series en afleveringen uit Sonarr naar je bibliotheek.",
   "m_1eccf0a5743c0b": "Onbekend apparaat",
   "m_1ecdb016bcc205": "seconden",
   "m_1ed17baa717b59": "violet",

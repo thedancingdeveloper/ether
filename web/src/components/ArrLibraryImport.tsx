@@ -11,7 +11,7 @@ import {
   toast,
 } from "@braedonsaunders/appkit-ui";
 import { Film, Tv } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { t, tn } from "../i18n";
 import { searchSelectLabels } from "../i18n/appkit-labels";
 import { apiFetch, errorMessage } from "../lib/api";
@@ -51,6 +51,53 @@ export interface ArrImportResult {
   skipped_missing_id: number;
   warnings?: string[];
   items: ArrImportItem[];
+}
+
+export interface ArrSyncSource {
+  id: string;
+  type: ArrSourceType;
+  name?: string;
+  url: string;
+  apiKey?: string;
+  envRef?: string;
+  enabled: boolean;
+  intervalMinutes?: number;
+  qualityProfile?: string;
+  queueSearch?: boolean;
+  envManaged?: boolean;
+}
+
+export interface ArrSyncSourceStatus {
+  id: string;
+  type: ArrSourceType;
+  last_sync_at?: string;
+  last_success_at?: string;
+  last_error?: string;
+  last_fetched?: number;
+  last_imported?: number;
+  last_created?: number;
+  last_updated?: number;
+  last_episodes_imported?: number;
+  last_queued?: number;
+}
+
+interface ArrSyncListResponse {
+  sources: ArrSyncSource[];
+  status: Record<string, ArrSyncSourceStatus>;
+}
+
+interface ArrSyncTestResponse {
+  ok: boolean;
+  id: string;
+  type: ArrSourceType;
+  fetched: number;
+  imported: number;
+  episodes_imported: number;
+}
+
+interface ArrSyncRunResponse {
+  result: ArrImportResult;
+  status?: ArrSyncSourceStatus;
 }
 
 const MAX_VISIBLE_ITEMS = 25;
@@ -443,24 +490,35 @@ export function ArrLibraryImportDrawer({
   open,
   onClose,
   defaultType = "radarr",
+  initialSource = null,
   onImported,
 }: {
   open: boolean;
   onClose: () => void;
   defaultType?: ArrSourceType;
+  initialSource?: ArrSyncSource | null;
   onImported?: (result: ArrImportResult) => void;
 }) {
   const s = useArrLibraryImport({ defaultType, onImported });
 
   useEffect(() => {
     if (open) {
-      s.changeSourceType(defaultType);
+      if (initialSource) {
+        s.changeSourceType(initialSource.type);
+        s.setURL(initialSource.url);
+        s.setQualityProfile(initialSource.qualityProfile ?? "");
+        s.setQueueSearch(initialSource.queueSearch ?? true);
+        s.setOngoing(true);
+        s.setIntervalMinutes(initialSource.intervalMinutes || 60);
+      } else {
+        s.changeSourceType(defaultType);
+      }
     } else {
       s.resetCredentials();
     }
-    // Only reset when the drawer opens/closes or defaultType changes.
+    // Only reset when the drawer opens/closes or target changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, defaultType]);
+  }, [open, defaultType, initialSource]);
 
   return (
     <Drawer
@@ -488,46 +546,287 @@ export function ArrLibraryImportDrawer({
   );
 }
 
-/** Branded one-way migration cards for Radarr and Sonarr, opening the import drawer in place. */
+function formatArrSyncTime(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString();
+}
+
+function ArrConnectedCardDetails({
+  source,
+  status,
+}: {
+  source: ArrSyncSource;
+  status?: ArrSyncSourceStatus;
+}) {
+  const syncTs = status?.last_success_at || status?.last_sync_at;
+  const formattedTs = formatArrSyncTime(syncTs);
+  const titleCount = status?.last_imported ?? status?.last_fetched ?? 0;
+  const episodeCount = status?.last_episodes_imported ?? 0;
+
+  return (
+    <div className="space-y-1 text-xs text-fg-muted">
+      <p className="truncate font-mono">{source.url}</p>
+      {formattedTs ? (
+        <p>
+          {t("Last synced {time}", { time: formattedTs })}
+          {" · "}
+          {source.type === "sonarr" ? (
+            <>
+              {tn(titleCount, "{count} show", "{count} shows")}
+              {episodeCount > 0 ? (
+                <>
+                  {" · "}
+                  {tn(episodeCount, "{count} episode", "{count} episodes")}
+                </>
+              ) : null}
+            </>
+          ) : (
+            tn(titleCount, "{count} movie", "{count} movies")
+          )}
+        </p>
+      ) : (
+        <p>{t("Not synced yet")}</p>
+      )}
+      {status?.last_error ? <p className="text-danger">{status.last_error}</p> : null}
+    </div>
+  );
+}
+
+/** Branded Sonarr and Radarr service cards: renders Connected service cards when configured, or one-way import cards otherwise. */
 export function ArrLibraryImportCards({
   onImported,
 }: {
   onImported?: (result: ArrImportResult) => void;
 }) {
   const [drawerType, setDrawerType] = useState<ArrSourceType | null>(null);
+  const [editSource, setEditSource] = useState<ArrSyncSource | null>(null);
+  const [sources, setSources] = useState<ArrSyncSource[]>([]);
+  const [statusMap, setStatusMap] = useState<Record<string, ArrSyncSourceStatus>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const loadSync = useCallback(async () => {
+    try {
+      const res = await apiFetch<ArrSyncListResponse>("/library/arr/sync");
+      setSources(Array.isArray(res.sources) ? res.sources : []);
+      setStatusMap(res.status ?? {});
+    } catch {
+      // If the endpoint is unavailable (e.g. setup without store), fall back to import cards.
+      setSources([]);
+      setStatusMap({});
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSync();
+  }, [loadSync]);
+
+  async function testSource(source: ArrSyncSource) {
+    setBusyId(source.id);
+    try {
+      const res = await apiFetch<ArrSyncTestResponse>(
+        `/library/arr/sync/${encodeURIComponent(source.id)}/test`,
+        { method: "POST" },
+      );
+      toast.success(
+        source.type === "sonarr"
+          ? tn(res.fetched, "Sonarr connected ({count} show)", "Sonarr connected ({count} shows)")
+          : tn(
+              res.fetched,
+              "Radarr connected ({count} movie)",
+              "Radarr connected ({count} movies)",
+            ),
+      );
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function runSync(source: ArrSyncSource) {
+    setBusyId(source.id);
+    try {
+      const res = await apiFetch<ArrSyncRunResponse>(
+        `/library/arr/sync/${encodeURIComponent(source.id)}/run`,
+        { method: "POST" },
+      );
+      if (res.status) {
+        setStatusMap((prev) => ({ ...prev, [source.id]: res.status! }));
+      } else {
+        void loadSync();
+      }
+      toast.success(
+        source.type === "sonarr"
+          ? tn(
+              res.result.imported,
+              "Synced {count} show from Sonarr",
+              "Synced {count} shows from Sonarr",
+            )
+          : tn(
+              res.result.imported,
+              "Synced {count} movie from Radarr",
+              "Synced {count} movies from Radarr",
+            ),
+      );
+      onImported?.(res.result);
+    } catch (err) {
+      toast.error(errorMessage(err));
+      void loadSync();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function toggleSource(source: ArrSyncSource, nextEnabled: boolean) {
+    if (source.envManaged) return;
+    setBusyId(source.id);
+    try {
+      const guiSources = sources
+        .filter((item) => !item.envManaged)
+        .map((item) => (item.id === source.id ? { ...item, enabled: nextEnabled } : item));
+      await apiFetch("/library/arr/sync", {
+        method: "PUT",
+        body: JSON.stringify({ sources: guiSources }),
+      });
+      await loadSync();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function renderConnectedCard(source: ArrSyncSource) {
+    const isSonarr = source.type === "sonarr";
+    const appName = source.name?.trim() || (isSonarr ? "Sonarr" : "Radarr");
+    const st = statusMap[source.id];
+    const isBusy = busyId === source.id;
+
+    return (
+      <IntegrationAppCard
+        key={source.id}
+        identity={{ id: source.id, name: appName }}
+        logo={isSonarr ? <Tv size={22} aria-hidden /> : <Film size={22} aria-hidden />}
+        status={
+          <>
+            {st?.last_error ? (
+              <Badge variant="destructive">{t("Sync error")}</Badge>
+            ) : source.enabled ? (
+              <Badge variant="success">{t("Connected")}</Badge>
+            ) : (
+              <Badge variant="secondary">{t("Off")}</Badge>
+            )}
+            {source.envManaged ? (
+              <Badge variant="outline">{t("Configured via environment")}</Badge>
+            ) : null}
+          </>
+        }
+        description={
+          isSonarr
+            ? t("Syncs monitored TV shows and episodes from Sonarr into your library.")
+            : t("Syncs monitored movies from Radarr into your library.")
+        }
+        details={<ArrConnectedCardDetails source={source} status={st} />}
+        busy={isBusy}
+        enabled={!source.envManaged ? source.enabled : undefined}
+        onToggle={!source.envManaged ? (next) => void toggleSource(source, next) : undefined}
+        configureLabel={!source.envManaged ? t("Edit") : undefined}
+        onConfigure={
+          !source.envManaged
+            ? () => {
+                setEditSource(source);
+                setDrawerType(source.type);
+              }
+            : undefined
+        }
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isBusy}
+              onClick={() => void testSource(source)}
+            >
+              {t("Test")}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isBusy}
+              onClick={() => void runSync(source)}
+            >
+              {t("Sync now")}
+            </Button>
+          </div>
+        }
+      />
+    );
+  }
+
+  const radarrSources = sources.filter((s) => s.type === "radarr");
+  const sonarrSources = sources.filter((s) => s.type === "sonarr");
+  const hasConnected = radarrSources.length > 0 || sonarrSources.length > 0;
+
   return (
     <section className="space-y-3">
       <SectionHeading
         title={t("Sonarr and Radarr")}
-        description={t(
-          "One-way migration for your monitored movies, shows, and episodes. No ongoing connection or API key is stored.",
-        )}
+        description={
+          hasConnected
+            ? t("Connected Sonarr and Radarr instances syncing monitored titles into your library.")
+            : t(
+                "One-way migration for your monitored movies, shows, and episodes. No ongoing connection or API key is stored.",
+              )
+        }
       />
       <div className="grid gap-4 sm:grid-cols-2">
-        <IntegrationAppCard
-          identity={{ id: "arr-import-radarr", name: "Radarr" }}
-          logo={<Film size={22} aria-hidden />}
-          status={<Badge variant="outline">{t("One-way import")}</Badge>}
-          description={t("Import monitored movies from a Radarr v3 server into your library.")}
-          configureLabel={t("Import movies")}
-          onConfigure={() => setDrawerType("radarr")}
-        />
-        <IntegrationAppCard
-          identity={{ id: "arr-import-sonarr", name: "Sonarr" }}
-          logo={<Tv size={22} aria-hidden />}
-          status={<Badge variant="outline">{t("One-way import")}</Badge>}
-          description={t(
-            "Import monitored TV shows and episodes from a Sonarr v3 server into your library.",
-          )}
-          configureLabel={t("Import shows")}
-          onConfigure={() => setDrawerType("sonarr")}
-        />
+        {radarrSources.length > 0 ? (
+          radarrSources.map(renderConnectedCard)
+        ) : (
+          <IntegrationAppCard
+            identity={{ id: "arr-import-radarr", name: "Radarr" }}
+            logo={<Film size={22} aria-hidden />}
+            status={<Badge variant="outline">{t("One-way import")}</Badge>}
+            description={t("Import monitored movies from a Radarr v3 server into your library.")}
+            configureLabel={t("Import movies")}
+            onConfigure={() => {
+              setEditSource(null);
+              setDrawerType("radarr");
+            }}
+          />
+        )}
+        {sonarrSources.length > 0 ? (
+          sonarrSources.map(renderConnectedCard)
+        ) : (
+          <IntegrationAppCard
+            identity={{ id: "arr-import-sonarr", name: "Sonarr" }}
+            logo={<Tv size={22} aria-hidden />}
+            status={<Badge variant="outline">{t("One-way import")}</Badge>}
+            description={t(
+              "Import monitored TV shows and episodes from a Sonarr v3 server into your library.",
+            )}
+            configureLabel={t("Import shows")}
+            onConfigure={() => {
+              setEditSource(null);
+              setDrawerType("sonarr");
+            }}
+          />
+        )}
       </div>
       <ArrLibraryImportDrawer
         open={drawerType !== null}
         defaultType={drawerType ?? "radarr"}
-        onClose={() => setDrawerType(null)}
-        onImported={onImported}
+        initialSource={editSource}
+        onClose={() => {
+          setDrawerType(null);
+          setEditSource(null);
+        }}
+        onImported={(res) => {
+          void loadSync();
+          onImported?.(res);
+        }}
       />
     </section>
   );

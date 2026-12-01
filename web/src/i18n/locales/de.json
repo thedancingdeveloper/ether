@@ -2007,6 +2007,7 @@
   "m_058ff13cc83d1a": "Sperre aufgehoben",
   "m_05903207c8a59d": "Alphabetisch",
   "m_0592c35d2e4f1f": "Sammlungen als anklickbare Karten anzeigen.",
+  "m_05932e5109361a": "Über Umgebungsvariablen konfiguriert",
   "m_0593ded0e23c31": "Bebas Neue",
   "m_05949b92a15002": "Pausierten Stream schließen nach",
   "m_0594cadb79b819": "Reihenfolge der Quelle",
@@ -3697,6 +3698,7 @@
   "m_0a67cd1d2c97a9": "Quelle dieses Kanals",
   "m_0a67fd5c0cf752": "Nicht gespeicherte Änderungen verwerfen?",
   "m_0a68c0c4b1285f": "Zuschauer finden…",
+  "m_0a68ee228e6bb2": "Integrierte globale TMDB-Bibliotheken in Bibliotheken und Navigation ausblenden.",
   "m_0a6b302f60b1c7": "Geteilt",
   "m_0a6b3703078971": "Noch nicht auf plex.tv veröffentlicht",
   "m_0a6bc7c9b727a1": {
@@ -3999,6 +4001,7 @@
   "m_0b3867a3945520": "Leer lassen, um {url} zu verwenden.",
   "m_0b38fa169ff9ad": "Programmart",
   "m_0b38fa475ec208": "Gib eine ganze Zahl von 1 bis 1000 ein oder lass das Feld leer.",
+  "m_0b3a0ccb95c7f0": "Synchronisiert überwachte Filme aus Radarr in deine Bibliothek.",
   "m_0b3a247731b7b5": "Schritt-Einstellungen",
   "m_0b3aac19ec5f77": "{held} von {aired} ausgestrahlten Folgen sind auf {server}. Fehlend:",
   "m_0b3c22e442c0c0": "Benutzernamen",
@@ -4230,6 +4233,7 @@
   "m_0beab1918acd6a": "Synchronisierung… {titles} Titel geprüft",
   "m_0bebaf64f71c56": "Cache voll",
   "m_0bec4250e4671f": "Flow erstellt — „{channel}“ warnt jetzt über ihn",
+  "m_0bec9c4e0144b2": "Zuletzt synchronisiert: {time}",
   "m_0bed4b4174ddce": "Poster ({language})",
   "m_0bedaccd8d53b7": "alle, jedes Gerät",
   "m_0beddd3717dc16": "Diese Einstellungen gelten für jeden Zuschauer, sofern das Profil keine eigenen festlegt.",
@@ -4364,6 +4368,10 @@
   "m_0c52b7d0d875d5": "Quellen",
   "m_0c533ec1005ec9": "Alles lief fehlerfrei",
   "m_0c5348edd7d945": "Freunde ({count})",
+  "m_0c535002b77e6d": {
+    "one": "Sonarr verbunden ({count} Serie)",
+    "other": "Sonarr verbunden ({count} Serien)"
+  },
   "m_0c540cc8b9d797": "Im Moment nicht angezeigt · {count}",
   "m_0c548d5439a602": "Vela zeigt jede Gruppe als Tab im Programmführer.",
   "m_0c578150f64ddb": "Die Leute melden sich mit ihrem Ether-Zuschauerkonto an.",
@@ -5556,6 +5564,7 @@
   "m_0fa624d3677616": "Knotengewichtung",
   "m_0fa628f1526390": "Wird heute Nacht zwischen {start} und {end} installiert, sobald niemand zuschaut.",
   "m_0fa746418ab0ee": "Einstellungen Integrationen",
+  "m_0fa7a8d3fe2fe5": "Verbundene Sonarr- und Radarr-Instanzen synchronisieren überwachte Titel in deine Bibliothek.",
   "m_0fa949053bdee8": "Deine Sammlungen",
   "m_0faa7000050bfb": "Lionsgate",
   "m_0fabc6579714ef": "Neue Gruppen automatisch aufnehmen",
@@ -5718,6 +5727,7 @@
     "other": "{count} Versuche"
   },
   "m_1019e9ee965558": "Offizielles Franchise-Artwork, wenn die Quelle eine TMDB-Sammlung ist.",
+  "m_101ac7091582cc": "Synchronisierungsfehler",
   "m_101c9c94687ae0": "Dunkler Krimi aus Skandinavien.",
   "m_101d0fc9bcf4fd": "Importiert aus {name}",
   "m_101e6e06889968": "So erscheint dieser Kanal mit dem jeweiligen Namen im Programm jedes Zuschauers.",
@@ -6754,6 +6764,10 @@
   "m_12d0e70c86102c": "Heruntergeladene Daten",
   "m_12d19c79b0d777": "Identität",
   "m_12d3a2a1fe8cc3": "Aktionen für {name}",
+  "m_12d412f8abb18d": {
+    "one": "{count} Film von Radarr synchronisiert",
+    "other": "{count} Filme von Radarr synchronisiert"
+  },
   "m_12d47acfbc19a4": "Lässt sich kompilieren; die Installationsprüfung hat Hinweise",
   "m_12d4b052fd24e2": "Wähle einen Film oder eine Serie. Ether erklärt genau, warum er/sie in Plex-Apps ausgeblendet oder weiterhin sichtbar ist, basierend auf dem, was es über {server} weiß.",
   "m_12d529b2914296": "Dunkle Wortmarke entfernen",
@@ -7764,6 +7778,10 @@
   "m_15ba4477efba7e": "Es ist aus, daher nutzt Ether es nicht.",
   "m_15ba73a802eb25": "Person",
   "m_15bc9a7fd2b8a1": "Der Vorabend und drei Tage",
+  "m_15bdbc4517350a": {
+    "one": "Radarr verbunden ({count} Film)",
+    "other": "Radarr verbunden ({count} Filme)"
+  },
   "m_15bdefc0e245b4": {
     "one": "{count} Titel aus der Mediathek entfernen?",
     "other": "{count} Titel aus der Mediathek entfernen?"
@@ -9223,6 +9241,10 @@
   "m_19b37237967b11": "Jetzt",
   "m_19b3d1fd661233": "Gewichtete Mischung",
   "m_19b437fd0d1112": "Zu Plex-Media-Server-Synchronisierung",
+  "m_19b5a8a1cdf789": {
+    "one": "{count} Serie von Sonarr synchronisiert",
+    "other": "{count} Serien von Sonarr synchronisiert"
+  },
   "m_19b7186a33efa5": "Keine Kontodaten",
   "m_19b79a9bda836d": "{viewer} TV",
   "m_19b7ddc9dbfacf": "{count}× innerhalb {window}",
@@ -11012,6 +11034,7 @@
   "m_1ecb48a4115435": "bis {height}",
   "m_1ecbc1fa7361a1": "Nicht verfügbarer Titel",
   "m_1ecbf8dc2a3a7d": "{field} ist eines von {value}",
+  "m_1ecc16d36d8c7e": "Synchronisiert überwachte Serien und Episoden aus Sonarr in deine Bibliothek.",
   "m_1eccf0a5743c0b": "Unbekanntes Gerät",
   "m_1ecdb016bcc205": "Sekunden",
   "m_1ed17baa717b59": "Violett",

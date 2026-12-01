@@ -2097,6 +2097,7 @@
   "m_058ff13cc83d1a": "Blokování vymazáno",
   "m_05903207c8a59d": "Abecedně",
   "m_0592c35d2e4f1f": "Zobrazit kolekce jako klikací karty.",
+  "m_05932e5109361a": "Nakonfigurováno přes prostředí",
   "m_0593ded0e23c31": "Bebas Neue",
   "m_05949b92a15002": "Ukončit pozastavený stream po",
   "m_0594cadb79b819": "Pořadí zdroje",
@@ -3882,6 +3883,7 @@
   "m_0a67cd1d2c97a9": "Zdroj tohoto kanálu",
   "m_0a67fd5c0cf752": "Zahodit neuložené změny?",
   "m_0a68c0c4b1285f": "Najít diváka…",
+  "m_0a68ee228e6bb2": "Skrýt vestavěné globální knihovny TMDB z Knihoven a navigace.",
   "m_0a6b302f60b1c7": "Sdíleno",
   "m_0a6b3703078971": "Zatím nepublikováno na plex.tv",
   "m_0a6bc7c9b727a1": {
@@ -4197,6 +4199,7 @@
   "m_0b3867a3945520": "Ponechte prázdné pro použití {url}.",
   "m_0b38fa169ff9ad": "Typ průvodce",
   "m_0b38fa475ec208": "Zadejte celé číslo od 1 do 1000, nebo nechte prázdné.",
+  "m_0b3a0ccb95c7f0": "Synchronizuje sledované filmy z Radarr do vaší knihovny.",
   "m_0b3a247731b7b5": "Nastavení kroku",
   "m_0b3aac19ec5f77": "{held} z {aired} odvysílaných epizod je na {server}. Chybí:",
   "m_0b3c22e442c0c0": "Uživatelská jména",
@@ -4434,6 +4437,7 @@
   "m_0beab1918acd6a": "Synchronizace… zkontrolováno titulů: {titles}",
   "m_0bebaf64f71c56": "Mezipaměť je plná",
   "m_0bec4250e4671f": "Flow vytvořeno — „{channel}“ nyní upozorňuje přes něj",
+  "m_0bec9c4e0144b2": "Naposledy synchronizováno: {time}",
   "m_0bed4b4174ddce": "Plakát ({language})",
   "m_0bedaccd8d53b7": "kdokoli, libovolné zařízení",
   "m_0beddd3717dc16": "Tyto volby používá každý divák, pokud si je jeho profil nenastaví sám.",
@@ -4576,6 +4580,12 @@
   "m_0c52b7d0d875d5": "Zdroje",
   "m_0c533ec1005ec9": "Vše proběhlo bez chyb",
   "m_0c5348edd7d945": "Přátelé ({count})",
+  "m_0c535002b77e6d": {
+    "one": "Sonarr připojen ({count} seriál)",
+    "few": "Sonarr připojen ({count} seriály)",
+    "many": "Sonarr připojen ({count} seriálu)",
+    "other": "Sonarr připojen ({count} seriálů)"
+  },
   "m_0c540cc8b9d797": "Momentálně nezobrazeno · {count}",
   "m_0c548d5439a602": "Vela zobrazuje každou skupinu jako kartu programu.",
   "m_0c578150f64ddb": "Lidé se přihlašují svým divákovým účtem Etheru.",
@@ -5830,6 +5840,7 @@
   "m_0fa624d3677616": "Váha uzlu",
   "m_0fa628f1526390": "Nainstaluje se dnes v noci mezi {start} a {end}, až se nikdo nebude dívat.",
   "m_0fa746418ab0ee": "nastavení integrace",
+  "m_0fa7a8d3fe2fe5": "Připojené instance Sonarr a Radarr synchronizující sledované tituly do vaší knihovny.",
   "m_0fa949053bdee8": "Vaše kolekce",
   "m_0faa7000050bfb": "Lionsgate",
   "m_0fabc6579714ef": "Automaticky zahrnovat nové skupiny",
@@ -6004,6 +6015,7 @@
     "other": "{count} pokusů"
   },
   "m_1019e9ee965558": "Oficiální artwork filmové série, pokud je zdrojem kolekce TMDB.",
+  "m_101ac7091582cc": "Chyba synchronizace",
   "m_101c9c94687ae0": "Temný zločin ze Skandinávie.",
   "m_101d0fc9bcf4fd": "Importováno z {name}",
   "m_101e6e06889968": "Jak se tento kanál zobrazí v průvodci každého diváka s použitím jeho jména.",
@@ -7094,6 +7106,12 @@
   "m_12d0e70c86102c": "Stažená data",
   "m_12d19c79b0d777": "Identita",
   "m_12d3a2a1fe8cc3": "Akce pro {name}",
+  "m_12d412f8abb18d": {
+    "one": "Synchronizován {count} film z Radarr",
+    "few": "Synchronizovány {count} filmy z Radarr",
+    "many": "Synchronizováno {count} filmu z Radarr",
+    "other": "Synchronizováno {count} filmů z Radarr"
+  },
   "m_12d47acfbc19a4": "Kompiluje se; kontrola instalace má poznámky",
   "m_12d4b052fd24e2": "Vyber film nebo seriál. Ether přesně vysvětlí, proč je skrytý v aplikacích Plex nebo stále zobrazený, podle toho, co o {server} ví.",
   "m_12d529b2914296": "Odebrat tmavé slovní logo",
@@ -8156,6 +8174,12 @@
   "m_15ba4477efba7e": "Je vypnutý, takže ho Ether nepoužívá.",
   "m_15ba73a802eb25": "osoba",
   "m_15bc9a7fd2b8a1": "Večer a tři dny",
+  "m_15bdbc4517350a": {
+    "one": "Radarr připojen ({count} film)",
+    "few": "Radarr připojen ({count} filmy)",
+    "many": "Radarr připojen ({count} filmu)",
+    "other": "Radarr připojen ({count} filmů)"
+  },
   "m_15bdefc0e245b4": {
     "few": "Odebrat {count} tituly z knihovny?",
     "many": "Odebrat {count} titulů z knihovny?",
@@ -9702,6 +9726,12 @@
   "m_19b37237967b11": "Nyní",
   "m_19b3d1fd661233": "Vážená směs",
   "m_19b437fd0d1112": "Přejít na: Synchronizace Plex Media Server",
+  "m_19b5a8a1cdf789": {
+    "one": "Synchronizován {count} seriál ze Sonarr",
+    "few": "Synchronizovány {count} seriály ze Sonarr",
+    "many": "Synchronizováno {count} seriálu ze Sonarr",
+    "other": "Synchronizováno {count} seriálů ze Sonarr"
+  },
   "m_19b7186a33efa5": "Žádné údaje o účtu",
   "m_19b79a9bda836d": "{viewer} TV",
   "m_19b7ddc9dbfacf": "{count}× během {window}",
@@ -11561,6 +11591,7 @@
   "m_1ecb48a4115435": "až {height}",
   "m_1ecbc1fa7361a1": "Nedostupný titul",
   "m_1ecbf8dc2a3a7d": "{field} je kterékoli z: {value}",
+  "m_1ecc16d36d8c7e": "Synchronizuje sledované seriály a epizody ze Sonarr do vaší knihovny.",
   "m_1eccf0a5743c0b": "Neznámé zařízení",
   "m_1ecdb016bcc205": "sekund",
   "m_1ed17baa717b59": "fialová",
