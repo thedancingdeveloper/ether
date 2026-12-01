@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,8 +34,8 @@ type seasonSource struct {
 	group string   // release group, so two sources' names differ
 	// failErr, when set, is the season lookup's answer.
 	failErr error
-	// extra streams are added to the season answer.
-	extra []map[string]any
+	// leading and extra streams are added around the default season answer.
+	leading, extra []map[string]any
 	// entered, when set, hears each season lookup; release, when set,
 	// holds it open until closed.
 	entered chan string
@@ -93,14 +94,14 @@ func (f *seasonSource) handle(_ context.Context, req plugins.Request) (plugins.R
 	case episode == "" && season == "2":
 		streams = []map[string]any{nzbStream("Boundary.Bay.S02.1080p.WEB-DL.DDP5.1.H.264-" + g)}
 	case episode == "" && season == "1":
-		streams = []map[string]any{
+		streams = append(slices.Clone(f.leading), []map[string]any{
 			lazyStream(g+"s1e1", "Boundary.Bay.S01E01.1080p.WEB-DL.DDP5.1.H.264-"+g),
 			lazyStream(g+"s1e2e3", "Boundary.Bay.S01E02-E03.1080p.WEB-DL.DDP5.1.H.264-"+g),
 			lazyStream(g+"s2e1", "Boundary.Bay.S02E01.1080p.WEB-DL.DDP5.1.H.264-"+g),
 			lazyStream(g+"other", "Harbour.Lights.S01E01.1080p.WEB-DL.DDP5.1.H.264-"+g),
 			nzbStream("Boundary.Bay.S01E02.2160p.WEB-DL.DDP5.1.H.265-" + g),
 			nzbStream("Boundary.Bay.S01.1080p.WEB-DL.DDP5.1.H.264-" + g),
-		}
+		}...)
 		streams = append(streams, f.extra...)
 	case episode != "":
 		streams = []map[string]any{lazyStream(g+"ep"+episode, "Boundary.Bay.S01E0"+episode+".720p.WEB-DL.DDP5.1.H.264-"+g)}
@@ -317,6 +318,27 @@ func answersTheDrawerOnce(t *testing.T, stremio bool) {
 	if got := flagged.asked(); len(got) != 3 || got[2] != "/stream/series/"+seasonShowIMDB+":1:1.json?season=1&episode=" {
 		t.Fatalf("season source calls after a second open = %v", got)
 	}
+}
+
+func TestSeasonSourceSinglesDoNotCrowdOutPacks(t *testing.T) {
+	env := newStreamTestEnv(t)
+	flagged := &seasonSource{group: "SEA"}
+	for i := 0; i < 250; i++ {
+		flagged.leading = append(flagged.leading, lazyStream(fmt.Sprintf("single-%d", i), "Boundary.Bay.S01E01.1080p.WEB-DL.DDP5.1.H.264-SEA"))
+	}
+	const pack = "Boundary.Bay.S01.1080p.WEB-DL.DDP5.1.H.264-SEA"
+	env.installSeasonSource("community.example.seasons", "Season Source", true, flagged)
+	season, eps := seasonEpisodes()
+	out, err := env.res.SeasonReleases(t.Context(), season, eps, resolver.SearchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range out.Packs {
+		if p.Name == pack && len(p.EpisodeReleases) == len(eps) {
+			return
+		}
+	}
+	t.Fatalf("pack %q missing after single-episode releases: %v", pack, out.Packs)
 }
 
 // A Play for an episode the drawer is filling makes its own episode lookup

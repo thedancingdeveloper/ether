@@ -362,7 +362,10 @@ func (b *addonBackend) seasonSearch(ctx context.Context, mgr *plugins.Manager, r
 	if req.Episode <= 0 {
 		rels, noHash, ambiguous := b.convert(ctx, rec, req, look, streams)
 		for _, rel := range rels {
-			keep(rel)
+			// Only a torrent or NZB pack can be targeted to every episode.
+			if rel.Info.FullSeason && (rel.Protocol == core.ProtocolTorrent || rel.Protocol == core.ProtocolUsenet) {
+				keep(rel)
+			}
 		}
 		b.logSkipped(noHash, ambiguous)
 		return out, nil
@@ -371,6 +374,9 @@ func (b *addonBackend) seasonSearch(ctx context.Context, mgr *plugins.Manager, r
 	// One stream at a time, so the conversion's result cap applies to this
 	// episode's releases rather than to the whole season.
 	for i := range streams {
+		if len(out) == maxAddonResults {
+			break
+		}
 		named, file := seasonStreamNames(rec, streams[i])
 		rels, _, _ := b.convert(ctx, rec, req, look, streams[i:i+1])
 		for _, rel := range rels {
