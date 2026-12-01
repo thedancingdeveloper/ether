@@ -169,7 +169,7 @@ func (c *Client) Close() {
 	}
 }
 
-func (c *Client) buildURL(path string, q url.Values, cfg clientSettings) string {
+func (c *Client) buildURLs(path string, q url.Values, cfg clientSettings) (fullURL, sanitizedURL string) {
 	// Work on a copy: the caller's values may be reused (a coalesced
 	// waiter retries with them) and must never accumulate the api_key.
 	if q == nil {
@@ -183,14 +183,20 @@ func (c *Client) buildURL(path string, q url.Values, cfg clientSettings) string 
 	if lang := q.Get("language"); lang != "" {
 		q.Set("language", MetadataLanguage(lang))
 	}
+	q.Del("api_key")
+	base := c.opts.baseURL + path
+	sanitizedURL = base
+	if enc := q.Encode(); enc != "" {
+		sanitizedURL += "?" + enc
+	}
 	if !cfg.bearer && cfg.key != "" {
 		q.Set("api_key", cfg.key)
 	}
-	u := c.opts.baseURL + path
+	fullURL = base
 	if enc := q.Encode(); enc != "" {
-		u += "?" + enc
+		fullURL += "?" + enc
 	}
-	return u
+	return fullURL, sanitizedURL
 }
 
 // getJSON performs a cached, coalesced GET and decodes into out.
@@ -217,8 +223,8 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 	if cfg.key == "" {
 		return nil, ErrNoKey
 	}
-	full := c.buildURL(path, q, cfg)
-	cacheKey := strconv.FormatUint(cfg.generation, 10) + ":" + full
+	full, sanitized := c.buildURLs(path, q, cfg)
+	cacheKey := strconv.FormatUint(cfg.generation, 10) + ":" + sanitized
 	// Cache hit (fresh).
 	c.mu.Lock()
 	if e, ok := c.cache.get(cacheKey); ok && time.Now().Before(e.expires) {
@@ -228,13 +234,15 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 		return body, nil
 	}
 	c.mu.Unlock()
+	digest := cacheDigest(sanitized)
 	// The request runs on the leading caller's context; if that caller gives
 	// up, a waiter retries with its own.
 	body, err := c.flights.Do(ctx, cacheKey, func(ctx context.Context) ([]byte, error) {
+		now := time.Now()
 		c.mu.Lock()
 		e, cached := c.cache.get(cacheKey)
 		epoch := c.cacheEpoch
-		if cached && time.Now().Before(e.expires) {
+		if cached && now.Before(e.expires) {
 			// Filled by a request that finished as this one started.
 			c.mu.Unlock()
 			c.logDebug(ctx, "tmdb: cache hit", "path", path)
@@ -250,22 +258,48 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 		}
 		c.mu.Unlock()
 
+		if !cached && c.disk != nil {
+			if de, ok := c.disk.get(digest); ok {
+				if now.Before(de.expires) {
+					c.mu.Lock()
+					if c.generation == cfg.generation && c.cacheEpoch == epoch {
+						c.cache.put(cacheKey, de, now)
+					}
+					c.mu.Unlock()
+					c.logDebug(ctx, "tmdb: disk cache hit", "path", path)
+					return de.body, nil
+				}
+				if de.etag != "" && now.Sub(de.expires) <= staleRetention {
+					etag, staleBody = de.etag, de.body
+				}
+			}
+		}
+
 		c.logDebug(ctx, "tmdb: cache miss", "path", path, "revalidating", etag != "")
 		body, newETag, notModified, err := c.doWithRetry(ctx, path, full, etag, cfg)
 		if err != nil {
 			return nil, err
 		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
+		now = time.Now()
 		if notModified {
 			body = staleBody
 		}
-		if c.generation == cfg.generation && c.cacheEpoch == epoch {
-			if notModified {
-				c.cache.put(cacheKey, cacheEntry{body: staleBody, etag: etag, expires: time.Now().Add(c.opts.cacheTTL)}, time.Now())
-			} else {
-				c.cache.put(cacheKey, cacheEntry{body: append([]byte(nil), body...), etag: newETag, expires: time.Now().Add(c.opts.cacheTTL)}, time.Now())
-			}
+		entry := cacheEntry{
+			body:    append([]byte(nil), body...),
+			etag:    newETag,
+			expires: now.Add(c.opts.cacheTTL),
+		}
+		if notModified {
+			entry.etag = etag
+		}
+		c.mu.Lock()
+		shouldStore := c.generation == cfg.generation && c.cacheEpoch == epoch
+		if shouldStore {
+			c.cache.put(cacheKey, entry, now)
+		}
+		c.mu.Unlock()
+		if shouldStore && c.disk != nil {
+			c.disk.put(digest, entry)
 		}
 		return body, nil
 	})
@@ -469,7 +503,7 @@ func (c *Client) getFreshJSON(ctx context.Context, path string, q url.Values, ou
 	if cfg.key == "" {
 		return ErrNoKey
 	}
-	full := c.buildURL(path, q, cfg)
+	full, sanitized := c.buildURLs(path, q, cfg)
 	body, etag, _, err := c.doWithRetry(ctx, path, full, "", cfg)
 	if err != nil {
 		return err
@@ -477,12 +511,22 @@ func (c *Client) getFreshJSON(ctx context.Context, path string, q url.Values, ou
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("tmdb: decode %s: %w", path, err)
 	}
+	now := time.Now()
+	entry := cacheEntry{
+		body:    append([]byte(nil), body...),
+		etag:    etag,
+		expires: now.Add(c.opts.cacheTTL),
+	}
 	c.mu.Lock()
-	if c.generation == cfg.generation {
+	shouldStore := c.generation == cfg.generation
+	if shouldStore {
 		c.cacheEpoch++
-		key := strconv.FormatUint(cfg.generation, 10) + ":" + full
-		c.cache.put(key, cacheEntry{body: append([]byte(nil), body...), etag: etag, expires: time.Now().Add(c.opts.cacheTTL)}, time.Now())
+		key := strconv.FormatUint(cfg.generation, 10) + ":" + sanitized
+		c.cache.put(key, entry, now)
 	}
 	c.mu.Unlock()
+	if shouldStore && c.disk != nil {
+		c.disk.put(cacheDigest(sanitized), entry)
+	}
 	return nil
 }

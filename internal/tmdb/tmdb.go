@@ -73,8 +73,11 @@ type options struct {
 	maxRetries int
 	userAgent  string
 	// Response cache bounds; zero means the package defaults.
-	cacheMaxEntries int
-	cacheMaxBytes   int64
+	cacheMaxEntries   int
+	cacheMaxBytes     int64
+	cacheDir          string
+	diskCacheSlots    int
+	diskCacheMaxEntry int
 }
 
 // Option customises a Client.
@@ -83,6 +86,10 @@ type Option func(*options)
 func WithBaseURL(u string) Option { return func(o *options) { o.baseURL = strings.TrimRight(u, "/") } }
 
 func WithMaxRetries(n int) Option { return func(o *options) { o.maxRetries = n } }
+
+// WithCacheDir enables persistent on-disk caching of TMDB JSON responses and
+// ETags in dir. An empty dir disables disk caching.
+func WithCacheDir(dir string) Option { return func(o *options) { o.cacheDir = dir } }
 
 // Client is a TMDB API client. Safe for concurrent use.
 type Client struct {
@@ -98,6 +105,7 @@ type Client struct {
 
 	mu         sync.Mutex
 	cache      *respCache
+	disk       *diskCache
 	flights    flight.Group[string, []byte]
 	generation uint64
 	cacheEpoch uint64 // advances when an authoritative fetch updates the cache
@@ -141,7 +149,8 @@ func newClient(key, lang, region string, log *slog.Logger, opts ...Option) *Clie
 	key = strings.TrimSpace(key)
 	return &Client{key: key, bearer: IsBearerKey(key), language: lang, region: region, log: log,
 		opts: o, lim: newRateLimiter(o.ratePerSec, o.burst),
-		cache: newRespCache(o.cacheMaxEntries, o.cacheMaxBytes)}
+		cache: newRespCache(o.cacheMaxEntries, o.cacheMaxBytes),
+		disk:  newDiskCache(o.cacheDir, o.diskCacheSlots, o.diskCacheMaxEntry)}
 }
 
 // MinClusterRate is the floor, in requests per second, of a node's TMDB
