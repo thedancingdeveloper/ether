@@ -13,7 +13,6 @@ import {
 import { Download, FileUp, Plus, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ErrorPanel, LoadingRows } from "../../components/feedback";
-import { ArrLibraryImportCards } from "../../components/ArrLibraryImport";
 import { useClustered } from "./Cluster";
 import { NumberInput, PasswordInput } from "../../components/fields";
 import { Section } from "../../components/layout";
@@ -539,7 +538,6 @@ export function BackupsAndImport({ tab = "backups" }: { tab?: "backups" | "impor
       <div hidden={tab !== "import"} className="space-y-6">
         <PlexImport users={users} />
         <CsvTools users={users} />
-        <ArrLibraryImportCards />
       </div>
 
       <RestoreDrawer
