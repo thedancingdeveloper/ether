@@ -294,7 +294,7 @@ func newBroadcast(ctx context.Context, runner transcode.ContinuousRunner, planne
 	if source, ok := planner.(interface{ segmentDuration() time.Duration }); ok {
 		b.segment = source.segmentDuration()
 	}
-	b.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	b.logger = slog.Default()
 	if source, ok := planner.(interface{ coldWait() time.Duration }); ok {
 		b.coldWait = source.coldWait()
 		b.burstNoWait = true

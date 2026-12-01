@@ -236,8 +236,26 @@ func masked(v string) bool {
 // Handler returns a slog.Handler that scrubs every record before next sees
 // it: the message, attribute values (inside groups too) and attributes
 // added with WithAttrs. Attributes whose key names a credential lose their
-// value entirely.
-func Handler(next slog.Handler) slog.Handler { return &handler{next: next} }
+// value entirely. If next is already a logredact handler, it is returned
+// unchanged.
+func Handler(next slog.Handler) slog.Handler {
+	if h, ok := next.(*handler); ok {
+		return h
+	}
+	return &handler{next: next}
+}
+
+// Unwrap returns the underlying handler if h was wrapped by Handler, or h
+// unchanged otherwise.
+func Unwrap(h slog.Handler) slog.Handler {
+	for {
+		u, ok := h.(*handler)
+		if !ok {
+			return h
+		}
+		h = u.next
+	}
+}
 
 type handler struct {
 	next        slog.Handler

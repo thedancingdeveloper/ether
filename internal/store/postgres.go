@@ -90,7 +90,7 @@ func preparePostgres(ctx context.Context, db *sql.DB, log *slog.Logger, gate Mig
 	if err := checkPostgresServer(ctx, db, log); err != nil {
 		return err
 	}
-	if err := migratePostgres(ctx, db, gate, progress); err != nil {
+	if err := migratePostgresWithLog(ctx, db, log, gate, progress); err != nil {
 		return err
 	}
 	warnSchemaAhead(ctx, db, log, "")
@@ -132,6 +132,13 @@ func byteOrderCollation(c string) bool {
 // migrate exactly once and a failed migration leaves nothing half-applied.
 // gate, when set, is consulted under the lock before anything is applied.
 func migratePostgres(ctx context.Context, db *sql.DB, gate MigrationGate, progress func(Progress)) error {
+	return migratePostgresWithLog(ctx, db, nil, gate, progress)
+}
+
+func migratePostgresWithLog(ctx context.Context, db *sql.DB, log *slog.Logger, gate MigrationGate, progress func(Progress)) error {
+	if log == nil {
+		log = storeLog()
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -187,6 +194,8 @@ func migratePostgres(ctx context.Context, db *sql.DB, gate MigrationGate, progre
 			continue
 		}
 		report(progress, Progress{Stage: StageMigrate, Name: fmt.Sprintf("%s/%d", m.component, m.version), Done: done, Total: total})
+		log.Debug("store: applying migration", "dialect", "postgres", "component", m.component, "version", m.version, "step", done+1, "total", total)
+		stepStart := time.Now()
 		done++
 		for _, match := range reSeedInsert.FindAllStringSubmatch(m.sqlFor(Postgres), -1) {
 			seeded[match[1]] = true
@@ -208,6 +217,7 @@ func migratePostgres(ctx context.Context, db *sql.DB, gate MigrationGate, progre
 			return err
 		}
 		applied[key] = true
+		log.Debug("store: applied migration", "dialect", "postgres", "component", m.component, "version", m.version, "duration", time.Since(stepStart))
 	}
 	if len(seeded) > 0 {
 		if err := advanceIdentities(ctx, tx, seeded); err != nil {

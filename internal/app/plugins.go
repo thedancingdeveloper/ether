@@ -460,7 +460,7 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 		Items:     itemsSvc,
 		Blobs:     blobs,
 		BlobDir:   blobDir,
-		Logger:    a.log,
+		Logger:    a.log.With("component", "kind-catalog"),
 	})
 	if a.state != nil {
 		a.state.SetSkipResume(kindCatalog.SkipResume)
@@ -518,7 +518,7 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 		},
 		ProbeCache:    a.playback,
 		ProbeStream:   probeStream,
-		Logger:        a.log,
+		Logger:        a.log.With("component", "kind-resolver"),
 		PreparingWait: adapters.DefaultKindPreparingWait,
 	})
 	cachePut, cacheOpen, cacheDelete := blobs.HostBackends(kindCatalog.QuotaFor)

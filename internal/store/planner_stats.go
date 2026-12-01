@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -98,7 +97,7 @@ func refreshStatistics(ctx context.Context, db *sql.DB, startup bool) ([]string,
 		}
 	}
 	if len(analysed) > 0 {
-		slog.Info("store: planner statistics refreshed", "tables", strings.Join(analysed, ","),
+		storeLog().Info("store: planner statistics refreshed", "tables", strings.Join(analysed, ","),
 			"took", time.Since(started).Round(time.Millisecond), "longest_statement", longest.Round(time.Millisecond))
 	}
 	return analysed, err

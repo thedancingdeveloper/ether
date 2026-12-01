@@ -47,7 +47,7 @@ func (a *App) flowActionDeps() actions.Deps {
 		Digests:      appFlowDigests{app: a},
 		Sources:      appFlowSources{app: a},
 		Releases:     appFlowReleases{app: a},
-		Log:          a.log,
+		Log:          a.log.With("component", "flow-actions"),
 	}
 }
 

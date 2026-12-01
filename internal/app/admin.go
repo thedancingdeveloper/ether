@@ -148,7 +148,7 @@ func (a *App) buildAdmin() http.Handler {
 			return a.debrid.Test(ctx, p)
 		},
 		TestTMDB: func(ctx context.Context, key string) error {
-			c := tmdb.New(key, a.log)
+			c := tmdb.New(key, a.log.With("component", "tmdb"))
 			defer c.Close()
 			_, err := c.Configuration(ctx)
 			return err
@@ -165,12 +165,12 @@ func (a *App) buildAdmin() http.Handler {
 		},
 		TestLLM: func(ctx context.Context, c config.LLM) error {
 			c.Enabled = true // test the settings before the owner switches them on
-			_, err := llm.NewClient(llm.ClientOptions{Config: c, Logger: a.log}).Chat(ctx,
+			_, err := llm.NewClient(llm.ClientOptions{Config: c, Logger: a.log.With("component", "llm")}).Chat(ctx,
 				[]llm.Message{{Role: "user", Content: "Reply with the word ok."}}, false)
 			return err
 		},
 		LLMModels: func(ctx context.Context, c config.LLM) ([]admin.LLMModel, error) {
-			models, err := llm.NewClient(llm.ClientOptions{Config: c, Logger: a.log}).Models(ctx)
+			models, err := llm.NewClient(llm.ClientOptions{Config: c, Logger: a.log.With("component", "llm")}).Models(ctx)
 			out := make([]admin.LLMModel, len(models))
 			for i, m := range models {
 				out[i] = admin.LLMModel{ID: m.ID, Label: m.Label}

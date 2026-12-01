@@ -52,7 +52,7 @@ func (a *App) runPublicRole(ctx context.Context) error {
 	}
 	front := a.opts.front
 	if front == nil {
-		front = newFrontDoorWithProxyAuth(a.tracker, a.log, a.proxyAuth)
+		front = newFrontDoorWithProxyAuth(a.tracker, a.log.With("component", "frontdoor"), a.proxyAuth)
 		defer front.close()
 	}
 	a.front.Store(front)

@@ -472,7 +472,7 @@ func newFrontendRuntime(a *App, cfg config.Config) (*frontendRuntime, error) {
 	r.control.portChanged = func() {
 		time.AfterFunc(time.Second, func() { a.requestRestart("listening port changed") })
 	}
-	r.control.listeners.log = a.log
+	r.control.listeners.log = a.log.With("component", "frontend-listeners")
 	r.control.listeners.perf = a.perf
 	r.control.listeners.trustedProxies = a.trustedProxyPrefixes
 	r.control.listeners.discovery = newSharedDiscovery(r.ctx)

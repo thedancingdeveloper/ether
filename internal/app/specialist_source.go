@@ -29,7 +29,7 @@ func (a *App) buildSourceRole(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	a.safety.SetCatalogPolicy(a.catalog.VisibleForViewer, a.catalog.DiscoveryVisibleForViewer)
-	a.users, err = auth.New(ctx, a.db, auth.Options{Logger: a.log})
+	a.users, err = auth.New(ctx, a.db, auth.Options{Logger: a.log.With("component", "auth")})
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,7 @@ func (a *App) buildSourceRole(ctx context.Context, cfg config.Config) error {
 		Catalog:                a.catalog,
 		Cache:                  a.cache,
 		DB:                     a.db,
-		Logger:                 a.log,
+		Logger:                 a.log.With("component", "playback"),
 		Cluster:                a.clusterNode(),
 		Availability:           a.dbAvail,
 		ResolveViewerLanguages: a.withEffectiveLanguages,

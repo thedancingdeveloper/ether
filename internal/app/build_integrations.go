@@ -43,7 +43,7 @@ func (a *App) buildIntegrations(ctx context.Context, cfg config.Config) error {
 			return false
 		},
 		FreeBytes: func() (int64, error) { return admin.DiskFree(a.cache.Directory()) },
-		Remember:  a.playback.Remember, Logger: a.log,
+		Remember:  a.playback.Remember, Logger: a.log.With("component", "managed-cache"),
 	})
 	if err != nil {
 		return fmt.Errorf("managed cache: %w", err)
@@ -76,7 +76,7 @@ func (a *App) buildIntegrations(ctx context.Context, cfg config.Config) error {
 		if a.subtitles != nil {
 			a.subtitles.SetFFmpeg(a.transcoder.FFmpegPath())
 		}
-		a.trickplay = trickplay.New(transcode.NewThumbnails(transcode.ThumbOptions{FFmpeg: a.transcoder.FFmpegPath(), Logger: a.log}))
+		a.trickplay = trickplay.New(transcode.NewThumbnails(transcode.ThumbOptions{FFmpeg: a.transcoder.FFmpegPath(), Logger: a.log.With("component", "thumbnails")}))
 		a.closers = append(a.closers, func() { _ = a.trickplay.Close() })
 	}
 	a.frontendClients = newFrontendClients(a.db, a.log.With("component", "frontend-clients"), nil)

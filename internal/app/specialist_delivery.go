@@ -21,7 +21,7 @@ import (
 // registrar, providers, resolver, source ownership, cache or encoder.
 func (a *App) buildDeliveryRole(ctx context.Context, cfg config.Config) error {
 	var err error
-	a.users, err = auth.New(ctx, a.db, auth.Options{Logger: a.log})
+	a.users, err = auth.New(ctx, a.db, auth.Options{Logger: a.log.With("component", "auth")})
 	if err != nil {
 		return err
 	}
@@ -38,7 +38,7 @@ func (a *App) buildDeliveryRole(ctx context.Context, cfg config.Config) error {
 	if err = a.buildClusterPlayback(ctx, cfg); err != nil {
 		return err
 	}
-	a.certs, err = plextv.NewCertManager(plextv.CertManagerOptions{Dir: filepath.Join(a.opts.DataDir, "certs"), Shared: a.sharedCerts(), CustomCertFile: cfg.Plex.CertFile, CustomKeyFile: cfg.Plex.KeyFile, Logger: a.log})
+	a.certs, err = plextv.NewCertManager(plextv.CertManagerOptions{Dir: filepath.Join(a.opts.DataDir, "certs"), Shared: a.sharedCerts(), CustomCertFile: cfg.Plex.CertFile, CustomKeyFile: cfg.Plex.KeyFile, Logger: a.log.With("component", "certs")})
 	if err != nil {
 		return err
 	}

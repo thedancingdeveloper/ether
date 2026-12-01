@@ -72,7 +72,7 @@ func (a *App) handleProwlarrTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := a.resolveProwlarr(in.Config)
-	tags, err := newznab.ListProwlarrTags(r.Context(), cfg, newznab.Options{Logger: a.log})
+	tags, err := newznab.ListProwlarrTags(r.Context(), cfg, newznab.Options{Logger: a.log.With("component", "prowlarr")})
 	if err != nil {
 		a.writeProwlarrDiscoveryError(w, err)
 		return
@@ -157,7 +157,7 @@ func (a *App) syncProwlarr(ctx context.Context, cfg config.Prowlarr, commit bool
 		}
 		return newznab.ProwlarrDiscovery{}, 0, true, nil
 	}
-	report, err := newznab.DiscoverProwlarrReport(ctx, cfg, newznab.Options{Logger: a.log})
+	report, err := newznab.DiscoverProwlarrReport(ctx, cfg, newznab.Options{Logger: a.log.With("component", "prowlarr")})
 	if err != nil {
 		if commit && a.hasLastProwlarrSet(cfg) {
 			a.noteProwlarrStatus("unreachable", true)

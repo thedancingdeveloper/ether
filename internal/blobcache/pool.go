@@ -794,6 +794,9 @@ func (n *Namespace) putUnified(ctx context.Context, key string, r io.Reader, siz
 		return "", errors.New("blobcache: sha256 mismatch")
 	}
 	result, err := p.commit(ctx, key, mime, &stat)
+	if err == nil {
+		n.cache.logger.Debug("blobcache: put", "library", n.libraryKey, "ref", result.Ref, "size", p.size, "key", key, "unified", true)
+	}
 	return result.Ref, err
 }
 

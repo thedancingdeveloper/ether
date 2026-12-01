@@ -42,7 +42,7 @@ func (a *App) confirmUpdateStartup() error {
 	res, err := updater.ConfirmStartup(updater.StartupOptions{
 		Dir:            a.updatesDir(),
 		CurrentVersion: a.opts.Version,
-		Logger:         a.log,
+		Logger:         a.log.With("component", "updater"),
 	})
 	if err != nil {
 		a.log.Warn("update startup check", "err", err)
