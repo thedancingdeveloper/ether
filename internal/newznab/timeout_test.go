@@ -104,3 +104,96 @@ func TestBackgroundBreakerToleratesMoreSlowTimeouts(t *testing.T) {
 		t.Fatalf("foreground search was paused by background timeouts: %v", err)
 	}
 }
+
+func TestAdaptiveTimeoutRespectsProwlarrAndExplicitFloors(t *testing.T) {
+	tests := []struct {
+		name         string
+		cfg          config.Indexer
+		opts         Options
+		wantAdaptive time.Duration
+		wantMinLimit time.Duration // minimum deadline remaining when guardSearch runs do(ctx)
+	}{
+		{
+			name:         "standard indexer clamps to adaptiveFloor after fast responses",
+			cfg:          config.Indexer{ID: "nzbgeek", Name: "NZBgeek", URL: "https://api.nzbgeek.info"},
+			wantAdaptive: adaptiveFloor,
+			wantMinLimit: adaptiveFloor - time.Second,
+		},
+		{
+			name:         "prowlarr ID prefix keeps prowlarrAdaptiveFloor after fast responses",
+			cfg:          config.Indexer{ID: "prowlarr-228288ac223f-3", Name: "Prowlarr / NZBFinder", URL: "http://prowlarr:9696/3"},
+			wantAdaptive: prowlarrAdaptiveFloor,
+			wantMinLimit: prowlarrAdaptiveFloor - time.Second,
+		},
+		{
+			name:         "prowlarr import metadata keeps prowlarrAdaptiveFloor after fast responses",
+			cfg:          config.Indexer{ID: "custom-id", Name: "Prowlarr / omgwtfnzbs", URL: "http://prowlarr:9696/4", ProwlarrImport: &config.IndexerImport{Enabled: true}},
+			wantAdaptive: prowlarrAdaptiveFloor,
+			wantMinLimit: prowlarrAdaptiveFloor - time.Second,
+		},
+		{
+			name:         "explicit TimeoutSeconds is never clamped by adaptive timeout",
+			cfg:          config.Indexer{ID: "nzbgeek", Name: "NZBgeek", URL: "https://api.nzbgeek.info", TimeoutSeconds: 45},
+			wantAdaptive: 0,
+		},
+		{
+			name:         "prowlarr with explicit TimeoutSeconds is never clamped by adaptive timeout",
+			cfg:          config.Indexer{ID: "prowlarr-228288ac223f-3", Name: "Prowlarr / omgwtfnzbs", URL: "http://prowlarr:9696/3", TimeoutSeconds: 60},
+			wantAdaptive: 0,
+		},
+		{
+			name:         "explicit Options.RequestTimeout is never clamped by adaptive timeout",
+			cfg:          config.Indexer{ID: "nzbgeek", Name: "NZBgeek", URL: "https://api.nzbgeek.info"},
+			opts:         Options{RequestTimeout: 30 * time.Second},
+			wantAdaptive: 0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := New(tc.cfg, nil, tc.opts)
+			// Seed enough fast responses to establish a low p95 (~50ms).
+			for range minLatencySamples {
+				_, err := c.guardSearch(context.Background(), c.cfg.URL, true, c.requestTimeout(), func(context.Context) ([]core.Release, error) {
+					return nil, nil
+				})
+				if err != nil {
+					t.Fatalf("seed search: %v", err)
+				}
+			}
+			// Inject fast samples directly so p95 is well below 1s regardless of test CPU speed.
+			c.br.mu.Lock()
+			for i := range minLatencySamples {
+				c.br.samples[i] = 50 * time.Millisecond
+			}
+			c.br.n = minLatencySamples
+			c.br.mu.Unlock()
+
+			got := c.br.timeout(c.requestTimeout(), c.adaptiveFloor())
+			if got != tc.wantAdaptive {
+				t.Fatalf("br.timeout(%s, %s) = %s, want %s", c.requestTimeout(), c.adaptiveFloor(), got, tc.wantAdaptive)
+			}
+
+			// Verify the deadline passed into do(ctx) by guardSearch matches expectations.
+			_, err := c.guardSearch(context.Background(), c.cfg.URL, true, c.requestTimeout(), func(ctx context.Context) ([]core.Release, error) {
+				deadline, hasDeadline := ctx.Deadline()
+				if tc.wantAdaptive == 0 {
+					if hasDeadline {
+						t.Fatalf("unexpected adaptive deadline %s when adaptive timeout should be disabled", time.Until(deadline))
+					}
+					return nil, nil
+				}
+				if !hasDeadline {
+					t.Fatalf("expected adaptive deadline >= %s, got none", tc.wantMinLimit)
+				}
+				if rem := time.Until(deadline); rem < tc.wantMinLimit {
+					t.Fatalf("adaptive deadline remaining = %s, want >= %s", rem, tc.wantMinLimit)
+				}
+				return nil, nil
+			})
+			if err != nil {
+				t.Fatalf("guarded search: %v", err)
+			}
+		})
+	}
+}
