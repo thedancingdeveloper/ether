@@ -654,6 +654,19 @@ func (c *Catalog) UpdateConfig(cfg config.Catalog) {
 	c.listMu.Lock()
 	c.listCache = map[string]listEntry{}
 	c.listMu.Unlock()
+	if cfg.DisableDefaultMoviesLibrary {
+		c.fill.set(false, nil)
+	}
+	if cfg.DisableDefaultShowsLibrary {
+		c.fill.set(true, nil)
+	}
+}
+
+func defaultTMDBLibraryDisabled(cfg config.Catalog, tv bool) bool {
+	if tv {
+		return cfg.DisableDefaultShowsLibrary
+	}
+	return cfg.DisableDefaultMoviesLibrary
 }
 
 func (c *Catalog) config() config.Catalog {

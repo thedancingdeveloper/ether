@@ -450,6 +450,7 @@
   "m_013c127b1a503a": "Vynechat žánry",
   "m_013c3c2f1adb49": "Pravidla vydání",
   "m_013d84cc4c5f54": "Jednorázově naimportuje stávající historii sledování. Průběžná synchronizace odesílá to, co tento divák dokončí, a nikdy neodebírá zhlédnuté položky.",
+  "m_013dd47a459b4f": "Zakázat výchozí knihovnu Seriály",
   "m_013f3df7424d63": "Nainstalované doplňky Stremio",
   "m_013ff9ffe21da5": "Rychlost startu",
   "m_01428a9995ed72": "Vymazat filtry",
@@ -3172,6 +3173,7 @@
   "m_088935dae9ef5d": "Torrentové indexery potřebují ke streamování účet debridu.",
   "m_0889ad146e26ca": "Zastavit",
   "m_088a38622ece67": "filmy",
+  "m_088b11831faff0": "Zastavit indexování na pozadí a skrýt vestavěné globální knihovny TMDB.",
   "m_088b2860d10ee0": "Vaše změny tohoto kanálu nebyly uloženy.",
   "m_088c01ee0e3564": "Postupné zeslabení",
   "m_088c8917c6816c": "A24",
@@ -4232,6 +4234,7 @@
   "m_0b4f952ff360b5": "Dokončeno",
   "m_0b500d3ad17980": "Zatím není nic vybráno.",
   "m_0b504e1368facd": "Tarif",
+  "m_0b50caa3f93ca1": "Zastaví indexování filmů na pozadí a skryje výchozí knihovnu Filmy.",
   "m_0b5412f9bb849e": "Vybrat diváky…",
   "m_0b55ba7601fc22": "OMDb je připojen",
   "m_0b55c237cebf50": "Backend úložiště",
@@ -4315,6 +4318,7 @@
   "m_0b8e8ab35589a2": "{decade}. léta",
   "m_0b8f12467b7010": "Tituly z jiných řad",
   "m_0b8f8a9a8e1191": "Hledání…",
+  "m_0b924311938f27": "Zakázat výchozí knihovnu Filmy",
   "m_0b934f1c11c129": "Otevřete na svém zařízení aplikaci Plex a přihlaste se účtem Plex.",
   "m_0b93bf7d2c5fdc": "Server od spuštění nebo posledního vymazání nic nezaznamenal.",
   "m_0b96361ebf11d5": "Fungují i odkazy stremio://. Jeden plugin může nabízet streamy, katalogy, kanály živé TV a titulky; vy si vyberete, které.",
@@ -7434,6 +7438,7 @@
   "m_13b74ddb61ff98": "{channel}: {title}, {start} až {end}",
   "m_13b7899e118b92": "Uložené vydání bude zablokováno a Ether vyhledá náhradu.",
   "m_13b801904d8adf": "Vypnout",
+  "m_13b83bbe57dd9a": "Výchozí knihovny TMDB",
   "m_13bb3428a18d16": {
     "few": "Nainstalované definice: {count}, z toho používají vaše indexery výše: {used}.",
     "many": "Nainstalované definice: {count}, z toho používají vaše indexery výše: {used}.",
@@ -11257,6 +11262,7 @@
   "m_1defa28f4620c5": "Úrovně",
   "m_1df074091a41ae": "Najít seriál…",
   "m_1df2efed7030b3": "Najít token API služby {service}",
+  "m_1df3750e80bc00": "Zastaví indexování seriálů na pozadí a skryje výchozí knihovnu Seriály.",
   "m_1df405ef618055": "Využité místo",
   "m_1df491718a0e6e": "uživatelé přátelé účty lidé",
   "m_1df5a0e4f949d8": "Absolutní pořadí TheTVDB",
@@ -12036,9 +12042,5 @@
     "many": "{count} šablony",
     "one": "{count} šablona",
     "other": "{count} šablon"
-  },
-  "m_13b83bbe57dd9a": "Výchozí knihovny TMDB",
-  "m_0a68ee228e6bb2": "Skrýt vestavěné globální knihovny TMDB z Knihoven a navigace.",
-  "m_0b924311938f27": "Zakázat výchozí knihovnu Filmy",
-  "m_013dd47a459b4f": "Zakázat výchozí knihovnu Seriály"
+  }
 }

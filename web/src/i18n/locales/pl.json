@@ -450,6 +450,7 @@
   "m_013c127b1a503a": "Pomiń gatunki",
   "m_013c3c2f1adb49": "Reguły wydań",
   "m_013d84cc4c5f54": "Jednorazowo importuje istniejącą historię oglądania. Ciągła synchronizacja wysyła to, co ten widz ukończy, i nigdy nie usuwa obejrzanych pozycji.",
+  "m_013dd47a459b4f": "Wyłącz domyślną bibliotekę Seriale",
   "m_013f3df7424d63": "Zainstalowane dodatki Stremio",
   "m_013ff9ffe21da5": "Szybkość startu",
   "m_01428a9995ed72": "Wyczyść filtry",
@@ -3172,6 +3173,7 @@
   "m_088935dae9ef5d": "Indeksatory torrentowe wymagają konta debrid do strumieniowania.",
   "m_0889ad146e26ca": "Zatrzymaj",
   "m_088a38622ece67": "filmy",
+  "m_088b11831faff0": "Zatrzymaj indeksowanie w tle i ukryj wbudowane globalne biblioteki TMDB.",
   "m_088b2860d10ee0": "Zmiany w tym kanale nie zostały zapisane.",
   "m_088c01ee0e3564": "Wyciszanie",
   "m_088c8917c6816c": "A24",
@@ -4232,6 +4234,7 @@
   "m_0b4f952ff360b5": "Ukończono",
   "m_0b500d3ad17980": "Nic jeszcze nie wybrano.",
   "m_0b504e1368facd": "Plan",
+  "m_0b50caa3f93ca1": "Zatrzymuje indeksowanie filmów w tle i ukrywa domyślną bibliotekę Filmy.",
   "m_0b5412f9bb849e": "Wybierz widzów…",
   "m_0b55ba7601fc22": "OMDb połączony",
   "m_0b55c237cebf50": "Backend magazynu",
@@ -4315,6 +4318,7 @@
   "m_0b8e8ab35589a2": "lata {decade}",
   "m_0b8f12467b7010": "Tytuły z innych rzędów",
   "m_0b8f8a9a8e1191": "Wyszukiwanie…",
+  "m_0b924311938f27": "Wyłącz domyślną bibliotekę Filmy",
   "m_0b934f1c11c129": "Otwórz aplikację Plex na swoim urządzeniu i zaloguj się na konto Plex.",
   "m_0b93bf7d2c5fdc": "Serwer nic nie zapisał w logach od uruchomienia ani od ostatniego wyczyszczenia.",
   "m_0b96361ebf11d5": "Linki stremio:// też działają. Jeden plugin może udostępniać strumienie, katalogi, kanały telewizji na żywo i napisy; Ty wybierasz, które.",
@@ -7434,6 +7438,7 @@
   "m_13b74ddb61ff98": "{channel}: {title}, {start} – {end}",
   "m_13b7899e118b92": "Zapisane wydanie zostanie zablokowane, a Ether wyszuka zamiennik.",
   "m_13b801904d8adf": "Wyłącz",
+  "m_13b83bbe57dd9a": "Domyślne biblioteki TMDB",
   "m_13bb3428a18d16": {
     "few": "Zainstalowane definicje: {count}, z czego używane przez indeksatory powyżej: {used}.",
     "many": "Zainstalowane definicje: {count}, z czego używane przez indeksatory powyżej: {used}.",
@@ -11257,6 +11262,7 @@
   "m_1defa28f4620c5": "Poziomy",
   "m_1df074091a41ae": "Znajdź serial…",
   "m_1df2efed7030b3": "Znajdź token API usługi {service}",
+  "m_1df3750e80bc00": "Zatrzymuje indeksowanie seriali w tle i ukrywa domyślną bibliotekę Seriale.",
   "m_1df405ef618055": "Zajęte miejsce",
   "m_1df491718a0e6e": "użytkownicy znajomi konta osoby",
   "m_1df5a0e4f949d8": "Kolejność bezwzględna TheTVDB",
@@ -12036,9 +12042,5 @@
     "many": "{count} szablonów",
     "one": "{count} szablon",
     "other": "{count} szablonów"
-  },
-  "m_13b83bbe57dd9a": "Domyślne biblioteki TMDB",
-  "m_0a68ee228e6bb2": "Ukryj wbudowane globalne biblioteki TMDB w Bibliotekach i nawigacji.",
-  "m_0b924311938f27": "Wyłącz domyślną bibliotekę Filmy",
-  "m_013dd47a459b4f": "Wyłącz domyślną bibliotekę Seriale"
+  }
 }

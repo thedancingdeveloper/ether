@@ -388,17 +388,19 @@ export const CATALOG: FieldGroup[] = localized(() => [
   {
     id: "defaultLibraries",
     title: t("Default TMDB libraries"),
-    description: t("Hide the built-in global TMDB libraries from Libraries and navigation."),
+    description: t("Stop background indexing and hide the built-in global TMDB libraries."),
     fields: [
       {
         key: "disableDefaultMoviesLibrary",
         label: t("Disable default Movies library"),
         kind: "bool",
+        help: t("Stops background movie indexing and hides the default Movies library."),
       },
       {
         key: "disableDefaultShowsLibrary",
         label: t("Disable default TV Shows library"),
         kind: "bool",
+        help: t("Stops background TV indexing and hides the default TV Shows library."),
       },
     ],
   },
