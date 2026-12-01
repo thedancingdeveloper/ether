@@ -268,3 +268,29 @@ func TestReadAheadConnectionsRespectsTiersBackfillAndShares(t *testing.T) {
 		t.Fatalf("with live viewer on secondary, ReadAheadConnections() = %d, want 18", got)
 	}
 }
+
+func TestPrefetchConnectionsRespectsTiersBackfillAndShares(t *testing.T) {
+	s := startShareServer(t)
+	p0a := s.Provider("p0a", 30)
+	p0a.Priority = 0
+	p0b := s.Provider("p0b", 10)
+	p0b.Priority = 0
+	p1 := s.Provider("p1", 80)
+	p1.Priority = 1
+	block := s.Provider("block", 50)
+	block.Priority = 2
+	block.Backfill = true
+
+	f := newFetcher(t, []config.UsenetProvider{p0a, p0b, p1, block}, Options{MinIdle: -1})
+	// Tier 0 only (DefaultPrefetchFraction=0.25): int(30*0.25)=7 + int(10*0.25)=2 = 9.
+	// Tier 1 (p1=80) and Backfill (block=50) are excluded so validation does not
+	// oversubscribe Tier 0.
+	if got := f.PrefetchConnections(); got != 9 {
+		t.Fatalf("PrefetchConnections() = %d, want 9", got)
+	}
+	// Cluster share halves configured limits: p0a=15 -> int(15*0.25)=3, p0b=5 -> int(5*0.25)=1 => 4.
+	f.SetConnectionShare(func(configured int) int { return configured / 2 })
+	if got := f.PrefetchConnections(); got != 4 {
+		t.Fatalf("shared PrefetchConnections() = %d, want 4", got)
+	}
+}

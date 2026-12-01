@@ -1152,6 +1152,46 @@ func (f *Fetcher) ReadAheadConnections() int {
 	return total
 }
 
+// PrefetchConnections reports how many PriorityPrefetch connections usable
+// top-tier primary providers can serve concurrently on this node. Each
+// top-tier primary pool contributes its semaphore's prefetch limit
+// (reflecting cluster shares, learned server caps, and PrefetchFraction,
+// leaving headroom for live playback and readahead). Lower-priority backup
+// tiers are excluded because validation STAT passes always hit the primary
+// tier first. Backfill (block) accounts and unreachable/disabled pools
+// contribute 0.
+func (f *Fetcher) PrefetchConnections() int {
+	if f == nil {
+		return 0
+	}
+	f.mu.RLock()
+	tiers := f.tiers
+	f.mu.RUnlock()
+	headTier := -1
+	total := 0
+	for rank, tier := range tiers {
+		for _, p := range tier {
+			if p.cfg.Backfill || !p.serves() {
+				continue
+			}
+			ss := p.sem.stats()
+			if ss.Size <= 0 {
+				continue
+			}
+			if headTier < 0 {
+				headTier = rank
+			}
+			if rank == headTier {
+				total += ss.PrefetchMax
+			}
+		}
+		if headTier >= 0 {
+			break
+		}
+	}
+	return total
+}
+
 // PipelineDepth is the normal read-ahead BODY depth ceiling per connection.
 // Background fetches use one; repair bursts may use the configured larger depth.
 // This is a policy diagnostic, not current socket occupancy.

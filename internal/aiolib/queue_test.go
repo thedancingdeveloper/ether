@@ -1032,6 +1032,40 @@ func (f *fakeCapacityValidator) MaxConnections() int {
 	return int(f.conns.Load())
 }
 
+type fakePrefetchCapacity struct {
+	maxConns      atomic.Int32
+	prefetchConns atomic.Int32
+}
+
+func (f *fakePrefetchCapacity) MaxConnections() int {
+	return int(f.maxConns.Load())
+}
+
+func (f *fakePrefetchCapacity) PrefetchConnections() int {
+	return int(f.prefetchConns.Load())
+}
+
+type fakePrefetchFetcher struct {
+	maxConns      atomic.Int32
+	prefetchConns atomic.Int32
+}
+
+func (f *fakePrefetchFetcher) Stat(context.Context, string) (bool, error) {
+	return true, nil
+}
+
+func (f *fakePrefetchFetcher) Body(context.Context, string, []string, core.Priority) ([]byte, error) {
+	return nil, nil
+}
+
+func (f *fakePrefetchFetcher) MaxConnections() int {
+	return int(f.maxConns.Load())
+}
+
+func (f *fakePrefetchFetcher) PrefetchConnections() int {
+	return int(f.prefetchConns.Load())
+}
+
 func TestQueueWorker_TargetConcurrencyScaling(t *testing.T) {
 	s, c := newTestStore(t)
 	idx := &fakeIndexer{name: "nzbgeek", dailyCap: 0}
@@ -1115,6 +1149,65 @@ func TestQueueWorker_TargetConcurrencyScaling(t *testing.T) {
 	}
 	if got := wExplicit.TargetConcurrency(); got != 12 {
 		t.Fatalf("explicit concurrency: TargetConcurrency() = %d, want 12", got)
+	}
+}
+
+func TestQueueWorker_TargetConcurrencyPrefersPrefetchCapacity(t *testing.T) {
+	s, c := newTestStore(t)
+	idx := &fakeIndexer{name: "nzbgeek", dailyCap: 0}
+	nzbStore, _ := newTestBlobNZBStore(t)
+
+	// Simulate multi-provider pool: 150 total MaxConnections across all tiers,
+	// but only 12 PrefetchConnections on the primary tier (e.g. 50 * 0.25).
+	capProvider := &fakePrefetchCapacity{}
+	capProvider.maxConns.Store(150)
+	capProvider.prefetchConns.Store(12)
+
+	val := &fakeCapacityValidator{
+		validate: func(context.Context, []byte) (Verdict, error) {
+			return Verdict{Status: StatusComplete}, nil
+		},
+	}
+	w, err := NewQueueWorker(QueueWorkerDeps{
+		Store:       s,
+		Indexers:    StaticIndexers(idx),
+		Validator:   val,
+		NZBStore:    nzbStore,
+		Connections: capProvider,
+	}, QueueWorkerOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.TargetConcurrency(); got != 3 {
+		t.Fatalf("TargetConcurrency() = %d, want 3 (12/4, not 150/4=37)", got)
+	}
+
+	// If primary tier has 0 usable prefetch connections, clamp safely to 1
+	// rather than falling back to total MaxConnections().
+	capProvider.prefetchConns.Store(0)
+	if got := w.TargetConcurrency(); got != 1 {
+		t.Fatalf("prefetchConns=0: TargetConcurrency() = %d, want 1", got)
+	}
+
+	// Auto-discovery through real *Validator wrapping a PrefetchCapacityProvider fetcher.
+	pf := &fakePrefetchFetcher{}
+	pf.maxConns.Store(150)
+	pf.prefetchConns.Store(16)
+	realVal, err := NewValidator(pf, ValidatorOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wAuto, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idx),
+		Validator: realVal,
+		NZBStore:  nzbStore,
+	}, QueueWorkerOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wAuto.TargetConcurrency(); got != 4 {
+		t.Fatalf("auto-discovered Validator TargetConcurrency() = %d, want 4", got)
 	}
 }
 

@@ -501,6 +501,7 @@ type QueueWorker struct {
 	ranker         CandidateRanker
 	targets        TargetResolver
 	connections    ConnectionCapacityProvider
+	prefetchConns  PrefetchCapacityProvider
 	playbackActive func() bool
 	opts           QueueWorkerOptions
 	log            *slog.Logger
@@ -570,7 +571,19 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 		ranker = CandidateRankerFunc(DefaultRankCandidates)
 	}
 	conns := deps.Connections
-	if conns == nil {
+	var prefetchConns PrefetchCapacityProvider
+	if conns != nil {
+		if pp, ok := conns.(PrefetchCapacityProvider); ok {
+			prefetchConns = pp
+		}
+	} else {
+		if v, ok := deps.Validator.(*Validator); ok {
+			if v.hasPrefetchCapacity() {
+				prefetchConns = v
+			}
+		} else if pp, ok := deps.Validator.(PrefetchCapacityProvider); ok {
+			prefetchConns = pp
+		}
 		if cp, ok := deps.Validator.(ConnectionCapacityProvider); ok {
 			conns = cp
 		}
@@ -585,6 +598,7 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 		ranker:         ranker,
 		targets:        deps.Targets,
 		connections:    conns,
+		prefetchConns:  prefetchConns,
 		playbackActive: deps.PlaybackActive,
 		opts:           opts,
 		log:            log,
@@ -593,12 +607,17 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 }
 
 // TargetConcurrency returns the current desired number of parallel validation
-// workers based on explicit configuration, live NNTP connection pool capacity,
-// and whether live playback is active.
+// workers based on explicit configuration, primary-tier NNTP prefetch
+// capacity (or total MaxConnections when PrefetchCapacityProvider is not
+// implemented), and whether live playback is active.
 func (w *QueueWorker) TargetConcurrency() int {
 	limit := 1
 	if w.opts.Concurrency > 0 {
 		limit = w.opts.Concurrency
+	} else if w.prefetchConns != nil {
+		if conns := w.prefetchConns.PrefetchConnections(); conns > 0 {
+			limit = conns / w.opts.ConnectionsPerWorker
+		}
 	} else if w.connections != nil {
 		if conns := w.connections.MaxConnections(); conns > 0 {
 			limit = conns / w.opts.ConnectionsPerWorker

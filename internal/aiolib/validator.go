@@ -81,6 +81,13 @@ type ConnectionCapacityProvider interface {
 	MaxConnections() int
 }
 
+// PrefetchCapacityProvider reports the effective NNTP connection budget
+// available for background validation/prefetch on the primary provider tier.
+// *usenet.Fetcher satisfies this directly.
+type PrefetchCapacityProvider interface {
+	PrefetchConnections() int
+}
+
 // ValidatorOptions configures a Validator. Zero fields take defaults.
 type ValidatorOptions struct {
 	// BatchSize is how many message-IDs are pipelined per STAT batch.
@@ -134,6 +141,20 @@ func (v *Validator) MaxConnections() int {
 		return cp.MaxConnections()
 	}
 	return 0
+}
+
+// PrefetchConnections returns the underlying fetcher's primary-tier prefetch
+// connection budget when it implements PrefetchCapacityProvider, or 0 otherwise.
+func (v *Validator) PrefetchConnections() int {
+	if pp, ok := v.fetcher.(PrefetchCapacityProvider); ok {
+		return pp.PrefetchConnections()
+	}
+	return 0
+}
+
+func (v *Validator) hasPrefetchCapacity() bool {
+	_, ok := v.fetcher.(PrefetchCapacityProvider)
+	return ok
 }
 
 // Validate parses nzbData via internal/nzb and runs full-article STAT plus
