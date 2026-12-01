@@ -51,12 +51,24 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 	ctx = frontend.WithWatchOrigin(ctx, origin)
 	q := r.URL.Query()
 	offline := r.Method == http.MethodPost && q.Get("offline") == "1" && q.Has("updated")
+	state := q.Get("state")
+	var ownerLocked bool
 	if !offline {
-		unlockOwner, locked := s.lockPlaybackRequest(w, r)
-		if !locked {
+		if pr.User == nil {
+			writeHTTPError(w, http.StatusUnauthorized)
 			return
 		}
-		defer unlockOwner()
+		// Only stopped timelines serialize against decision/start via the
+		// per-user/client owner lock; ordinary progress updates (playing,
+		// paused, buffering) must not block behind a slow prepare/resolve.
+		if state == "stopped" {
+			unlockOwner, locked := s.lockPlaybackRequest(w, r)
+			if !locked {
+				return
+			}
+			ownerLocked = true
+			defer unlockOwner()
+		}
 	}
 	key := stateKey(r)
 	if pr.User == nil {
@@ -67,7 +79,6 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 		s.write(w, r, &model.MediaContainer{Extra: []model.Attr{model.A("playbackState", "ignore"), model.A("viewOffset", -1)}})
 		return
 	}
-	state := q.Get("state")
 	switch state {
 	case "playing", "paused", "stopped", "buffering":
 	default:
@@ -304,6 +315,13 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 		state = "stopped"
 	}
 	if state == "stopped" {
+		if !ownerLocked {
+			unlockOwner, locked := s.lockPlaybackRequest(w, r)
+			if !locked {
+				return
+			}
+			defer unlockOwner()
+		}
 		if q.Get("state") == "stopped" {
 			s.decisionArms.Disarm(owner, key)
 		}
