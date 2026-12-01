@@ -11413,5 +11413,12 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} skabelon",
     "other": "{count} skabeloner"
-  }
+  },
+  "m_07ceccddf3314a": "Gemt krypteret for at holde løbende synkronisering kørende.",
+  "m_040ef5a5524876": "Løbende synkronisering",
+  "m_0e2f4f8d3c8541": "Hold Ethers bibliotek synkroniseret med overvågede titler efter en tidsplan.",
+  "m_0a901621c33ac9": "Synkroniseringsinterval (minutter)",
+  "m_1d74230d6f2a98": "Hvor ofte der skal tjekkes for nye overvågede titler (5 til 1440 minutter).",
+  "m_0195faf8ce9f11": "Importer eller synkroniser fra Sonarr og Radarr",
+  "m_1b8c5e6e413fd6": "Importer eventuelt dine overvågede film og serier fra Radarr eller Sonarr, eller aktiver løbende planlagt synkronisering. Du kan også konfigurere dette senere i Indstillinger."
 }

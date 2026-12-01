@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -171,6 +172,56 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 		a.aiolibRSS = rss
 	}
 
+	if a.cfg != nil {
+		if merged, err := config.MergeArrSyncFromEnv(a.cfg.Get().ArrSync, os.Getenv); err != nil {
+			a.log.Warn("aiolib arr sync env configuration invalid", "err", err)
+		} else if err := config.ValidateArrSync(merged, os.Getenv); err != nil {
+			a.log.Warn("aiolib arr sync configuration invalid", "err", err)
+		}
+	}
+
+	arrSync, err := aiolib.NewArrSyncScheduler(aiolib.ArrSyncDeps{
+		Store: st,
+		Sources: func() []aiolib.ArrSyncSourceConfig {
+			if a.cfg == nil {
+				return nil
+			}
+			merged, err := config.MergeArrSyncFromEnv(a.cfg.Get().ArrSync, os.Getenv)
+			if err != nil {
+				a.log.Warn("aiolib arr sync env merge failed", "err", err)
+				merged = a.cfg.Get().ArrSync
+			}
+			out := make([]aiolib.ArrSyncSourceConfig, 0, len(merged.Sources))
+			for _, src := range merged.Sources {
+				out = append(out, aiolib.ArrSyncSourceConfig{
+					ID:             src.ID,
+					Type:           src.Type,
+					Name:           src.Name,
+					URL:            src.URL,
+					APIKey:         src.ResolveAPIKey(os.Getenv),
+					Enabled:        src.Enabled,
+					Interval:       src.EffectiveInterval(),
+					QualityProfile: src.QualityProfile,
+					QueueSearch:    src.QueueSearch,
+				})
+			}
+			return out
+		},
+		IDResolver: a.aiolibArrIDResolver(),
+		WakeWorker: func() {
+			if a.aiolibQueue != nil {
+				a.aiolibQueue.Wake()
+			}
+		},
+	}, aiolib.ArrSyncOptions{
+		Now:    now,
+		Logger: a.log.With("component", "aiolib-arr-sync"),
+	})
+	if err != nil {
+		return fmt.Errorf("aiolib arr sync scheduler: %w", err)
+	}
+	a.aiolibArrSync = arrSync
+
 	return nil
 }
 
@@ -196,6 +247,7 @@ func (a *App) aiolibAdminDeps() *admin.AIOLibraryDeps {
 		Targets:       a.aiolibTargetResolver(),
 		Episodes:      a.aiolibShowEpisodes,
 		ArrIDResolver: a.aiolibArrIDResolver(),
+		ArrSync:       a.aiolibArrSync,
 		Now:           parityClock(),
 	}
 	if a.indexers != nil {

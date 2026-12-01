@@ -11995,5 +11995,12 @@
     "many": "{count} szablonów",
     "one": "{count} szablon",
     "other": "{count} szablonów"
-  }
+  },
+  "m_07ceccddf3314a": "Zapisano w postaci zaszyfrowanej, aby utrzymać ciągłą synchronizację.",
+  "m_040ef5a5524876": "Ciągła synchronizacja",
+  "m_0e2f4f8d3c8541": "Utrzymuj bibliotekę Ether zsynchronizowaną z monitorowanymi tytułami zgodnie z harmonogramem.",
+  "m_0a901621c33ac9": "Interwał synchronizacji (minuty)",
+  "m_1d74230d6f2a98": "Jak często sprawdzać nowo monitorowane tytuły (od 5 do 1440 minut).",
+  "m_0195faf8ce9f11": "Importuj lub synchronizuj z Sonarr i Radarr",
+  "m_1b8c5e6e413fd6": "Opcjonalnie zaimportuj monitorowane filmy i seriale z Radarr lub Sonarr albo włącz ciągłą zaplanowaną synchronizację. Możesz to również skonfigurować później w Ustawieniach."
 }

@@ -11697,5 +11697,12 @@
     "many": "{count} modèles",
     "one": "{count} modèle",
     "other": "{count} modèles"
-  }
+  },
+  "m_07ceccddf3314a": "Enregistrée chiffrée pour maintenir la synchronisation continue.",
+  "m_040ef5a5524876": "Synchronisation continue",
+  "m_0e2f4f8d3c8541": "Maintenir la bibliothèque Ether synchronisée avec les titres suivis selon un calendrier.",
+  "m_0a901621c33ac9": "Intervalle de synchronisation (minutes)",
+  "m_1d74230d6f2a98": "Fréquence de vérification des nouveaux titres suivis (5 à 1440 minutes).",
+  "m_0195faf8ce9f11": "Importer ou synchroniser depuis Sonarr et Radarr",
+  "m_1b8c5e6e413fd6": "Importez éventuellement vos films et séries suivis depuis Radarr ou Sonarr, ou activez la synchronisation planifiée continue. Vous pouvez aussi configurer cela plus tard dans les Paramètres."
 }

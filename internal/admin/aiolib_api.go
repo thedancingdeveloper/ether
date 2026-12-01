@@ -78,6 +78,9 @@ type AIOLibraryDeps struct {
 	// when a Sonarr or Radarr entry omits tmdbId. When nil, CatalogHelper is
 	// consulted if it supports external ID lookup.
 	ArrIDResolver aiolib.ArrIDResolver
+
+	// ArrSync optionally holds the background Sonarr/Radarr ongoing sync scheduler.
+	ArrSync *aiolib.ArrSyncScheduler
 }
 
 const (
@@ -189,6 +192,8 @@ func (h *Handler) aiolibRoutes(api func(string, http.HandlerFunc)) {
 	api("POST /api/library/monitors/{key}/blocklist", h.handleAIOLibBlocklistMonitor)
 	api("GET /api/library/activity", h.handleAIOLibActivity)
 	api("POST /api/library/import/arr", h.handleAIOLibImportArr)
+	api("GET /api/library/arr/sync", h.handleAIOLibGetArrSync)
+	api("PUT /api/library/arr/sync", h.handleAIOLibPutArrSync)
 }
 
 func (h *Handler) aiolibDeps() *AIOLibraryDeps {

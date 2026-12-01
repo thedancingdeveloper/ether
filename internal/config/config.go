@@ -45,6 +45,8 @@ type Config struct {
 	// Prowlarr is the saved connection for indexer sync. Empty means the
 	// owner has not saved one. The API key is a secret, redacted like indexer keys.
 	Prowlarr      Prowlarr      `json:"prowlarr,omitempty"`
+	// ArrSync configures optional ongoing Sonarr/Radarr v3 library sync sources.
+	ArrSync       ArrSync       `json:"arrSync,omitempty"`
 	Cache         Cache         `json:"cache"`
 	Catalog       Catalog       `json:"catalog"`
 	Resolver      Resolver      `json:"resolver"`

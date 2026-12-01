@@ -11413,5 +11413,12 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} Vorlage",
     "other": "{count} Vorlagen"
-  }
+  },
+  "m_07ceccddf3314a": "Verschlüsselt gespeichert, damit die laufende Synchronisierung aktiv bleibt.",
+  "m_040ef5a5524876": "Laufende Synchronisierung",
+  "m_0e2f4f8d3c8541": "Ethers Mediathek zeitgesteuert mit überwachten Titeln synchron halten.",
+  "m_0a901621c33ac9": "Synchronisierungsintervall (Minuten)",
+  "m_1d74230d6f2a98": "Wie oft nach neu überwachten Titeln gesucht werden soll (5 bis 1440 Minuten).",
+  "m_0195faf8ce9f11": "Aus Sonarr und Radarr importieren oder synchronisieren",
+  "m_1b8c5e6e413fd6": "Importiere optional deine überwachten Filme und Serien aus Radarr oder Sonarr oder aktiviere die laufende zeitgesteuerte Synchronisierung. Du kannst dies auch später in den Einstellungen konfigurieren."
 }

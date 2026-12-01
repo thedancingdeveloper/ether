@@ -11697,5 +11697,12 @@
     "many": "{count} plantillas",
     "one": "{count} plantilla",
     "other": "{count} plantillas"
-  }
+  },
+  "m_07ceccddf3314a": "Guardado cifrado para mantener activa la sincronización continua.",
+  "m_040ef5a5524876": "Sincronización continua",
+  "m_0e2f4f8d3c8541": "Mantén la biblioteca de Ether sincronizada con los títulos supervisados según un horario.",
+  "m_0a901621c33ac9": "Intervalo de sincronización (minutos)",
+  "m_1d74230d6f2a98": "Con qué frecuencia comprobar nuevos títulos supervisados (de 5 a 1440 minutos).",
+  "m_0195faf8ce9f11": "Importar o sincronizar desde Sonarr y Radarr",
+  "m_1b8c5e6e413fd6": "Opcionalmente importa tus películas y series supervisadas desde Radarr o Sonarr, o activa la sincronización programada continua. También puedes configurarlo más tarde en Ajustes."
 }

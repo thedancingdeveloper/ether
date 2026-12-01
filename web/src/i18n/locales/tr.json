@@ -11401,5 +11401,12 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} şablon",
     "other": "{count} şablon"
-  }
+  },
+  "m_07ceccddf3314a": "Sürekli eşitlemeyi çalışır tutmak için şifreli olarak kaydedilir.",
+  "m_040ef5a5524876": "Sürekli eşitleme",
+  "m_0e2f4f8d3c8541": "Ether kitaplığını zamanlanmış olarak izlenen içeriklerle eşitlenmiş tutun.",
+  "m_0a901621c33ac9": "Eşitleme aralığı (dakika)",
+  "m_1d74230d6f2a98": "Yeni izlenen içeriklerin ne sıklıkla kontrol edileceği (5 ile 1440 dakika arası).",
+  "m_0195faf8ce9f11": "Sonarr ve Radarr üzerinden içe aktar veya eşitle",
+  "m_1b8c5e6e413fd6": "İsteğe bağlı olarak Radarr veya Sonarr üzerinden izlenen film ve dizilerinizi içe aktarın ya da sürekli zamanlanmış eşitlemeyi etkinleştirin. Bunu daha sonra Ayarlar bölümünden de yapılandırabilirsiniz."
 }

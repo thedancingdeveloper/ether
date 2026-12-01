@@ -65,6 +65,7 @@ admin/admin.go routes pattern pattern | mount
 admin/admin.go routes pattern prefix | mount
 admin/admin.go routes pattern prefix + "/" | mount
 admin/aiolib_api.go aiolibRoutes GET /api/library/activity | read
+admin/aiolib_api.go aiolibRoutes GET /api/library/arr/sync | read
 admin/aiolib_api.go aiolibRoutes GET /api/library/monitors | read
 admin/aiolib_api.go aiolibRoutes GET /api/library/monitors/{key} | read
 admin/aiolib_api.go aiolibRoutes GET /api/library/monitors/{key}/candidates | read

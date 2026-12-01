@@ -72,6 +72,8 @@ function useArrLibraryImport({
   const [apiKey, setAPIKey] = useState("");
   const [qualityProfile, setQualityProfile] = useState("");
   const [queueSearch, setQueueSearch] = useState(true);
+  const [ongoing, setOngoing] = useState(false);
+  const [intervalMinutes, setIntervalMinutes] = useState(60);
   const [result, setResult] = useState<ArrImportResult | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -99,6 +101,7 @@ function useArrLibraryImport({
         quality_profile: qualityProfile.trim(),
         queue_search: queueSearch,
         dry_run: dryRun,
+        ...(ongoing ? { ongoing: true, interval_minutes: intervalMinutes } : {}),
       };
       const res = await apiFetch<ArrImportResult>("/library/import/arr", {
         method: "POST",
@@ -134,6 +137,10 @@ function useArrLibraryImport({
     setQualityProfile,
     queueSearch,
     setQueueSearch,
+    ongoing,
+    setOngoing,
+    intervalMinutes,
+    setIntervalMinutes,
     result,
     setResult,
     error,
@@ -191,7 +198,11 @@ function ArrImportFields({ s }: { s: ArrImportState }) {
         />
         <SettingsRow
           title={t("API key")}
-          description={t("Used once for this import and never saved.")}
+          description={
+            s.ongoing
+              ? t("Saved encrypted to keep ongoing sync running.")
+              : t("Used once for this import and never saved.")
+          }
           control={
             <PasswordInput
               aria-label={t("API key")}
@@ -236,6 +247,40 @@ function ArrImportFields({ s }: { s: ArrImportState }) {
             />
           }
         />
+        <SettingsRow
+          title={t("Ongoing sync")}
+          description={t("Keep Ether's library in sync with monitored titles on a schedule.")}
+          control={
+            <Switch
+              aria-label={t("Ongoing sync")}
+              checked={s.ongoing}
+              onChange={(e) => {
+                s.setOngoing(e.currentTarget.checked);
+                s.setResult(null);
+              }}
+            />
+          }
+        />
+        {s.ongoing && (
+          <SettingsRow
+            title={t("Sync interval (minutes)")}
+            description={t("How often to check for newly monitored titles (5 to 1440 minutes).")}
+            control={
+              <Input
+                aria-label={t("Sync interval (minutes)")}
+                type="number"
+                min={5}
+                max={1440}
+                className="sm:w-32"
+                value={String(s.intervalMinutes)}
+                onChange={(e) => {
+                  const n = Number.parseInt(e.target.value, 10);
+                  if (!Number.isNaN(n)) s.setIntervalMinutes(n);
+                }}
+              />
+            }
+          />
+        )}
       </SettingsSection>
     </>
   );

@@ -11413,5 +11413,12 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} malli",
     "other": "{count} mallia"
-  }
+  },
+  "m_07ceccddf3314a": "Tallennettu salattuna jatkuvaa synkronointia varten.",
+  "m_040ef5a5524876": "Jatkuva synkronointi",
+  "m_0e2f4f8d3c8541": "Pidä Etherin kirjasto synkronoituna seurattujen nimikkeiden kanssa ajastetusti.",
+  "m_0a901621c33ac9": "Synkronointiväli (minuuttia)",
+  "m_1d74230d6f2a98": "Kuinka usein uudet seuratut nimikkeet tarkistetaan (5–1440 minuuttia).",
+  "m_0195faf8ce9f11": "Tuo tai synkronoi Sonarrista ja Radarrista",
+  "m_1b8c5e6e413fd6": "Voit halutessasi tuoda seurattuja elokuvia ja sarjoja Radarrista tai Sonarrista tai ottaa käyttöön jatkuvan ajastetun synkronoinnin. Voit määrittää tämän myös myöhemmin Asetuksissa."
 }

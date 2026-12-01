@@ -11995,5 +11995,12 @@
     "many": "{count} šablony",
     "one": "{count} šablona",
     "other": "{count} šablon"
-  }
+  },
+  "m_07ceccddf3314a": "Uloženo šifrovaně pro průběžnou synchronizaci.",
+  "m_040ef5a5524876": "Průběžná synchronizace",
+  "m_0e2f4f8d3c8541": "Udržujte knihovnu Ether synchronizovanou se sledovanými tituly podle plánu.",
+  "m_0a901621c33ac9": "Interval synchronizace (minuty)",
+  "m_1d74230d6f2a98": "Jak často kontrolovat nově sledované tituly (5 až 1440 minut).",
+  "m_0195faf8ce9f11": "Import nebo synchronizace ze Sonarr a Radarr",
+  "m_1b8c5e6e413fd6": "Volitelně importujte sledované filmy a seriály z Radarr nebo Sonarr, nebo povolte průběžnou plánovanou synchronizaci. Toto lze nastavit i později v Nastavení."
 }

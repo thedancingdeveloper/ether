@@ -11701,5 +11701,12 @@
     "many": "{count} modelli",
     "one": "{count} modello",
     "other": "{count} modelli"
-  }
+  },
+  "m_07ceccddf3314a": "Salvata crittografata per mantenere attiva la sincronizzazione continua.",
+  "m_040ef5a5524876": "Sincronizzazione continua",
+  "m_0e2f4f8d3c8541": "Mantieni la libreria di Ether sincronizzata con i titoli monitorati secondo una pianificazione.",
+  "m_0a901621c33ac9": "Intervallo di sincronizzazione (minuti)",
+  "m_1d74230d6f2a98": "Ogni quanto controllare nuovi titoli monitorati (da 5 a 1440 minuti).",
+  "m_0195faf8ce9f11": "Importa o sincronizza da Sonarr e Radarr",
+  "m_1b8c5e6e413fd6": "Importa facoltativamente i tuoi film e serie monitorati da Radarr o Sonarr, oppure attiva la sincronizzazione pianificata continua. Puoi configurarlo anche in seguito nelle Impostazioni."
 }

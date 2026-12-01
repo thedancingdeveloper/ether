@@ -11413,5 +11413,12 @@
   "m_1ffeff26ceb1db": {
     "one": "{count} sjabloon",
     "other": "{count} sjablonen"
-  }
+  },
+  "m_07ceccddf3314a": "Versleuteld opgeslagen om doorlopende synchronisatie actief te houden.",
+  "m_040ef5a5524876": "Doorlopende synchronisatie",
+  "m_0e2f4f8d3c8541": "Houd Ethers bibliotheek volgens een schema gesynchroniseerd met gevolgde titels.",
+  "m_0a901621c33ac9": "Synchronisatie-interval (minuten)",
+  "m_1d74230d6f2a98": "Hoe vaak er wordt gecontroleerd op nieuw gevolgde titels (5 tot 1440 minuten).",
+  "m_0195faf8ce9f11": "Importeren of synchroniseren vanuit Sonarr en Radarr",
+  "m_1b8c5e6e413fd6": "Importeer optioneel je gevolgde films en series uit Radarr of Sonarr, of schakel doorlopende geplande synchronisatie in. Je kunt dit later ook configureren in Instellingen."
 }

@@ -4,20 +4,24 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/braedonsaunders/ether/internal/aiolib"
+	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 )
 
 type aiolibArrImportRequest struct {
-	Type           string `json:"type"`
-	URL            string `json:"url"`
-	APIKey         string `json:"api_key"`
-	QualityProfile string `json:"quality_profile,omitempty"`
-	QueueSearch    bool   `json:"queue_search,omitempty"`
-	DryRun         bool   `json:"dry_run,omitempty"`
+	Type            string `json:"type"`
+	URL             string `json:"url"`
+	APIKey          string `json:"api_key"`
+	QualityProfile  string `json:"quality_profile,omitempty"`
+	QueueSearch     bool   `json:"queue_search,omitempty"`
+	DryRun          bool   `json:"dry_run,omitempty"`
+	Ongoing         bool   `json:"ongoing,omitempty"`
+	IntervalMinutes int    `json:"interval_minutes,omitempty"`
 }
 
 // POST /api/library/import/arr
@@ -88,7 +92,162 @@ func (h *Handler) handleAIOLibImportArr(w http.ResponseWriter, r *http.Request) 
 		h.aiolibWakeWorker()
 	}
 
+	if in.Ongoing && !in.DryRun && h.deps.Config != nil {
+		if err := h.upsertArrSyncSource(config.ArrSyncSource{
+			ID:              in.Type + "-" + strings.TrimRight(in.URL, "/"),
+			Type:            in.Type,
+			Name:            strings.ToUpper(in.Type[:1]) + in.Type[1:],
+			URL:             strings.TrimRight(in.URL, "/"),
+			APIKey:          in.APIKey,
+			Enabled:         true,
+			IntervalMinutes: in.IntervalMinutes,
+			QualityProfile:  in.QualityProfile,
+			QueueSearch:     in.QueueSearch,
+		}); err != nil {
+			h.log.Warn("aiolib arr ongoing sync config save failed", "type", in.Type, "err", err)
+		} else if d := h.aiolibDeps(); d != nil && d.ArrSync != nil {
+			d.ArrSync.Wake()
+		}
+	}
+
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *Handler) upsertArrSyncSource(src config.ArrSyncSource) error {
+	if h.deps.Config == nil {
+		return nil
+	}
+	return h.deps.Config.Update(func(c *config.Config) error {
+		for i := range c.ArrSync.Sources {
+			existing := c.ArrSync.Sources[i]
+			if existing.ID == src.ID || (strings.EqualFold(existing.Type, src.Type) && sameProwlarrURL(existing.URL, src.URL)) {
+				if src.ID == "" {
+					src.ID = existing.ID
+				}
+				c.ArrSync.Sources[i] = src
+				return nil
+			}
+		}
+		c.ArrSync.Sources = append(c.ArrSync.Sources, src)
+		return nil
+	})
+}
+
+// GET /api/library/arr/sync
+func (h *Handler) handleAIOLibGetArrSync(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.aiolibRequireStore(w); !ok {
+		return
+	}
+	var sources []config.ArrSyncSource
+	if h.deps.Config != nil {
+		merged, err := config.MergeArrSyncFromEnv(h.deps.Config.Get().ArrSync, os.Getenv)
+		if err != nil {
+			h.log.Warn("aiolib arr sync env merge failed", "err", err)
+			sources = h.deps.Config.Get().ArrSync.Sources
+		} else {
+			sources = merged.Sources
+		}
+	}
+	redacted := make([]config.ArrSyncSource, len(sources))
+	for i, s := range sources {
+		s.APIKey = redact(s.APIKey)
+		redacted[i] = s
+	}
+	var status map[string]aiolib.ArrSyncSourceStatus
+	if d := h.aiolibDeps(); d != nil && d.ArrSync != nil {
+		status = d.ArrSync.Status()
+	}
+	if status == nil {
+		status = map[string]aiolib.ArrSyncSourceStatus{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sources": redacted,
+		"status":  status,
+	})
+}
+
+type aiolibArrSyncPutRequest struct {
+	Sources []config.ArrSyncSource `json:"sources"`
+}
+
+// PUT /api/library/arr/sync
+func (h *Handler) handleAIOLibPutArrSync(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.aiolibRequireStore(w); !ok {
+		return
+	}
+	if h.deps.Config == nil {
+		writeError(w, http.StatusServiceUnavailable, "unavailable", "config store unavailable")
+		return
+	}
+	var in aiolibArrSyncPutRequest
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_json", err.Error())
+		return
+	}
+
+	prev := h.deps.Config.Get().ArrSync
+	next := config.ArrSync{Sources: make([]config.ArrSyncSource, len(in.Sources))}
+	var fieldErrs []FieldError
+	for i, s := range in.Sources {
+		s.Type = strings.ToLower(strings.TrimSpace(s.Type))
+		s.URL = strings.TrimRight(strings.TrimSpace(s.URL), "/")
+		s.QualityProfile = strings.TrimSpace(s.QualityProfile)
+		s.EnvRef = strings.TrimSpace(s.EnvRef)
+		if s.APIKey == RedactedSecret {
+			var prevKey string
+			var sameTarget bool
+			for _, ps := range prev.Sources {
+				if (s.ID != "" && s.ID == ps.ID) || (s.ID == "" && strings.EqualFold(s.Type, ps.Type) && sameProwlarrURL(s.URL, ps.URL)) {
+					prevKey = ps.APIKey
+					sameTarget = sameProwlarrURL(s.URL, ps.URL)
+					break
+				}
+			}
+			if sameTarget && prevKey != "" {
+				s.APIKey = prevKey
+			} else {
+				fieldErrs = append(fieldErrs, FieldError{
+					Field:   "sources[" + strconv.Itoa(i) + "].apiKey",
+					Message: "re-enter API key when changing URL",
+				})
+				s.APIKey = ""
+			}
+		}
+		if s.ID == "" && s.Type != "" && s.URL != "" {
+			s.ID = s.Type + "-" + s.URL
+		}
+		next.Sources[i] = s
+	}
+	if len(fieldErrs) > 0 {
+		writeValidationError(w, fieldErrs)
+		return
+	}
+	if err := config.ValidateArrSync(next, os.Getenv); err != nil {
+		writeError(w, http.StatusBadRequest, "validation_error", err.Error())
+		return
+	}
+
+	if err := h.deps.Config.Update(func(c *config.Config) error {
+		c.ArrSync = next
+		return nil
+	}); err != nil {
+		h.log.Warn("aiolib arr sync save failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to save arr sync configuration")
+		return
+	}
+
+	if d := h.aiolibDeps(); d != nil && d.ArrSync != nil {
+		d.ArrSync.Wake()
+	}
+
+	redacted := make([]config.ArrSyncSource, len(next.Sources))
+	for i, s := range next.Sources {
+		s.APIKey = redact(s.APIKey)
+		redacted[i] = s
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"sources": redacted,
+	})
 }
 
 type arrExternalIDLookup interface {
