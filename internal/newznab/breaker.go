@@ -31,9 +31,10 @@ const (
 	breakerRampStart = 2
 	breakerRampMax   = 4
 
-	latencySamples    = 64
-	minLatencySamples = 10
-	adaptiveFloor     = 10 * time.Second
+	latencySamples        = 64
+	minLatencySamples     = 10
+	adaptiveFloor         = 10 * time.Second
+	prowlarrAdaptiveFloor = 30 * time.Second
 )
 
 // ErrIndexerPaused reports a search skipped because the indexer failed
@@ -123,16 +124,19 @@ func (b *breaker) burstLimit(maxWidth int) int {
 // timeout returns the adaptive request timeout, or 0 to keep the ceiling.
 // After any failure, or while probing or ramping, requests get the full
 // ceiling so a slow sign-in or cold cache is not cut off prematurely.
-func (b *breaker) timeout(ceiling time.Duration) time.Duration {
+func (b *breaker) timeout(ceiling, floor time.Duration) time.Duration {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.failures > 0 || !b.openUntil.IsZero() || b.rampLimit > 0 || b.n < minLatencySamples {
 		return 0
 	}
+	if floor <= 0 {
+		floor = adaptiveFloor
+	}
 	s := slices.Clone(b.samples[:b.n])
 	slices.Sort(s)
 	p95 := s[(len(s)*95+99)/100-1]
-	t := max(adaptiveFloor, p95+p95/4)
+	t := max(floor, p95+p95/4)
 	if t >= ceiling {
 		return 0
 	}
@@ -300,6 +304,24 @@ func (c *Client) searchBreaker(ctx context.Context) *breaker {
 	return &c.br
 }
 
+// adaptiveFloor returns the minimum adaptive request timeout for this indexer.
+// Explicitly configured timeouts are never shortened below their configured
+// ceiling, and Prowlarr-proxied indexers keep at least prowlarrAdaptiveFloor
+// so fast cached/empty hits do not clamp slower fan-out searches to 10s.
+func (c *Client) adaptiveFloor() time.Duration {
+	cfg := c.Config()
+	if cfg.TimeoutSeconds > 0 {
+		return time.Duration(cfg.TimeoutSeconds) * time.Second
+	}
+	if c.reqTimeout > 0 {
+		return c.reqTimeout
+	}
+	if isProwlarrIndexer(cfg) {
+		return prowlarrAdaptiveFloor
+	}
+	return adaptiveFloor
+}
+
 // guardSearch runs one search request through the breaker and per-host
 // concurrency limiter. Local host-queue wait is excluded from both the
 // adaptive timeout and p95 latency sampling. adaptive applies the adaptive
@@ -330,7 +352,7 @@ func (c *Client) guardSearch(ctx context.Context, hostURL string, adaptive bool,
 	rctx := hctx
 	var limit time.Duration
 	if adaptive {
-		if limit = br.timeout(ceiling); limit > 0 {
+		if limit = br.timeout(ceiling, c.adaptiveFloor()); limit > 0 {
 			var cancel context.CancelFunc
 			rctx, cancel = context.WithTimeout(hctx, limit)
 			defer cancel()
