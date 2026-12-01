@@ -39,6 +39,19 @@ func (h *Handler) ownerAccess(r *http.Request, token string) (bool, int64) {
 	if token == "" {
 		return false, 0
 	}
+	if identity.IsAdminTokenCredential(token) {
+		if h.deps.AdminTokens == nil {
+			return false, 0
+		}
+		u, info, err := h.deps.AdminTokens.Resolve(r.Context(), token)
+		if err != nil || u == nil || !u.IsOwner {
+			return false, 0
+		}
+		if info.Scope == "read" && isMutating(r) {
+			return false, 0
+		}
+		return true, u.ID
+	}
 	if h.deps.IdentityGrants != nil {
 		u, err := h.deps.IdentityGrants.Resolve(r.Context(), "owner", token)
 		if err == nil {

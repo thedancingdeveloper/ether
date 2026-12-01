@@ -13,6 +13,7 @@ import { useAsync } from "../../lib/hooks";
 import { ServerAddressPanel, type HubFrontendInfo } from "../apps/ConnectionHub";
 import type { UpdateStatus } from "../../lib/types";
 import Logs from "../Logs";
+import { AdminApiKeys } from "./AdminApiKeys";
 import { BackupsAndImport } from "./Backups";
 import { ClusterOverview, useClustered } from "./Cluster";
 import { ConsolePortSection } from "./ConsolePortDrawer";
@@ -56,6 +57,7 @@ export function GeneralPage() {
         onSaved={() => void reloadBoot()}
       />
       <ConsolePortSection />
+      <AdminApiKeys />
       <OutboundInternet />
       <RunSetupWizard />
     </DomainPage>

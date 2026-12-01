@@ -146,6 +146,9 @@ func csrfOK(r *http.Request) bool {
 	if !isMutating(r) {
 		return true
 	}
+	if strings.HasPrefix(tokenFromRequest(r), "eth_adm_") {
+		return true
+	}
 	if r.Header.Get("X-Ether-Request") != "1" {
 		return false
 	}
