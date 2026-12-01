@@ -25,8 +25,9 @@ const (
 	DefaultInteractiveReserve = 0.20
 
 	// DefaultIndexerDailyCap is the fallback daily API limit used when an
-	// indexer does not configure or report a cap.
-	DefaultIndexerDailyCap = 100
+	// indexer does not configure or report a cap. Zero means unlimited
+	// (uncapped) unless explicitly configured by the user.
+	DefaultIndexerDailyCap = 0
 
 	// DefaultMaxCandidates is the maximum number of ranked candidates fetched
 	// and validated per queue job before marking the job failed.
@@ -136,8 +137,15 @@ func (s *Store) TryReserveBackgroundCapped(ctx context.Context, indexer string, 
 	if indexer == "" {
 		return false, errors.New("aiolib: indexer required")
 	}
+	if dailyCap <= 0 {
+		// Uncapped / unlimited: record usage without refusing.
+		_, err := s.db.ExecContext(ctx, `INSERT INTO indexer_budget_usage(indexer,day_utc,background_calls,interactive_calls) VALUES(?,?,1,0)
+ON CONFLICT(indexer,day_utc) DO UPDATE SET background_calls=indexer_budget_usage.background_calls+1`,
+			indexer, DayUTC(s.now()))
+		return err == nil, err
+	}
 	bgLimit := BackgroundLimit(dailyCap, interactiveReserve)
-	if bgLimit <= 0 || dailyCap <= 0 {
+	if bgLimit <= 0 {
 		return false, nil
 	}
 	var n int
@@ -398,6 +406,7 @@ type JobResult struct {
 }
 
 // IndexerBudgetStatus summarizes today's API budget usage for one indexer.
+// DailyCap == 0 means unlimited (uncapped).
 type IndexerBudgetStatus struct {
 	Indexer             string
 	DayUTC              string
@@ -428,7 +437,7 @@ type QueueWorkerOptions struct {
 	// Defaults to DefaultInteractiveReserve (0.20).
 	InteractiveReserve float64
 	// DefaultDailyCap is used when an indexer reports DailyCap() <= 0.
-	// Defaults to DefaultIndexerDailyCap (100).
+	// Defaults to DefaultIndexerDailyCap (0 = unlimited).
 	DefaultDailyCap int
 	// MaxCandidates caps how many ranked candidates are fetched and validated
 	// per job. Defaults to DefaultMaxCandidates (5).
@@ -577,9 +586,13 @@ func (w *QueueWorker) BudgetStatus(ctx context.Context) ([]IndexerBudgetStatus, 
 			return nil, err
 		}
 		capVal := w.effectiveCap(idx.DailyCap())
-		bgLimit := BackgroundLimit(capVal, w.opts.InteractiveReserve)
-		remByShare := max(0, bgLimit-u.BackgroundCalls)
-		remByTotal := max(0, capVal-u.BackgroundCalls-u.InteractiveCalls)
+		var bgLimit, bgRemaining int
+		if capVal > 0 {
+			bgLimit = BackgroundLimit(capVal, w.opts.InteractiveReserve)
+			remByShare := max(0, bgLimit-u.BackgroundCalls)
+			remByTotal := max(0, capVal-u.BackgroundCalls-u.InteractiveCalls)
+			bgRemaining = min(remByShare, remByTotal)
+		}
 		out = append(out, IndexerBudgetStatus{
 			Indexer:             name,
 			DayUTC:              u.DayUTC,
@@ -587,7 +600,7 @@ func (w *QueueWorker) BudgetStatus(ctx context.Context) ([]IndexerBudgetStatus, 
 			BackgroundLimit:     bgLimit,
 			BackgroundCalls:     u.BackgroundCalls,
 			InteractiveCalls:    u.InteractiveCalls,
-			BackgroundRemaining: min(remByShare, remByTotal),
+			BackgroundRemaining: bgRemaining,
 			InteractiveReserve:  w.opts.InteractiveReserve,
 		})
 	}

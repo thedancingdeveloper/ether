@@ -120,6 +120,16 @@ describe("Activity › Library validation queue & indexer budgets", () => {
           background_remaining: 0,
           interactive_reserve: 0.24,
         },
+        {
+          indexer: "NZBPlanet",
+          day_utc: "2026-11-30",
+          daily_cap: 0,
+          background_limit: 0,
+          background_calls: 19,
+          interactive_calls: 0,
+          background_remaining: 0,
+          interactive_reserve: 0.2,
+        },
       ],
       decayed: [
         {
@@ -157,6 +167,9 @@ describe("Activity › Library validation queue & indexer budgets", () => {
     expect(within(budgetsPanel).getByText("NZBgeek")).toBeInTheDocument();
     expect(within(budgetsPanel).getByText("48 / 100 calls")).toBeInTheDocument();
     expect(within(budgetsPanel).getByText("Background: 42 / 75 (33 left)")).toBeInTheDocument();
+    expect(within(budgetsPanel).getByText("NZBPlanet")).toBeInTheDocument();
+    expect(within(budgetsPanel).getByText("19 · Unlimited")).toBeInTheDocument();
+    expect(within(budgetsPanel).getByText("Unlimited")).toBeInTheDocument();
     expect(
       within(budgetsPanel).getByText("Interactive: 6 · Reserve: 25% (25 calls)"),
     ).toBeInTheDocument();
