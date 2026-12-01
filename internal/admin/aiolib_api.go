@@ -655,16 +655,12 @@ func buildMonitorView(m aiolib.Monitor, eps []aiolib.EpisodeMonitor, rels []aiol
 		}
 	} else {
 		switch {
-		case monitoredEps > 0 && readyMonitored == monitoredEps:
-			status = "ready"
-		case monitoredEps == 0 && readyCount > 0:
+		case readyMonitored > 0 || readyCount > 0:
 			status = "ready"
 		case decayedCount > 0:
 			status = "decayed"
 		case pendingJobs > 0:
 			status = "queued"
-		case monitoredEps > 0 && readyMonitored > 0:
-			status = "partial"
 		case failedRelCount > 0 || failedJobs > 0:
 			status = "failed"
 		case monitoredEps == 0 && m.MonitorMode == aiolib.ModeNone:
