@@ -51,6 +51,7 @@ import "./libraries.css";
 
 const LIBRARY_ROOT_TABS: readonly PageTab[] = localized(() => [
   { key: "overview", label: t("Overview") },
+  { key: "all", label: t("All") },
   { key: "movies", label: t("Movies") },
   { key: "shows", label: t("Shows") },
 ]);
@@ -63,6 +64,7 @@ export default function Libraries() {
   return (
     <Routes>
       <Route index element={<LibrariesList />} />
+      <Route path="all" element={<MonitoredLibraryPage />} />
       <Route path="movies" element={<MonitoredLibraryPage mediaType="movie" />} />
       <Route path="shows" element={<MonitoredLibraryPage mediaType="show" />} />
       <Route path=":id/:tab?" element={<LibraryPage />} />
@@ -71,18 +73,20 @@ export default function Libraries() {
   );
 }
 
-function MonitoredLibraryPage({ mediaType }: { mediaType: "movie" | "show" }) {
+function MonitoredLibraryPage({ mediaType }: { mediaType?: "movie" | "show" }) {
   return (
     <DomainPage
       title={t("Libraries")}
       description={
         mediaType === "show"
           ? t("Monitored TV shows, season and episode health, and validated releases.")
-          : t("Monitored movies, release health, and validation status.")
+          : mediaType === "movie"
+            ? t("Monitored movies, release health, and validation status.")
+            : t("Monitored library titles")
       }
       base="/libraries"
       tabs={LIBRARY_ROOT_TABS}
-      active={mediaType === "show" ? "shows" : "movies"}
+      active={mediaType === "show" ? "shows" : mediaType === "movie" ? "movies" : "all"}
       tabHref={libraryRootTabHref}
     >
       <LibraryMonitorList mediaType={mediaType} />
