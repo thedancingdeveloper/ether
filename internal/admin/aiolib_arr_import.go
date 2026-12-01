@@ -133,23 +133,71 @@ func (h *Handler) upsertArrSyncSource(src config.ArrSyncSource) error {
 	})
 }
 
+type aiolibArrSyncSourceDTO struct {
+	config.ArrSyncSource
+	EnvManaged bool `json:"envManaged,omitempty"`
+}
+
+func (h *Handler) mergedArrSyncSources() []aiolibArrSyncSourceDTO {
+	var base config.ArrSync
+	if h.deps.Config != nil {
+		base = h.deps.Config.Get().ArrSync
+	}
+	envOnly, envErr := config.MergeArrSyncFromEnv(config.ArrSync{}, os.Getenv)
+	envIDs := make(map[string]struct{}, len(envOnly.Sources))
+	if envErr == nil {
+		for _, s := range envOnly.Sources {
+			if s.ID != "" {
+				envIDs[s.ID] = struct{}{}
+			}
+		}
+	}
+
+	var sources []config.ArrSyncSource
+	if h.deps.Config != nil {
+		merged, err := config.MergeArrSyncFromEnv(base, os.Getenv)
+		if err != nil {
+			h.log.Warn("aiolib arr sync env merge failed", "err", err)
+			sources = base.Sources
+		} else {
+			sources = merged.Sources
+		}
+	} else if envErr == nil {
+		sources = envOnly.Sources
+	}
+
+	out := make([]aiolibArrSyncSourceDTO, len(sources))
+	for i, s := range sources {
+		_, isEnv := envIDs[s.ID]
+		out[i] = aiolibArrSyncSourceDTO{
+			ArrSyncSource: s,
+			EnvManaged:    isEnv,
+		}
+	}
+	return out
+}
+
+func (h *Handler) findArrSyncSource(id string) (aiolibArrSyncSourceDTO, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return aiolibArrSyncSourceDTO{}, false
+	}
+	for _, s := range h.mergedArrSyncSources() {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return aiolibArrSyncSourceDTO{}, false
+}
+
 // GET /api/library/arr/sync
 func (h *Handler) handleAIOLibGetArrSync(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.aiolibRequireStore(w); !ok {
 		return
 	}
-	var sources []config.ArrSyncSource
-	if h.deps.Config != nil {
-		merged, err := config.MergeArrSyncFromEnv(h.deps.Config.Get().ArrSync, os.Getenv)
-		if err != nil {
-			h.log.Warn("aiolib arr sync env merge failed", "err", err)
-			sources = h.deps.Config.Get().ArrSync.Sources
-		} else {
-			sources = merged.Sources
-		}
-	}
-	redacted := make([]config.ArrSyncSource, len(sources))
-	for i, s := range sources {
+	merged := h.mergedArrSyncSources()
+	redacted := make([]aiolibArrSyncSourceDTO, len(merged))
+	for i, s := range merged {
 		s.APIKey = redact(s.APIKey)
 		redacted[i] = s
 	}
@@ -163,6 +211,149 @@ func (h *Handler) handleAIOLibGetArrSync(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sources": redacted,
 		"status":  status,
+	})
+}
+
+// POST /api/library/arr/sync/{id}/test
+func (h *Handler) handleAIOLibTestArrSync(w http.ResponseWriter, r *http.Request) {
+	st, ok := h.aiolibRequireStore(w)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	src, found := h.findArrSyncSource(id)
+	if !found {
+		writeError(w, http.StatusNotFound, "not_found", "arr sync source not found")
+		return
+	}
+	apiKey := src.ResolveAPIKey(os.Getenv)
+	if apiKey == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "API key is not configured for this source")
+		return
+	}
+
+	opts := aiolib.ArrImportOptions{
+		IDResolver: h.aiolibArrIDResolver(),
+	}
+	if d := h.aiolibDeps(); d != nil && d.ArrHTTPClient != nil {
+		opts.HTTPClient = d.ArrHTTPClient
+	}
+
+	res, err := aiolib.ImportFromArr(r.Context(), st, aiolib.ArrImportRequest{
+		Type:           src.Type,
+		URL:            src.URL,
+		APIKey:         apiKey,
+		QualityProfile: src.QualityProfile,
+		QueueSearch:    false,
+		DryRun:         true,
+	}, opts)
+	if err != nil {
+		switch {
+		case errors.Is(err, aiolib.ErrArrInvalidRequest):
+			writeError(w, http.StatusBadRequest, "validation_error", "invalid Sonarr/Radarr parameters")
+		case errors.Is(err, aiolib.ErrArrUnauthorized):
+			h.log.Warn("aiolib arr sync test unauthorized", "id", src.ID, "type", src.Type)
+			writeError(w, http.StatusBadGateway, "arr_auth", "The server rejected the API key. Check the key and try again.")
+		case errors.Is(err, aiolib.ErrArrUnreachable):
+			h.log.Warn("aiolib arr sync test unreachable", "id", src.ID, "type", src.Type, "err", err)
+			writeError(w, http.StatusBadGateway, "arr_unreachable", err.Error())
+		default:
+			h.log.Warn("aiolib arr sync test failed", "id", src.ID, "type", src.Type, "err", err)
+			writeError(w, http.StatusInternalServerError, "internal", "failed to test Sonarr/Radarr connection")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                true,
+		"id":                src.ID,
+		"type":              src.Type,
+		"fetched":           res.Fetched,
+		"imported":          res.Imported,
+		"episodes_imported": res.EpisodesImported,
+	})
+}
+
+// POST /api/library/arr/sync/{id}/run
+func (h *Handler) handleAIOLibRunArrSync(w http.ResponseWriter, r *http.Request) {
+	st, ok := h.aiolibRequireStore(w)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	src, found := h.findArrSyncSource(id)
+	if !found {
+		writeError(w, http.StatusNotFound, "not_found", "arr sync source not found")
+		return
+	}
+	apiKey := src.ResolveAPIKey(os.Getenv)
+	if apiKey == "" {
+		writeError(w, http.StatusBadRequest, "validation_error", "API key is not configured for this source")
+		return
+	}
+
+	var (
+		res    aiolib.ArrImportResult
+		err    error
+		status *aiolib.ArrSyncSourceStatus
+	)
+	if d := h.aiolibDeps(); d != nil && d.ArrSync != nil {
+		res, err = d.ArrSync.SyncSource(r.Context(), aiolib.ArrSyncSourceConfig{
+			ID:             src.ID,
+			Type:           src.Type,
+			Name:           src.Name,
+			URL:            src.URL,
+			APIKey:         apiKey,
+			Enabled:        src.Enabled,
+			Interval:       src.EffectiveInterval(),
+			QualityProfile: src.QualityProfile,
+			QueueSearch:    src.QueueSearch,
+		})
+		if stMap := d.ArrSync.Status(); stMap != nil {
+			if cur, exists := stMap[src.ID]; exists {
+				status = &cur
+			}
+		}
+	} else {
+		opts := aiolib.ArrImportOptions{
+			IDResolver: h.aiolibArrIDResolver(),
+		}
+		if d := h.aiolibDeps(); d != nil && d.ArrHTTPClient != nil {
+			opts.HTTPClient = d.ArrHTTPClient
+		}
+		res, err = aiolib.ImportFromArr(r.Context(), st, aiolib.ArrImportRequest{
+			Type:           src.Type,
+			URL:            src.URL,
+			APIKey:         apiKey,
+			QualityProfile: src.QualityProfile,
+			QueueSearch:    src.QueueSearch,
+			DryRun:         false,
+		}, opts)
+		if err == nil && src.QueueSearch && res.Queued > 0 {
+			h.aiolibWakeWorker()
+		}
+	}
+
+	if err != nil {
+		switch {
+		case errors.Is(err, aiolib.ErrArrInvalidRequest):
+			writeError(w, http.StatusBadRequest, "validation_error", "invalid Sonarr/Radarr parameters")
+		case errors.Is(err, aiolib.ErrArrUnauthorized):
+			h.log.Warn("aiolib arr sync run unauthorized", "id", src.ID, "type", src.Type)
+			writeError(w, http.StatusBadGateway, "arr_auth", "The server rejected the API key. Check the key and try again.")
+		case errors.Is(err, aiolib.ErrArrUnreachable):
+			h.log.Warn("aiolib arr sync run unreachable", "id", src.ID, "type", src.Type, "err", err)
+			writeError(w, http.StatusBadGateway, "arr_unreachable", err.Error())
+		default:
+			h.log.Warn("aiolib arr sync run failed", "id", src.ID, "type", src.Type, "err", err)
+			writeError(w, http.StatusInternalServerError, "internal", "failed to sync from Sonarr/Radarr")
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"result": res,
+		"status": status,
 	})
 }
 

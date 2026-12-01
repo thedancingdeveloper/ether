@@ -2010,6 +2010,7 @@
   "m_058ff13cc83d1a": "Lockout cleared",
   "m_05903207c8a59d": "Alphabetical",
   "m_0592c35d2e4f1f": "Show collections as clickable cards.",
+  "m_05932e5109361a": "Configured via environment",
   "m_0593ded0e23c31": "Bebas Neue",
   "m_05949b92a15002": "Close a paused stream after",
   "m_0594cadb79b819": "Source order",
@@ -4003,6 +4004,7 @@
   "m_0b3867a3945520": "Leave empty to use {url}.",
   "m_0b38fa169ff9ad": "Guide type",
   "m_0b38fa475ec208": "Enter a whole number from 1 to 1000, or leave empty.",
+  "m_0b3a0ccb95c7f0": "Syncs monitored movies from Radarr into your library.",
   "m_0b3a247731b7b5": "Step settings",
   "m_0b3aac19ec5f77": "{held} of {aired} aired episodes are on {server}. Missing:",
   "m_0b3c22e442c0c0": "Usernames",
@@ -4233,6 +4235,7 @@
   "m_0beab1918acd6a": "Syncing… {titles} titles checked",
   "m_0bebaf64f71c56": "Cache full",
   "m_0bec4250e4671f": "Flow created — “{channel}” now alerts through it",
+  "m_0bec9c4e0144b2": "Last synced {time}",
   "m_0bed4b4174ddce": "Poster ({language})",
   "m_0bedaccd8d53b7": "anyone, any device",
   "m_0beddd3717dc16": "Every viewer uses these unless their profile sets its own.",
@@ -4367,6 +4370,10 @@
   "m_0c52b7d0d875d5": "Sources",
   "m_0c533ec1005ec9": "Everything ran cleanly",
   "m_0c5348edd7d945": "Friends ({count})",
+  "m_0c535002b77e6d": {
+    "one": "Sonarr connected ({count} show)",
+    "other": "Sonarr connected ({count} shows)"
+  },
   "m_0c540cc8b9d797": "Not shown right now · {count}",
   "m_0c548d5439a602": "Vela shows each group as a guide tab.",
   "m_0c578150f64ddb": "People sign in with their Ether viewer account.",
@@ -5565,6 +5572,7 @@
   "m_0fa624d3677616": "Node weight",
   "m_0fa628f1526390": "Installs tonight between {start} and {end}, once nobody is watching.",
   "m_0fa746418ab0ee": "settings integrations",
+  "m_0fa7a8d3fe2fe5": "Connected Sonarr and Radarr instances syncing monitored titles into your library.",
   "m_0fa949053bdee8": "Your collections",
   "m_0faa7000050bfb": "Lionsgate",
   "m_0fabc6579714ef": "Include new groups automatically",
@@ -5727,6 +5735,7 @@
     "other": "{count} attempts"
   },
   "m_1019e9ee965558": "Official franchise artwork when the source is a TMDB collection.",
+  "m_101ac7091582cc": "Sync error",
   "m_101c9c94687ae0": "Dark crime from Scandinavia.",
   "m_101d0fc9bcf4fd": "Imported from {name}",
   "m_101e6e06889968": "How this channel appears in each viewer's guide, using their name.",
@@ -6763,6 +6772,10 @@
   "m_12d0e70c86102c": "Data downloaded",
   "m_12d19c79b0d777": "Identity",
   "m_12d3a2a1fe8cc3": "Actions for {name}",
+  "m_12d412f8abb18d": {
+    "one": "Synced {count} movie from Radarr",
+    "other": "Synced {count} movies from Radarr"
+  },
   "m_12d47acfbc19a4": "Compiles; install check has notes",
   "m_12d4b052fd24e2": "Pick a movie or show. Ether explains exactly why it is hidden from Plex apps or still showing, using what it knows about {server}.",
   "m_12d529b2914296": "Remove dark wordmark",
@@ -7776,6 +7789,10 @@
   "m_15ba4477efba7e": "It's off, so Ether doesn't use it.",
   "m_15ba73a802eb25": "person",
   "m_15bc9a7fd2b8a1": "The eve and three days",
+  "m_15bdbc4517350a": {
+    "one": "Radarr connected ({count} movie)",
+    "other": "Radarr connected ({count} movies)"
+  },
   "m_15bdefc0e245b4": {
     "one": "Remove {count} title from Library?",
     "other": "Remove {count} titles from Library?"
@@ -9240,6 +9257,10 @@
   "m_19b37237967b11": "Now",
   "m_19b3d1fd661233": "Weighted mix",
   "m_19b437fd0d1112": "Go to Plex Media Server Sync",
+  "m_19b5a8a1cdf789": {
+    "one": "Synced {count} show from Sonarr",
+    "other": "Synced {count} shows from Sonarr"
+  },
   "m_19b7186a33efa5": "No account details",
   "m_19b79a9bda836d": "{viewer} TV",
   "m_19b7ddc9dbfacf": "{count}× within {window}",
@@ -11034,6 +11055,7 @@
   "m_1ecb48a4115435": "up to {height}",
   "m_1ecbc1fa7361a1": "Unavailable title",
   "m_1ecbf8dc2a3a7d": "{field} is any of {value}",
+  "m_1ecc16d36d8c7e": "Syncs monitored TV shows and episodes from Sonarr into your library.",
   "m_1eccf0a5743c0b": "Unknown device",
   "m_1ecdb016bcc205": "seconds",
   "m_1ed17baa717b59": "violet",

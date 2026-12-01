@@ -450,6 +450,7 @@
   "m_013c127b1a503a": "Pomiń gatunki",
   "m_013c3c2f1adb49": "Reguły wydań",
   "m_013d84cc4c5f54": "Jednorazowo importuje istniejącą historię oglądania. Ciągła synchronizacja wysyła to, co ten widz ukończy, i nigdy nie usuwa obejrzanych pozycji.",
+  "m_013dd47a459b4f": "Wyłącz domyślną bibliotekę Seriale",
   "m_013f3df7424d63": "Zainstalowane dodatki Stremio",
   "m_013ff9ffe21da5": "Szybkość startu",
   "m_01428a9995ed72": "Wyczyść filtry",
@@ -2096,6 +2097,7 @@
   "m_058ff13cc83d1a": "Blokada usunięta",
   "m_05903207c8a59d": "Alfabetycznie",
   "m_0592c35d2e4f1f": "Pokazuj kolekcje jako klikalne karty.",
+  "m_05932e5109361a": "Skonfigurowano przez środowisko",
   "m_0593ded0e23c31": "Bebas Neue",
   "m_05949b92a15002": "Zamknij wstrzymany strumień po",
   "m_0594cadb79b819": "Kolejność źródła",
@@ -3880,6 +3882,7 @@
   "m_0a67cd1d2c97a9": "Źródło tego kanału",
   "m_0a67fd5c0cf752": "Odrzucić niezapisane zmiany?",
   "m_0a68c0c4b1285f": "Znajdź widza…",
+  "m_0a68ee228e6bb2": "Ukryj wbudowane globalne biblioteki TMDB w Bibliotekach i nawigacji.",
   "m_0a6b302f60b1c7": "Udostępnione",
   "m_0a6b3703078971": "Jeszcze nie opublikowano w plex.tv",
   "m_0a6bc7c9b727a1": {
@@ -4195,6 +4198,7 @@
   "m_0b3867a3945520": "Pozostaw puste, aby użyć {url}.",
   "m_0b38fa169ff9ad": "Typ przewodnika",
   "m_0b38fa475ec208": "Wpisz liczbę całkowitą od 1 do 1000 lub pozostaw puste.",
+  "m_0b3a0ccb95c7f0": "Synchronizuje monitorowane filmy z Radarr do Twojej biblioteki.",
   "m_0b3a247731b7b5": "Ustawienia kroku",
   "m_0b3aac19ec5f77": "{held} z {aired} wyemitowanych odcinków jest na {server}. Brakuje:",
   "m_0b3c22e442c0c0": "Nazwy użytkowników",
@@ -4315,6 +4319,7 @@
   "m_0b8e8ab35589a2": "lata {decade}",
   "m_0b8f12467b7010": "Tytuły z innych rzędów",
   "m_0b8f8a9a8e1191": "Wyszukiwanie…",
+  "m_0b924311938f27": "Wyłącz domyślną bibliotekę Filmy",
   "m_0b934f1c11c129": "Otwórz aplikację Plex na swoim urządzeniu i zaloguj się na konto Plex.",
   "m_0b93bf7d2c5fdc": "Serwer nic nie zapisał w logach od uruchomienia ani od ostatniego wyczyszczenia.",
   "m_0b96361ebf11d5": "Linki stremio:// też działają. Jeden plugin może udostępniać strumienie, katalogi, kanały telewizji na żywo i napisy; Ty wybierasz, które.",
@@ -4430,6 +4435,7 @@
   "m_0beab1918acd6a": "Synchronizacja… sprawdzone tytuły: {titles}",
   "m_0bebaf64f71c56": "Pamięć podręczna pełna",
   "m_0bec4250e4671f": "Flow utworzono — „{channel}” wysyła teraz alerty przez niego",
+  "m_0bec9c4e0144b2": "Ostatnia synchronizacja: {time}",
   "m_0bed4b4174ddce": "Plakat ({language})",
   "m_0bedaccd8d53b7": "każdy, dowolne urządzenie",
   "m_0beddd3717dc16": "Wszyscy widzowie używają tych ustawień, chyba że profil ustawia własne.",
@@ -4572,6 +4578,12 @@
   "m_0c52b7d0d875d5": "Źródła",
   "m_0c533ec1005ec9": "Wszystko przebiegło bez błędów",
   "m_0c5348edd7d945": "Znajomi ({count})",
+  "m_0c535002b77e6d": {
+    "one": "Sonarr połączony ({count} serial)",
+    "few": "Sonarr połączony ({count} seriale)",
+    "many": "Sonarr połączony ({count} seriali)",
+    "other": "Sonarr połączony ({count} serialu)"
+  },
   "m_0c540cc8b9d797": "Teraz niewidoczne · {count}",
   "m_0c548d5439a602": "Vela pokazuje każdą grupę jako kartę przewodnika.",
   "m_0c578150f64ddb": "Osoby logują się swoim kontem widza Ether.",
@@ -5826,6 +5838,7 @@
   "m_0fa624d3677616": "Waga węzła",
   "m_0fa628f1526390": "Zostanie zainstalowana dziś w nocy między {start} a {end}, gdy nikt nie będzie oglądać.",
   "m_0fa746418ab0ee": "settings integrations ustawienia integracje",
+  "m_0fa7a8d3fe2fe5": "Połączone instancje Sonarr i Radarr synchronizujące monitorowane tytuły do Twojej biblioteki.",
   "m_0fa949053bdee8": "Twoje kolekcje",
   "m_0faa7000050bfb": "Lionsgate",
   "m_0fabc6579714ef": "Automatycznie uwzględniaj nowe grupy",
@@ -6000,6 +6013,7 @@
     "other": "{count} próby"
   },
   "m_1019e9ee965558": "Oficjalna grafika franczyzy, gdy źródłem jest kolekcja TMDB.",
+  "m_101ac7091582cc": "Błąd synchronizacji",
   "m_101c9c94687ae0": "Mroczna zbrodnia ze Skandynawii.",
   "m_101d0fc9bcf4fd": "Zaimportowano z {name}",
   "m_101e6e06889968": "Jak ten kanał wyświetla się w przewodniku każdego widza z użyciem jego imienia.",
@@ -7090,6 +7104,12 @@
   "m_12d0e70c86102c": "Pobrane dane",
   "m_12d19c79b0d777": "Tożsamość",
   "m_12d3a2a1fe8cc3": "Działania dla {name}",
+  "m_12d412f8abb18d": {
+    "one": "Zsynchronizowano {count} film z Radarr",
+    "few": "Zsynchronizowano {count} filmy z Radarr",
+    "many": "Zsynchronizowano {count} filmów z Radarr",
+    "other": "Zsynchronizowano {count} filmu z Radarr"
+  },
   "m_12d47acfbc19a4": "Kompiluje się; sprawdzenie instalacji ma uwagi",
   "m_12d4b052fd24e2": "Wybierz film lub serial. Ether wyjaśni dokładnie, dlaczego jest ukryty w aplikacjach Plex lub nadal widoczny, na podstawie tego, co wie o {server}.",
   "m_12d529b2914296": "Usuń ciemne logo tekstowe",
@@ -7434,6 +7454,7 @@
   "m_13b74ddb61ff98": "{channel}: {title}, {start} – {end}",
   "m_13b7899e118b92": "Zapisane wydanie zostanie zablokowane, a Ether wyszuka zamiennik.",
   "m_13b801904d8adf": "Wyłącz",
+  "m_13b83bbe57dd9a": "Domyślne biblioteki TMDB",
   "m_13bb3428a18d16": {
     "few": "Zainstalowane definicje: {count}, z czego używane przez indeksatory powyżej: {used}.",
     "many": "Zainstalowane definicje: {count}, z czego używane przez indeksatory powyżej: {used}.",
@@ -8151,6 +8172,12 @@
   "m_15ba4477efba7e": "Jest wyłączony, więc Ether go nie używa.",
   "m_15ba73a802eb25": "osoba",
   "m_15bc9a7fd2b8a1": "Wigilia i trzy dni święta",
+  "m_15bdbc4517350a": {
+    "one": "Radarr połączony ({count} film)",
+    "few": "Radarr połączony ({count} filmy)",
+    "many": "Radarr połączony ({count} filmów)",
+    "other": "Radarr połączony ({count} filmu)"
+  },
   "m_15bdefc0e245b4": {
     "few": "Usunąć {count} tytuły z biblioteki?",
     "many": "Usunąć {count} tytułów z biblioteki?",
@@ -9697,6 +9724,12 @@
   "m_19b37237967b11": "Teraz",
   "m_19b3d1fd661233": "Mieszanka ważona",
   "m_19b437fd0d1112": "Przejdź do: Synchronizacja Plex Media Server",
+  "m_19b5a8a1cdf789": {
+    "one": "Zsynchronizowano {count} serial z Sonarr",
+    "few": "Zsynchronizowano {count} seriale z Sonarr",
+    "many": "Zsynchronizowano {count} seriali z Sonarr",
+    "other": "Zsynchronizowano {count} serialu z Sonarr"
+  },
   "m_19b7186a33efa5": "Brak danych konta",
   "m_19b79a9bda836d": "{viewer} TV",
   "m_19b7ddc9dbfacf": "{count}× w ciągu {window}",
@@ -11555,6 +11588,7 @@
   "m_1ecb48a4115435": "do {height}",
   "m_1ecbc1fa7361a1": "Niedostępny tytuł",
   "m_1ecbf8dc2a3a7d": "{field}: dowolne z {value}",
+  "m_1ecc16d36d8c7e": "Synchronizuje monitorowane seriale i odcinki z Sonarr do Twojej biblioteki.",
   "m_1eccf0a5743c0b": "Nieznane urządzenie",
   "m_1ecdb016bcc205": "sekund",
   "m_1ed17baa717b59": "fiolet",
@@ -12036,9 +12070,5 @@
     "many": "{count} szablonów",
     "one": "{count} szablon",
     "other": "{count} szablonów"
-  },
-  "m_13b83bbe57dd9a": "Domyślne biblioteki TMDB",
-  "m_0a68ee228e6bb2": "Ukryj wbudowane globalne biblioteki TMDB w Bibliotekach i nawigacji.",
-  "m_0b924311938f27": "Wyłącz domyślną bibliotekę Filmy",
-  "m_013dd47a459b4f": "Wyłącz domyślną bibliotekę Seriale"
+  }
 }

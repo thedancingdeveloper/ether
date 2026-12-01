@@ -31,16 +31,17 @@ type ArrSyncSourceConfig struct {
 
 // ArrSyncSourceStatus records the latest background sync outcome for a source.
 type ArrSyncSourceStatus struct {
-	ID            string     `json:"id"`
-	Type          string     `json:"type"`
-	LastSyncAt    *time.Time `json:"last_sync_at,omitempty"`
-	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
-	LastError     string     `json:"last_error,omitempty"`
-	LastFetched   int        `json:"last_fetched,omitempty"`
-	LastImported  int        `json:"last_imported,omitempty"`
-	LastCreated   int        `json:"last_created,omitempty"`
-	LastUpdated   int        `json:"last_updated,omitempty"`
-	LastQueued    int        `json:"last_queued,omitempty"`
+	ID                   string     `json:"id"`
+	Type                 string     `json:"type"`
+	LastSyncAt           *time.Time `json:"last_sync_at,omitempty"`
+	LastSuccessAt        *time.Time `json:"last_success_at,omitempty"`
+	LastError            string     `json:"last_error,omitempty"`
+	LastFetched          int        `json:"last_fetched,omitempty"`
+	LastImported         int        `json:"last_imported,omitempty"`
+	LastCreated          int        `json:"last_created,omitempty"`
+	LastUpdated          int        `json:"last_updated,omitempty"`
+	LastEpisodesImported int        `json:"last_episodes_imported,omitempty"`
+	LastQueued           int        `json:"last_queued,omitempty"`
 }
 
 // ArrSyncDeps holds dependencies for ArrSyncScheduler.
@@ -211,6 +212,7 @@ func (s *ArrSyncScheduler) SyncSource(ctx context.Context, src ArrSyncSourceConf
 	st.LastImported = res.Imported
 	st.LastCreated = res.Created
 	st.LastUpdated = res.Updated
+	st.LastEpisodesImported = res.EpisodesImported
 	st.LastQueued = res.Queued
 	s.status[key] = st
 	s.mu.Unlock()
