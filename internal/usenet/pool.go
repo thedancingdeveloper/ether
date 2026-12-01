@@ -387,14 +387,29 @@ func (p *pool) takeIdle() (*Conn, error) {
 // the circuit breaker's half-open recovery dial, which the breaker already
 // paced.
 func (p *pool) dialNew(ctx context.Context, probe bool) (*Conn, error) {
+	return p.dialConn(ctx, probe, false)
+}
+
+// dialHedge dials one fresh connection for an admitted hedge. It consumes one
+// hedgeReserved count atomically under p.mu, never dials past effectiveLocked
+// (including sockets still in teardown grace) or while dials are paused, and
+// never lowers the learned connection limit if the server refuses it.
+func (p *pool) dialHedge(ctx context.Context) (*Conn, error) {
+	return p.dialConn(ctx, false, true)
+}
+
+func (p *pool) dialConn(ctx context.Context, probe, hedge bool) (*Conn, error) {
 	// Only a pool whose last handshake failed waits here; cold dials start
-	// at once and in parallel.
-	if !probe {
+	// at once and in parallel. Speculative hedges never wait on a dial pause.
+	if !probe && !hedge {
 		if err := p.paceDial(ctx); err != nil {
 			return nil, err
 		}
 	}
 	p.mu.Lock()
+	if hedge {
+		p.limit.hedgeReserved--
+	}
 	if p.closed {
 		p.mu.Unlock()
 		return nil, ErrPoolClosed
@@ -402,7 +417,16 @@ func (p *pool) dialNew(ctx context.Context, probe bool) (*Conn, error) {
 	// Slots acquired before a concurrent refusal may exceed the newly learned
 	// size. Count pending handshakes under the same lock as the ceiling so
 	// those old admissions cannot start another over-limit connection.
-	if p.live >= p.effectiveLocked() {
+	// Speculative hedges additionally account for sockets still tearing down
+	// on the server and bail out while any dial pause is active.
+	if hedge {
+		now := time.Now()
+		if now.Before(p.limit.dialAfter) || now.Before(p.limit.hedgeDialAfter) ||
+			p.live+p.closingLocked(now) >= p.effectiveLocked() {
+			p.mu.Unlock()
+			return nil, errAtLimit
+		}
+	} else if p.live >= p.effectiveLocked() {
 		p.mu.Unlock()
 		return nil, errAtLimit
 	}
@@ -429,6 +453,11 @@ func (p *pool) dialNew(ctx context.Context, probe bool) (*Conn, error) {
 		switch {
 		case ctxErr(ctx) != nil:
 			return nil, ctxErr(ctx)
+		case hedge && errors.Is(err, ErrServiceUnavailable):
+			// A speculative hedge hitting the server's connection limit must
+			// not shrink the pool's learned limit or trip its breaker.
+			p.hedgeRefused()
+			return nil, atLimitError{err: err}
 		case errors.Is(err, ErrAuthFailed):
 			p.errs.Add(1)
 			d := p.brk.authFailure(err)
@@ -480,8 +509,8 @@ func (p *pool) put(c *Conn, prio core.Priority) {
 		if p.closed || p.live > p.effectiveLocked() {
 			// Closed, or above a size that shrank while c was in use.
 			p.live--
+			p.noteCloseLocked(1)
 			p.mu.Unlock()
-			p.noteClose(1)
 			go c.Quit()
 		} else {
 			wasEmpty := len(p.idle) == 0
