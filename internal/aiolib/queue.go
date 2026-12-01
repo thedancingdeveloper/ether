@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
@@ -685,12 +686,37 @@ func (w *QueueWorker) Run(ctx context.Context) error {
 	timer := time.NewTimer(w.opts.PollInterval)
 	defer timer.Stop()
 
+	summaryTicker := time.NewTicker(time.Minute)
+	defer summaryTicker.Stop()
+
 	doneCh := make(chan struct{}, w.opts.MaxConcurrency)
 	var (
-		wg       sync.WaitGroup
-		inFlight int
+		wg        sync.WaitGroup
+		inFlight  int
+		processed atomic.Int64
+		succeeded atomic.Int64
+		failed    atomic.Int64
 	)
 	defer wg.Wait()
+
+	logSummary := func() {
+		p := processed.Swap(0)
+		if p == 0 {
+			return
+		}
+		s := succeeded.Swap(0)
+		f := failed.Swap(0)
+		depth := -1
+		if queued, err := w.store.ListQueue(ctx, QueueQueued); err == nil {
+			depth = len(queued)
+		}
+		w.log.Info("aiolib: validation queue summary",
+			"processed", p,
+			"succeeded", s,
+			"failed", f,
+			"queue_depth", depth,
+		)
+	}
 
 	drainDone := func() {
 		for {
@@ -728,18 +754,44 @@ func (w *QueueWorker) Run(ctx context.Context) error {
 				queueEmpty = true
 				break
 			}
+			w.log.Debug("aiolib: validation job claimed",
+				"job_id", job.ID,
+				"catalog_key", job.CatalogKey,
+				"reason", job.Reason,
+			)
 			inFlight++
 			wg.Add(1)
 			go func(j QueueItem) {
 				defer wg.Done()
 				defer func() { doneCh <- struct{}{} }()
-				_, perr := w.processJob(ctx, j)
+				start := w.opts.Now()
+				res, perr := w.processJob(ctx, j)
+				dur := w.opts.Now().Sub(start)
+				processed.Add(1)
+				if perr == nil && res.Outcome == OutcomeValidated {
+					succeeded.Add(1)
+				} else {
+					failed.Add(1)
+				}
+				w.log.Debug("aiolib: validation job completed",
+					"job_id", j.ID,
+					"catalog_key", j.CatalogKey,
+					"reason", j.Reason,
+					"outcome", res.Outcome,
+					"duration", dur,
+				)
 				if perr != nil && ctx.Err() == nil {
 					w.log.Warn("aiolib: queue job execution error", "job_id", j.ID, "err", perr)
 				}
 			}(job)
 			drainDone()
 			limit = w.TargetConcurrency()
+		}
+
+		select {
+		case <-summaryTicker.C:
+			logSummary()
+		default:
 		}
 
 		if inFlight >= limit && !queueEmpty {

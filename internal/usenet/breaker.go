@@ -190,6 +190,10 @@ func (b *breaker) connectOK() {
 		b.cause = tripNone
 	}
 	b.signalLocked()
+	if b.commandFailures == 0 && b.authErr == nil {
+		b.lastErr = nil
+		b.lastAt = time.Time{}
+	}
 	var curErr string
 	curState, curErr = b.reportedLocked()
 	if prevState != StateOK && curState == StateOK {
@@ -229,6 +233,10 @@ func (b *breaker) success() {
 	b.networkProbe = false
 	b.cause = tripNone
 	b.signalLocked()
+	if b.commandFailures == 0 && b.authErr == nil {
+		b.lastErr = nil
+		b.lastAt = time.Time{}
+	}
 	var curErr string
 	curState, curErr = b.reportedLocked()
 	if prevState != StateOK && curState == StateOK {
@@ -405,6 +413,10 @@ func (b *breaker) authRecovered() {
 	prevState, prevErr = b.reportedLocked()
 	b.authErr, b.authFails, b.authUntil, b.probing = nil, 0, time.Time{}, false
 	b.signalLocked()
+	if b.commandFailures == 0 && b.authErr == nil {
+		b.lastErr = nil
+		b.lastAt = time.Time{}
+	}
 	var curErr string
 	curState, curErr = b.reportedLocked()
 	if prevState != StateOK && curState == StateOK {
@@ -524,4 +536,10 @@ func (b *breaker) waitReady(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+func (b *breaker) connectFailCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.connectFailures
 }

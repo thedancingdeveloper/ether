@@ -485,6 +485,7 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge bool) (*Conn, error) {
 	}
 	p.dials.Add(1)
 	p.dialSucceeded()
+	p.brk.connectOK()
 	return c, nil
 }
 
@@ -1133,7 +1134,7 @@ func (p *pool) stats() ProviderStats {
 	if state == StateBackoff {
 		st.BackoffUntil = until
 	}
-	if lastErr != nil {
+	if state != StateOK && lastErr != nil {
 		st.LastError, st.LastErrorAt = lastErr.Error(), lastAt
 	}
 	ss := p.sem.stats()

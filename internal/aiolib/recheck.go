@@ -813,6 +813,7 @@ func (s *RecheckScheduler) runDueBatch(ctx context.Context, due []ValidatedRelea
 			}
 			rel := due[idx]
 			if !s.acquireInFlight(rel.ID) {
+				s.log.Debug("aiolib: recheck skipped; already in flight", "validated_id", rel.ID, "catalog_key", rel.CatalogKey, "release_id", rel.ReleaseID)
 				mu.Lock()
 				recordPassResult(summary, RecheckResult{
 					ValidatedID:    rel.ID,
@@ -922,6 +923,7 @@ func (s *RecheckScheduler) recheckOne(ctx context.Context, rel ValidatedRelease,
 			return s.applyDecay(ctx, rel, res, fmt.Sprintf("decayed: invalid nzb: %v", verr), true, enqueueReplacement)
 		}
 		// Transient NNTP/provider error: keep release ready so it retries later.
+		s.log.Warn("aiolib: recheck transient error; will retry", "validated_id", rel.ID, "catalog_key", rel.CatalogKey, "release_id", rel.ReleaseID, "err", verr)
 		res.Outcome = RecheckOutcomeError
 		res.Reason = verr.Error()
 		res.Err = verr
@@ -937,6 +939,7 @@ func (s *RecheckScheduler) recheckOne(ctx context.Context, rel ValidatedRelease,
 
 		if err := s.store.recordRecheckChecked(ctx, rel.ID, rel.ReleaseID, ReleaseReady, repairable, nextStage, now.Unix(), nextCheckAt); err != nil {
 			if errors.Is(err, ErrNotFound) {
+				s.log.Debug("aiolib: recheck skipped; release superseded or deleted", "validated_id", rel.ID, "catalog_key", rel.CatalogKey, "release_id", rel.ReleaseID)
 				res.Outcome = RecheckOutcomeSkipped
 				res.Reason = "release superseded or deleted"
 				return res, nil
