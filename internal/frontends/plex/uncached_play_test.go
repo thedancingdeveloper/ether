@@ -262,7 +262,7 @@ func (e *uncachedEnv) setCachedOnly(on bool) {
 	e.mgr.SetConfig(e.cfg)
 }
 
-func newUncachedEnv(t *testing.T, kind string, cachedOnly, usenet bool) *uncachedEnv {
+func newUncachedEnv(t *testing.T, kind string, cachedOnly, usenet bool, addSpacing time.Duration) *uncachedEnv {
 	t.Helper()
 	remote := newUncachedDebrid()
 	srv := httptest.NewServer(remote.handler())
@@ -272,7 +272,7 @@ func newUncachedEnv(t *testing.T, kind string, cachedOnly, usenet bool) *uncache
 	cfg.Debrid.Providers = []config.DebridProvider{{ID: kind, Name: kind, Kind: kind, APIKey: uncachedKey, Enabled: true}}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dbr := debrid.NewService(cfg.Debrid, debrid.Options{Logger: quiet,
-		ProviderOptions: debrid.ProviderOptions{HTTPClient: srv.Client(), PollInterval: time.Millisecond, ReadyPolls: 2},
+		ProviderOptions: debrid.ProviderOptions{HTTPClient: srv.Client(), PollInterval: time.Millisecond, ReadyPolls: 2, RealDebridAddSpacing: addSpacing},
 		NewProvider: func(pc config.DebridProvider, po debrid.ProviderOptions) (debrid.Provider, error) {
 			po.BaseURL = srv.URL + map[string]string{config.DebridRealDebrid: "/rd", config.DebridTorBox: "/tb"}[pc.Kind]
 			return debrid.NewProvider(pc, po)
@@ -366,7 +366,9 @@ func TestEveryCandidateUncachedMatrix(t *testing.T) {
 	for _, kind := range []string{config.DebridRealDebrid, config.DebridTorBox} {
 		for _, cachedOnly := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/cachedOnly=%v", kind, cachedOnly), func(t *testing.T) {
-				e := newUncachedEnv(t, kind, cachedOnly, false)
+				// Exercise every endpoint through a completed download without
+				// spending a real account spacing interval between requests.
+				e := newUncachedEnv(t, kind, cachedOnly, false, time.Nanosecond)
 				want := msgNotCachedOnly
 				webStatus, decisionStatus, startStatus, retryAfter := float64(codeGeneralError), http.StatusOK, http.StatusNotFound, ""
 				if !cachedOnly {
@@ -429,26 +431,46 @@ func TestEveryCandidateUncachedMatrix(t *testing.T) {
 	}
 }
 
+func TestRealDebridPacingPreservesUncachedPlaybackReason(t *testing.T) {
+	for _, cachedOnly := range []bool{true, false} {
+		t.Run(fmt.Sprintf("cachedOnly=%v", cachedOnly), func(t *testing.T) {
+			e := newUncachedEnv(t, config.DebridRealDebrid, cachedOnly, false, 0)
+			wantCode, wantText := float64(codeGeneralError), msgNotCachedOnly
+			if !cachedOnly {
+				wantCode, wantText = http.StatusServiceUnavailable, "Waiting for the download service…"
+			}
+			for _, session := range []string{"first", "retry"} {
+				if code, message := e.decide(t, session); code != wantCode || message != wantText {
+					t.Fatalf("%s: got %v %q, want %v %q", session, code, message, wantCode, wantText)
+				}
+			}
+			if adds, remaining := len(e.remote.added()), e.onAccount(); adds != 1 || remaining != 0 {
+				t.Fatalf("expected one cache probe and no queued download, got %d adds and %d on account", adds, remaining)
+			}
+		})
+	}
+}
+
 // A refused download and an account at its download limit say so, and a
 // Usenet provider that found nothing is named.
 func TestUncachedReasonsAreNamed(t *testing.T) {
-	e := newUncachedEnv(t, config.DebridRealDebrid, false, false)
+	e := newUncachedEnv(t, config.DebridRealDebrid, false, false, 0)
 	e.remote.refuse = "slots"
 	if _, text := e.decide(t, "slots"); text != msgDownloadLimit {
 		t.Fatalf("download limit: %q", text)
 	}
-	e = newUncachedEnv(t, config.DebridRealDebrid, false, false)
+	e = newUncachedEnv(t, config.DebridRealDebrid, false, false, 0)
 	e.remote.refuse = "infringing"
 	// Every blocked release is independent; none pauses the account.
 	e.ix.torrents = e.ix.torrents[1:2]
 	if _, text := e.decide(t, "refused"); text != msgDownloadRefused {
 		t.Fatalf("refused: %q", text)
 	}
-	e = newUncachedEnv(t, config.DebridTorBox, true, true)
+	e = newUncachedEnv(t, config.DebridTorBox, true, true, 0)
 	if _, text := e.decide(t, "usenet"); text != msgNotCachedOnlyNoNZB {
 		t.Fatalf("Usenet found nothing: %q", text)
 	}
-	e = newUncachedEnv(t, config.DebridTorBox, true, true)
+	e = newUncachedEnv(t, config.DebridTorBox, true, true, 0)
 	e.ix.usenet = []core.Release{{ID: "u1", GUID: "u1", Indexer: "offline", Name: "Fjord.Harbor.1999.1080p.WEB-DL.H264-NZB", Size: 6 << 30, PubDate: time.Now().Add(-24 * time.Hour), NZBURL: "x"}}
 	e.ix.nzbErr = fmt.Errorf("nzb: %w", core.ErrArticleMissing)
 	if _, text := e.decide(t, "usenet2"); text != msgNotCachedOnlyBadNZB {

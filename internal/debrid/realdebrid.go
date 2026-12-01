@@ -206,7 +206,8 @@ func (p *realDebrid) Find(ctx context.Context, hash string) (string, error) {
 }
 
 var errRDAddUnconfirmed = fmt.Errorf("real-debrid: torrent add could not be confirmed: %w", core.ErrSourceUnavailable)
-var errRDAddPaused = fmt.Errorf("real-debrid: adds may be temporarily paused for this account: %w", ErrTransient)
+var errRDAddPaused = fmt.Errorf("real-debrid: adds may be temporarily paused for this account: %w: %w",
+	ErrTransient, &core.DebridThrottleError{Provider: "Real-Debrid"})
 
 // reconcileAdd bypasses the list snapshot and considers pending torrents as
 // well as downloaded ones; both can be the result of a committed POST.

@@ -46,6 +46,8 @@ func (s *Service) uncachedOutcome(ctx context.Context, ranked []candidate, resul
 			continue
 		}
 		switch {
+		case errors.Is(ct.err, core.ErrDebridAddPaced):
+			continue // no provider answer for this candidate
 		case ct.err != nil && errors.Is(ct.err, core.ErrNotCached):
 			if protocolOf(c.rel) == core.ProtocolTorrent {
 				uncached = append(uncached, i)
@@ -102,6 +104,8 @@ func (s *Service) uncachedOutcome(ctx context.Context, ranked []candidate, resul
 		return -1, nil, out, true
 	}
 	var refused []error
+	var hold error
+	addDeferred := false
 	for n, i := range queueable {
 		if n == maxQueueAttempts {
 			break
@@ -117,17 +121,40 @@ func (s *Service) uncachedOutcome(ctx context.Context, ranked []candidate, resul
 		if ctx.Err() != nil {
 			return -1, nil, ctx.Err(), true
 		}
-		ct.Reason = qerr.Error()
+		if !errors.Is(qerr, core.ErrDebridAddPaced) {
+			ct.Reason = qerr.Error()
+		}
 		if errors.Is(qerr, core.ErrDownloadQueued) {
 			out.Err = qerr
 			tr.Err = uncachedSummary(out, qerr, false)
 			return -1, nil, out, true
+		}
+		switch {
+		case errors.Is(qerr, core.ErrDebridAddPaced):
+			addDeferred = true
+			if errors.Is(ct.err, core.ErrDownloadLimit) {
+				refused = append(refused, ct.err)
+			}
+			continue
+		case errors.Is(qerr, core.ErrDebridThrottled):
+			hold = qerr
+			continue
 		}
 		refused = append(refused, qerr)
 		if errors.Is(qerr, core.ErrDownloadLimit) {
 			// The account takes no new download at all: another release
 			// would only get the same answer.
 			break
+		}
+	}
+	if len(refused) == 0 {
+		if hold != nil {
+			tr.Err = hold.Error()
+			return -1, nil, hold, true
+		}
+		if addDeferred {
+			tr.Err = core.ErrDownloadWaiting.Error()
+			return -1, nil, core.ErrDownloadWaiting, true
 		}
 	}
 	out.Err = errors.Join(refused...)

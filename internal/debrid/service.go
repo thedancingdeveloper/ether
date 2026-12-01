@@ -534,7 +534,7 @@ func (e *entry) observeTransition(now time.Time, err error) (ev *backoffEvent, p
 		}
 		return nil, prevState, 0
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, core.ErrForegroundOnly) || errors.Is(err, core.ErrBudgetExhausted) || errors.Is(err, core.ErrDebridThrottled) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, core.ErrForegroundOnly) || errors.Is(err, core.ErrBudgetExhausted) || errors.Is(err, core.ErrDebridThrottled) || errors.Is(err, core.ErrDebridAddPaced) {
 		return nil, prevState, 0
 	}
 	e.stats.Failures++
@@ -1356,6 +1356,7 @@ func (s *Service) Acquire(ctx context.Context, rel core.Release) ([]byte, error)
 		return b, err
 	}
 	var errs []error
+	addDeferred := false
 	notCached := 0
 	for _, e := range s.markedFirst(ctx, entries, rel) {
 		if err := e.blocked(s.now()); err != nil {
@@ -1401,6 +1402,8 @@ func (s *Service) Acquire(ctx context.Context, rel core.Release) ([]byte, error)
 			return nil, ctx.Err()
 		}
 		switch {
+		case errors.Is(err, core.ErrDebridAddPaced):
+			addDeferred = true
 		case errors.Is(err, core.ErrDownloadLimit):
 			// The account adds nothing for now: say so, it is why this
 			// release cannot be checked or played.
@@ -1425,6 +1428,9 @@ func (s *Service) Acquire(ctx context.Context, rel core.Release) ([]byte, error)
 		}
 	}
 	if len(errs) == 0 {
+		if notCached == 0 && addDeferred {
+			return nil, core.ErrDebridAddPaced
+		}
 		if rel.Private {
 			return nil, core.ErrPrivateUncached
 		}
@@ -1992,6 +1998,7 @@ func (s *Service) QueueDownload(ctx context.Context, rel core.Release) ([]byte, 
 		return ChooseFile(files, rel.Target)
 	}
 	var errs []error
+	addDeferred := false
 	for _, e := range entries {
 		if err := e.blocked(s.now()); err != nil {
 			errs = append(errs, err)
@@ -2016,6 +2023,10 @@ func (s *Service) QueueDownload(ctx context.Context, rel core.Release) ([]byte, 
 				return nil, err
 			}
 			return nil, ctx.Err()
+		}
+		if errors.Is(err, core.ErrDebridAddPaced) {
+			addDeferred = true
+			continue
 		}
 		if errors.Is(err, core.ErrDownloadLimit) {
 			s.emitQuotaExhausted(e.config(), "active_downloads", 1, 1)
@@ -2052,6 +2063,9 @@ func (s *Service) QueueDownload(ctx context.Context, rel core.Release) ([]byte, 
 		errs = append(errs, fmt.Errorf("%s: %w", displayName(e.config()), err))
 	}
 	s.forgetQueued(rel, hash)
+	if len(errs) == 0 && addDeferred {
+		return nil, core.ErrDebridAddPaced
+	}
 	joined := errors.Join(errs...)
 	s.log.Info("uncached torrent not sent to download", "release", rel.Name, "err", joined)
 	s.emitDebridFailed(nil, rel, hash, joined)

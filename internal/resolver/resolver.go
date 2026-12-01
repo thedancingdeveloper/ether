@@ -1861,6 +1861,13 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			return nil, primaryErr
 		}
 	}
+	// An unchecked add says nothing about title availability.
+	for _, c := range all {
+		if err := trace.Candidates[c.trace].err; errors.Is(err, core.ErrDebridAddPaced) {
+			trace.Err = err.Error()
+			return nil, err
+		}
+	}
 	// An occupied provider is temporary; keep the title available and expose
 	// the actionable busy outcome instead of remembering a failed title.
 	for _, c := range all {
@@ -2453,7 +2460,7 @@ func onlyUncachedOrDead(cands []candidate, tr *Trace) bool {
 		switch {
 		case ct.err != nil && errors.Is(ct.err, core.ErrNotCached) && protocolOf(c.rel) == core.ProtocolTorrent:
 			sawUncached = true
-		case ct.err == nil || permanentFailure(ct.err):
+		case errors.Is(ct.err, core.ErrDebridAddPaced), ct.err == nil, permanentFailure(ct.err):
 		default:
 			return false
 		}

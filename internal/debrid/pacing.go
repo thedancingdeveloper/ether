@@ -124,7 +124,11 @@ func (p *accountPacer) reserve(ctx context.Context, add bool) (uint64, func(), e
 			return 0, nil, errRDAddPaused
 		}
 		next := p.until
+		var deferred error
 		if !now.Before(next) {
+			if add && p.addSpacing > 0 {
+				deferred = core.ErrDebridAddPaced
+			}
 			next = p.window(now, add, false)
 			if next.IsZero() {
 				p.foreground++
@@ -135,14 +139,17 @@ func (p *accountPacer) reserve(ctx context.Context, add bool) (uint64, func(), e
 				}, nil
 			}
 		}
+		if deferred == nil {
+			deferred = p.throttleError()
+		}
 		if deadline, ok := core.DebridPlaybackDeadline(ctx); ok && !next.Before(deadline) {
-			return 0, nil, p.throttleError()
+			return 0, nil, deferred
 		}
 		p.mu.Unlock()
 		err := sleep(ctx, time.Until(next))
 		p.mu.Lock()
 		if errors.Is(err, context.DeadlineExceeded) {
-			return 0, nil, p.throttleError()
+			return 0, nil, deferred
 		}
 		if err != nil {
 			return 0, nil, err
@@ -163,8 +170,7 @@ func (p *accountPacer) window(now time.Time, add, background bool) time.Time {
 		accountLimit := limit
 		limit = p.share(limit)
 		if add && limit > 0 {
-			// Each node spaces its own share far enough apart that their
-			// combined account traffic still observes the configured gap.
+			// Scale each node's spacing to its share of the account's add budget.
 			spacing *= time.Duration((accountLimit + limit - 1) / limit)
 		}
 	}
@@ -308,6 +314,9 @@ func pacedCall[T any](ctx context.Context, p *accountPacer, r apiRequest, add bo
 		}
 		generation, release, err := p.reserve(ctx, add)
 		if err != nil {
+			if r.retry && errors.Is(err, core.ErrDebridAddPaced) {
+				return zero, p.throttleError() // this call already received a provider 429
+			}
 			return zero, err
 		}
 		var delay time.Duration

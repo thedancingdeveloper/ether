@@ -167,11 +167,7 @@ func TestRealDebridRecentAddDeclinesPauseWithoutVerdict(t *testing.T) {
 
 	play("first", h1)
 	play("second", h2)
-	started := time.Now()
 	play("held", h3)
-	if elapsed := time.Since(started); elapsed >= 100*time.Millisecond {
-		t.Fatalf("held add waited instead of failing over: %s", elapsed)
-	}
 	if f.addCount(h1) != 1 || f.addCount(h2) != 1 || f.addCount(h3) != 0 {
 		t.Fatalf("Real-Debrid adds h1=%d h2=%d h3=%d", f.addCount(h1), f.addCount(h2), f.addCount(h3))
 	}

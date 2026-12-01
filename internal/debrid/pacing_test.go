@@ -105,32 +105,33 @@ func TestNextEpisodeTrialAddYieldsToForeground(t *testing.T) {
 
 func TestRealDebridAddSpacingDoesNotDelayReads(t *testing.T) {
 	var pacer accountPacer
-	pacer.configureRDAdds(25*time.Millisecond, nil)
-	var adds []time.Time
-	call := func(add bool) error {
-		_, err := pacedCall(t.Context(), &pacer, apiRequest{}, add, func(context.Context, apiRequest) (struct{}, error) {
-			if add {
-				adds = append(adds, time.Now())
-			}
-			return struct{}{}, nil
-		})
-		return err
+	pacer.configureRDAdds(defaultRDAddSpacing, nil)
+	now := time.Now()
+	if next := pacer.window(now, true, false); !next.IsZero() {
+		t.Fatalf("first add deferred until %v", next)
 	}
-	if err := call(true); err != nil {
-		t.Fatal(err)
+
+	ctx := core.WithDebridPlaybackDeadline(t.Context(), now)
+	if _, _, err := pacer.reserve(ctx, true); !errors.Is(err, core.ErrDebridAddPaced) || errors.Is(err, core.ErrDebridThrottled) {
+		t.Fatalf("local spacing returned %v", err)
 	}
-	readAt := time.Now()
-	if err := call(false); err != nil {
-		t.Fatal(err)
+	if _, release, err := pacer.reserve(ctx, false); err != nil {
+		t.Fatalf("read rejected during add spacing: %v", err)
+	} else {
+		release()
 	}
-	if elapsed := time.Since(readAt); elapsed >= 15*time.Millisecond {
-		t.Fatalf("read waited on add spacing for %s", elapsed)
+
+	pacer.applyPause(now.Add(time.Hour))
+	if _, _, err := pacer.reserve(ctx, true); !errors.Is(err, core.ErrDebridThrottled) || errors.Is(err, core.ErrDebridAddPaced) {
+		t.Fatalf("provider cooldown returned %v", err)
 	}
-	if err := call(true); err != nil {
-		t.Fatal(err)
+
+	gapEnds := now.Add(defaultRDAddSpacing)
+	if next := pacer.window(gapEnds.Add(-time.Nanosecond), true, false); !next.Equal(gapEnds) {
+		t.Fatalf("spacing ends at %v, want %v", next, gapEnds)
 	}
-	if gap := adds[1].Sub(adds[0]); gap < 20*time.Millisecond {
-		t.Fatalf("adds only %s apart", gap)
+	if next := pacer.window(gapEnds, true, false); !next.IsZero() {
+		t.Fatalf("add deferred past the spacing interval until %v", next)
 	}
 }
 
