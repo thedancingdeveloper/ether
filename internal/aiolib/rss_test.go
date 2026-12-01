@@ -1180,6 +1180,18 @@ func TestRSSRunLoopWakeYieldAndCancel(t *testing.T) {
 		t.Fatal("timed out waiting for Run loop to poll after Wake")
 	}
 
+	// Wait for the poll pass to finish persisting the validated release before
+	// cancelling the Run loop context.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := st.ReadyRelease(context.Background(), 7001, 0, 0, "hd"); err == nil {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("ReadyRelease after Wake: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
 	cancel()
 	select {
 	case err := <-errCh:
