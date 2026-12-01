@@ -476,14 +476,33 @@ func (s *RecheckScheduler) RunPass(ctx context.Context) (PassSummary, error) {
 	if err := ctx.Err(); err != nil {
 		return PassSummary{}, err
 	}
+	started := s.opts.Now()
 	if s.isPlaybackActive() {
+		s.log.Debug("aiolib: recheck pass yielded; playback active")
 		return PassSummary{Yielded: true}, nil
 	}
+	s.log.Debug("aiolib: recheck pass started",
+		"concurrency", s.opts.Concurrency,
+		"batch_size", s.opts.BatchSize,
+	)
 
 	var (
 		summary PassSummary
 		mu      sync.Mutex
 	)
+	defer func() {
+		s.log.Debug("aiolib: recheck pass completed",
+			"on_demand_jobs", summary.OnDemandJobs,
+			"checked", summary.Checked,
+			"passed", summary.Passed,
+			"decayed", summary.Decayed,
+			"skipped", summary.Skipped,
+			"errors", summary.Errors,
+			"yielded", summary.Yielded,
+			"has_more", summary.HasMore,
+			"duration", s.opts.Now().Sub(started),
+		)
+	}()
 
 	// Phase 1: queued on-demand recheck jobs (playback misses / UI Re-verify now).
 	jobCount, jobMore, jobYielded, jobErr := s.runQueuedRechecks(ctx, &summary, &mu)
@@ -508,6 +527,10 @@ func (s *RecheckScheduler) RunPass(ctx context.Context) (PassSummary, error) {
 	if err != nil {
 		return summary, err
 	}
+	s.log.Debug("aiolib: recheck due releases selected",
+		"due_count", len(due),
+		"on_demand_jobs", jobCount,
+	)
 	if len(due) == 0 {
 		summary.HasMore = jobMore && summary.Errors == 0
 		return summary, nil
@@ -867,6 +890,7 @@ func (s *RecheckScheduler) runDueBatch(ctx context.Context, due []ValidatedRelea
 }
 
 func (s *RecheckScheduler) recheckOne(ctx context.Context, rel ValidatedRelease, enqueueReplacement, yieldToPlayback bool) (RecheckResult, error) {
+	started := s.opts.Now()
 	res := RecheckResult{
 		ValidatedID:    rel.ID,
 		CatalogKey:     rel.CatalogKey,
@@ -885,6 +909,11 @@ func (s *RecheckScheduler) recheckOne(ctx context.Context, rel ValidatedRelease,
 	if yieldToPlayback && s.isPlaybackActive() {
 		res.Outcome = RecheckOutcomeYielded
 		res.Err = ErrPlaybackActive
+		s.log.Debug("aiolib: recheck yielded; playback active",
+			"validated_id", rel.ID,
+			"catalog_key", rel.CatalogKey,
+			"release_id", rel.ReleaseID,
+		)
 		return res, ErrPlaybackActive
 	}
 
@@ -953,6 +982,16 @@ func (s *RecheckScheduler) recheckOne(ctx context.Context, rel ValidatedRelease,
 		res.CheckedAt = now.Unix()
 		res.NextCheckAt = nextCheckAt
 		res.PAR2Repairable = repairable
+		s.log.Debug("aiolib: recheck passed",
+			"validated_id", rel.ID,
+			"catalog_key", rel.CatalogKey,
+			"release_id", rel.ReleaseID,
+			"prev_stage", rel.CheckStage,
+			"next_stage", nextStage,
+			"next_check_at", nextCheckAt,
+			"par2_repairable", repairable,
+			"duration", s.opts.Now().Sub(started),
+		)
 		return res, nil
 	}
 
@@ -1006,6 +1045,16 @@ func (s *RecheckScheduler) applyDecay(ctx context.Context, rel ValidatedRelease,
 		}
 	}
 
+	s.log.Debug("aiolib: recheck decayed",
+		"validated_id", rel.ID,
+		"catalog_key", rel.CatalogKey,
+		"release_id", rel.ReleaseID,
+		"check_stage", rel.CheckStage,
+		"reason", reason,
+		"blocklisted", res.Blocklisted,
+		"replacement_queued", res.ReplacementQueued,
+		"replacement_job_id", res.ReplacementJobID,
+	)
 	return res, nil
 }
 

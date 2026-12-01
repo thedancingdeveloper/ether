@@ -3,6 +3,7 @@ package aiolib
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
 )
@@ -18,6 +19,14 @@ type Library struct {
 	Store      *Store
 	Load       NZBLoadFunc
 	ProbeBlobs *blobcache.Namespace
+	Logger     *slog.Logger
+}
+
+func (l *Library) logger() *slog.Logger {
+	if l != nil && l.Logger != nil {
+		return l.Logger
+	}
+	return slog.Default()
 }
 
 // ReadyRelease returns the slot's ready release, or ErrNotFound.

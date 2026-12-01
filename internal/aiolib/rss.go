@@ -1014,7 +1014,9 @@ func (r *RSSSyncer) PollOnce(ctx context.Context) (RSSPollSummary, error) {
 	if err := ctx.Err(); err != nil {
 		return RSSPollSummary{}, err
 	}
+	started := r.opts.Now()
 	if r.isPlaybackActive() {
+		r.log.Debug("aiolib: rss poll yielded; playback active")
 		return RSSPollSummary{Yielded: true}, nil
 	}
 
@@ -1025,8 +1027,17 @@ func (r *RSSSyncer) PollOnce(ctx context.Context) (RSSPollSummary, error) {
 
 	sources := r.feeds.FeedSources()
 	if len(sources) == 0 || len(targets) == 0 {
+		r.log.Debug("aiolib: rss poll skipped",
+			"sources", len(sources),
+			"targets", len(targets),
+			"duration", r.opts.Now().Sub(started),
+		)
 		return RSSPollSummary{}, nil
 	}
+	r.log.Debug("aiolib: rss poll started",
+		"sources", len(sources),
+		"targets", len(targets),
+	)
 
 	var (
 		summary     RSSPollSummary
@@ -1048,12 +1059,14 @@ func (r *RSSSyncer) PollOnce(ctx context.Context) (RSSPollSummary, error) {
 		if berr != nil {
 			feedRes.Err = fmt.Errorf("budget reserve %s: %w", name, berr)
 			summary.Feeds = append(summary.Feeds, feedRes)
+			r.log.Debug("aiolib: rss feed budget reserve failed", "indexer", name, "err", berr)
 			continue
 		}
 		if !allowed {
 			feedRes.BudgetExhausted = true
 			summary.BudgetExhausted++
 			summary.Feeds = append(summary.Feeds, feedRes)
+			r.log.Debug("aiolib: rss feed skipped; budget exhausted", "indexer", name)
 			continue
 		}
 
@@ -1069,6 +1082,11 @@ func (r *RSSSyncer) PollOnce(ctx context.Context) (RSSPollSummary, error) {
 				feedRes.Err = ferr
 			}
 			summary.Feeds = append(summary.Feeds, feedRes)
+			r.log.Debug("aiolib: rss feed fetch failed",
+				"indexer", name,
+				"budget_exhausted", feedRes.BudgetExhausted,
+				"err", ferr,
+			)
 			continue
 		}
 
@@ -1077,6 +1095,7 @@ func (r *RSSSyncer) PollOnce(ctx context.Context) (RSSPollSummary, error) {
 		summary.ItemsFetched += len(items)
 		summary.Feeds = append(summary.Feeds, feedRes)
 
+		usable := 0
 		for _, item := range items {
 			if item.Protocol != "" && item.Protocol != core.ProtocolUsenet {
 				continue
@@ -1090,10 +1109,24 @@ func (r *RSSSyncer) PollOnce(ctx context.Context) (RSSPollSummary, error) {
 			item.ID = releaseIDFor(item)
 			item.Info = ensureParsedInfo(item)
 			rawItems = append(rawItems, item)
+			usable++
 		}
+		r.log.Debug("aiolib: rss feed polled",
+			"indexer", name,
+			"items_fetched", len(items),
+			"usable_items", usable,
+		)
 	}
 
 	if len(rawItems) == 0 {
+		r.log.Debug("aiolib: rss poll completed",
+			"feeds_polled", summary.FeedsPolled,
+			"items_fetched", summary.ItemsFetched,
+			"items_matched", 0,
+			"targets_matched", 0,
+			"budget_exhausted", summary.BudgetExhausted,
+			"duration", r.opts.Now().Sub(started),
+		)
 		return summary, nil
 	}
 
@@ -1111,7 +1144,20 @@ func (r *RSSSyncer) PollOnce(ctx context.Context) (RSSPollSummary, error) {
 	}
 	summary.ItemsMatched = len(matchedItemSet)
 	summary.TargetsMatched = len(matchedByTarget)
+	r.log.Debug("aiolib: rss items matched",
+		"deduped_items", len(merged),
+		"items_matched", summary.ItemsMatched,
+		"targets_matched", summary.TargetsMatched,
+	)
 	if len(matchedByTarget) == 0 {
+		r.log.Debug("aiolib: rss poll completed",
+			"feeds_polled", summary.FeedsPolled,
+			"items_fetched", summary.ItemsFetched,
+			"items_matched", 0,
+			"targets_matched", 0,
+			"budget_exhausted", summary.BudgetExhausted,
+			"duration", r.opts.Now().Sub(started),
+		)
 		return summary, nil
 	}
 
@@ -1128,6 +1174,12 @@ func (r *RSSSyncer) PollOnce(ctx context.Context) (RSSPollSummary, error) {
 		}
 		if r.isPlaybackActive() {
 			summary.Yielded = true
+			r.log.Debug("aiolib: rss poll yielded; playback active",
+				"feeds_polled", summary.FeedsPolled,
+				"installed", summary.Installed,
+				"upgraded", summary.Upgraded,
+				"duration", r.opts.Now().Sub(started),
+			)
 			return summary, nil
 		}
 		slotRes, serr := r.processMatchedTarget(ctx, targets[idx], matchedByTarget[idx], sourceByIdx)
@@ -1148,6 +1200,12 @@ func (r *RSSSyncer) PollOnce(ctx context.Context) (RSSPollSummary, error) {
 			if ctx.Err() != nil {
 				return summary, ctx.Err()
 			}
+			r.log.Debug("aiolib: rss poll yielded",
+				"feeds_polled", summary.FeedsPolled,
+				"installed", summary.Installed,
+				"upgraded", summary.Upgraded,
+				"duration", r.opts.Now().Sub(started),
+			)
 			return summary, nil
 		}
 		if serr != nil && ctx.Err() != nil {
@@ -1155,6 +1213,18 @@ func (r *RSSSyncer) PollOnce(ctx context.Context) (RSSPollSummary, error) {
 		}
 	}
 
+	r.log.Debug("aiolib: rss poll completed",
+		"feeds_polled", summary.FeedsPolled,
+		"items_fetched", summary.ItemsFetched,
+		"items_matched", summary.ItemsMatched,
+		"targets_matched", summary.TargetsMatched,
+		"installed", summary.Installed,
+		"upgraded", summary.Upgraded,
+		"failed", summary.Failed,
+		"failed_preserved", summary.FailedPreserved,
+		"budget_exhausted", summary.BudgetExhausted,
+		"duration", r.opts.Now().Sub(started),
+	)
 	return summary, nil
 }
 
@@ -1368,6 +1438,7 @@ func matchesMediaIdentity(item core.Release, info core.ReleaseInfo, mon Monitor,
 }
 
 func (r *RSSSyncer) processMatchedTarget(ctx context.Context, tgt rssTarget, matched []core.Release, sourceByIdx map[string]RSSFeedSource) (RSSSlotResult, error) {
+	started := r.opts.Now()
 	res := RSSSlotResult{
 		CatalogKey:        tgt.monitor.CatalogKey,
 		Season:            tgt.season,
@@ -1376,6 +1447,20 @@ func (r *RSSSyncer) processMatchedTarget(ctx context.Context, tgt rssTarget, mat
 		Kind:              tgt.kind,
 		CandidatesMatched: len(matched),
 	}
+	defer func() {
+		r.log.Debug("aiolib: rss target processed",
+			"catalog_key", res.CatalogKey,
+			"season", res.Season,
+			"episode", res.Episode,
+			"kind", res.Kind,
+			"outcome", res.Outcome,
+			"reason", res.Reason,
+			"candidates_matched", res.CandidatesMatched,
+			"candidates_tried", res.CandidatesTried,
+			"candidates_skipped_blocked", res.CandidatesSkippedBlocked,
+			"duration", r.opts.Now().Sub(started),
+		)
+	}()
 	if tgt.existing != nil {
 		cp := *tgt.existing
 		res.PreviousRelease = &cp
@@ -1443,11 +1528,23 @@ func (r *RSSSyncer) processMatchedTarget(ctx context.Context, tgt rssTarget, mat
 			tried++
 			reason := fmt.Sprintf("nzb unavailable: %v", ferr)
 			lastBadReason = reason
+			r.log.Debug("aiolib: rss candidate rejected; nzb unavailable",
+				"catalog_key", tgt.monitor.CatalogKey,
+				"release_id", cand.ID,
+				"indexer", cand.Indexer,
+				"err", ferr,
+			)
 			r.markBad(ctx, cand.ID, reason, &res)
 			continue
 		case fetchTransientError:
 			tried++
 			lastTransientErr = ferr
+			r.log.Debug("aiolib: rss candidate nzb fetch failed",
+				"catalog_key", tgt.monitor.CatalogKey,
+				"release_id", cand.ID,
+				"indexer", cand.Indexer,
+				"err", ferr,
+			)
 			continue
 		}
 
@@ -1468,9 +1565,19 @@ func (r *RSSSyncer) processMatchedTarget(ctx context.Context, tgt rssTarget, mat
 			if errors.Is(verr, nzb.ErrInvalid) {
 				reason := fmt.Sprintf("invalid nzb: %v", verr)
 				lastBadReason = reason
+				r.log.Debug("aiolib: rss candidate rejected; invalid nzb",
+					"catalog_key", tgt.monitor.CatalogKey,
+					"release_id", cand.ID,
+					"err", verr,
+				)
 				r.markBad(ctx, cand.ID, reason, &res)
 				continue
 			}
+			r.log.Debug("aiolib: rss candidate validation error",
+				"catalog_key", tgt.monitor.CatalogKey,
+				"release_id", cand.ID,
+				"err", verr,
+			)
 			lastTransientErr = verr
 			continue
 		}
@@ -1483,6 +1590,12 @@ func (r *RSSSyncer) processMatchedTarget(ctx context.Context, tgt rssTarget, mat
 				reason = "unrepairable"
 			}
 			lastBadReason = reason
+			r.log.Debug("aiolib: rss candidate rejected; unplayable",
+				"catalog_key", tgt.monitor.CatalogKey,
+				"release_id", cand.ID,
+				"status", verdict.Status,
+				"reason", reason,
+			)
 			r.markBad(ctx, cand.ID, reason, &res)
 			continue
 		}

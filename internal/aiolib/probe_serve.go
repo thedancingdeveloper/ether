@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"log/slog"
 	"sync"
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
@@ -78,12 +79,34 @@ func (l *Library) ReadyProbeForTitle(ctx context.Context, catalogKey int64, seas
 	}
 	rel, err := l.Store.ReadyReleaseForSlot(ctx, catalogKey, season, episode, profile)
 	if err != nil {
+		l.logger().Debug("aiolib: probe metadata cache miss",
+			"catalog_key", catalogKey,
+			"season", season,
+			"episode", episode,
+			"profile", profile,
+			"reason", "no_ready_release",
+		)
 		return core.MediaInfo{}, "", false
 	}
 	info, ok := probeInfoFromRelease(rel)
 	if !ok {
+		l.logger().Debug("aiolib: probe metadata cache miss",
+			"catalog_key", catalogKey,
+			"season", season,
+			"episode", episode,
+			"release_id", rel.ReleaseID,
+			"reason", "probe_unavailable_or_stale",
+		)
 		return core.MediaInfo{}, "", false
 	}
+	l.logger().Debug("aiolib: probe metadata cache hit",
+		"catalog_key", catalogKey,
+		"season", season,
+		"episode", episode,
+		"release_id", rel.ReleaseID,
+		"container", info.Container,
+		"seek_points", len(info.Keyframes),
+	)
 	return info, rel.ReleaseID, true
 }
 
@@ -96,9 +119,26 @@ func (l *Library) ReadyProbeByReleaseID(ctx context.Context, releaseID string) (
 	}
 	rel, err := l.Store.ReadyReleaseByReleaseID(ctx, releaseID)
 	if err != nil {
+		l.logger().Debug("aiolib: probe metadata cache miss",
+			"release_id", releaseID,
+			"reason", "no_ready_release",
+		)
 		return core.MediaInfo{}, false
 	}
-	return probeInfoFromRelease(rel)
+	info, ok := probeInfoFromRelease(rel)
+	if !ok {
+		l.logger().Debug("aiolib: probe metadata cache miss",
+			"release_id", releaseID,
+			"reason", "probe_unavailable_or_stale",
+		)
+		return core.MediaInfo{}, false
+	}
+	l.logger().Debug("aiolib: probe metadata cache hit",
+		"release_id", releaseID,
+		"container", info.Container,
+		"seek_points", len(info.Keyframes),
+	)
+	return info, true
 }
 
 // OpenHeadTail opens the cached head and/or tail byte windows from ProbeBlobs
@@ -112,11 +152,13 @@ func (l *Library) OpenHeadTail(ctx context.Context, releaseID string, fileSize i
 	rel, err := l.Store.ReadyReleaseByReleaseID(ctx, releaseID)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
+			l.logger().Debug("aiolib: probe head/tail cache miss", "release_id", releaseID, "reason", "not_ready")
 			return nil, nil
 		}
 		return nil, err
 	}
 	if rel.HeadBlobKey == "" && rel.TailBlobKey == "" {
+		l.logger().Debug("aiolib: probe head/tail cache miss", "release_id", releaseID, "reason", "no_blob_keys")
 		return nil, nil
 	}
 
@@ -130,6 +172,12 @@ func (l *Library) OpenHeadTail(ctx context.Context, releaseID string, fileSize i
 		if cached, err := DecodeProbeJSON(rel.ProbeJSON); err == nil && cached != nil {
 			if cached.FileSize > 0 && cached.FileSize != fileSize {
 				// Do not serve cached bytes for a different file size.
+				l.logger().Debug("aiolib: probe head/tail cache miss",
+					"release_id", releaseID,
+					"reason", "size_mismatch",
+					"cached_size", cached.FileSize,
+					"requested_size", fileSize,
+				)
 				return nil, nil
 			}
 			hasProbe = true
@@ -187,9 +235,18 @@ func (l *Library) OpenHeadTail(ctx context.Context, releaseID string, fileSize i
 	}
 
 	if head == nil && tail == nil {
+		l.logger().Debug("aiolib: probe head/tail cache miss", "release_id", releaseID, "reason", "evicted_or_missing")
 		return nil, nil
 	}
+	l.logger().Debug("aiolib: probe head/tail cache hit",
+		"release_id", releaseID,
+		"head_bytes", headLen,
+		"tail_bytes", tailLen,
+		"shared_tail", sharedTail,
+	)
 	return &headTailWindow{
+		releaseID:  releaseID,
+		log:        l.logger(),
 		fileSize:   fileSize,
 		head:       head,
 		headLen:    headLen,
@@ -201,7 +258,9 @@ func (l *Library) OpenHeadTail(ctx context.Context, releaseID string, fileSize i
 }
 
 type headTailWindow struct {
-	fileSize int64
+	releaseID string
+	log       *slog.Logger
+	fileSize  int64
 
 	mu         sync.RWMutex
 	closed     bool
@@ -253,6 +312,9 @@ func (w *headTailWindow) dropHead(failed blobcache.ByteSource) {
 	if w.head != failed {
 		return
 	}
+	if w.log != nil {
+		w.log.Debug("aiolib: probe head blob dropped on read error; falling back to nntp", "release_id", w.releaseID)
+	}
 	w.head = nil
 	w.headLen = 0
 	if w.sharedTail && w.tail == failed {
@@ -269,6 +331,9 @@ func (w *headTailWindow) dropTail(failed blobcache.ByteSource) {
 	defer w.mu.Unlock()
 	if w.tail != failed {
 		return
+	}
+	if w.log != nil {
+		w.log.Debug("aiolib: probe tail blob dropped on read error; falling back to nntp", "release_id", w.releaseID)
 	}
 	w.tail = nil
 	w.tailOffset = 0
