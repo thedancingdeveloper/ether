@@ -617,18 +617,26 @@ export function UsenetProviders({
                 onChange={(v) => set({ password: v })}
               />
             </SettingsRow>
+            <NumRow
+              label={t("Connections")}
+              value={draft.connections}
+              min={0}
+              max={500}
+              error={errors.connections}
+              help={t(
+                "How many downloads Ether opens at once. 20 suits a typical plan. Lower it only if the provider cuts you off.",
+              )}
+              onChange={(n) => set({ connections: n })}
+            />
+            <BoolRow
+              label={t("Backfill only")}
+              value={draft.backfill}
+              help={t(
+                "Use for block accounts: only consulted when an article is missing elsewhere.",
+              )}
+              onChange={(v) => set({ backfill: v })}
+            />
             <MoreOptions label={t("More options")}>
-              <NumRow
-                label={t("Connections")}
-                value={draft.connections}
-                min={0}
-                max={500}
-                error={errors.connections}
-                help={t(
-                  "How many downloads Ether opens at once. 20 suits a typical plan. Lower it only if the provider cuts you off.",
-                )}
-                onChange={(n) => set({ connections: n })}
-              />
               <TextRow
                 label={t("Backbone")}
                 value={draft.backbone ?? ""}
@@ -639,14 +647,6 @@ export function UsenetProviders({
                 onChange={(v) => set({ backbone: v })}
               />
             </MoreOptions>
-            <BoolRow
-              label={t("Backfill only")}
-              value={draft.backfill}
-              help={t(
-                "Use for block accounts: only consulted when an article is missing elsewhere.",
-              )}
-              onChange={(v) => set({ backfill: v })}
-            />
           </SettingsSection>
         ) : null}
       </RecordDrawer>
