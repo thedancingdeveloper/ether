@@ -8,8 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/generationfence"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/nodesource"
 	"github.com/braedonsaunders/ether/internal/remotetranscode"
 )
@@ -105,7 +105,7 @@ func New(o Options) (*Gateway, error) {
 		return nil, errors.New("nodeinput: loopback bind failed")
 	}
 	g := &Gateway{o: o, listener: &limitedListener{Listener: l, max: o.MaxRequests}, entries: make(map[string]*Input)}
-	g.server = &http.Server{Handler: g, ReadHeaderTimeout: o.RequestTimeout, ReadTimeout: o.RequestTimeout, WriteTimeout: 0, IdleTimeout: o.RequestTimeout, MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0)}
+	g.server = &http.Server{Handler: g, ReadHeaderTimeout: o.RequestTimeout, ReadTimeout: o.RequestTimeout, WriteTimeout: 0, IdleTimeout: o.RequestTimeout, MaxHeaderBytes: 8192, ErrorLog: slog.NewLogLogger(logredact.Handler(slog.Default().Handler()), slog.LevelDebug)}
 	return g, nil
 }
 

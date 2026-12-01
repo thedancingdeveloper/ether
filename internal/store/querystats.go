@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"io"
+	"log/slog"
 	"reflect"
 	"runtime"
 	"sort"
@@ -58,6 +59,33 @@ func WithQueryStats(ctx context.Context) (context.Context, *QueryStats) {
 		return context.WithValue(ctx, queryStatsKey{}, &chainedStats{inner: s, outer: outer}), s
 	}
 	return context.WithValue(ctx, queryStatsKey{}, s), s
+}
+
+const slowQueryThreshold = 100 * time.Millisecond
+
+func storeLog() *slog.Logger {
+	return slog.Default().With("component", "store")
+}
+
+func logSlowQuery(op, query string, d time.Duration) {
+	if d < slowQueryThreshold {
+		return
+	}
+	if log := storeLog(); log.Enabled(context.Background(), slog.LevelDebug) {
+		if len(query) > 160 {
+			query = query[:160] + "..."
+		}
+		log.Debug("store: slow query", "op", op, "duration", d, "sql", query)
+	}
+}
+
+func logSlowTxBegin(d time.Duration) {
+	if d < slowQueryThreshold {
+		return
+	}
+	if log := storeLog(); log.Enabled(context.Background(), slog.LevelDebug) {
+		log.Debug("store: slow tx begin", "duration", d)
+	}
 }
 
 // DetachQueryStats returns ctx without its QueryStats: work a request starts

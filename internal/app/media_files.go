@@ -23,7 +23,7 @@ func (a *App) openMediaFiles(ctx context.Context, disk segcache.DiskUsageFunc) e
 		}
 	}
 	files, err := blobcache.Open(dir, blobcache.Options{
-		Logger:       a.log,
+		Logger:       a.log.With("component", "blobcache"),
 		DiskUsage:    disk,
 		Unified:      true,
 		Shared:       a.cache.Shared(),

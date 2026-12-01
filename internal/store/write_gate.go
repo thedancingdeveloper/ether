@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
-	"log/slog"
 	"runtime"
 	"strings"
 	"sync"
@@ -156,8 +155,11 @@ func (g *writeGate) acquire(ctx context.Context) error {
 		select {
 		case g.slot <- struct{}{}:
 			g.held()
-			if time.Since(start) >= time.Second {
-				slog.Warn("sqlite writer waited", "wait", time.Since(start), "holder_at_start", prior, "holder_age_at_start", start.Sub(priorStart))
+			wait := time.Since(start)
+			if wait >= time.Second {
+				storeLog().Warn("sqlite writer waited", "wait", wait, "holder_at_start", prior, "holder_age_at_start", start.Sub(priorStart))
+			} else if wait >= 20*time.Millisecond {
+				storeLog().Debug("sqlite writer waited", "wait", wait, "holder_at_start", prior, "holder_age_at_start", start.Sub(priorStart))
 			}
 			return nil
 		case <-ctx.Done():
@@ -227,7 +229,7 @@ func (g *writeGate) logHolder(wait time.Duration) {
 	label, started := g.holder, g.started
 	g.mu.Unlock()
 	if !started.IsZero() {
-		slog.Warn("sqlite writer blocked", "wait", wait, "holder", label, "held", time.Since(started))
+		storeLog().Warn("sqlite writer blocked", "wait", wait, "holder", label, "held", time.Since(started))
 	}
 }
 
@@ -257,8 +259,12 @@ func (g *writeGate) release() {
 	if !started.IsZero() {
 		writeGateHolds.add(elapsed)
 	}
-	if !started.IsZero() && elapsed >= time.Second {
-		slog.Warn("sqlite writer held", "holder", label, "duration", elapsed)
+	if !started.IsZero() {
+		if elapsed >= time.Second {
+			storeLog().Warn("sqlite writer held", "holder", label, "duration", elapsed)
+		} else if elapsed >= 50*time.Millisecond {
+			storeLog().Debug("sqlite writer held", "holder", label, "duration", elapsed)
+		}
 	}
 }
 

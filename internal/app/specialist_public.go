@@ -43,7 +43,7 @@ func (a *App) runPublicRole(ctx context.Context) error {
 	}
 	front := a.opts.front
 	if front == nil {
-		front = newFrontDoor(a.tracker, a.log)
+		front = newFrontDoor(a.tracker, a.log.With("component", "frontdoor"))
 		defer front.close()
 	}
 	a.front.Store(front)

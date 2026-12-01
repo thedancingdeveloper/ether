@@ -227,10 +227,13 @@ func (c *stmtConn) Begin() (driver.Tx, error) {
 
 func (c *stmtConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	// BEGIN IMMEDIATE is where a writer waits for SQLite's write lock.
+	start := time.Now()
 	if rec := recorderFrom(ctx); rec != nil {
-		start := time.Now()
 		defer func() { rec.waited(time.Since(start)) }()
 	}
+	defer func() {
+		logSlowTxBegin(time.Since(start))
+	}()
 	gated := c.gate != nil && !opts.ReadOnly
 	if gated {
 		if err := c.gate.acquire(ctx); err != nil {
@@ -330,14 +333,15 @@ func (s stmtHold) ExecContext(ctx context.Context, args []driver.NamedValue) (dr
 		return nil, err
 	}
 	defer release()
+	start := time.Now()
+	res, err := s.exec(ctx, args)
+	d := time.Since(start)
 	if rec := recorderFrom(ctx); rec != nil {
-		start := time.Now()
-		res, err := s.exec(ctx, args)
-		rec.record(s.query, 0, time.Since(start))
+		rec.record(s.query, 0, d)
 		rec.wrote()
-		return res, err
 	}
-	return s.exec(ctx, args)
+	logSlowQuery("exec", s.query, d)
+	return res, err
 }
 
 func (s stmtHold) exec(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
@@ -369,16 +373,18 @@ func (s stmtHold) QueryContext(ctx context.Context, args []driver.NamedValue) (d
 }
 
 func (s stmtHold) queryRows(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	start := time.Now()
+	rows, err := s.run(ctx, args)
+	d := time.Since(start)
+	logSlowQuery("query", s.query, d)
 	if rec := recorderFrom(ctx); rec != nil {
-		start := time.Now()
-		rows, err := s.run(ctx, args)
 		if err != nil {
-			rec.record(s.query, 0, time.Since(start))
+			rec.record(s.query, 0, d)
 			return nil, err
 		}
-		return countRows(rows, rec, s.query, time.Since(start)), nil
+		return countRows(rows, rec, s.query, d), nil
 	}
-	return s.run(ctx, args)
+	return rows, err
 }
 
 func (s stmtHold) run(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {

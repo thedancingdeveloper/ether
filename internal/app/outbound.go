@@ -10,7 +10,7 @@ import (
 // applyOutbound installs the node-local proxy and, once Usenet is up,
 // drops warm NNTP connections when the route they dial changes.
 func (a *App) applyOutbound(c config.Config) {
-	egress.Use(c.Outbound, a.log)
+	egress.Use(c.Outbound, a.log.With("component", "egress"))
 	key := outboundDialKey(c.Outbound)
 	changed := a.outboundDial != "" && a.outboundDial != key
 	a.outboundDial = key

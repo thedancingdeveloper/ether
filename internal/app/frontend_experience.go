@@ -744,7 +744,7 @@ func (a *App) newSurfaceExperience(protocol core.Protocol, artwork ...frontend.A
 				return a.catalog.TitlesInFilter(ctx, libraryAccessFilter(lib), keys)
 			},
 			Libraries: a.libraries,
-			Logger:    a.log,
+			Logger:    a.log.With("component", "kind-catalog"),
 		})
 	}
 	if a.playback != nil {
@@ -787,7 +787,7 @@ func (a *App) newSurfaceExperience(protocol core.Protocol, artwork ...frontend.A
 		}
 	}
 	deps.Now = a.fixtureClock()
-	deps.Log = a.log
+	deps.Log = a.log.With("component", "frontend")
 	if a.db != nil {
 		db := a.db
 		deps.HomeRevision = func(ctx context.Context, u *core.User) (frontend.HomeRevision, error) {
