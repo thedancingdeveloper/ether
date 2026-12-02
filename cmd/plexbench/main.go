@@ -36,41 +36,52 @@ import (
 )
 
 type benchConfig struct {
-	BaseURL      string
-	Token        string
-	Section      string
-	RatingKeys   []string
-	Concurrency  int
-	RampStep     int
-	RampInterval time.Duration
-	Duration     time.Duration
-	ChunkBytes   int64
-	HeadBytes    int64
-	Timeout      time.Duration
-	Pace         bool
-	Output       string
+	BaseURL        string
+	Token          string
+	Section        string
+	RatingKeys     []string
+	Mode           string // "auto", "directplay", or "hls"
+	MaxBitrateKbps int
+	Concurrency    int
+	RampStep       int
+	RampInterval   time.Duration
+	Duration       time.Duration
+	ChunkBytes     int64
+	HeadBytes      int64
+	Timeout        time.Duration
+	Pace           bool
+	Seeks          []seekOp
+	SeekEvery      time.Duration
+	Output         string
 }
 
 type streamReport struct {
 	StreamIndex   int            `json:"streamIndex"`
 	SessionID     string         `json:"sessionId"`
+	Mode          string         `json:"mode"`
 	RatingKey     string         `json:"ratingKey"`
 	Title         string         `json:"title"`
 	Resolution    string         `json:"resolution,omitempty"`
 	Container     string         `json:"container,omitempty"`
 	FileSizeBytes int64          `json:"fileSizeBytes,omitempty"`
+	DurationMS    int64          `json:"durationMs,omitempty"`
 	BitrateKbps   int            `json:"bitrateKbps,omitempty"`
 	StartedAt     time.Time      `json:"startedAt"`
 	DecisionMS    float64        `json:"decisionMs"`
+	ManifestMS    float64        `json:"manifestMs,omitempty"`
 	TTFBMS        float64        `json:"ttfbMs"`
-	HeadMS        float64        `json:"headMs"`
-	TailMS        float64        `json:"tailMs"`
+	HeadMS        float64        `json:"headMs,omitempty"`
+	TailMS        float64        `json:"tailMs,omitempty"`
 	ChunksOK      int            `json:"chunksOk"`
 	BytesRead     int64          `json:"bytesRead"`
 	AvgMbps       float64        `json:"avgMbps"`
 	ChunkP50MS    float64        `json:"chunkP50Ms"`
 	ChunkP95MS    float64        `json:"chunkP95Ms"`
 	ChunkMaxMS    float64        `json:"chunkMaxMs"`
+	SeeksOK       int            `json:"seeksOk,omitempty"`
+	SeekP50MS     float64        `json:"seekP50Ms,omitempty"`
+	SeekP95MS     float64        `json:"seekP95Ms,omitempty"`
+	SeekMaxMS     float64        `json:"seekMaxMs,omitempty"`
 	Stalls        int            `json:"stalls"`
 	StallMS       float64        `json:"stallMs"`
 	StatusCounts  map[int]int    `json:"statusCounts,omitempty"`
@@ -80,6 +91,7 @@ type streamReport struct {
 
 type summaryReport struct {
 	Target          string         `json:"target"`
+	Mode            string         `json:"mode"`
 	StartedAt       time.Time      `json:"startedAt"`
 	FinishedAt      time.Time      `json:"finishedAt"`
 	Concurrency     int            `json:"concurrency"`
@@ -92,6 +104,9 @@ type summaryReport struct {
 	DecisionP95MS   float64        `json:"decisionP95Ms"`
 	TTFBP50MS       float64        `json:"ttfbP50Ms"`
 	TTFBP95MS       float64        `json:"ttfbP95Ms"`
+	TotalSeeks      int            `json:"totalSeeks,omitempty"`
+	SeekP50MS       float64        `json:"seekP50Ms,omitempty"`
+	SeekP95MS       float64        `json:"seekP95Ms,omitempty"`
 	TotalBytesRead  int64          `json:"totalBytesRead"`
 	AggregateMbps   float64        `json:"aggregateMbps"`
 	TotalStalls     int            `json:"totalStalls"`
@@ -110,11 +125,14 @@ func run() error {
 		cfg        benchConfig
 		tokenFile  string
 		ratingKeys string
+		seeksSpec  string
 	)
 	flag.StringVar(&cfg.BaseURL, "url", "", "Ether base URL (e.g. https://ether.int.sprooty.com)")
 	flag.StringVar(&tokenFile, "token-file", "", "path to file containing Plex X-Plex-Token (or use PLEX_TOKEN env)")
 	flag.StringVar(&cfg.Section, "section", "", "Plex library section title or key to sample titles from (default first video section)")
 	flag.StringVar(&ratingKeys, "rating-keys", "", "comma-separated Plex ratingKeys to stream (overrides section discovery)")
+	flag.StringVar(&cfg.Mode, "mode", "auto", "playback mode: auto (directplay with HLS fallback), directplay, or hls")
+	flag.IntVar(&cfg.MaxBitrateKbps, "max-bitrate", 0, "optional maxVideoBitrate in kbps for HLS transcode mode")
 	flag.IntVar(&cfg.Concurrency, "concurrency", 1, "total parallel streams to run")
 	flag.IntVar(&cfg.RampStep, "ramp-step", 1, "number of streams to start per ramp interval")
 	flag.DurationVar(&cfg.RampInterval, "ramp-interval", 3*time.Second, "delay between ramp steps")
@@ -123,8 +141,26 @@ func run() error {
 	flag.Int64Var(&cfg.HeadBytes, "head-bytes", 512<<10, "byte size for initial head and tail MKV range reads")
 	flag.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "per-HTTP-request timeout")
 	flag.BoolVar(&cfg.Pace, "pace", true, "pace range reads at the media's declared bitrate")
+	flag.StringVar(&seeksSpec, "seeks", "", "comma-separated seek/skip/rewind ops (e.g. '+5m,+10m,-3m,1800s')")
+	flag.DurationVar(&cfg.SeekEvery, "seek-every", 4*time.Second, "playback interval between scripted seek operations")
 	flag.StringVar(&cfg.Output, "output", "", "optional path to write JSON report")
 	flag.Parse()
+
+	cfg.Mode = strings.ToLower(strings.TrimSpace(cfg.Mode))
+	if cfg.Mode == "" {
+		cfg.Mode = "auto"
+	}
+	if cfg.Mode != "auto" && cfg.Mode != "directplay" && cfg.Mode != "hls" {
+		return fmt.Errorf("invalid -mode %q (want auto, directplay, or hls)", cfg.Mode)
+	}
+	seeks, err := parseSeekOps(seeksSpec)
+	if err != nil {
+		return err
+	}
+	cfg.Seeks = seeks
+	if cfg.SeekEvery <= 0 {
+		cfg.SeekEvery = 4 * time.Second
+	}
 
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if cfg.BaseURL == "" {
@@ -228,7 +264,7 @@ func executeBench(ctx context.Context, client *http.Client, cfg benchConfig) (su
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[idx] = runDirectPlayStream(ctx, client, cfg, idx, key)
+			results[idx] = runStream(ctx, client, cfg, idx, key)
 		}()
 	}
 	wg.Wait()
@@ -329,11 +365,23 @@ type decisionResponse struct {
 	} `json:"MediaContainer"`
 }
 
+func runStream(ctx context.Context, client *http.Client, cfg benchConfig, index int, ratingKey string) streamReport {
+	mode := cfg.Mode
+	if mode == "" {
+		mode = "auto"
+	}
+	if mode == "hls" {
+		return runHLSStream(ctx, client, cfg, index, ratingKey, nil)
+	}
+	return runDirectPlayStream(ctx, client, cfg, index, ratingKey)
+}
+
 func runDirectPlayStream(ctx context.Context, client *http.Client, cfg benchConfig, index int, ratingKey string) streamReport {
 	sessID := fmt.Sprintf("plexbench-%d-%s", index+1, randHex(6))
 	rep := streamReport{
 		StreamIndex:  index + 1,
 		SessionID:    sessID,
+		Mode:         "directplay",
 		RatingKey:    ratingKey,
 		StartedAt:    time.Now().UTC(),
 		StatusCounts: map[int]int{},
@@ -384,8 +432,12 @@ func runDirectPlayStream(ctx context.Context, client *http.Client, cfg benchConf
 	rep.Container = media.Container
 	rep.BitrateKbps = media.Bitrate
 	rep.FileSizeBytes = part.Size
+	rep.DurationMS = meta.Duration
 	if part.Key == "" {
-		rep.Error = "decision part missing key"
+		if cfg.Mode == "" || cfg.Mode == "auto" {
+			return runHLSStream(ctx, client, cfg, index, ratingKey, &rep)
+		}
+		rep.Error = "decision part missing key (server chose remux/transcode)"
 		return rep
 	}
 
@@ -421,9 +473,12 @@ func runDirectPlayStream(ctx context.Context, client *http.Client, cfg benchConf
 	}
 
 	sendTimeline(ctx, client, cfg, sessID, ratingKey, "playing", 0, meta.Duration)
-	defer sendTimeline(context.Background(), client, cfg, sessID, ratingKey, "stopped", cfg.Duration.Milliseconds(), meta.Duration)
+	var curPosMS int64
+	defer func() {
+		sendTimeline(context.Background(), client, cfg, sessID, ratingKey, "stopped", curPosMS, meta.Duration)
+	}()
 
-	// Sequential streaming loop.
+	// Sequential streaming loop with optional scripted seeks/rewinds.
 	bytesPerSec := float64(media.Bitrate) * 1000.0 / 8.0
 	if bytesPerSec <= 0 {
 		bytesPerSec = 25_000_000.0 / 8.0 // fallback 25 Mbps
@@ -433,9 +488,44 @@ func runDirectPlayStream(ctx context.Context, client *http.Client, cfg benchConf
 	streamStart := time.Now()
 	deadline := streamStart.Add(cfg.Duration)
 	var chunkLatencies []float64
+	var seekLatencies []float64
 	var seqBytes int64
+	seekIdx := 0
+	seekEvery := cfg.SeekEvery
+	if seekEvery <= 0 {
+		seekEvery = 4 * time.Second
+	}
+	nextSeekAt := streamStart.Add(seekEvery)
 
 	for time.Now().Before(deadline) && ctx.Err() == nil {
+		if seekIdx < len(cfg.Seeks) && !time.Now().Before(nextSeekAt) {
+			op := cfg.Seeks[seekIdx]
+			seekIdx++
+			nextSeekAt = time.Now().Add(seekEvery)
+			targetMS := applySeek(curPosMS, meta.Duration, op)
+			newOffset := byteOffsetForTime(targetMS, meta.Duration, part.Size)
+			seekEnd := newOffset + cfg.HeadBytes - 1
+			if part.Size > 0 && seekEnd >= part.Size {
+				seekEnd = part.Size - 1
+			}
+			_, seekDur, sn, st, serr := rangeRead(ctx, client, cfg, sessID, part.Key, newOffset, seekEnd)
+			if st > 0 {
+				rep.StatusCounts[st]++
+			}
+			if serr != nil {
+				rep.Error = fmt.Sprintf("seek %s at %d: %v", op.Raw, newOffset, serr)
+				return rep
+			}
+			rep.BytesRead += sn
+			seqBytes += sn
+			offset = newOffset + sn
+			curPosMS = targetMS
+			seekLatencies = append(seekLatencies, ms(seekDur))
+			rep.SeeksOK++
+			sendTimeline(ctx, client, cfg, sessID, ratingKey, "playing", curPosMS, meta.Duration)
+			continue
+		}
+
 		if part.Size > 0 && offset >= part.Size {
 			break
 		}
@@ -458,12 +548,19 @@ func runDirectPlayStream(ctx context.Context, client *http.Client, cfg benchConf
 		chunkLatencies = append(chunkLatencies, ms(dur))
 
 		chunkPlaySec := float64(n) / bytesPerSec
+		curPosMS += int64(chunkPlaySec * 1000)
 		if dur.Seconds() > chunkPlaySec {
 			rep.Stalls++
 			rep.StallMS += ms(dur) - chunkPlaySec*1000.0
 		} else if cfg.Pace {
 			sleepFor := time.Duration((chunkPlaySec - dur.Seconds()) * float64(time.Second))
 			remaining := time.Until(deadline)
+			if seekIdx < len(cfg.Seeks) {
+				untilSeek := time.Until(nextSeekAt)
+				if untilSeek < remaining {
+					remaining = untilSeek
+				}
+			}
 			if sleepFor > remaining {
 				sleepFor = remaining
 			}
@@ -483,12 +580,21 @@ func runDirectPlayStream(ctx context.Context, client *http.Client, cfg benchConf
 	rep.ChunkP50MS = percentile(chunkLatencies, 50)
 	rep.ChunkP95MS = percentile(chunkLatencies, 95)
 	rep.ChunkMaxMS = percentile(chunkLatencies, 100)
+	rep.SeekP50MS = percentile(seekLatencies, 50)
+	rep.SeekP95MS = percentile(seekLatencies, 95)
+	rep.SeekMaxMS = percentile(seekLatencies, 100)
 	rep.StallMS = round2(rep.StallMS)
 	rep.Passed = true
 	return rep
 }
 
+const directPlayProfileExtra = "add-direct-play-profile(type=videoProfile&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)"
+
 func plexRequest(ctx context.Context, cfg benchConfig, sessID, path string) (*http.Request, error) {
+	return plexRequestWithProfile(ctx, cfg, sessID, path, directPlayProfileExtra)
+}
+
+func plexRequestWithProfile(ctx context.Context, cfg benchConfig, sessID, path, profileExtra string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cfg.BaseURL+path, nil)
 	if err != nil {
 		return nil, err
@@ -499,7 +605,9 @@ func plexRequest(ctx context.Context, cfg benchConfig, sessID, path string) (*ht
 	req.Header.Set("X-Plex-Product", "Plex for Windows")
 	req.Header.Set("X-Plex-Platform", "Windows")
 	req.Header.Set("X-Plex-Model", "standalone")
-	req.Header.Set("X-Plex-Client-Profile-Extra", "add-direct-play-profile(type=videoProfile&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)")
+	if profileExtra != "" {
+		req.Header.Set("X-Plex-Client-Profile-Extra", profileExtra)
+	}
 	req.Header.Set("Accept", "application/json")
 	return req, nil
 }
@@ -510,9 +618,13 @@ func plexJSON(ctx context.Context, client *http.Client, cfg benchConfig, sessID,
 }
 
 func plexJSONStatus(ctx context.Context, client *http.Client, cfg benchConfig, sessID, path string, out any) (int, error) {
+	return plexJSONStatusWithProfile(ctx, client, cfg, sessID, path, directPlayProfileExtra, out)
+}
+
+func plexJSONStatusWithProfile(ctx context.Context, client *http.Client, cfg benchConfig, sessID, path, profileExtra string, out any) (int, error) {
 	rctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
-	req, err := plexRequest(rctx, cfg, sessID, path)
+	req, err := plexRequestWithProfile(rctx, cfg, sessID, path, profileExtra)
 	if err != nil {
 		return 0, err
 	}
@@ -577,8 +689,13 @@ func sendTimeline(ctx context.Context, client *http.Client, cfg benchConfig, ses
 }
 
 func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []streamReport) summaryReport {
+	mode := cfg.Mode
+	if mode == "" {
+		mode = "auto"
+	}
 	sum := summaryReport{
 		Target:          cfg.BaseURL,
+		Mode:            mode,
 		StartedAt:       started,
 		FinishedAt:      finished,
 		Concurrency:     cfg.Concurrency,
@@ -587,15 +704,19 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 		StreamDurationS: cfg.Duration.Seconds(),
 		Streams:         streams,
 	}
-	var decs, ttfbs []float64
+	var decs, ttfbs, seeks []float64
 	for _, s := range streams {
 		if s.Passed {
 			sum.PassedStreams++
 			decs = append(decs, s.DecisionMS)
 			ttfbs = append(ttfbs, s.TTFBMS)
+			if s.SeeksOK > 0 {
+				seeks = append(seeks, s.SeekP50MS)
+			}
 		} else {
 			sum.FailedStreams++
 		}
+		sum.TotalSeeks += s.SeeksOK
 		sum.TotalBytesRead += s.BytesRead
 		sum.TotalStalls += s.Stalls
 	}
@@ -603,6 +724,8 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 	sum.DecisionP95MS = percentile(decs, 95)
 	sum.TTFBP50MS = percentile(ttfbs, 50)
 	sum.TTFBP95MS = percentile(ttfbs, 95)
+	sum.SeekP50MS = percentile(seeks, 50)
+	sum.SeekP95MS = percentile(seeks, 95)
 	wallSec := finished.Sub(started).Seconds()
 	if wallSec > 0 && sum.TotalBytesRead > 0 {
 		sum.AggregateMbps = round2((float64(sum.TotalBytesRead) * 8.0) / wallSec / 1_000_000.0)
@@ -612,7 +735,7 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 
 func printTable(w io.Writer, s summaryReport) {
 	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	fmt.Fprintf(tw, "STREAM\tSTATUS\tTITLE\tRES\tDECISION_MS\tTTFB_MS\tHEAD_MS\tTAIL_MS\tCHUNKS\tAVG_MBPS\tCHUNK_P95_MS\tSTALLS\tERR\n")
+	fmt.Fprintf(tw, "STREAM\tSTATUS\tMODE\tTITLE\tRES\tDECISION_MS\tTTFB_MS\tCHUNKS\tAVG_MBPS\tCHUNK_P95_MS\tSEEKS\tSEEK_P95_MS\tSTALLS\tERR\n")
 	for _, st := range s.Streams {
 		status := "PASS"
 		if !st.Passed {
@@ -622,17 +745,25 @@ func printTable(w io.Writer, s summaryReport) {
 		if title == "" {
 			title = st.RatingKey
 		}
-		if len(title) > 28 {
-			title = title[:25] + "..."
+		if len(title) > 26 {
+			title = title[:23] + "..."
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%.1f\t%.1f\t%.1f\t%.1f\t%d\t%.2f\t%.1f\t%d\t%s\n",
-			st.StreamIndex, status, title, st.Resolution, st.DecisionMS, st.TTFBMS, st.HeadMS, st.TailMS,
-			st.ChunksOK, st.AvgMbps, st.ChunkP95MS, st.Stalls, st.Error)
+		mode := st.Mode
+		if mode == "" {
+			mode = "directplay"
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%.1f\t%.1f\t%d\t%.2f\t%.1f\t%d\t%.1f\t%d\t%s\n",
+			st.StreamIndex, status, mode, title, st.Resolution, st.DecisionMS, st.TTFBMS,
+			st.ChunksOK, st.AvgMbps, st.ChunkP95MS, st.SeeksOK, st.SeekP95MS, st.Stalls, st.Error)
 	}
 	_ = tw.Flush()
-	fmt.Fprintf(w, "\nSummary: %d/%d passed | decision p50=%.1fms p95=%.1fms | ttfb p50=%.1fms p95=%.1fms | aggregate=%.2f Mbps | total=%.1f MiB | stalls=%d\n",
+	seekNote := ""
+	if s.TotalSeeks > 0 {
+		seekNote = fmt.Sprintf(" | seeks=%d p50=%.1fms p95=%.1fms", s.TotalSeeks, s.SeekP50MS, s.SeekP95MS)
+	}
+	fmt.Fprintf(w, "\nSummary: %d/%d passed | decision p50=%.1fms p95=%.1fms | ttfb p50=%.1fms p95=%.1fms%s | aggregate=%.2f Mbps | total=%.1f MiB | stalls=%d\n",
 		s.PassedStreams, len(s.Streams), s.DecisionP50MS, s.DecisionP95MS, s.TTFBP50MS, s.TTFBP95MS,
-		s.AggregateMbps, float64(s.TotalBytesRead)/(1024*1024), s.TotalStalls)
+		seekNote, s.AggregateMbps, float64(s.TotalBytesRead)/(1024*1024), s.TotalStalls)
 }
 
 func percentile(vals []float64, p float64) float64 {
