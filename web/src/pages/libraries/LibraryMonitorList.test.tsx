@@ -752,4 +752,56 @@ describe("LibraryMonitorList", () => {
     expect(screen.getByText("Dune: Part Two")).toBeInTheDocument();
     expect(screen.queryByText("Severance")).not.toBeInTheDocument();
   });
+
+  it("renders enriched monitor rows without per-item monitor detail or title fetches and virtualizes large lists", async () => {
+    const manyMonitors: LibraryMonitor[] = Array.from({ length: 120 }, (_, i) => ({
+      ...readyMovie,
+      catalog_key: 1000000000001000 + i,
+      tmdb_id: 1000 + i,
+      title: `Enriched Movie ${i}`,
+      year: 2020 + (i % 6),
+      poster: `/ether/api/image?path=%2Fposter${i}.jpg&w=342`,
+      collection_name: i === 0 ? "Enriched Saga" : undefined,
+      primary_quality_label: "2160p HEVC",
+      primary_release_title: `Enriched.Movie.${i}.2160p`,
+      total_bytes: 20 * 1024 * 1024 * 1024,
+      last_checked_at: ONE_HOUR_AGO,
+    }));
+
+    const { fake } = renderAppWith("/libraries/movies", (method, path) => {
+      if (method === "GET" && path === "/library/monitors") {
+        return { items: manyMonitors, total: manyMonitors.length };
+      }
+      return undefined;
+    });
+
+    expect(await screen.findByText("Enriched Movie 0")).toBeInTheDocument();
+    expect(screen.getByText("Enriched Saga")).toBeInTheDocument();
+    expect(screen.getByText("120 monitored titles")).toBeInTheDocument();
+
+    // Virtualization: far off-screen rows should not be mounted in the DOM.
+    expect(screen.queryByText("Enriched Movie 119")).not.toBeInTheDocument();
+
+    // Zero per-item GET /library/monitors/{key} or POST /catalog/title/{key} calls.
+    expect(
+      calls(fake, "GET", "/library/monitors/").length,
+    ).toBe(0);
+    expect(
+      calls(fake, "POST", "/catalog/title/").length,
+    ).toBe(0);
+  });
+
+  it("exempts public /ether/api/image routes from imageNeedsFetch while keeping private API images authenticated", async () => {
+    const { imageNeedsFetch, routeApiImagesThroughFetch, setToken } = await import("../../lib/api");
+    routeApiImagesThroughFetch(false);
+    setToken("test-owner-token");
+    try {
+      expect(imageNeedsFetch("/ether/api/image?path=%2Fabc.jpg&w=342")).toBe(false);
+      expect(imageNeedsFetch("/ether/api/image/generated?title=Test&w=342")).toBe(false);
+      expect(imageNeedsFetch("/ether/api/catalog/title/123/manual-artwork/poster")).toBe(true);
+    } finally {
+      setToken("");
+      routeApiImagesThroughFetch(true);
+    }
+  });
 });

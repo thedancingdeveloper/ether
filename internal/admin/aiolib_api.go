@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -367,23 +368,34 @@ func decodeAIOLibOptionalJSON(r *http.Request, dst any) error {
 // ---- JSON view types ----
 
 type aiolibMonitorView struct {
-	CatalogKey        int64    `json:"catalog_key"`
-	MediaType         string   `json:"media_type"`
-	TMDBID            int64    `json:"tmdb_id"`
-	TVDBID            int64    `json:"tvdb_id"`
-	MonitorMode       string   `json:"monitor_mode"`
-	MonitorSpecials   bool     `json:"monitor_specials"`
-	QualityProfile    string   `json:"quality_profile"`
-	Status            string   `json:"status"`
-	Tags              []string `json:"tags"`
-	EpisodesMonitored int      `json:"episodes_monitored"`
-	EpisodesTotal     int      `json:"episodes_total"`
-	ReleasesReady     int      `json:"releases_ready"`
-	ReleasesDecayed   int      `json:"releases_decayed"`
-	ReleasesFailed    int      `json:"releases_failed"`
-	QueuePending      int      `json:"queue_pending"`
-	AddedAt           int64    `json:"added_at"`
-	UpdatedAt         int64    `json:"updated_at"`
+	CatalogKey          int64    `json:"catalog_key"`
+	MediaType           string   `json:"media_type"`
+	TMDBID              int64    `json:"tmdb_id"`
+	TVDBID              int64    `json:"tvdb_id"`
+	Title               string   `json:"title,omitempty"`
+	Year                int      `json:"year,omitempty"`
+	Poster              string   `json:"poster,omitempty"`
+	CollectionName      string   `json:"collection_name,omitempty"`
+	ReleaseDate         string   `json:"release_date,omitempty"`
+	TitleStatus         string   `json:"title_status,omitempty"`
+	MonitorMode         string   `json:"monitor_mode"`
+	MonitorSpecials     bool     `json:"monitor_specials"`
+	QualityProfile      string   `json:"quality_profile"`
+	Status              string   `json:"status"`
+	Tags                []string `json:"tags"`
+	EpisodesMonitored   int      `json:"episodes_monitored"`
+	EpisodesTotal       int      `json:"episodes_total"`
+	HasAiredEpisode     *bool    `json:"has_aired_episode,omitempty"`
+	ReleasesReady       int      `json:"releases_ready"`
+	ReleasesDecayed     int      `json:"releases_decayed"`
+	ReleasesFailed      int      `json:"releases_failed"`
+	PrimaryReleaseTitle string   `json:"primary_release_title,omitempty"`
+	PrimaryQualityLabel string   `json:"primary_quality_label,omitempty"`
+	TotalBytes          int64    `json:"total_bytes,omitempty"`
+	LastCheckedAt       int64    `json:"last_checked_at,omitempty"`
+	QueuePending        int      `json:"queue_pending"`
+	AddedAt             int64    `json:"added_at"`
+	UpdatedAt           int64    `json:"updated_at"`
 }
 
 type aiolibEpisodeMonitorView struct {
@@ -698,6 +710,176 @@ func hasTagFold(tags []string, want string) bool {
 	return false
 }
 
+var aiolibResolutionRe = regexp.MustCompile(`(?i)\b(2160p|4K|1080p|720p|480p)\b`)
+
+func aiolibReleaseQualityLabel(rel *aiolib.ValidatedRelease, fallbackProfile string) string {
+	if rel != nil && rel.ProbeJSON != "" {
+		var parsed struct {
+			Resolution     string `json:"resolution"`
+			Height         int    `json:"height"`
+			VideoCodec     string `json:"videoCodec"`
+			VideoCodecSnak string `json:"video_codec"`
+		}
+		if err := json.Unmarshal([]byte(rel.ProbeJSON), &parsed); err == nil {
+			res := parsed.Resolution
+			if res == "" && parsed.Height > 0 {
+				switch {
+				case parsed.Height >= 2000:
+					res = "2160p"
+				case parsed.Height >= 1000:
+					res = "1080p"
+				case parsed.Height >= 700:
+					res = "720p"
+				default:
+					res = fmt.Sprintf("%dp", parsed.Height)
+				}
+			}
+			codec := parsed.VideoCodec
+			if codec == "" {
+				codec = parsed.VideoCodecSnak
+			}
+			if res != "" && codec != "" {
+				return res + " " + codec
+			}
+			if res != "" {
+				return res
+			}
+			if codec != "" {
+				return codec
+			}
+		}
+	}
+	if rel != nil && rel.ReleaseTitle != "" {
+		if m := aiolibResolutionRe.FindStringSubmatch(rel.ReleaseTitle); len(m) > 1 {
+			if strings.EqualFold(m[1], "4K") {
+				return "2160p"
+			}
+			return m[1]
+		}
+	}
+	if rel != nil && rel.QualityProfile != "" {
+		return rel.QualityProfile
+	}
+	return fallbackProfile
+}
+
+func (h *Handler) aiolibStoredTitlesBatch(ctx context.Context, keys []int64) map[core.RatingKey]*core.Title {
+	if len(keys) == 0 || h.deps.CatalogHelper == nil {
+		return nil
+	}
+	batch, ok := h.deps.CatalogHelper.(interface {
+		StoredTitles(context.Context, []core.RatingKey) map[core.RatingKey]*core.Title
+	})
+	if !ok {
+		return nil
+	}
+	rkeys := make([]core.RatingKey, 0, len(keys))
+	for _, k := range keys {
+		if rk := core.RatingKey(k); rk.Valid() {
+			rkeys = append(rkeys, rk)
+		}
+	}
+	if len(rkeys) == 0 {
+		return nil
+	}
+	return batch.StoredTitles(ctx, rkeys)
+}
+
+func enrichMonitorView(
+	v *aiolibMonitorView,
+	m aiolib.Monitor,
+	title *core.Title,
+	eps []aiolib.EpisodeMonitor,
+	rels []aiolib.ValidatedRelease,
+	nowSec int64,
+) {
+	if title != nil {
+		if title.Title != "" {
+			v.Title = title.Title
+		}
+		if title.Year > 0 {
+			v.Year = title.Year
+		}
+		v.Poster = CardFor(*title).Poster
+		if title.CollectionID > 0 {
+			v.CollectionName = title.CollectionName
+		}
+		v.ReleaseDate = airDate(title.Released)
+		v.TitleStatus = title.Status
+	}
+	if v.Title == "" && m.Title != "" {
+		v.Title = m.Title
+	}
+	if v.Year == 0 && m.Year > 0 {
+		v.Year = m.Year
+	}
+
+	if m.MediaType == aiolib.MediaShow && len(eps) > 0 {
+		hasMonitored := false
+		hasAired := false
+		for _, ep := range eps {
+			if !ep.Monitored {
+				continue
+			}
+			hasMonitored = true
+			if ep.AirDate > 0 && ep.AirDate <= nowSec {
+				hasAired = true
+				break
+			}
+		}
+		if hasMonitored {
+			v.HasAiredEpisode = &hasAired
+		}
+	}
+
+	if len(rels) > 0 {
+		rank := func(s string) int {
+			switch s {
+			case aiolib.ReleaseReady:
+				return 0
+			case aiolib.ReleaseDecayed:
+				return 1
+			default:
+				return 2
+			}
+		}
+		primaryIdx := 0
+		var readyBytes, allBytes, lastChecked int64
+		hasReady := false
+		for i := range rels {
+			r := &rels[i]
+			if i > 0 {
+				p := &rels[primaryIdx]
+				rd, pd := rank(r.Status), rank(p.Status)
+				if rd < pd || (rd == pd && r.CheckedAt > p.CheckedAt) {
+					primaryIdx = i
+				}
+			}
+			if r.SizeBytes > 0 {
+				allBytes += r.SizeBytes
+				if r.Status == aiolib.ReleaseReady {
+					hasReady = true
+					readyBytes += r.SizeBytes
+				}
+			} else if r.Status == aiolib.ReleaseReady {
+				hasReady = true
+			}
+			if r.CheckedAt > lastChecked {
+				lastChecked = r.CheckedAt
+			}
+		}
+		primary := &rels[primaryIdx]
+		v.PrimaryReleaseTitle = primary.ReleaseTitle
+		v.PrimaryQualityLabel = aiolibReleaseQualityLabel(primary, m.QualityProfile)
+		if hasReady {
+			v.TotalBytes = readyBytes
+		} else {
+			v.TotalBytes = allBytes
+		}
+		v.LastCheckedAt = lastChecked
+	}
+}
+
 // ---- Handlers ----
 
 // GET /api/library/monitors
@@ -771,6 +953,8 @@ func (h *Handler) handleAIOLibListMonitors(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "internal", "failed to list validated releases")
 		return
 	}
+	titlesByKey := h.aiolibStoredTitlesBatch(ctx, allKeys)
+	nowSec := h.aiolibNow().Unix()
 
 	items := make([]aiolibMonitorView, 0, len(monitors))
 	for _, m := range monitors {
@@ -787,6 +971,11 @@ func (h *Handler) handleAIOLibListMonitors(w http.ResponseWriter, r *http.Reques
 		if statusFilter != "" && view.Status != statusFilter {
 			continue
 		}
+		var storedTitle *core.Title
+		if titlesByKey != nil {
+			storedTitle = titlesByKey[core.RatingKey(m.CatalogKey)]
+		}
+		enrichMonitorView(&view, m, storedTitle, eps, rels, nowSec)
 		items = append(items, view)
 	}
 
@@ -829,22 +1018,22 @@ func (h *Handler) handleAIOLibGetMonitor(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "internal", "failed to load validated releases")
 		return
 	}
-	allQueue, err := st.ListQueue(ctx, "")
+	jobs, err := st.ListQueueByKey(ctx, key)
 	if err != nil {
 		h.log.Warn("aiolib list queue", "catalog_key", key, "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "failed to load validation queue")
 		return
 	}
-	var jobs []aiolib.QueueItem
-	for _, j := range allQueue {
-		if j.CatalogKey == key {
-			jobs = append(jobs, j)
-		}
-	}
 	tags, _ := h.aiolibTitleTags(ctx, key)
+	view := buildMonitorView(mon, eps, rels, jobs, tags)
+	var storedTitle *core.Title
+	if titles := h.aiolibStoredTitlesBatch(ctx, []int64{key}); titles != nil {
+		storedTitle = titles[core.RatingKey(key)]
+	}
+	enrichMonitorView(&view, mon, storedTitle, eps, rels, h.aiolibNow().Unix())
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"monitor":  buildMonitorView(mon, eps, rels, jobs, tags),
+		"monitor":  view,
 		"episodes": toEpisodeMonitorViews(eps),
 		"releases": toValidatedReleaseViews(rels),
 		"queue":    toQueueItemViews(jobs),

@@ -1311,3 +1311,172 @@ func TestAIOLibReleaseBudgetDeferredOnConfigUpdateAndManualSearch(t *testing.T) 
 		t.Fatalf("after config update job = %+v, want not_before=0 and empty last_error", got)
 	}
 }
+
+type stubStoredTitlesHelper struct {
+	titles map[core.RatingKey]*core.Title
+}
+
+func (s stubStoredTitlesHelper) SearchTitles(context.Context, string, core.MediaType, int) ([]core.Title, error) {
+	return nil, nil
+}
+func (s stubStoredTitlesHelper) Facets(context.Context, core.MediaType, string) ([]core.FacetValue, error) {
+	return nil, nil
+}
+func (s stubStoredTitlesHelper) Lookup(context.Context, string, string, string) ([]core.LookupResult, error) {
+	return nil, nil
+}
+func (s stubStoredTitlesHelper) TitleDetail(context.Context, core.RatingKey) (*core.Title, error) {
+	return nil, core.ErrNotFound
+}
+func (s stubStoredTitlesHelper) StoredTitles(_ context.Context, keys []core.RatingKey) map[core.RatingKey]*core.Title {
+	out := make(map[core.RatingKey]*core.Title, len(keys))
+	for _, k := range keys {
+		if t, ok := s.titles[k]; ok {
+			out[k] = t
+		}
+	}
+	return out
+}
+
+func TestAIOLibListMonitorsBatchEnrichment(t *testing.T) {
+	clk := newAIOLibClock()
+	aioStore, err := aiolib.NewStore(store.OpenTest(t), clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgStore := newStore(t, func(c *config.Config) {
+		seededConfig(c)
+		c.SetupComplete = true
+	})
+
+	movieKey := core.MovieKey(603)
+	fallbackKey := core.MovieKey(999)
+	showKey := core.ShowKey(1396)
+
+	ctx := context.Background()
+	if _, err := aioStore.UpsertMonitor(ctx, aiolib.Monitor{
+		CatalogKey:     int64(movieKey),
+		MediaType:      aiolib.MediaMovie,
+		TMDBID:         603,
+		QualityProfile: "4k",
+		MonitorMode:    aiolib.ModeAll,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := aioStore.UpsertMonitor(ctx, aiolib.Monitor{
+		CatalogKey:     int64(fallbackKey),
+		MediaType:      aiolib.MediaMovie,
+		TMDBID:         999,
+		Title:          "Arr Fallback Movie",
+		Year:           2024,
+		QualityProfile: "hd",
+		MonitorMode:    aiolib.ModeAll,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := aioStore.UpsertMonitor(ctx, aiolib.Monitor{
+		CatalogKey:     int64(showKey),
+		MediaType:      aiolib.MediaShow,
+		TMDBID:         1396,
+		QualityProfile: "hd",
+		MonitorMode:    aiolib.ModeAll,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := aioStore.SetEpisodeMonitors(ctx, []aiolib.EpisodeMonitor{
+		{CatalogKey: int64(showKey), Season: 1, Episode: 1, Monitored: true, AirDate: clk.now().Add(48 * time.Hour).Unix()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := aioStore.UpsertValidatedRelease(ctx, aiolib.ValidatedRelease{
+		CatalogKey:     int64(movieKey),
+		ReleaseID:      "rel-matrix",
+		ReleaseTitle:   "The.Matrix.1999.2160p.REMUX",
+		Indexer:        "nzbgeek",
+		QualityProfile: "4k",
+		SizeBytes:      42_000_000_000,
+		NZBBlobKey:     "blob:matrix",
+		Status:         aiolib.ReleaseReady,
+		CheckedAt:      clk.now().Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	handler := admin.NewHandler(admin.Deps{
+		Config:       cfgStore,
+		IsOwnerToken: storedOwner(cfgStore),
+		CatalogHelper: stubStoredTitlesHelper{
+			titles: map[core.RatingKey]*core.Title{
+				movieKey: {
+					Key:            movieKey,
+					Type:           core.TypeMovie,
+					Title:          "The Matrix",
+					Year:           1999,
+					PosterPath:     "/matrix.jpg",
+					CollectionID:   2344,
+					CollectionName: "The Matrix Collection",
+					Status:         "Released",
+					Released:       time.Date(1999, 3, 31, 0, 0, 0, 0, time.UTC),
+				},
+				showKey: {
+					Key:        showKey,
+					Type:       core.TypeShow,
+					Title:      "Upcoming Show",
+					Year:       2027,
+					PosterPath: "/show.jpg",
+					Status:     "Planned",
+				},
+			},
+		},
+		AIOLibrary: &admin.AIOLibraryDeps{
+			Store: aioStore,
+			Now:   clk.now,
+		},
+	})
+
+	r := req(http.MethodGet, "/ether/api/library/monitors", "")
+	r.Header.Set("Authorization", "Bearer "+ownerToken)
+	rec := serve(handler, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/library/monitors = %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Items []struct {
+			CatalogKey          int64  `json:"catalog_key"`
+			Title               string `json:"title"`
+			Year                int    `json:"year"`
+			Poster              string `json:"poster"`
+			CollectionName      string `json:"collection_name"`
+			ReleaseDate         string `json:"release_date"`
+			TitleStatus         string `json:"title_status"`
+			PrimaryReleaseTitle string `json:"primary_release_title"`
+			PrimaryQualityLabel string `json:"primary_quality_label"`
+			TotalBytes          int64  `json:"total_bytes"`
+			LastCheckedAt       int64  `json:"last_checked_at"`
+			HasAiredEpisode     *bool  `json:"has_aired_episode"`
+		} `json:"items"`
+	}
+	decode(t, rec, &out)
+	if len(out.Items) != 3 {
+		t.Fatalf("got %d items, want 3", len(out.Items))
+	}
+	byKey := make(map[int64]int)
+	for i, it := range out.Items {
+		byKey[it.CatalogKey] = i
+	}
+	mv := out.Items[byKey[int64(movieKey)]]
+	if mv.Title != "The Matrix" || mv.Year != 1999 || !strings.Contains(mv.Poster, "/ether/api/image") || mv.CollectionName != "The Matrix Collection" {
+		t.Fatalf("movie metadata mismatch: %+v", mv)
+	}
+	if mv.PrimaryReleaseTitle != "The.Matrix.1999.2160p.REMUX" || mv.PrimaryQualityLabel != "2160p" || mv.TotalBytes != 42_000_000_000 || mv.LastCheckedAt != clk.now().Unix() {
+		t.Fatalf("movie release summary mismatch: %+v", mv)
+	}
+	fb := out.Items[byKey[int64(fallbackKey)]]
+	if fb.Title != "Arr Fallback Movie" || fb.Year != 2024 {
+		t.Fatalf("fallback metadata mismatch: %+v", fb)
+	}
+	sh := out.Items[byKey[int64(showKey)]]
+	if sh.Title != "Upcoming Show" || sh.HasAiredEpisode == nil || *sh.HasAiredEpisode {
+		t.Fatalf("show metadata mismatch: %+v", sh)
+	}
+}

@@ -318,10 +318,15 @@ export function routeApiImagesThroughFetch(on: boolean): void {
   routeImagesThroughFetch = on;
 }
 
+const PUBLIC_API_IMAGE_PREFIXES = [`${API_BASE}/image?`, `${API_BASE}/image/generated?`];
+
 /** True when an image URL must be fetched with headers rather than put in an <img>. */
 export function imageNeedsFetch(src: string | null | undefined): boolean {
   if (!src) return false;
   if (routeImagesThroughFetch && src.startsWith("/vela/v0/branding/")) return true;
+  if (!routeImagesThroughFetch && PUBLIC_API_IMAGE_PREFIXES.some((p) => src.startsWith(p))) {
+    return false;
+  }
   return Boolean(src.startsWith(API_BASE) && (routeImagesThroughFetch || getToken()));
 }
 

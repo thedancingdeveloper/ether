@@ -382,6 +382,8 @@ func importRadarr(
 				CatalogKey:     catalogKey,
 				MediaType:      MediaMovie,
 				TMDBID:         tmdbID,
+				Title:          strings.TrimSpace(mv.Title),
+				Year:           mv.Year,
 				MonitorMode:    ModeAll,
 				QualityProfile: profile,
 			}); err != nil {
@@ -598,6 +600,8 @@ func importSonarr(
 				MediaType:       MediaShow,
 				TMDBID:          tmdbID,
 				TVDBID:          maxInt64(s.TVDBID, 0),
+				Title:           strings.TrimSpace(s.Title),
+				Year:            s.Year,
 				MonitorMode:     ModeAll,
 				MonitorSpecials: monitorSpecials,
 				QualityProfile:  profile,

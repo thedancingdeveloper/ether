@@ -120,6 +120,12 @@ export interface LibraryMonitor {
   media_type: "movie" | "show";
   tmdb_id: number;
   tvdb_id: number;
+  title?: string;
+  year?: number;
+  poster?: string;
+  collection_name?: string;
+  release_date?: string;
+  title_status?: string;
   monitor_mode: LibraryMonitorMode;
   monitor_specials: boolean;
   quality_profile: string;
@@ -127,9 +133,14 @@ export interface LibraryMonitor {
   tags: string[];
   episodes_monitored: number;
   episodes_total: number;
+  has_aired_episode?: boolean;
   releases_ready: number;
   releases_decayed: number;
   releases_failed: number;
+  primary_release_title?: string;
+  primary_quality_label?: string;
+  total_bytes?: number;
+  last_checked_at?: number;
   queue_pending: number;
   added_at: number;
   updated_at: number;
