@@ -1273,7 +1273,7 @@ func TestStatManyProtocolErrorDoesNotDemotePipeline(t *testing.T) {
 		addSeg(t, s, id, []byte("x"))
 	}
 	s.SetFault(func(cmd, arg string) nntptest.Fault {
-		if cmd == "STAT" && arg == "<fail@x>" {
+		if cmd == "STAT" && arg == "fail@x" {
 			return nntptest.Fault{Code: 502, Text: "service unavailable"}
 		}
 		return nntptest.Fault{}
@@ -1305,7 +1305,7 @@ func TestStatManySequentialFallbackYieldsBetweenBatches(t *testing.T) {
 	p := f.pools[0]
 	p.statPipeLimit.Store(1)
 
-	bgCtx := core.WithBackgroundCheck(context.Background())
+	bgCtx := core.WithBackgroundBudget(context.Background(), func(context.Context, string, string, int64) error { return nil })
 	bgDone := make(chan error, 1)
 	go func() {
 		_, err := f.StatMany(bgCtx, ids)
