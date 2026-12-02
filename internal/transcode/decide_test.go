@@ -1,6 +1,8 @@
 package transcode
 
 import (
+	"strconv"
+
 	"strings"
 	"testing"
 
@@ -96,10 +98,10 @@ func TestDecide(t *testing.T) {
 				container: ContainerFMP4, maxHeight: 2160, audioIdx: 1, reason: []string{"container mkv not supported", "remux"}},
 		},
 		{
-			name: "web transcodes HDR10 HEVC to SDR h264 1080p with stereo AAC",
+			name: "web transcodes HDR10 HEVC to SDR h264 1080p with multichannel AAC",
 			info: hdr, caps: plexWeb,
 			want: want{kind: core.DecisionTranscode, videoCodec: "h264", audioCodec: "aac", container: ContainerMPEGTS,
-				maxHeight: 1080, toneMap: true, audioIdx: 1, maxKbps: 10192,
+				maxHeight: 1080, toneMap: true, audioIdx: 1, maxKbps: 10384,
 				reason: []string{"tone-mapping HDR10", "video codec hevc not supported", "2160p exceeds 1080p"}},
 		},
 		{
@@ -107,7 +109,7 @@ func TestDecide(t *testing.T) {
 			info: hdr, caps: plexWebModern,
 			want: want{kind: core.DecisionRemux, videoCopy: true, videoCodec: "hevc", audioCodec: "aac",
 				container: ContainerFMP4, maxHeight: 2160, audioIdx: 1,
-				reason: []string{"remux", "eac3", "hevc copied", "aac 2ch"}},
+				reason: []string{"remux", "eac3", "hevc copied", "aac 6ch"}},
 		},
 		{
 			name: "apple tv: TrueHD Atmos is transcoded to EAC3, video copied",
@@ -123,11 +125,11 @@ func TestDecide(t *testing.T) {
 				container: ContainerMPEGTS, maxHeight: 1080, audioIdx: 2},
 		},
 		{
-			name: "DTS to web: stereo AAC",
+			name: "DTS to web: multichannel AAC",
 			info: truehd, caps: plexWeb,
 			opts: func(o *core.DecideOptions) { o.AudioStream = 3 },
 			want: want{kind: core.DecisionRemux, videoCopy: true, videoCodec: "h264", audioCodec: "aac",
-				container: ContainerMPEGTS, maxHeight: 1080, audioIdx: 3, reason: []string{"dts", "aac 2ch"}},
+				container: ContainerMPEGTS, maxHeight: 1080, audioIdx: 3, reason: []string{"dts", "aac 6ch"}},
 		},
 		{
 			name: "DV profile 8.1 remuxes a clean base layer for HDR10-only TV",
@@ -420,6 +422,40 @@ func TestEncodedBitmapSubtitleDelivery(t *testing.T) {
 				if !dash.BurnSubtitles || dash.Container != ContainerFMP4 {
 					t.Fatalf("DASH decision = %+v, want VobSub burned into fMP4", dash)
 				}
+			}
+		})
+	}
+}
+
+func TestAudioConversionKeepsSupportedChannels(t *testing.T) {
+	info := core.MediaInfo{Container: "mkv", BitrateKbps: 5000, Streams: []core.StreamInfo{
+		{Index: 0, Type: "video", Codec: "h264", Width: 1920, Height: 1080},
+		{Index: 1, Type: "audio", Codec: "truehd", Channels: 6, ChannelLayout: "5.1", BitrateKbps: 2000},
+	}}
+	for _, tc := range []struct {
+		name         string
+		codecs       []string
+		limits       []core.AudioLimit
+		budget       int
+		wantCodec    string
+		wantChannels int
+	}{
+		{name: "Dolby", codecs: []string{"aac", "eac3"}, wantCodec: "eac3", wantChannels: 6},
+		{name: "AAC", codecs: []string{"aac"}, wantCodec: "aac", wantChannels: 6},
+		{name: "limited Dolby", codecs: []string{"aac", "eac3"}, limits: []core.AudioLimit{{Codec: "eac3", Name: "audio.channels", Type: "upperBound", Value: 2}}, wantCodec: "aac", wantChannels: 6},
+		{name: "stereo client", codecs: []string{"aac"}, limits: []core.AudioLimit{{Codec: "aac", Name: "audio.channels", Type: "upperBound", Value: 2}}, wantCodec: "aac", wantChannels: 2},
+		{name: "surround fits the budget", codecs: []string{"aac", "eac3"}, budget: 2000, wantCodec: "aac", wantChannels: 6},
+		{name: "tight budget", codecs: []string{"aac", "eac3"}, budget: 1200, wantCodec: "aac", wantChannels: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caps := core.ClientCaps{VideoCodecs: []string{"h264"}, AudioCodecs: tc.codecs, AudioLimits: tc.limits, MaxBitrateKbps: tc.budget}
+			d := Decide(info, caps, allow(), Policy{})
+			if d.AudioCopy || d.AudioCodec != tc.wantCodec || d.AudioChannels != tc.wantChannels || (tc.budget == 0 && !d.VideoCopy) {
+				t.Fatalf("decision = %+v, want %s %dch", d, tc.wantCodec, tc.wantChannels)
+			}
+			args := strings.Join(buildCodecArgs(runSpec{Info: info, Decision: d}), " ")
+			if want := "-c:a " + tc.wantCodec + " -ac " + strconv.Itoa(tc.wantChannels); !strings.Contains(args, want) {
+				t.Fatalf("encoder args = %q, want %q", args, want)
 			}
 		})
 	}

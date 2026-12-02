@@ -468,14 +468,7 @@ func fastStartDecision(d core.Decision, info core.MediaInfo, a adaptiveSettings)
 		h = d.MaxHeight
 	}
 	out.MaxHeight = h
-	audioKbps := 0
-	if au := findStream(info, d.AudioStream, "audio"); au != nil {
-		if d.AudioCopy {
-			audioKbps = copiedAudioKbps(au)
-		} else {
-			audioKbps = audioBitrateKbps(d.AudioCodec, outputChannels(d.AudioCodec, au))
-		}
-	}
+	audioKbps := decisionAudioKbps(info, d)
 	out.BitrateKbps = bitrateCeiling(h, codec) + audioKbps
 	// Never spend more bits on the ramp than the steady stream.
 	if info.BitrateKbps > 0 && info.BitrateKbps < out.BitrateKbps {

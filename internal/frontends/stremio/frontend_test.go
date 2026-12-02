@@ -500,3 +500,47 @@ func TestStreamNamesTheAutoVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestNuvioTVStreamCopiesDolbySurround(t *testing.T) {
+	lazy := &lazyFixture{}
+	host := frontend.Host{
+		Identity: frontendtest.Identity{ResolveFunc: func(context.Context, string) (*frontend.Viewer, error) {
+			return &frontend.Viewer{ID: 7}, nil
+		}},
+		Experience: frontendtest.Experience{}, Sessions: frontendtest.Sessions{}, LazyStreams: lazy,
+		Capabilities: frontendtest.Capabilities{BuildFunc: func(_ context.Context, req frontend.CapabilityRequest) (frontend.CapabilityResult, error) {
+			device := req.Device
+			c := frontend.ClientCaps{Protocol: device.Protocol, Product: device.Product, Platform: device.Platform, AudioCodecs: device.AudioCodecs}
+			defaults := frontend.PlaybackDefaultsForClient(c, nil)
+			if len(c.AudioCodecs) == 0 {
+				c.AudioCodecs = defaults.Audio
+			}
+			c.VideoCodecs, c.Containers = defaults.Video, defaults.Containers
+			return frontend.CapabilityResult{Client: c}, nil
+		}},
+		ClientIP:        func(*http.Request) (netip.Addr, bool) { return netip.MustParseAddr("192.168.1.7"), true },
+		SecurePortalURL: func(context.Context, *http.Request) (string, error) { return "https://ether.example/ether/me", nil },
+	}
+	inst, err := (Frontend{}).Mount(t.Context(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/stremio/grant/stream/movie/tmdb:42.json", nil)
+	req.Header.Set("User-Agent", "Nuvio/1.2.0")
+	w := httptest.NewRecorder()
+	inst.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK || lazy.issuedReq == nil {
+		t.Fatalf("stream response = %d %s", w.Code, w.Body.String())
+	}
+	for _, codec := range []string{"ac3", "eac3"} {
+		info := frontend.MediaInfo{Container: "mkv", Streams: []frontend.StreamInfo{
+			{Index: 0, Type: "video", Codec: "h264", Height: 1080},
+			{Index: 1, Type: "audio", Codec: codec, Channels: 6},
+		}}
+		plan := lazy.issuedReq
+		d := frontend.DecideTranscode(info, plan.Caps, plan.Intent.Options, frontend.TranscodePolicy{})
+		if !d.VideoCopy || !d.AudioCopy || d.AudioCodec != codec {
+			t.Fatalf("%s decision = %+v", codec, d)
+		}
+	}
+}

@@ -51,8 +51,8 @@ func AdaptiveAudio(info core.MediaInfo, base core.Decision, caps core.ClientCaps
 	}
 	base.AudioStream = a.Index
 	base.AudioCodec, base.AudioCopy = "aac", false
-	base.AudioChannels, base.AudioSampleRate, base.AudioBitrateKbps = min(2, max(1, a.Channels)), 48000, 0
-	applyAudioLimits(&base, a, caps, false, "aac")
+	base.AudioChannels, base.AudioSampleRate, base.AudioBitrateKbps = targetAudioChannels("aac", a), 48000, 0
+	applyAudioLimits(&base, a, caps)
 	if base.AudioSampleRate != 48000 {
 		return base, false
 	}

@@ -213,7 +213,7 @@ func TestBuildArgsTranscodeCPUToneMap(t *testing.T) {
 		t.Errorf("tone-map should precede scaling: %s", graph)
 	}
 	mustContain(t, args, "-map [vout]", "-c:v libx264", "-preset veryfast", "-force_key_frames expr:gte(t,n_forced*4.000)",
-		"-color_trc bt709", "-c:a aac -ac 2", "-hls_segment_type mpegts")
+		"-color_trc bt709", "-c:a aac -ac 6", "-hls_segment_type mpegts")
 	mustNotContain(t, args, "-hwaccel", "-fflags +genpts")
 	vb := argValue(args, "-maxrate")
 	if vb == "" || vb == "0k" {
@@ -512,7 +512,8 @@ func TestBuildArgsVAAPIWithoutGPUScale(t *testing.T) {
 func TestBuildArgsVAAPIRCModesAndNoGPUTonemap(t *testing.T) {
 	info := mustParse(t, "mkv_hevc_hdr10.json")
 	d := Decide(info, plexWeb, allow(), Policy{})
-	d.BitrateKbps = 4192
+	audioKbps := decisionAudioKbps(info, d)
+	d.BitrateKbps = 4000 + audioKbps
 	d.MaxHeight = 720
 
 	// CQP-only driver: both VBV quality and explicit-bitrate runs use CQP with
@@ -537,7 +538,7 @@ func TestBuildArgsVAAPIRCModesAndNoGPUTonemap(t *testing.T) {
 
 	// Tighter bitrate budget scales CQP upward so bandwidth-limited rungs stay bounded.
 	sLow := s
-	sLow.Decision.BitrateKbps = 1692 // 1500 kbps video
+	sLow.Decision.BitrateKbps = 1500 + audioKbps
 	lowArgs := buildArgs(sLow)
 	mustContain(t, lowArgs, "-c:v h264_vaapi", "-rc_mode CQP", "-global_quality 30")
 	mustNotContain(t, bArgs, "-rc_mode QVBR", "-rc_mode VBR", "-b:v", "-maxrate")

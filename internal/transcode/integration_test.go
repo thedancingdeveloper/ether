@@ -205,6 +205,7 @@ type probedStream struct {
 	ColorTransfer  string `json:"color_transfer"`
 	PixelFormat    string `json:"pix_fmt"`
 	ColorSpace     string `json:"color_space"`
+	Channels       int    `json:"channels"`
 }
 
 func (e *realEnv) probeFile(t *testing.T, path string) []probedStream {

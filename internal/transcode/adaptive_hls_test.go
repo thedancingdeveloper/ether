@@ -133,10 +133,13 @@ func testAdaptiveHLSCopySwitchClock(t *testing.T, codec, audio, videoRange, chan
 				if !key {
 					t.Fatalf("%s starts without random access", name)
 				}
-				if videoRange == "hdr10" && name == "lower" {
+				if name == "lower" {
 					streams := e.probeFile(t, filepath.Join(e.dir, name+"."+segmentExt(container)))
-					if len(streams) != 2 || streams[0].ColorTransfer != "smpte2084" || streams[0].PixelFormat != "yuv420p10le" || streams[1].CodecName != "aac" {
-						t.Fatalf("expected 10-bit PQ and AAC: %+v", streams)
+					if len(streams) != 2 || streams[1].CodecName != "aac" || streams[1].Channels != info.Streams[1].Channels {
+						t.Fatalf("expected AAC with %d channels: %+v", info.Streams[1].Channels, streams)
+					}
+					if videoRange == "hdr10" && (streams[0].ColorTransfer != "smpte2084" || streams[0].PixelFormat != "yuv420p10le") {
+						t.Fatalf("expected 10-bit PQ video: %+v", streams[0])
 					}
 				}
 				audioStart, audioEnd := e.audioPacketSpan(t, append(append([]byte(nil), init...), body...), "audio-"+name+"."+segmentExt(container))

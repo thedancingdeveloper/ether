@@ -94,7 +94,7 @@ func (s *Service) libraryCandidates(ctx context.Context, req core.ResolveRequest
 		return releases, nil, false, nil
 	} else {
 		best := ranked[0]
-		if best.videoPenalty != 0 || !cutoff(best) || fingerprints[vault.KeyOf(best.rel)] != fp {
+		if best.videoPenalty != 0 || best.audio == audioConverts || !cutoff(best) || fingerprints[vault.KeyOf(best.rel)] != fp {
 			return releases, nil, false, nil
 		}
 	}

@@ -220,6 +220,8 @@ func TestDeliveryEstimateDoesNotOverridePreferredReleaseWithoutStall(t *testing.
 	}
 
 	cfg := testCfg()
+	caps := webCaps()
+	caps.AudioCodecs = append(caps.AudioCodecs, "eac3")
 	cfg.Resolver.SearchCacheTTL = 0
 	for i := range cfg.Quality.Profiles {
 		if cfg.Quality.Profiles[i].Name == "1080p" {
@@ -238,7 +240,7 @@ func TestDeliveryEstimateDoesNotOverridePreferredReleaseWithoutStall(t *testing.
 		s.ObserveSourceDelivery(preferred, 637_500)
 		now = now.Add(3 * time.Second)
 	}
-	res, err := s.Resolve(t.Context(), core.ResolveRequest{Title: title, Client: webCaps()})
+	res, err := s.Resolve(t.Context(), core.ResolveRequest{Title: title, Client: caps})
 	if err != nil {
 		t.Fatalf("resolve without stall: %v", err)
 	}
@@ -267,7 +269,7 @@ func TestDeliveryEstimateDoesNotOverridePreferredReleaseWithoutStall(t *testing.
 		sTie.ObserveSourceDelivery(preferred, 637_500)
 		now = now.Add(3 * time.Second)
 	}
-	tieRes, err := sTie.Resolve(t.Context(), core.ResolveRequest{Title: title, Client: webCaps()})
+	tieRes, err := sTie.Resolve(t.Context(), core.ResolveRequest{Title: title, Client: caps})
 	if err != nil || tieRes.Release.ID != "equal-light" {
 		t.Fatalf("soft delivery tie-break among equal candidates: got %v (err=%v), want equal-light", tieRes, err)
 	}
@@ -278,7 +280,7 @@ func TestDeliveryEstimateDoesNotOverridePreferredReleaseWithoutStall(t *testing.
 	sStall := New(&fakeIndexer{releases: []core.Release{preferred, light}}, fakeHealth{}, nil, cfg, Options{Now: func() time.Time { return now }})
 	defer sStall.Close()
 	sStall.ObserveSourceStall(preferred, 625_000)
-	vela := webCaps()
+	vela := caps
 	vela.Protocol, vela.ClientID, vela.ClientIP = "vela", "device", "192.0.2.1"
 	stallRes, err := sStall.Resolve(t.Context(), core.ResolveRequest{Title: title, Client: vela})
 	if err != nil {

@@ -18,8 +18,8 @@
 		<AdaptationSet segmentAlignment="true">
 			<SegmentTemplate timescale="1" duration="5" initialization="session/abc/$RepresentationID$/header" media="session/abc/$RepresentationID$/$Number$.m4s" startNumber="0">
 			</SegmentTemplate>
-			<Representation id="1" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="192000" audioSamplingRate="48000">
-				<AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="2"/>
+			<Representation id="1" mimeType="audio/mp4" codecs="mp4a.40.2" bandwidth="384000" audioSamplingRate="48000">
+				<AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="8"/>
 			</Representation>
 		</AdaptationSet>
 	</Period>

@@ -1282,7 +1282,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			for {
 				if ready := early.readyResultsAfter(0); len(ready) > 0 {
 					candidates, _, rankErr := s.rankCandidatesLocal(ctx, req, sreq, profile, ready, &trace, "", false)
-					if rankErr == nil && len(candidates) > 0 && !candidates[0].fallback && !candidates[0].belowScore && candidates[0].videoPenalty == 0 {
+					if rankErr == nil && len(candidates) > 0 && !candidates[0].fallback && !candidates[0].belowScore && candidates[0].videoPenalty == 0 && candidates[0].audio != audioConverts {
 						early.attach(candidates)
 						candidates = groupRepostCandidates(candidates)
 						idx, payload, checkErr := s.validateCandidates(ctx, candidates, &trace, 0)
@@ -2625,9 +2625,9 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 				reason = "audio language absent: " + reason
 			}
 		}
-		videoPenalty := 0
+		videoPenalty, audio := 0, audioUnknown
 		if (reason == "" || (videoOff && reason == ReasonAboveProfileMaxResolution)) && (videoOff || rcfg.PreferDirectVersions != "off" || menu) {
-			videoPenalty = releaseVideoPenalty(rel, t, deviceCaps, deviceRemoteCap, probe, probed)
+			videoPenalty, audio = releaseDevicePenalties(rel, t, deviceCaps, deviceRemoteCap, probe, probed, rcfg.PreferDirectVersions != "off", wanted)
 			if videoOff && videoPenalty > 0 && !menu {
 				reason = ReasonNeedsVideoTranscode
 			}
@@ -2833,7 +2833,7 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		if addonOrdered {
 			cf = 0
 		}
-		cands = append(cands, candidate{videoPenalty: videoPenalty, localFirst: localFirst(rc, rel, policyResult.Fallback, langOK), identityWeak: !pinned && identity.ambiguous(rel, t, sreq), identityConflict: namesake && identityEv == "" && episodeRegionConflict(rel, t), audioUnverified: audioUnverified, unverifiedLangs: unverifiedLangs, fallback: belowQuality, belowScore: belowScore, counted: sc.counted, policy: policyResult, rel: rel, trace: tr, verified: verified, langOK: langOK, preferredSubtitles: preferredSubtitles, trackPreference: trackPreference, subtitlePriority: subtitlePriority, langRank: langRank, starved: starved, bandwidth: bandwidth, preDeliveryBandwidth: baseBandwidth, deliveryDemotion: deliveryDemotion, delivery: delivery, yearGuessed: yearGuessed, cf: cf, keys: keys})
+		cands = append(cands, candidate{videoPenalty: videoPenalty, audio: audio, localFirst: localFirst(rc, rel, policyResult.Fallback, langOK), identityWeak: !pinned && identity.ambiguous(rel, t, sreq), identityConflict: namesake && identityEv == "" && episodeRegionConflict(rel, t), audioUnverified: audioUnverified, unverifiedLangs: unverifiedLangs, fallback: belowQuality, belowScore: belowScore, counted: sc.counted, policy: policyResult, rel: rel, trace: tr, verified: verified, langOK: langOK, preferredSubtitles: preferredSubtitles, trackPreference: trackPreference, subtitlePriority: subtitlePriority, langRank: langRank, starved: starved, bandwidth: bandwidth, preDeliveryBandwidth: baseBandwidth, deliveryDemotion: deliveryDemotion, delivery: delivery, yearGuessed: yearGuessed, cf: cf, keys: keys})
 	}
 	if env.seaDex != nil && len(cands) > 0 {
 		s.addSeaDexScores(env.seaDex, cands, trace)
@@ -2848,13 +2848,22 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 	ordered := s.orderCandidates(cands, req.Title, trace)
 	if len(ordered) > 0 && core.IsAutoVersionSelector(req.Prefer) {
 		mode := rcfg.PreferDirectVersions
-		if videoOff {
+		if videoOff && menu {
+			// Menus keep video-ineligible candidates for display. Auto
+			// playback already filtered them before applying the device's
+			// chosen preference weight to audio.
 			mode = "only"
 		}
 		previous := ordered[0]
 		ordered = rankDevicePlayback(ordered, mode, pinID, menu, trace)
-		if trace != nil && ordered[0].rel.ID != previous.rel.ID && ordered[0].videoPenalty == 0 {
-			trace.Candidates[ordered[0].trace].DevicePreference = "device can play this version without a video encode"
+		if trace != nil && ordered[0].rel.ID != previous.rel.ID {
+			picked := ordered[0]
+			switch {
+			case picked.audio == audioCopies && previous.audio == audioConverts && picked.videoPenalty <= previous.videoPenalty:
+				trace.Candidates[picked.trace].DevicePreference = "device can play this version without audio conversion"
+			case picked.videoPenalty == 0 && previous.videoPenalty > 0:
+				trace.Candidates[picked.trace].DevicePreference = "device can play this version without a video encode"
+			}
 		}
 	}
 	capCtx := releasepolicy.Context{OriginalLanguage: titleOriginalLanguage(t)}

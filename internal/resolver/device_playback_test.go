@@ -133,3 +133,57 @@ func TestDevicePlaybackPreferenceSeparatesDeviceLimitsFromQualityRules(t *testin
 		t.Fatal("1080p source was eligible with encoding unavailable despite the 720p/4 Mbps rule")
 	}
 }
+
+func TestAutoDevicePlaybackPrefersCompatibleAudio(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, want                string
+		probed, noVideoEncoder, badCopy bool
+	}{
+		{name: "default", want: "copy"},
+		{name: "off", mode: "off", want: "convert"},
+		{name: "strong uses probed tracks", mode: "strong", want: "copy", probed: true},
+		{name: "only", mode: "only", want: "copy"},
+		{name: "no healthy audio copy", mode: "only", want: "convert", badCopy: true},
+		{name: "video encoding disabled", mode: "prefer", want: "copy", noVideoEncoder: true},
+		{name: "video encoding disabled still allows audio conversion", mode: "only", want: "convert", noVideoEncoder: true, badCopy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testCfg()
+			cfg.Quality.Default = "test"
+			cfg.Quality.Rules = nil
+			cfg.Quality.Profiles = []core.QualityProfile{{Name: "test", MaxHeight: 2160}}
+			cfg.Resolver.PreferDirectVersions = tc.mode
+			cfg.Resolver.OptimisticStart = false
+			releases := []core.Release{
+				rel("convert", "The.Signal.1999.1080p.BluRay.H264.DTS.5.1-GRP", 8000),
+				rel("copy", "The.Signal.1999.1080p.WEB-DL.H264.AAC.5.1-GRP", 4000),
+			}
+			health := fakeHealth{}
+			if tc.badCopy {
+				health.unhealthy = map[string]bool{"copy": true}
+			}
+			s := New(&fakeIndexer{releases: releases}, health, nil, cfg, Options{})
+			defer s.Close()
+			s.SetVideoUnavailable(func() bool { return tc.noVideoEncoder })
+			if tc.probed {
+				s.SetProbedMedia(func(r core.Release) (core.MediaInfo, bool) {
+					codec := "ac3"
+					if r.ID == "copy" {
+						codec = "aac"
+					}
+					return core.MediaInfo{Container: "mkv", Streams: []core.StreamInfo{
+						{Index: 0, Type: "video", Codec: "h264", Height: 1080},
+						{Index: 1, Type: "audio", Codec: codec, Channels: 6, Language: "en"},
+						{Index: 2, Type: "audio", Codec: "aac", Channels: 2, Default: true, Language: "fr"},
+					}}, true
+				})
+			}
+			caps := core.ClientCaps{MaxHeight: 1080, VideoCodecs: []string{"h264"}, AudioCodecs: []string{"aac"}}
+			req := core.ResolveRequest{Title: matrixTitle(), Client: caps, User: &core.User{AudioLanguages: []string{"en"}}}
+			res, err := s.Resolve(t.Context(), req)
+			if err != nil || res.Release.ID != tc.want {
+				t.Fatalf("Resolve = %+v, %v; want %s", res, err, tc.want)
+			}
+		})
+	}
+}

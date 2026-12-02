@@ -258,7 +258,10 @@ func TestViewerSubtitlesScoringAndRemoval(t *testing.T) {
 	audioTranscode := rel("audio-transcode-subs", "The.Signal.1999.1080p.WEB-DL.H264.DDP5.1-BBB", 4000)
 	audioTranscode.IndexerSubtitles = []string{"arabic"}
 	audioDirect := rel("audio-direct", "The.Signal.1999.1080p.WEB-DL.H264.AAC-AAA", 4000)
-	s3 := New(&fakeIndexer{releases: []core.Release{audioDirect, audioTranscode}}, nil, nil, testCfg(), Options{})
+	// With direct-play weighting off, the existing subtitle preference can
+	// still choose a source whose audio needs conversion.
+	cfg.Resolver.PreferDirectVersions = "off"
+	s3 := New(&fakeIndexer{releases: []core.Release{audioDirect, audioTranscode}}, nil, nil, cfg, Options{})
 	defer s3.Close()
 	res, err = s3.Resolve(t.Context(), core.ResolveRequest{
 		Title: matrixTitle(), User: viewer,
