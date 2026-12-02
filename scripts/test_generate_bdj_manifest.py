@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -25,7 +26,7 @@ WINDOWS_MEMBERS = (
 
 
 class ManifestTest(unittest.TestCase):
-    def generate(self, directory, platform, members, mode=0o644):
+    def generate(self, directory, platform, members, mode=0o644, extra=None):
         path = directory / f"ether-bdj-{platform}.tar.gz"
         with tarfile.open(path, "w:gz") as archive:
             for name in members:
@@ -34,9 +35,10 @@ class ManifestTest(unittest.TestCase):
                 info.size = 1
                 archive.addfile(info, io.BytesIO(b"x"))
         output = directory / "manifest.json"
+        args = extra if extra is not None else ["--base-url", "https://example.invalid/release"]
         result = subprocess.run(
             [sys.executable, GENERATOR, "--dist", directory, "--version", "test.1",
-             "--base-url", "https://example.invalid/release", "--output", output],
+             "--output", output, *args],
             capture_output=True, text=True,
         )
         return result, output
@@ -47,7 +49,23 @@ class ManifestTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             artifact = json.loads(output.read_text())["artifacts"]["windows-amd64"]
             self.assertEqual(artifact["unpackedSize"], len(WINDOWS_MEMBERS))
-            self.assertTrue(artifact["url"].endswith("/ether-bdj-windows-amd64.tar.gz"))
+            self.assertEqual(
+                artifact["url"], "https://example.invalid/release/ether-bdj-test.1-windows-amd64.tar.gz")
+
+    def test_defaults_to_channels_release_and_stages_published_names(self):
+        with tempfile.TemporaryDirectory() as work:
+            stage = Path(work) / "upload"
+            result, output = self.generate(
+                Path(work), "windows-amd64", WINDOWS_MEMBERS, extra=["--stage", str(stage)])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            artifact = json.loads(output.read_text())["artifacts"]["windows-amd64"]
+            self.assertEqual(
+                artifact["url"],
+                "https://github.com/braedonsaunders/ether/releases/download/channels/"
+                "ether-bdj-test.1-windows-amd64.tar.gz")
+            staged = stage / "ether-bdj-test.1-windows-amd64.tar.gz"
+            self.assertEqual(
+                hashlib.sha256(staged.read_bytes()).hexdigest(), artifact["sha256"])
 
     def test_windows_requires_host_dll_jvm_and_awt_jar(self):
         for missing in (WINDOWS_MEMBERS[0], WINDOWS_MEMBERS[1], WINDOWS_MEMBERS[3], WINDOWS_MEMBERS[5]):
