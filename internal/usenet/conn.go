@@ -93,21 +93,16 @@ type Conn struct {
 var aLongTimeAgo = time.Unix(1, 0)
 
 // shouldFallbackIPv4 reports whether a failed "tcp" dial should be retried
-// explicitly over "tcp4". This handles IPv4-only environments where dual-stack
-// hosts resolve to IPv6 addresses that time out or fail as unreachable.
-func shouldFallbackIPv4(parentCtx context.Context, host string, err error) bool {
-	if err == nil || parentCtx.Err() != nil {
+// explicitly over "tcp4" within the remaining dial deadline. This handles
+// IPv4-only environments where dual-stack hostnames fail immediately on an
+// unreachable IPv6 address. IP literals (v4 or v6) and already-expired dial
+// deadlines never retry.
+func shouldFallbackIPv4(dialCtx context.Context, host string, err error) bool {
+	if err == nil || dialCtx.Err() != nil {
 		return false
 	}
-	if ip, parseErr := netip.ParseAddr(host); parseErr == nil && ip.Is6() {
+	if _, parseErr := netip.ParseAddr(host); parseErr == nil {
 		return false
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return true
 	}
 	if errors.Is(err, syscall.ENETUNREACH) ||
 		errors.Is(err, syscall.EHOSTUNREACH) ||
@@ -149,12 +144,9 @@ func Dial(ctx context.Context, o DialOptions) (*Conn, error) {
 	}
 	phaseStart := time.Now()
 	raw, err := dial(dctx, "tcp", addr)
-	if err != nil && shouldFallbackIPv4(ctx, o.Host, err) {
-		fbCtx, fbCancel := context.WithTimeout(ctx, o.Timeout)
-		defer fbCancel()
-		if fbConn, fbErr := dial(fbCtx, "tcp4", addr); fbErr == nil {
+	if err != nil && shouldFallbackIPv4(dctx, o.Host, err) {
+		if fbConn, fbErr := dial(dctx, "tcp4", addr); fbErr == nil {
 			raw, err = fbConn, nil
-			dctx = fbCtx
 		}
 	}
 	if o.OnPhase != nil {

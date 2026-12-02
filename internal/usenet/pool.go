@@ -556,7 +556,6 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge, wakeIdle bool) (*Conn
 	}
 	p.dials.Add(1)
 	p.dialSucceeded()
-	p.brk.connectOK()
 	return c, nil
 }
 

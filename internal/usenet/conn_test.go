@@ -327,33 +327,50 @@ func TestBodyEndlessLineIsBounded(t *testing.T) {
 	}
 }
 
-func TestDialIPv4FallbackOnTimeout(t *testing.T) {
-	var networks []string
-	c, err := Dial(context.Background(), DialOptions{
-		Host:    "aunews.frugalusenet.com",
-		Port:    563,
-		Timeout: 100 * time.Millisecond,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			networks = append(networks, network)
-			if network == "tcp" {
+func TestDialDoesNotRestartDeadlineOrRepeatIPv4(t *testing.T) {
+	t.Run("stalled dial respects single deadline", func(t *testing.T) {
+		var networks []string
+		start := time.Now()
+		_, err := Dial(context.Background(), DialOptions{
+			Host:    "aunews.frugalusenet.com",
+			Port:    563,
+			Timeout: 50 * time.Millisecond,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				networks = append(networks, network)
 				<-ctx.Done()
 				return nil, ctx.Err()
-			}
-			client, server := net.Pipe()
-			go func() {
-				defer server.Close()
-				_, _ = server.Write([]byte("200 hello\r\n"))
-			}()
-			return client, nil
-		},
+			},
+		})
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected deadline error")
+		}
+		if len(networks) != 1 || networks[0] != "tcp" {
+			t.Fatalf("networks = %v, want single [tcp] dial", networks)
+		}
+		if elapsed > 90*time.Millisecond {
+			t.Fatalf("dial restarted deadline: elapsed = %s, want ~50ms", elapsed)
+		}
 	})
-	if err != nil {
-		t.Fatalf("Dial failed: %v", err)
-	}
-	defer c.Close()
-	if len(networks) != 2 || networks[0] != "tcp" || networks[1] != "tcp4" {
-		t.Fatalf("networks = %v, want [tcp tcp4]", networks)
-	}
+
+	t.Run("IPv4 literal does not repeat tcp4", func(t *testing.T) {
+		var networks []string
+		_, err := Dial(context.Background(), DialOptions{
+			Host:    "192.0.2.1",
+			Port:    563,
+			Timeout: 200 * time.Millisecond,
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				networks = append(networks, network)
+				return nil, errors.New("connect: network is unreachable")
+			},
+		})
+		if err == nil {
+			t.Fatal("expected error for unreachable IPv4 literal")
+		}
+		if len(networks) != 1 || networks[0] != "tcp" {
+			t.Fatalf("networks = %v, want single [tcp] dial", networks)
+		}
+	})
 }
 
 func TestDialIPv4FallbackOnNetworkUnreachable(t *testing.T) {

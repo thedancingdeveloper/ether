@@ -271,3 +271,57 @@ func TestSingleTransientDialTimeoutDoesNotTripBackoff(t *testing.T) {
 		t.Fatalf("state after consecutive timeouts = %q, want %q", st.State, StateBackoff)
 	}
 }
+
+func TestRecoveryProbeHeldUntilFirstCommandSucceeds(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	addSeg(t, s, "a@x", []byte("alpha"))
+	statEntered := make(chan struct{}, 1)
+	releaseStat := make(chan struct{})
+	s.SetFault(func(cmd, _ string) nntptest.Fault {
+		if cmd == "STAT" {
+			select {
+			case statEntered <- struct{}{}:
+			default:
+			}
+			<-releaseStat
+			return nntptest.Fault{Code: 502, Text: "unavailable"}
+		}
+		return nntptest.Fault{}
+	})
+
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{
+		BackoffMin: 20 * time.Millisecond, BackoffMax: 20 * time.Millisecond,
+		FailThreshold: 2, MinIdle: -1, Retries: -1,
+	})
+	p := f.pools[0]
+	p.brk.connFailure(errors.New("dial 1"))
+	p.brk.connFailure(errors.New("dial 2"))
+	time.Sleep(30 * time.Millisecond)
+
+	// Start the single recovery probe: greeting/login succeeds, then STAT stalls.
+	probeDone := make(chan error, 1)
+	go func() {
+		_, err := f.Stat(context.Background(), "a@x")
+		probeDone <- err
+	}()
+
+	select {
+	case <-statEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("probe never reached STAT")
+	}
+
+	// While the probe's first command is still in flight (after greeting/login),
+	// a second caller must NOT be allowed to dial another connection.
+	if _, err := f.Stat(context.Background(), "a@x"); !errors.Is(err, ErrProviderBackoff) {
+		t.Fatalf("concurrent caller during recovery probe got %v, want ErrProviderBackoff", err)
+	}
+
+	close(releaseStat)
+	if err := <-probeDone; err == nil {
+		t.Fatal("expected first STAT command to fail with 502")
+	}
+	if st := statsFor(f, "p"); st.State != StateBackoff {
+		t.Fatalf("state after failed probe command = %q, want %q", st.State, StateBackoff)
+	}
+}
