@@ -310,8 +310,8 @@ func (c *Client) searchBreaker(ctx context.Context) *breaker {
 // so fast cached/empty hits do not clamp slower fan-out searches to 10s.
 func (c *Client) adaptiveFloor() time.Duration {
 	cfg := c.Config()
-	if cfg.TimeoutSeconds > 0 {
-		return time.Duration(cfg.TimeoutSeconds) * time.Second
+	if d := clampedTimeoutDuration(cfg.TimeoutSeconds); d > 0 {
+		return d
 	}
 	if c.reqTimeout > 0 {
 		return c.reqTimeout

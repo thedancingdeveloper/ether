@@ -3,6 +3,7 @@ import {
   AlertDescription,
   Badge,
   EmptyState,
+  Input,
   SearchSelect,
   SettingsSection,
   confirmDialog,
@@ -1119,6 +1120,46 @@ export function IndexerList({
                   />
                 )}
               </SettingsSection>
+              {builtin || stremio ? null : (
+                <SettingsSection title={t("Timeouts")}>
+                  <SettingsRow
+                    title={t("Request timeout (seconds)")}
+                    description={
+                      errors.timeoutSeconds ? (
+                        <span className="text-danger">{errors.timeoutSeconds}</span>
+                      ) : (
+                        t("Blank or 0 = automatic (default {seconds}s).", {
+                          seconds: draft.id.startsWith("prowlarr-") ? 60 : 30,
+                        })
+                      )
+                    }
+                    control={
+                      <Input
+                        type="number"
+                        inputMode="numeric"
+                        aria-label={t("Request timeout (seconds)")}
+                        min={0}
+                        max={300}
+                        step={1}
+                        placeholder={t("Automatic")}
+                        className="w-28"
+                        value={draft.timeoutSeconds ? String(draft.timeoutSeconds) : ""}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          if (raw === "") {
+                            set({ timeoutSeconds: 0 });
+                            return;
+                          }
+                          const n = Number(raw);
+                          if (Number.isFinite(n)) {
+                            set({ timeoutSeconds: Math.max(0, Math.round(n)) });
+                          }
+                        }}
+                      />
+                    }
+                  />
+                </SettingsSection>
+              )}
               {builtin || stremio ? null : (
                 <SettingsSection title={t("Categories")}>
                   <SettingsRow

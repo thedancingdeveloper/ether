@@ -489,6 +489,7 @@ type Indexer struct {
 	ProwlarrImport *IndexerImport `json:"prowlarrImport,omitempty"`
 	// TimeoutSeconds overrides the per-request HTTP timeout in seconds;
 	// 0 uses the default (30s, or 60s for Prowlarr-proxied indexers).
+	// Clamped to MaxIndexerTimeoutSeconds to prevent duration overflow.
 	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
 }
 
@@ -521,6 +522,10 @@ func (c Config) PluginIndexerPriority(plugin string) (int, bool) {
 	}
 	return UnplacedPluginPriority, false
 }
+
+// MaxIndexerTimeoutSeconds caps per-indexer TimeoutSeconds so a very large
+// value cannot overflow time.Duration to zero and disable request deadlines.
+const MaxIndexerTimeoutSeconds = 300
 
 // IndexerImport is one Prowlarr sync's values for an imported indexer.
 type IndexerImport struct {

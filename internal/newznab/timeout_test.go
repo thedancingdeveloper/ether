@@ -3,6 +3,9 @@ package newznab
 import (
 	"context"
 	"errors"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -195,5 +198,127 @@ func TestAdaptiveTimeoutRespectsProwlarrAndExplicitFloors(t *testing.T) {
 				t.Fatalf("guarded search: %v", err)
 			}
 		})
+	}
+}
+
+func TestRequestTimeoutCappedAgainstOverflow(t *testing.T) {
+	want := time.Duration(config.MaxIndexerTimeoutSeconds) * time.Second
+	for _, huge := range []int{config.MaxIndexerTimeoutSeconds + 1, 1_000_000, math.MaxInt} {
+		c := New(config.Indexer{
+			ID:             "huge",
+			Name:           "HugeTimeout",
+			URL:            "https://indexer.example",
+			TimeoutSeconds: huge,
+		}, nil, Options{})
+		if got := c.requestTimeout(); got != want {
+			t.Fatalf("TimeoutSeconds=%d: requestTimeout() = %s, want %s", huge, got, want)
+		}
+		if got := c.adaptiveFloor(); got != want {
+			t.Fatalf("TimeoutSeconds=%d: adaptiveFloor() = %s, want %s", huge, got, want)
+		}
+		if c.searchClient().Timeout != want {
+			t.Fatalf("TimeoutSeconds=%d: searchClient().Timeout = %s, want %s", huge, c.searchClient().Timeout, want)
+		}
+	}
+}
+
+func TestUpdateConfigTimeoutTakesEffectImmediately(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}))
+	defer srv.Close()
+
+	cfg := config.Indexer{
+		ID:             "live-edit",
+		Name:           "LiveEdit",
+		URL:            srv.URL,
+		Enabled:        true,
+		TimeoutSeconds: 30,
+	}
+	c := New(cfg, nil, Options{HTTPClient: srv.Client()})
+	if got := c.searchClient().Timeout; got != 30*time.Second {
+		t.Fatalf("initial searchClient().Timeout = %s, want 30s", got)
+	}
+
+	// Lower timeout live from 30s to 1s and confirm the next search stops around 1s.
+	cfg.TimeoutSeconds = 1
+	c.UpdateConfig(cfg)
+	if got := c.searchClient().Timeout; got != time.Second {
+		t.Fatalf("updated searchClient().Timeout = %s, want 1s", got)
+	}
+
+	start := time.Now()
+	_, err := c.Search(context.Background(), core.SearchRequest{Title: "Matrix"})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected timeout error from slow server")
+	}
+	if elapsed > 4*time.Second {
+		t.Fatalf("live timeout edit did not take effect: elapsed = %s, want ~1s", elapsed)
+	}
+}
+
+func TestSlowServerStopsWithinOverallDeadlineEvenWithHugeTimeoutConfig(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}))
+	defer srv.Close()
+
+	c := New(config.Indexer{
+		ID:             "overflow-guard",
+		Name:           "OverflowGuard",
+		URL:            srv.URL,
+		Enabled:        true,
+		TimeoutSeconds: math.MaxInt,
+	}, nil, Options{HTTPClient: srv.Client()})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := c.Search(ctx, core.SearchRequest{Title: "Dune"})
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected deadline error from slow server")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("search ignored overall deadline: elapsed = %s", elapsed)
+	}
+}
+
+func TestPlaybackCeilingVsBackgroundContinuationForProwlarr(t *testing.T) {
+	c := New(config.Indexer{
+		ID:      "prowlarr-1",
+		Name:    "Prowlarr / Slow",
+		URL:     "http://prowlarr.local:9696/1",
+		Enabled: true,
+	}, nil, Options{})
+
+	// Foreground playback passes its own 30s ceiling; that ceiling wins over the
+	// 60s Prowlarr default.
+	playCtx, playCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer playCancel()
+	if _, err := c.guardSearch(playCtx, c.cfg.URL, true, c.requestTimeout(), func(ctx context.Context) ([]core.Release, error) {
+		dl, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("expected playback deadline on context")
+		}
+		if rem := time.Until(dl); rem > 31*time.Second {
+			t.Fatalf("playback deadline = %s, want <= 30s ceiling", rem)
+		}
+		return nil, nil
+	}); err != nil {
+		t.Fatalf("playback guardSearch: %v", err)
+	}
+
+	// Background continuation without a 30s caller ceiling gets the full
+	// Prowlarr requestTimeout (60s) on the client.
+	if got := c.searchClient().Timeout; got != prowlarrHTTPTimeout {
+		t.Fatalf("background Prowlarr searchClient().Timeout = %s, want %s", got, prowlarrHTTPTimeout)
 	}
 }

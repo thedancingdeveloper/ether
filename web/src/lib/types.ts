@@ -26,6 +26,8 @@ export interface Indexer {
   apiKey: string;
   dailyLimit: number;
   dailyGrabs: number;
+  /** Per-request HTTP timeout in seconds; 0 or omitted uses the automatic default (30s, or 60s for Prowlarr). */
+  timeoutSeconds?: number;
   priority: number;
   enabled: boolean;
   movieCategories: number[] | null;

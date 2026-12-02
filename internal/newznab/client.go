@@ -164,6 +164,7 @@ type Client struct {
 	// validated and rewritten to the validated IP once per request,
 	// direto ou via proxy do dono (see trustedCtx for the exception).
 	guarded       *http.Client
+	customHTTP    bool
 	nzbTimeout    time.Duration
 	log           *slog.Logger
 	cacheTTL      time.Duration
@@ -242,7 +243,7 @@ var _ core.Indexer = (*Client)(nil)
 // New builds a Client for one indexer. db may be nil (budgets and cache
 // then live in memory).
 func New(cfg config.Indexer, db *sql.DB, opts Options) *Client {
-	c := &Client{cfg: cfg, db: db, reqTimeout: opts.RequestTimeout, onEvent: opts.onEvent, events: opts.Events, vault: opts.Vault, legacyDir: opts.LegacyNZBDir, publicIndexer: opts.PublicIndexer, backends: opts.Backend}
+	c := &Client{cfg: cfg, db: db, reqTimeout: opts.RequestTimeout, customHTTP: opts.HTTPClient != nil, onEvent: opts.onEvent, events: opts.Events, vault: opts.Vault, legacyDir: opts.LegacyNZBDir, publicIndexer: opts.PublicIndexer, backends: opts.Backend}
 	c.backgroundBR.threshold = backgroundBreakerThreshold
 	hc := opts.HTTPClient
 	if hc == nil {
@@ -287,13 +288,26 @@ func isProwlarrIndexer(cfg config.Indexer) bool {
 	return cfg.ProwlarrImport != nil || strings.HasPrefix(cfg.ID, "prowlarr-")
 }
 
+// clampedTimeoutDuration converts TimeoutSeconds to a bounded time.Duration,
+// capping at config.MaxIndexerTimeoutSeconds so huge values cannot overflow
+// time.Duration to zero and disable request deadlines.
+func clampedTimeoutDuration(sec int) time.Duration {
+	if sec <= 0 {
+		return 0
+	}
+	if sec > config.MaxIndexerTimeoutSeconds {
+		sec = config.MaxIndexerTimeoutSeconds
+	}
+	return time.Duration(sec) * time.Second
+}
+
 // requestTimeout returns the per-request HTTP timeout ceiling for this
 // indexer. Precedence: per-indexer config TimeoutSeconds > Options.RequestTimeout
 // > prowlarrHTTPTimeout (for Prowlarr-proxied indexers) > defaultHTTPTimeout.
 func (c *Client) requestTimeout() time.Duration {
 	cfg := c.Config()
-	if cfg.TimeoutSeconds > 0 {
-		return time.Duration(cfg.TimeoutSeconds) * time.Second
+	if d := clampedTimeoutDuration(cfg.TimeoutSeconds); d > 0 {
+		return d
 	}
 	if c.reqTimeout > 0 {
 		return c.reqTimeout
@@ -302,6 +316,17 @@ func (c *Client) requestTimeout() time.Duration {
 		return prowlarrHTTPTimeout
 	}
 	return defaultHTTPTimeout
+}
+
+// searchClient returns a shallow copy of c.guarded whose Timeout reflects the
+// current live requestTimeout() so config reloads take effect immediately.
+func (c *Client) searchClient() *http.Client {
+	hc := *c.guarded
+	cfg := c.Config()
+	if !c.customHTTP || cfg.TimeoutSeconds > 0 || hc.Timeout == 0 {
+		hc.Timeout = c.requestTimeout()
+	}
+	return &hc
 }
 
 func (c *Client) setOnEvent(fn func(Event)) {
@@ -890,7 +915,7 @@ func (c *Client) fetchCaps(ctx context.Context) (*Caps, error) {
 	if err := c.reserve(capsPurpose(hctx), "hit"); err != nil {
 		return nil, err
 	}
-	body, err := c.get(hctx, c.guarded, u, 5<<20, id)
+	body, err := c.get(hctx, c.searchClient(), u, 5<<20, id)
 	if err != nil && c.canFallbackNewznabPath(err, usedNewznab) {
 		alt, aerr := c.apiURLForPath(url.Values{"t": {"caps"}}, id, true)
 		if aerr != nil {
@@ -899,7 +924,7 @@ func (c *Client) fetchCaps(ctx context.Context) (*Caps, error) {
 		if err := c.reserve(capsPurpose(hctx), "hit"); err != nil {
 			return nil, err
 		}
-		if body, err = c.get(hctx, c.guarded, alt, 5<<20, id); err == nil {
+		if body, err = c.get(hctx, c.searchClient(), alt, 5<<20, id); err == nil {
 			usedNewznab = true
 			c.newznabPath.Store(true)
 		}
@@ -1570,7 +1595,7 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 			}
 			return rs, serr
 		}
-		body, err := c.get(ctx, c.guarded, u, 20<<20, id)
+		body, err := c.get(ctx, c.searchClient(), u, 20<<20, id)
 		if err != nil && c.canFallbackNewznabPath(err, usedNewznab) {
 			// {base}/api answered 404: retry once on {base}/api/newznab.
 			alt, aerr := c.apiURLForPath(params, id, true)
@@ -1580,7 +1605,7 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 			if err := c.reserve(ctx, "hit"); err != nil {
 				return nil, err
 			}
-			if body, err = c.get(ctx, c.guarded, alt, 20<<20, id); err == nil {
+			if body, err = c.get(ctx, c.searchClient(), alt, 20<<20, id); err == nil {
 				c.rememberNewznabPath(ctx)
 			}
 		}
