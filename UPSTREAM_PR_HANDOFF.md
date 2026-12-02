@@ -1,14 +1,14 @@
 # Ether Upstream PR Handoff — State of Play & Way of Working
 
-> Snapshot taken: **2026-12-02 04:01 UTC**
-> Upstream repo: `braedonsaunders/ether` (base branch `main`)
-> Fork repo: `thedancingdeveloper/ether` (integration branch `ether-uplift-integration`)
+> Snapshot taken: **2026-12-02 21:30 UTC** (post-`v0.3.29` sync)
+> Upstream repo: `braedonsaunders/ether` (base branch `main`, currently `v0.3.29` @ `b6a22ac22`)
+> Fork repo: `thedancingdeveloper/ether` (integration branches `main` and `ether-uplift-integration` @ `fa15a402b`)
 
 ---
 
 ## 1. Goal & Non-Negotiable Rules
 
-We are upstreaming work from `thedancingdeveloper/ether:ether-uplift-integration` to `braedonsaunders/ether:main`.
+We are upstreaming work from `thedancingdeveloper/ether` (`main` / `ether-uplift-integration`) to `braedonsaunders/ether:main`.
 
 1. **Small, dependency-ordered slices** — never open one big PR.
 2. **Explicit dependency ordering** — every PR description states its prerequisites; stacked PRs stay **Draft** until their upstream dependencies merge into `upstream/main` and the branch is rebased/restacked onto `upstream/main`.
@@ -16,7 +16,7 @@ We are upstreaming work from `thedancingdeveloper/ether:ether-uplift-integration
    - **User-facing changes**
    - **Backend changes**
    - **Breaking changes**
-4. **Reply on GitHub after every fix** — push fixes to the PR branch, then post a concise comment on the PR summarizing each change made and what was verified locally.
+4. **Reply on GitHub after every fix or rebase** — push updates to the PR branch, then post a concise comment on the PR summarizing what changed and what was verified locally.
 5. **Do not touch unrelated work** — keep `/home/vogt/Working/session` (the `vogt` repo) clean; all Ether git work happens in `/home/vogt/Working/session/.scratch/ether-build`.
 
 ---
@@ -25,68 +25,75 @@ We are upstreaming work from `thedancingdeveloper/ether:ether-uplift-integration
 
 | Item | Value |
 |---|---|
-| Local Ether checkout | `/home/vogt/Working/session/.scratch/ether-build` (currently clean on `ether-uplift-integration`) |
+| Local Ether checkout | `/home/vogt/Working/session/.scratch/ether-build` (clean on `ether-uplift-integration`) |
 | `origin` remote | `https://github.com/thedancingdeveloper/ether.git` |
 | `upstream` remote | `https://github.com/braedonsaunders/ether.git` |
-| Synced integration commit | `b2cc39d03` (`upstream/main` merged into `ether-uplift-integration`, pushed to `origin`; 2 already-upstreamed commits dropped) |
-| PR branch naming | `pr/01-...` through `pr/23-...` on `origin` (note: `pr/13` closed as duplicate; `pr/15` unused) |
+| Synced integration commit | `fa15a402b` (`v0.3.29` merged into `ether-uplift-integration`; both `origin/ether-uplift-integration` and `origin/main` updated to `fa15a402b`; tag `v0.3.29` pushed to `origin`) |
+| PR branch naming | `pr/01-...` through `pr/26-...` on `origin` (note: `pr/13` closed as duplicate; `pr/15` unused) |
 | GitHub CLI | `gh` is authenticated as `thedancingdeveloper` |
 
 ### Environment Caveats
-- **Go toolchain (`WI-5046`)**: `go` is **not** installed in the current pod image yet (`WI-5046` has landed on `rust-2` in `engine/Dockerfile.pod`, awaiting image build/deploy). Until a pod with Go is rolled out:
-  - Double-check Go imports, struct/method signatures, and `gofmt` formatting by reading surrounding files carefully before committing.
-  - Note in PR replies when Go tests/race checks rely on upstream CI.
-- **Web tests (`web/`)**: `node` and `pnpm` **are** installed. Vitest's default `forks` pool fails with `kill EACCES` in this sandbox — always pass `--pool=threads`:
+- **Go toolchain (`WI-5046`)**: `go` is **not** installed in the current pod image yet. Double-check Go imports, struct/method signatures, and `gofmt` formatting carefully, and note in PR comments that Go tests rely on upstream CI.
+- **Web tests (`web/`)**: `node` (`v22.23.5`) and `pnpm` (`10.12.4`) **are** installed. Always pass `--pool=threads` to Vitest (`forks` pool fails with `kill EACCES` in this sandbox):
   ```bash
   cd /home/vogt/Working/session/.scratch/ether-build/web
   pnpm typecheck
   pnpm exec prettier --check <changed-files>
   pnpm exec vitest run --pool=threads src/i18n/catalog.test.ts <targeted-tests>
   ```
-- **i18n catalogues**: Any new `t(...)` string in `web/` uses hashed IDs (`m_<14hex>`). Always run `pnpm i18n sync`, populate translations across all 19 non-English `web/src/i18n/locales/*.json` files, and verify with `vitest run --pool=threads src/i18n/catalog.test.ts`.
+- **i18n catalogues**: Any new `t(...)` string in `web/` uses hashed IDs (`m_<14hex>`). Run `pnpm i18n sync`, populate all 19 non-English `web/src/i18n/locales/*.json` files, and verify with `vitest run --pool=threads src/i18n/catalog.test.ts`.
 
 ---
 
-## 3. Current State of Play (22 PRs: `#1042`–`#1063`)
+## 3. Current State of Play (25 PRs: `#1042`–`#1063`, `#1083`–`#1085`)
 
-Upstream `v0.3.29` ships tonight; `braedonsaunders` has queued our ready/updated PRs for **`v0.3.30`** immediately after `v0.3.29` releases.
+Upstream **`v0.3.29`** (`b6a22ac22`) shipped on 2026-12-02 with 4 of our PRs (`#1042`, `#1043`, `#1044`, `#1047`) plus upstream `#1002`. All remaining ready PRs and non-AIO draft PRs are clean against `v0.3.29` and queued for **`v0.3.30`**.
 
-### A. Approved / Ready to Merge for `v0.3.30`
-| PR | Branch | Head | Status | Notes |
+### A. Shipped in `v0.3.29` (4 PRs)
+| PR | Branch | Status | Notes |
+|---|---|---|---|
+| **#1042** | `pr/01-usenetbench-concurrent-streams` | **MERGED** | Shipped in `v0.3.29`. |
+| **#1043** | `pr/02-stream-health-sample-scaling` | **CLOSED (shipped)** | Cherry-picked onto `v0.3.29` release branch with authorship preserved. |
+| **#1044** | `pr/03-plex-play-start-latency` | **CLOSED (shipped)** | Cherry-picked onto `v0.3.29` release branch with authorship preserved. |
+| **#1047** | `pr/06-tmdb-disk-cache` | **CLOSED (shipped)** | Cherry-picked onto `v0.3.29` release branch with authorship preserved. |
+
+### B. Open & Ready for `v0.3.30` Review/Merge (9 independent PRs — all clean vs `v0.3.29`)
+| PR | Branch | Head | Draft? | Notes |
 |---|---|---|---|---|
-| **#1042** | `pr/01-usenetbench-concurrent-streams` | `22cf49055` | Open | Maintainer confirmed: *"This looks good to merge."* |
-| **#1043** | `pr/02-stream-health-sample-scaling` | `5a1519b06` | Open | Maintainer confirmed: *"this lands in v0.3.30."* |
-| **#1045** | `pr/04-usenet-conn-limit-form` | `eababa011` | Open | Ready for `v0.3.30` pending screenshot review. |
+| **#1045** | `pr/04-usenet-conn-limit-form` | `eababa011` | No | Clean vs `v0.3.29`; ready for `v0.3.30` pending screenshot review. |
+| **#1046** | `pr/05-newznab-configurable-timeout` | `684788f53` | No | Rebased onto `v0.3.29` (`core.WithPrivateHashes` + search timeout budget); `typecheck` + 24/24 web tests passed. |
+| **#1048** | `pr/07-usenet-ipv4-breaker-recovery` | `df3855645` | No | Clean vs `v0.3.29`; queued for `v0.3.30` re-review. |
+| **#1049** | `pr/08-usenet-hedge-limit-fix` | `3261f9a12` | No | Clean vs `v0.3.29`; queued for `v0.3.30` re-review. |
+| **#1051** | `pr/10-logging-plumbing-store` | `faa57cb8b` | No | Rebased onto `v0.3.29` (`newFrontDoorWithProxyAuth`, `blobcache.Options.Disabled`, `refreshStatistics`). |
+| **#1053** | `pr/14-disable-default-tmdb-libraries` | `b8567847d` | No | Clean vs `v0.3.29`; queued for `v0.3.30` re-review. |
+| **#1083** | `pr/24-playback-resume-health-verified` | `fa1c0fd8f` | No | **New** on `v0.3.29`: preserve `HealthVerified` across resume & pre-resolve cache. |
+| **#1084** | `pr/25-playback-audio-fallback-cache` | `993577569` | No | **New** on `v0.3.29`: 6h bounded cache for exhausted audio-language fallback verdict. |
+| **#1085** | `pr/26-plexbench-cli` | `1a9f33433` | No | **New** on `v0.3.29`: standalone `cmd/plexbench` Direct Play/HLS/seek/switch/SLO benchmark CLI. |
 
-### B. Review Fixes Pushed & Replied — Queued for `v0.3.30` Re-Review
-| PR | Branch | Head | Draft? | Depends On | Summary of Latest Fixes |
+### C. Open Draft Stacked Non-AIO PRs (3 PRs — all restacked cleanly on `v0.3.29`)
+| PR | Branch | Head | Draft? | Depends On | Notes |
 |---|---|---|---|---|---|
-| **#1046** | `pr/05-newznab-configurable-timeout` | `09b287e1a` | No | — | `config.Defaults(t.TempDir())`; single overall `context.WithTimeout` in `Client.Search()`; 20-locale i18n sync (`catalog.test.ts` + `indexer-timeout.test.tsx` 24/24 passed). |
-| **#1048** | `pr/07-usenet-ipv4-breaker-recovery` | `df3855645` | No | — | Dual-stack reuses `dctx` & skips IP literals; `warmLoop` routed through `admit()` + `c.Date(p.ctx)` before `connectOK()`; added `TestWarmRecoveryProbeHeldUntilFirstCommandSucceeds`. |
-| **#1049** | `pr/08-usenet-hedge-limit-fix` | `3261f9a12` | No | — | Added `"errors"` import; `established <= 0` checked before `ErrConnectionLimit`; added `connLimit.closeWake` wait/wake in `dialConn`/`finishClose`. |
-| **#1050** | `pr/09-usenet-stat-pipeline-prefetch` | `9edc8638d` | **Draft** | `#1048`, `#1049`, `#1002` | `core.WithBackgroundBudget(...)` in `fetcher_test.go`; matched normalized `"fail@x"`; 20-locale i18n sync + `web/src/lib/health.test.ts` (25/25 passed). |
-| **#1051** | `pr/10-logging-plumbing-store` | `6ccda8580` | No | — | Fixed `blobcache` `n.libraryKey` race under `n.mu`, nil `App.log` panic, ungated `time.Now()`, and hashed SQL/cache keys. |
-| **#1053** | `pr/14-disable-default-tmdb-libraries` | `b8567847d` | No | — | Fixes pushed in Round 2; queued for `v0.3.30` re-review. |
-| **#1062** | `pr/11-debug-logging-usenet-newznab` | `531f4bba8` | **Draft** | `#1051` | Fixed undefined `hedge`, stale `aiolib` import, missing `"log/slog"`; scrubbed message IDs / NNTP commands / hosts / IPs / release names / filenames. |
-| **#1063** | `pr/12-debug-logging-admin-catalog-tmdb` | `2c89362ff` | **Draft** | `#1051`, `#1053` | Fixes pushed in Round 2; queued for `v0.3.30` re-review. |
+| **#1050** | `pr/09-usenet-stat-pipeline-prefetch` | `ad407bb6a` | **Draft** | `#1048`, `#1049` (`#1002` shipped in `v0.3.29`) | Rebased onto `v0.3.29` (`newPool` conflict resolved); `typecheck` + 23/23 i18n tests passed. |
+| **#1062** | `pr/11-debug-logging-usenet-newznab` | `7dc2f897b` | **Draft** | `#1051` | Restacked strictly on updated `#1051` (dropped old `#1046`/`#1050` merges). |
+| **#1063** | `pr/12-debug-logging-admin-catalog-tmdb` | `b6beb6808` | **Draft** | `#1051`, `#1053` | Restacked on updated `#1051` + `#1053` (preserved `MeasureSearch`, `buildURLs`, `egress.WithOperatorCredential`, disk cache). |
 
-### C. Awaiting Initial Maintainer Review (No Fixes Requested Yet)
-| PR | Branch | Head | Draft? | Depends On | Scope |
+### D. Open Draft AIO Library Stack (`#1054`–`#1061` — paused pending maintainer design feedback)
+| PR | Branch | Head | Draft? | Depends On | Summary |
 |---|---|---|---|---|---|
-| **#1044** | `pr/03-plex-play-start-latency` | `709d8c606` | No | — | Plex play-start latency (avoid owner-lock contention on timeline progress). |
-| **#1047** | `pr/06-tmdb-disk-cache` | `9fe5a2baf` | No | — | Persistent TMDB JSON response & ETag disk cache. |
-| **#1054** | `pr/16-aiolib-store-validator` | `45895e176` | **Draft** | `#1050` | AIO Library 1/8: schema, store, pipelined STAT/PAR2 validator. |
-| **#1055** | `pr/17-aiolib-validation-queue` | `490e1672b` | **Draft** | `#1054` | AIO Library 2/8: budget-aware background search & validation queue. |
-| **#1056** | `pr/18-aiolib-resolver-recheck-rss` | `18193dfde` | **Draft** | `#1055` | AIO Library 3/8: resolver fast-path, re-check scheduler, Newznab RSS upgrades. |
+| **#1054** | `pr/16-aiolib-store-validator` | `45895e176` | **Draft** | `#1050`, `#1053` | AIO Library 1/8: schema, store, pipelined STAT/PAR2 validator. |
+| **#1055** | `pr/17-aiolib-validation-queue` | `490e1672b` | **Draft** | `#1054` | AIO Library 2/8: budget-aware background search & validation queue worker. |
+| **#1056** | `pr/18-aiolib-resolver-recheck-rss` | `18193dfde` | **Draft** | `#1055` | AIO Library 3/8: resolver fast-path, periodic re-check scheduler, Newznab RSS upgrades. |
 | **#1057** | `pr/19-aiolib-probe-cache-serve` | `ccb9df8be` | **Draft** | `#1056` | AIO Library 4/8: head/tail probe caching & serving to Plex/playback. |
-| **#1058** | `pr/20-aiolib-admin-api-wiring` | `e646f04cf` | **Draft** | `#1057`, `#1053` | AIO Library 5/8: admin HTTP API, startup services, Plex Library-only default. |
+| **#1058** | `pr/20-aiolib-admin-api-wiring` | `f472626c6` | **Draft** | `#1057`, `#1053` | AIO Library 5/8: admin HTTP API, startup services, Plex Library-only default. |
 | **#1059** | `pr/21-aiolib-ui-library-status` | `006e4e471` | **Draft** | `#1058` | AIO Library 6/8: Web Add-to-Library drawer, status/monitor views, All tab. |
 | **#1060** | `pr/22-aiolib-ui-search-activity` | `9ba38bf87` | **Draft** | `#1059` | AIO Library 7/8: Web interactive search drawer, Activity queue, budgets, Plex Discover toggle. |
-| **#1061** | `pr/23-sonarr-radarr-integration` | `92750d311` | **Draft** | `#1058`, `#1060` | AIO Library 8/8: Sonarr & Radarr v3 import/sync, Services cards, Libraries view. |
+| **#1061** | `pr/23-sonarr-radarr-integration` | `3cac6e3c6` | **Draft** | `#1058`, `#1060` | AIO Library 8/8: Sonarr & Radarr v3 import/sync, Services cards, Libraries view. |
 
-*(Note: Maintainer is reviewing the overall ~40k LOC design/scope of `#1054`–`#1061` before line-by-line review.)*
+*Paused intentionally until maintainer gives design/scope feedback on the AIO Library series. Two newer AIO/Libraries perf commits on the integration branch are waiting to be folded in when `#1054`–`#1061` are next rebased:*
+- `a4317189a` — `aiolib: fix validation_queue claim bottleneck and sample large NZB STATs` (folds into `#1054`/`#1055`)
+- `212442f71` — `libraries: batch-enrich monitors, virtualize list, and use native lazy posters` (folds into `#1058`/`#1059`, plus `web/src/lib/api.ts` lazy poster exemption)
 
-### D. Closed
+### E. Closed
 | PR | Branch | Reason |
 |---|---|---|
 | **#1052** | `pr/13-scoped-admin-api-keys` | Closed as duplicate of `#1034`/`#1039`. Maintainer invited contributing the Settings UI on top of `#1039` via `#1034` if desired. |
@@ -97,20 +104,18 @@ Upstream `v0.3.29` ships tonight; `braedonsaunders` has queued our ready/updated
 
 ```mermaid
 flowchart LR
-  subgraph Independent["Independent (Ready)"]
-    P1042["#1042"]
-    P1043["#1043"]
-    P1044["#1044"]
+  subgraph Independent["Independent (Ready for v0.3.30)"]
     P1045["#1045"]
     P1046["#1046"]
-    P1047["#1047"]
     P1048["#1048"]
     P1049["#1049"]
     P1051["#1051"]
     P1053["#1053"]
+    P1083["#1083"]
+    P1084["#1084"]
+    P1085["#1085"]
   end
 
-  U1002["Upstream #1002"] --> P1050
   P1048 --> P1050["#1050 (Draft)"]
   P1049 --> P1050
 
@@ -123,14 +128,14 @@ flowchart LR
 ```
 
 ### Next Restack Triggers
-1. **When `#1048`, `#1049`, and upstream `#1002` merge into `upstream/main`**:
-   - Rebase/restack `pr/09-usenet-stat-pipeline-prefetch` (`#1050`) onto `upstream/main` (resolving the `newPool` conflict with `#1002`), force-push with `--force-with-lease`, and mark `#1050` ready (`gh pr ready 1050 --repo braedonsaunders/ether`).
+1. **When `#1048` and `#1049` merge into `upstream/main`**:
+   - Rebase `pr/09-usenet-stat-pipeline-prefetch` (`#1050`) onto `upstream/main`, force-push with `--force-with-lease`, and mark `#1050` ready (`gh pr ready 1050 --repo braedonsaunders/ether`).
 2. **When `#1051` merges**:
    - Rebase `pr/11-debug-logging-usenet-newznab` (`#1062`) onto `upstream/main`, push, and mark ready.
 3. **When `#1051` and `#1053` both merge**:
    - Rebase `pr/12-debug-logging-admin-catalog-tmdb` (`#1063`) onto `upstream/main`, push, and mark ready.
 4. **AIO Library stack (`#1054`–`#1061`)**:
-   - Wait for maintainer's architectural feedback on design/scope before doing heavy rebases or splitting/reshaping.
+   - Wait for maintainer's architectural feedback on design/scope before rebasing onto `v0.3.29`+ and folding in `a4317189a` and `212442f71`.
 
 ---
 
@@ -151,7 +156,7 @@ gh api repos/braedonsaunders/ether/pulls/<N>/comments --jq '.[] | {path, line, u
 ### Step 2 — Check Out, Fix, Verify, Push
 ```bash
 cd /home/vogt/Working/session/.scratch/ether-build
-git fetch origin upstream
+git fetch origin upstream --tags
 git checkout <branch>
 # apply edits...
 # if web/ changed:
@@ -159,7 +164,7 @@ cd web && pnpm typecheck && pnpm exec vitest run --pool=threads src/i18n/catalog
 # if Go is available in the pod (post WI-5046 rollout):
 # go test -race <touched-packages>
 git commit -m "<clear message with User-facing / Backend / Breaking changes>"
-git push origin <branch>   # or --force-with-lease after a rebase
+git push --force-with-lease origin <branch>
 ```
 
 ### Step 3 — Reply on the PR
@@ -169,14 +174,3 @@ gh pr comment <N> --repo braedonsaunders/ether --body "<concise bullet list of f
 
 ### Step 4 — Keep `ether-uplift-integration` Clean
 Return to `ether-uplift-integration` when done so the checkout isn't left dangling on a PR branch.
-
----
-
-## 6. Upstream Conventions & Lessons Learned
-
-- **Config in tests**: Use `config.Defaults(t.TempDir())` (not `config.Default()`).
-- **NNTP test server (`nntptest`)**: Normalizes `<msgid>` to `msgid` without angle brackets.
-- **Background check context**: Use `core.WithBackgroundBudget(ctx, fn)` (not `core.WithBackgroundCheck`).
-- **Privacy / log scrubbing**: Never log raw SQL, cache keys, message IDs, raw NNTP commands, hosts/IPs, release names, or filenames in debug logs; hash or omit sensitive fields.
-- **Logging hot paths**: Gate `time.Now()` behind `log.Enabled(ctx, slog.LevelDebug)` and guard against nil loggers.
-- **Upstream CI**: Fork PRs require maintainer approval before GitHub Actions workflows run.
