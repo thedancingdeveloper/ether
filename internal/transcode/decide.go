@@ -631,6 +631,9 @@ func applyAudioLimits(d *core.Decision, a *core.StreamInfo, caps core.ClientCaps
 	if caps.ConvertSurroundAudio && decisionAudioChannels(*d, a) > 2 {
 		d.AudioChannels = 2
 	}
+	if n := caps.TranscodeAACMaxChannels; d.AudioCodec == "aac" && n > 0 && n < decisionAudioChannels(*d, a) {
+		d.AudioChannels = n
+	}
 	for _, limit := range caps.AudioLimits {
 		if limit.Codec != "" && limit.Codec != "*" && limit.Codec != d.AudioCodec {
 			continue

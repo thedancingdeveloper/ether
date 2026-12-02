@@ -683,6 +683,48 @@ func streamingAudioTarget(extra, protocol string) []string {
 	return codecs
 }
 
+// applyDASHAACChannelLimit preserves the stereo AAC output contract of the
+// captured Plex Web and Samsung DASH profiles when they leave channels
+// unspecified. Their codec lists alone do not advertise multichannel AAC.
+func applyDASHAACChannelLimit(pr *Request, c *frontend.ClientCaps) {
+	channels := 0
+	for _, d := range ParseProfileExtra(pr.ProfileExtra) {
+		a := d.Args
+		if d.Verb != "add-limitation" || a["scope"] != "videoAudioCodec" ||
+			!strings.EqualFold(a["type"], "upperBound") || a["name"] != "audio.channels" {
+			continue
+		}
+		if protocol := a["protocol"]; protocol != "" && protocol != "*" && !strings.EqualFold(protocol, frontend.ProtocolDASH) {
+			continue
+		}
+		if context := a["context"]; context != "" && context != "all" && context != "streaming" {
+			continue
+		}
+		if name := a["scopeName"]; name != "" && name != "*" && !slices.Contains(splitList(name), "aac") {
+			continue
+		}
+		if n, err := strconv.Atoi(limitationValue(a)); err == nil && n > 0 && n <= 32 &&
+			(channels == 0 || n < channels || strings.EqualFold(a["replace"], "true")) {
+			channels = n
+		}
+	}
+	if channels > 0 {
+		c.TranscodeAACMaxChannels = channels
+		return
+	}
+	if !browserClient(pr) && !strings.EqualFold(strings.TrimSpace(pr.Product), "Plex for Samsung") {
+		return
+	}
+	for _, limit := range c.AudioLimits {
+		if limit.Name == "audio.channels" && limit.Type == "upperBound" && limit.Value > 0 &&
+			(limit.Codec == "" || limit.Codec == "*" || limit.Codec == "aac") {
+			// The planner already applies this query or decoder-profile bound.
+			return
+		}
+	}
+	c.TranscodeAACMaxChannels = 2
+}
+
 // subtitleProfileTargetFormat returns the HTTP subtitle transcode format
 // ("ass", "srt", or "vtt") declared in X-Plex-Client-Profile-Extra via
 // type=subtitleProfile directives (e.g. Plex for LG's container=srt&subtitleCodec=srt),

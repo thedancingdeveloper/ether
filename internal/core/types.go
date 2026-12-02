@@ -640,6 +640,9 @@ type ClientCaps struct {
 
 	// AudioLimits are request-declared limits on source audio and encoded output.
 	AudioLimits []AudioLimit `json:"audioLimits,omitempty"`
+	// TranscodeAACMaxChannels applies only when encoding AAC. A client can
+	// use a different channel layout for copied tracks or other codecs.
+	TranscodeAACMaxChannels int `json:"transcodeAacMaxChannels,omitempty"`
 
 	// TranscodeVideoCodecs and TranscodeAudioCodecs describe ordered output
 	// preferences for the current streaming protocol. Source selection and
