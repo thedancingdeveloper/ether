@@ -1092,7 +1092,11 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		trace.Queries, trace.QueriesDropped = queryLog.Queries()
 		if resolved != nil {
 			failedReleases = rejectedAttemptedReleaseIDs(&trace, resolved.Release.ID)
-			if shareWarmPick && warming && ctx.Err() == nil {
+			// A Plex playQueue probe and its decision request are separate
+			// foreground resolves. Preserve the verified first pick across that
+			// short handoff just as we do for a speculative warm-up; the reuse
+			// path re-ranks it under the current owner/client rules before use.
+			if shareWarmPick && ctx.Err() == nil && (warming || playbackSearch(ctx)) {
 				s.rememberWarmPick(warmKey, resolved, trace.Unverified)
 			}
 		}
