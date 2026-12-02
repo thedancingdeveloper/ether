@@ -158,7 +158,25 @@ func (m *Manager) serveDownloadRange(w http.ResponseWriter, r *http.Request, s *
 	name, size := g.src.Name(), g.src.Size()
 	w.Header().Set("Content-Type", contentTypeForInfo(g.infoSnapshot(), name, sourceMIME(g.src)))
 	w.Header().Set("ETag", etag)
-	rangefile.ServeChecked(newStallWriter(w, m.opts.WriteStallTimeout), r, name, "", size, modified, g.src, func(offset int64, cause error) {
+	w = &downloadDeliveryWriter{ResponseWriter: newStallWriter(w, m.opts.WriteStallTimeout), session: s, now: m.now}
+	rangefile.ServeChecked(w, r, name, "", size, modified, g.src, func(offset int64, cause error) {
 		m.downloadReadFailure(g, offset, cause)
 	})
 }
+
+// downloadDeliveryWriter records bytes accepted by the client connection.
+// Some part clients use download=1 for whole-file playback, so
+// those writes are playback-delivery evidence just like ordinary ranges.
+type downloadDeliveryWriter struct {
+	http.ResponseWriter
+	session *session
+	now     func() time.Time
+}
+
+func (w *downloadDeliveryWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.session.addBytes(n, w.now())
+	return n, err
+}
+
+func (w *downloadDeliveryWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
