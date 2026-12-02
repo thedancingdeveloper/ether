@@ -620,7 +620,7 @@ LIMIT 1`
 		if err != nil {
 			return QueueItem{}, err
 		}
-		res, err := s.db.ExecContext(ctx, `UPDATE validation_queue SET state=?, attempts=attempts+1, updated_at=? WHERE id=? AND state=?`, QueueRunning, now, id, QueueQueued)
+		res, err := s.db.ExecContext(ctx, `UPDATE validation_queue SET state=?, last_error='', attempts=attempts+1, updated_at=? WHERE id=? AND state=?`, QueueRunning, now, id, QueueQueued)
 		if err != nil {
 			return QueueItem{}, err
 		}
@@ -672,6 +672,35 @@ func (s *Store) RequeueStale(ctx context.Context, olderThan int64) (int64, error
 // PruneQueue deletes done jobs last updated before olderThan.
 func (s *Store) PruneQueue(ctx context.Context, olderThan int64) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM validation_queue WHERE state=? AND updated_at<?`, QueueDone, olderThan)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ReleaseBudgetDeferred clears not_before and last_error on queued jobs
+// previously deferred due to indexer background budget exhaustion so they
+// become immediately runnable. It returns the number of released jobs.
+func (s *Store) ReleaseBudgetDeferred(ctx context.Context) (int64, error) {
+	return s.releaseBudgetDeferred(ctx, nil)
+}
+
+// ReleaseBudgetDeferredForCatalogKey clears not_before and last_error on
+// budget-deferred queued jobs for one catalog_key.
+func (s *Store) ReleaseBudgetDeferredForCatalogKey(ctx context.Context, catalogKey int64) (int64, error) {
+	return s.releaseBudgetDeferred(ctx, &catalogKey)
+}
+
+func (s *Store) releaseBudgetDeferred(ctx context.Context, catalogKey *int64) (int64, error) {
+	query := `UPDATE validation_queue
+SET not_before=0, last_error='', updated_at=?
+WHERE state=? AND (last_error LIKE '%budget exhausted%' OR last_error LIKE '%budgeted indexers%' OR last_error LIKE '%over budget%')`
+	args := []any{s.unix(), QueueQueued}
+	if catalogKey != nil {
+		query += ` AND catalog_key=?`
+		args = append(args, *catalogKey)
+	}
+	res, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, err
 	}

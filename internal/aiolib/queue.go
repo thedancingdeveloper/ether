@@ -169,7 +169,7 @@ LIMIT 1`
 			return QueueItem{}, err
 		}
 		res, err := s.db.ExecContext(ctx,
-			`UPDATE validation_queue SET state=?, attempts=attempts+1, updated_at=? WHERE id=? AND state=?`,
+			`UPDATE validation_queue SET state=?, last_error='', attempts=attempts+1, updated_at=? WHERE id=? AND state=?`,
 			QueueRunning, now, id, QueueQueued)
 		if err != nil {
 			return QueueItem{}, err
@@ -568,6 +568,8 @@ type QueueWorker struct {
 	opts           QueueWorkerOptions
 	log            *slog.Logger
 	wakeCh         chan struct{}
+	budgetWarnMu   sync.Mutex
+	budgetWarnLast map[string]time.Time
 }
 
 // NewQueueWorker validates dependencies and constructs a QueueWorker.
@@ -665,6 +667,7 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 		opts:           opts,
 		log:            log,
 		wakeCh:         make(chan struct{}, 1),
+		budgetWarnLast: make(map[string]time.Time),
 	}, nil
 }
 
@@ -703,6 +706,17 @@ func (w *QueueWorker) Wake() {
 	case w.wakeCh <- struct{}{}:
 	default:
 	}
+}
+
+// ReleaseBudgetDeferred clears not_before and last_error on queued jobs
+// previously deferred due to indexer background budget exhaustion and wakes the
+// worker if any jobs were released.
+func (w *QueueWorker) ReleaseBudgetDeferred(ctx context.Context) (int64, error) {
+	n, err := w.store.ReleaseBudgetDeferred(ctx)
+	if err == nil && n > 0 {
+		w.Wake()
+	}
+	return n, err
 }
 
 // BackgroundLimitFor returns the background daily call allowance for an
@@ -978,9 +992,9 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 	)
 	idxByName := make(map[string]BudgetedIndexer, len(indexers))
 	var (
-		rawReleases          []core.Release
-		budgetExhaustedCount int
-		lastSearchErr        error
+		rawReleases       []core.Release
+		budgetExhaustions []budgetExhaustion
+		lastSearchErr     error
 	)
 	for _, idx := range indexers {
 		if err := ctx.Err(); err != nil {
@@ -995,8 +1009,8 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 			return w.failTransient(ctx, res, fmt.Sprintf("budget reserve %s: %v", name, berr))
 		}
 		if !ok {
-			budgetExhaustedCount++
-			w.log.Debug("aiolib: indexer background budget exhausted", "job_id", job.ID, "indexer", name)
+			budgetExhaustions = addBudgetExhaustion(budgetExhaustions, name, budgetSourceAIOLibCap)
+			w.log.Debug("aiolib: indexer background budget exhausted", "job_id", job.ID, "indexer", name, "budget_source", budgetSourceAIOLibCap)
 			continue
 		}
 		searchStart := w.opts.Now()
@@ -1008,8 +1022,9 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 				return res, ctx.Err()
 			}
 			if errors.Is(serr, core.ErrBudgetExhausted) {
-				budgetExhaustedCount++
-				w.log.Debug("aiolib: indexer background budget exhausted", "job_id", job.ID, "indexer", name, "duration", searchDur)
+				src := classifyBudgetSource(serr)
+				budgetExhaustions = addBudgetExhaustion(budgetExhaustions, name, src)
+				w.log.Debug("aiolib: indexer background budget exhausted", "job_id", job.ID, "indexer", name, "budget_source", src, "duration", searchDur)
 				continue
 			}
 			w.log.Debug("aiolib: indexer search failed", "job_id", job.ID, "indexer", name, "duration", searchDur, "err", serr)
@@ -1032,8 +1047,8 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 	}
 
 	if len(rawReleases) == 0 {
-		if budgetExhaustedCount > 0 {
-			return w.deferBudgetExhausted(ctx, res, "indexer background budget exhausted")
+		if len(budgetExhaustions) > 0 {
+			return w.deferBudgetExhausted(ctx, res, "indexer background budget exhausted", budgetExhaustions)
 		}
 		if lastSearchErr != nil {
 			return w.failTransient(ctx, res, fmt.Sprintf("indexer search failed: %v", lastSearchErr))
@@ -1051,8 +1066,8 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 		return w.failTransient(ctx, res, fmt.Sprintf("rank candidates: %v", err))
 	}
 	if len(ranked) == 0 {
-		if budgetExhaustedCount > 0 {
-			return w.deferBudgetExhausted(ctx, res, "no ranked candidates from budgeted indexers")
+		if len(budgetExhaustions) > 0 {
+			return w.deferBudgetExhausted(ctx, res, "no ranked candidates from budgeted indexers", budgetExhaustions)
 		}
 		return w.failPermanent(ctx, res, "no eligible candidates after ranking")
 	}
@@ -1076,8 +1091,8 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 		"skipped_blocked", skippedBlocked,
 	)
 	if len(candidates) == 0 {
-		if budgetExhaustedCount > 0 {
-			return w.deferBudgetExhausted(ctx, res, "all searchable candidates blocklisted; remaining indexers over budget")
+		if len(budgetExhaustions) > 0 {
+			return w.deferBudgetExhausted(ctx, res, "all searchable candidates blocklisted; remaining indexers over budget", budgetExhaustions)
 		}
 		return w.failPermanent(ctx, res, "all ranked candidates are blocklisted")
 	}
@@ -1100,8 +1115,11 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 
 		cand.ID = releaseIDFor(cand)
 		fetchStart := w.opts.Now()
-		nzbData, fetchedCopy, fetchState, ferr := w.fetchCandidateNZB(ctx, cand, idxByName)
+		nzbData, fetchedCopy, fetchState, fetchEx, ferr := w.fetchCandidateNZB(ctx, cand, idxByName)
 		fetchDur := w.opts.Now().Sub(fetchStart)
+		for _, ex := range fetchEx {
+			budgetExhaustions = addBudgetExhaustion(budgetExhaustions, ex.Indexer, ex.Source)
+		}
 		switch fetchState {
 		case fetchBudgetExhausted:
 			budgetDeferred = true
@@ -1295,14 +1313,14 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 	}
 
 	res.CandidatesTried = tried
-	if budgetDeferred || (budgetExhaustedCount > 0 && tried == 0) {
-		return w.deferBudgetExhausted(ctx, res, "indexer background budget exhausted")
+	if budgetDeferred || (len(budgetExhaustions) > 0 && tried == 0) {
+		return w.deferBudgetExhausted(ctx, res, "indexer background budget exhausted", budgetExhaustions)
 	}
 	if lastTransientErr != nil {
 		return w.failTransient(ctx, res, lastTransientErr.Error())
 	}
-	if budgetExhaustedCount > 0 {
-		return w.deferBudgetExhausted(ctx, res, "candidates from available indexers failed; remaining indexers over budget")
+	if len(budgetExhaustions) > 0 {
+		return w.deferBudgetExhausted(ctx, res, "candidates from available indexers failed; remaining indexers over budget", budgetExhaustions)
 	}
 	reason := "candidates exhausted"
 	if lastBadReason != "" {
@@ -1324,15 +1342,15 @@ const (
 // fetchCandidateNZB tries to reserve background budget and download the .nzb
 // for cand, falling back to any alternate indexer copies merged in
 // cand.Fallbacks if the primary indexer has exhausted its budget or is absent.
-func (w *QueueWorker) fetchCandidateNZB(ctx context.Context, cand core.Release, idxByName map[string]BudgetedIndexer) ([]byte, core.Release, fetchOutcome, error) {
+func (w *QueueWorker) fetchCandidateNZB(ctx context.Context, cand core.Release, idxByName map[string]BudgetedIndexer) ([]byte, core.Release, fetchOutcome, []budgetExhaustion, error) {
 	copies := make([]core.Release, 0, 1+len(cand.Fallbacks))
 	copies = append(copies, cand)
 	copies = append(copies, cand.Fallbacks...)
 
 	var (
-		anyBudgetExhausted bool
-		anyNotFound        bool
-		lastErr            error
+		exhaustions []budgetExhaustion
+		anyNotFound bool
+		lastErr     error
 	)
 	for _, rel := range copies {
 		idx, ok := idxByName[rel.Indexer]
@@ -1346,18 +1364,18 @@ func (w *QueueWorker) fetchCandidateNZB(ctx context.Context, cand core.Release, 
 			continue
 		}
 		if !allowed {
-			anyBudgetExhausted = true
+			exhaustions = addBudgetExhaustion(exhaustions, idx.Name(), budgetSourceAIOLibCap)
 			continue
 		}
 		data, err := idx.FetchNZB(ctx, rel)
 		if err == nil {
-			return data, rel, fetchOK, nil
+			return data, rel, fetchOK, exhaustions, nil
 		}
 		if ctx.Err() != nil {
-			return nil, rel, fetchCanceled, ctx.Err()
+			return nil, rel, fetchCanceled, exhaustions, ctx.Err()
 		}
 		if errors.Is(err, core.ErrBudgetExhausted) {
-			anyBudgetExhausted = true
+			exhaustions = addBudgetExhaustion(exhaustions, idx.Name(), classifyBudgetSource(err))
 			continue
 		}
 		if errors.Is(err, core.ErrNotFound) {
@@ -1367,16 +1385,16 @@ func (w *QueueWorker) fetchCandidateNZB(ctx context.Context, cand core.Release, 
 		}
 		lastErr = err
 	}
-	if anyBudgetExhausted {
-		return nil, cand, fetchBudgetExhausted, core.ErrBudgetExhausted
+	if len(exhaustions) > 0 {
+		return nil, cand, fetchBudgetExhausted, exhaustions, core.ErrBudgetExhausted
 	}
 	if anyNotFound {
-		return nil, cand, fetchNotFound, lastErr
+		return nil, cand, fetchNotFound, nil, lastErr
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("aiolib: indexer %q not available", cand.Indexer)
 	}
-	return nil, cand, fetchTransientError, lastErr
+	return nil, cand, fetchTransientError, nil, lastErr
 }
 
 func (w *QueueWorker) resolveTarget(ctx context.Context, job QueueItem) (target SearchTarget, terminal bool, err error) {
@@ -1469,14 +1487,98 @@ func (w *QueueWorker) markBad(ctx context.Context, releaseID, reason string) {
 	}
 }
 
-func (w *QueueWorker) deferBudgetExhausted(ctx context.Context, res JobResult, reason string) (JobResult, error) {
+const (
+	budgetSourceAIOLibCap        = "aiolib daily cap"
+	budgetSourceSpeculativeShare = "newznab speculative_share (discovery share)"
+	budgetSourceNewznabPaused    = "newznab paused"
+	budgetSourceNewznabDailyCap  = "newznab daily limit"
+
+	defaultBudgetWarnInterval = 5 * time.Minute
+)
+
+type budgetExhaustion struct {
+	Indexer string
+	Source  string
+}
+
+func classifyBudgetSource(err error) string {
+	switch {
+	case errors.Is(err, newznab.ErrSpeculativeShare):
+		return budgetSourceSpeculativeShare
+	case errors.Is(err, newznab.ErrIndexerPaused):
+		return budgetSourceNewznabPaused
+	default:
+		return budgetSourceNewznabDailyCap
+	}
+}
+
+func addBudgetExhaustion(list []budgetExhaustion, indexer, source string) []budgetExhaustion {
+	for _, ex := range list {
+		if ex.Indexer == indexer && ex.Source == source {
+			return list
+		}
+	}
+	return append(list, budgetExhaustion{Indexer: indexer, Source: source})
+}
+
+func formatBudgetDeferReason(baseReason string, exhaustions []budgetExhaustion) string {
+	if len(exhaustions) == 0 {
+		return baseReason
+	}
+	parts := make([]string, 0, len(exhaustions))
+	for _, ex := range exhaustions {
+		if ex.Indexer != "" {
+			parts = append(parts, fmt.Sprintf("%s: %s", ex.Indexer, ex.Source))
+		} else {
+			parts = append(parts, ex.Source)
+		}
+	}
+	return fmt.Sprintf("%s (%s)", baseReason, strings.Join(parts, ", "))
+}
+
+func (w *QueueWorker) shouldWarnBudget(indexer, source string, now time.Time) bool {
+	key := indexer + "\x00" + source
+	w.budgetWarnMu.Lock()
+	defer w.budgetWarnMu.Unlock()
+	if last, ok := w.budgetWarnLast[key]; ok && now.Sub(last) < defaultBudgetWarnInterval {
+		return false
+	}
+	w.budgetWarnLast[key] = now
+	return true
+}
+
+func (w *QueueWorker) deferBudgetExhausted(ctx context.Context, res JobResult, baseReason string, exhaustions []budgetExhaustion) (JobResult, error) {
+	now := w.opts.Now()
 	notBefore := w.budgetDeferUntil().Unix()
+	reason := formatBudgetDeferReason(baseReason, exhaustions)
 	if err := w.store.Defer(ctx, res.Job.ID, reason, notBefore); err != nil {
 		return res, err
 	}
 	res.Outcome = OutcomeDeferred
 	res.NotBefore = notBefore
 	res.Reason = reason
+	if len(exhaustions) == 0 {
+		if w.shouldWarnBudget("", baseReason, now) {
+			w.log.Warn("aiolib: indexer background budget exhausted; deferring validation job",
+				"job_id", res.Job.ID,
+				"catalog_key", res.Job.CatalogKey,
+				"reason", reason,
+				"not_before", notBefore,
+			)
+		}
+	} else {
+		for _, ex := range exhaustions {
+			if w.shouldWarnBudget(ex.Indexer, ex.Source, now) {
+				w.log.Warn("aiolib: indexer background budget exhausted; deferring validation job",
+					"job_id", res.Job.ID,
+					"catalog_key", res.Job.CatalogKey,
+					"indexer", ex.Indexer,
+					"budget_source", ex.Source,
+					"not_before", notBefore,
+				)
+			}
+		}
+	}
 	w.log.Debug("aiolib: validation job deferred",
 		"job_id", res.Job.ID,
 		"catalog_key", res.Job.CatalogKey,
