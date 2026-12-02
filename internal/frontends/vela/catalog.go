@@ -296,6 +296,7 @@ func (i *instance) titlesWithUserData(r *http.Request, v *frontend.Viewer, token
 	regions := i.preferredRatingRegions(r)
 	loud := i.pageLoudness(r, ts)
 	out := []object{}
+	showFavorites := i.offersFavorites()
 	for _, t := range ts {
 		if showKey := videoShowKey(t); showKey != 0 && videoShowName(t) == "" {
 			if name := showNames[showKey]; name != "" {
@@ -323,7 +324,9 @@ func (i *instance) titlesWithUserData(r *http.Request, v *frontend.Viewer, token
 		if len(scores) > 0 {
 			item["ratings"] = scores
 		}
-		item["watch"] = watchWire(states[t.Key])
+		state := states[t.Key]
+		state.IsFavorite = state.IsFavorite && showFavorites
+		item["watch"] = watchWire(state)
 		if a := art[t.Key]; a != nil {
 			item["artwork"] = a
 		}
@@ -572,6 +575,11 @@ func (i *instance) homeVisit(r *http.Request, v *frontend.Viewer, token string, 
 	var rowLeases map[string]rowLease
 	var excludedHeroes []string
 	outerMore := false
+	settings, _ := i.velaSettings()
+	showFavorites, showPlaylists := offersFavorites(settings), offersPlaylists(settings)
+	hideRow := func(kind string, purpose frontend.RowPurpose) bool {
+		return (!showFavorites && kind == "favorites") || (!showPlaylists && purpose == "playlist")
+	}
 	views, hasViews := i.host.Experience.(frontend.RowViews)
 	useRowViews := hasViews && !(placement == frontend.PlacementDetail && item.IsPluginKey())
 	if id := r.PathValue("id"); id != "" && useRowViews {
@@ -584,6 +592,15 @@ func (i *instance) homeVisit(r *http.Request, v *frontend.Viewer, token string, 
 			offset = c.Offset
 			excludedHeroes = c.Exclude
 		}
+		i.rowMu.Lock()
+		meta, found := i.rowMeta[id]
+		i.rowMu.Unlock()
+		if !found {
+			return nil, false, frontend.ErrRowViewStale
+		}
+		if hideRow(meta.Kind, meta.Purpose) {
+			return []object{}, false, nil
+		}
 		row, e := i.rowPage(r, v, id, offset, rowItemLimit(r))
 		if errors.Is(e, frontend.ErrNotFound) {
 			// A newer visit replaced or dropped this snapshot: the same
@@ -592,12 +609,6 @@ func (i *instance) homeVisit(r *http.Request, v *frontend.Viewer, token string, 
 		}
 		if e != nil {
 			return nil, false, e
-		}
-		i.rowMu.Lock()
-		meta, found := i.rowMeta[id]
-		i.rowMu.Unlock()
-		if !found {
-			return nil, false, frontend.ErrRowViewStale
 		}
 		row.Key = meta.Key
 		row.Title = meta.Title
@@ -612,6 +623,11 @@ func (i *instance) homeVisit(r *http.Request, v *frontend.Viewer, token string, 
 		vv, e := views.ListRowViews(r.Context(), frontend.RowViewRequest{Viewer: v, Device: requestDevice(r), Protocol: "vela", Placement: placement, ViewID: libraryID, Item: item, Refresh: refresh})
 		if e != nil {
 			return nil, false, e
+		}
+		if !showFavorites || !showPlaylists {
+			vv = slices.DeleteFunc(slices.Clone(vv), func(view frontend.RowView) bool {
+				return hideRow(view.Kind, view.Purpose)
+			})
 		}
 		outerMore = len(vv) > limit(r)
 		vv = vv[:min(len(vv), limit(r))]
@@ -684,6 +700,11 @@ func (i *instance) homeVisit(r *http.Request, v *frontend.Viewer, token string, 
 		if e != nil {
 			return nil, false, e
 		}
+	}
+	if !useRowViews && (!showFavorites || !showPlaylists) {
+		rows = slices.DeleteFunc(slices.Clone(rows), func(row frontend.Row) bool {
+			return hideRow(row.Kind, row.Purpose)
+		})
 	}
 	if r.PathValue("id") == "" && len(rows) > limit(r) {
 		outerMore = true
@@ -1124,7 +1145,6 @@ func (i *instance) detail(w http.ResponseWriter, r *http.Request) {
 	if theme := i.detailTheme(r, t, d.Title); theme != nil {
 		ts[0]["themeMusic"] = theme
 	}
-	ts[0]["watch"] = watchWire(d.UserData)
 	i.projectDiscVersion(r, ts[0], v, d.Title)
 	cast, crew, e := i.credits(r, v, t, d)
 	if e != nil {
@@ -1292,7 +1312,7 @@ func (i *instance) search(w http.ResponseWriter, r *http.Request) {
 	case "year", "index":
 		offered := false
 		if targetView != nil {
-			wire := libraryWire(*targetView)
+			wire := i.offeredLibraryWire(*targetView)
 			for _, candidate := range wire["browse"].(object)["sorts"].([]object) {
 				if candidate["id"] == b.Sort {
 					offered = true
@@ -1562,6 +1582,10 @@ func (i *instance) watch(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "request", "invalid_request")
 		return
 	}
+	if b.Favorite != nil && !i.offersFavorites() {
+		i.unavailable(w, r)
+		return
+	}
 	if b.ContinueWatching != nil && *b.ContinueWatching {
 		problem(w, 400, "request", "invalid_request")
 		return
@@ -1658,7 +1682,9 @@ func (i *instance) watch(w http.ResponseWriter, r *http.Request) {
 		fail(w, e, r)
 		return
 	}
-	send(w, 200, object{"accepted": true, "watch": watchWire(states[k])})
+	state := states[k]
+	state.IsFavorite = state.IsFavorite && i.offersFavorites()
+	send(w, 200, object{"accepted": true, "watch": watchWire(state)})
 }
 
 // Older experience implementations omit the status after a successful read.

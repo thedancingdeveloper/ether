@@ -77,6 +77,8 @@ type Settings = {
   trailerPlayback?: "server" | "clientWhenPossible";
   appIcon?: VelaAppIcon | null;
   homeRowCount?: number;
+  offerPlaylists?: boolean;
+  offerFavorites?: boolean;
 };
 
 const VELA_MAX_APP_NAME_CHARS = 40;
@@ -950,6 +952,36 @@ function ProtocolSettings({
               onPlexChange={(plexSignIn) => setDraft({ ...draft, plexSignIn })}
               onQuickConnectChange={(quickConnect) => setDraft({ ...draft, quickConnect })}
             />
+            <SettingsSection title={t("Viewer features")}>
+              <SettingsRow
+                title={t("Offer Playlists")}
+                description={t(
+                  "Turning this off keeps viewers’ saved playlists for when you turn it back on.",
+                )}
+                control={
+                  <Switch
+                    aria-label={t("Offer Playlists")}
+                    checked={draft.offerPlaylists !== false}
+                    onChange={(e) =>
+                      setDraft({ ...draft, offerPlaylists: e.currentTarget.checked })
+                    }
+                  />
+                }
+              />
+              <SettingsRow
+                title={t("Offer Favorites")}
+                description={t("Saved favorites still shape recommendations when this is off.")}
+                control={
+                  <Switch
+                    aria-label={t("Offer Favorites")}
+                    checked={draft.offerFavorites !== false}
+                    onChange={(e) =>
+                      setDraft({ ...draft, offerFavorites: e.currentTarget.checked })
+                    }
+                  />
+                }
+              />
+            </SettingsSection>
             <VelaSkins
               defaultSkinId={draft.defaultSkinId ?? "cinematic"}
               force={Boolean(draft.force)}

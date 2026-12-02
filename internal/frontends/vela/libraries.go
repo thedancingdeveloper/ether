@@ -56,6 +56,14 @@ func defaultDirectionForSort(sorts []object, sort, preferred string) string {
 	return "desc"
 }
 
+func (i *instance) offeredLibraryWire(view frontend.View) object {
+	wire := libraryWire(view)
+	if !i.offersFavorites() {
+		delete(wire["browse"].(object)["filters"].(object), "favorite")
+	}
+	return wire
+}
+
 func libraryWire(view frontend.View) object {
 	kind := "mixed"
 	root := ""
@@ -257,7 +265,7 @@ func (i *instance) libraries(w http.ResponseWriter, r *http.Request) {
 	end := min(start+limit(r), len(views))
 	items := []object{}
 	for _, view := range views[start:end] {
-		wire := libraryWire(view)
+		wire := i.offeredLibraryWire(view)
 		i.addGenreNames(r, v, view, wire)
 		items = append(items, wire)
 	}
@@ -547,7 +555,7 @@ func (i *instance) libraryItems(w http.ResponseWriter, r *http.Request) {
 		problem(w, 404, "not-found", "not_found")
 		return
 	}
-	library := libraryWire(view)
+	library := i.offeredLibraryWire(view)
 	q, sort, direction, errCode := libraryQuery(r, view, library)
 	if errCode == 404 {
 		problem(w, 404, "not-found", "not_found")
