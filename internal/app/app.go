@@ -765,6 +765,13 @@ func (a *App) applyConfig(c config.Config) {
 	a.fetcher.UpdateConfig(c.Usenet)
 	a.sites.ApplyConfig(c)
 	a.indexers.ApplyConfig(a.withAddonIndexers(c))
+	if a.aiolibStore != nil {
+		if n, err := a.aiolibStore.ReleaseBudgetDeferred(context.Background()); err != nil {
+			a.log.Warn("aiolib: release budget-deferred jobs on config update", "err", err)
+		} else if n > 0 && a.aiolibQueue != nil {
+			a.aiolibQueue.Wake()
+		}
+	}
 	a.engine.UpdateRepair(c.Usenet.Repair)
 	a.debrid.UpdateConfig(c.Debrid)
 	a.resolver.UpdateConfig(c)

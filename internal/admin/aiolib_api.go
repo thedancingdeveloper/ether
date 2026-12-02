@@ -1365,6 +1365,7 @@ func (h *Handler) handleAIOLibSearchMonitor(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	released := h.aiolibReleaseDeferredForKey(ctx, st, key)
 	items, createdCount, err := h.enqueueMonitorSearch(ctx, st, mon, in.Season, in.Episode, reason)
 	if errors.Is(err, aiolib.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "no matching episodes found for season")
@@ -1375,7 +1376,7 @@ func (h *Handler) handleAIOLibSearchMonitor(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "internal", "failed to enqueue search")
 		return
 	}
-	if createdCount > 0 {
+	if createdCount > 0 || released > 0 {
 		h.aiolibWakeWorker()
 	}
 
@@ -1383,6 +1384,15 @@ func (h *Handler) handleAIOLibSearchMonitor(w http.ResponseWriter, r *http.Reque
 		"queued":  toQueueItemViews(items),
 		"created": createdCount,
 	})
+}
+
+func (h *Handler) aiolibReleaseDeferredForKey(ctx context.Context, st *aiolib.Store, catalogKey int64) int64 {
+	released, err := st.ReleaseBudgetDeferredForCatalogKey(ctx, catalogKey)
+	if err != nil {
+		h.log.Warn("aiolib release budget-deferred jobs", "catalog_key", catalogKey, "err", err)
+		return 0
+	}
+	return released
 }
 
 func (h *Handler) enqueueMonitorSearch(ctx context.Context, st *aiolib.Store, mon aiolib.Monitor, season, episode *int, reason string) ([]aiolib.QueueItem, int, error) {
@@ -2040,13 +2050,14 @@ func (h *Handler) handleAIOLibReverifyMonitor(w http.ResponseWriter, r *http.Req
 			reason = "reverify failed"
 		}
 		h.aiolibMarkBad(ctx, rel.ReleaseID, reason)
+		released := h.aiolibReleaseDeferredForKey(ctx, st, rel.CatalogKey)
 		job, created, qerr := st.Enqueue(ctx, rel.CatalogKey, rel.Season, rel.Episode, aiolib.ReasonDecayReplace, 0)
 		if qerr != nil {
 			h.log.Warn("aiolib enqueue replacement after reverify", "catalog_key", key, "err", qerr)
 			writeError(w, http.StatusInternalServerError, "internal", "failed to enqueue replacement")
 			return
 		}
-		if created {
+		if created || released > 0 {
 			h.aiolibWakeWorker()
 		}
 		resp["queued"] = toQueueItemView(job)
@@ -2131,13 +2142,14 @@ func (h *Handler) handleAIOLibBlocklistMonitor(w http.ResponseWriter, r *http.Re
 	}
 	rel.Status = aiolib.ReleaseDecayed
 
+	released := h.aiolibReleaseDeferredForKey(ctx, st, rel.CatalogKey)
 	job, created, err := st.Enqueue(ctx, rel.CatalogKey, rel.Season, rel.Episode, aiolib.ReasonDecayReplace, 0)
 	if err != nil {
 		h.log.Warn("aiolib enqueue replacement on blocklist", "catalog_key", key, "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "failed to enqueue replacement")
 		return
 	}
-	if created {
+	if created || released > 0 {
 		h.aiolibWakeWorker()
 	}
 

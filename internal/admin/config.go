@@ -2,11 +2,13 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 
 	"github.com/braedonsaunders/ether/internal/config"
@@ -43,6 +45,7 @@ var errConfigValidation = errors.New("invalid configuration")
 func (h *Handler) saveConfig(prepare func(config.Config) (config.Config, []FieldError, error), plexFields map[string]json.RawMessage, requestPlex *config.Plex, bumpPosters func(config.Config, config.Config) bool) ([]FieldError, error) {
 	var errs []FieldError
 	var prevCatalog, nextCatalog config.Catalog
+	var indexersChanged bool
 	err := h.persistConfig(func(c *config.Config) error {
 		prev := *c
 		next, prepareErrs, err := prepare(prev)
@@ -117,6 +120,7 @@ func (h *Handler) saveConfig(prepare func(config.Config) (config.Config, []Field
 			c.Plex.ClientIdentifier = keepClient
 		}
 		prevCatalog, nextCatalog = prev.Catalog, next.Catalog
+		indexersChanged = !reflect.DeepEqual(prev.Indexers, next.Indexers) || !reflect.DeepEqual(prev.Prowlarr, next.Prowlarr)
 		return nil
 	})
 	if errors.Is(err, errConfigValidation) {
@@ -128,6 +132,13 @@ func (h *Handler) saveConfig(prepare func(config.Config) (config.Config, []Field
 	if h.deps.CatalogBarsChanged != nil &&
 		(prevCatalog.MinPopularity != nextCatalog.MinPopularity || prevCatalog.MinVotes != nextCatalog.MinVotes) {
 		h.deps.CatalogBarsChanged(prevCatalog, nextCatalog)
+	}
+	if indexersChanged && h.deps.AIOLibrary != nil && h.deps.AIOLibrary.Store != nil {
+		if n, rerr := h.deps.AIOLibrary.Store.ReleaseBudgetDeferred(context.Background()); rerr != nil {
+			h.log.Warn("admin: release budget-deferred jobs on config update", "err", rerr)
+		} else if n > 0 {
+			h.aiolibWakeWorker()
+		}
 	}
 	return nil, nil
 }

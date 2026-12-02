@@ -1254,3 +1254,60 @@ func TestAIOLibTVShowStatusReadyWithPartialEpisodes(t *testing.T) {
 		t.Fatalf("expected 0 shows in status=queued, got %d", queuedList.Total)
 	}
 }
+
+func TestAIOLibReleaseBudgetDeferredOnConfigUpdateAndManualSearch(t *testing.T) {
+	h := newAIOLibHarness(t, &stubIndexer{name: "nzbgeek", dailyCap: 500})
+	ctx := context.Background()
+
+	if _, err := h.store.UpsertMonitor(ctx, aiolib.Monitor{
+		CatalogKey:  950,
+		MediaType:   aiolib.MediaMovie,
+		TMDBID:      950,
+		MonitorMode: aiolib.ModeAll,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := h.store.Enqueue(ctx, 950, 0, 0, aiolib.ReasonInitial, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.ClaimNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	future := h.clock.now().Add(8 * time.Hour).Unix()
+	if err := h.store.Defer(ctx, job.ID, "indexer background budget exhausted (nzbgeek: aiolib daily cap)", future); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Manual search releases the budget-deferred job immediately.
+	rec := h.do(http.MethodPost, "/api/library/monitors/950/search", "")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST search status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	got, err := h.store.GetQueueItem(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NotBefore != 0 || got.LastError != "" {
+		t.Fatalf("after manual search job = %+v, want not_before=0 and empty last_error", got)
+	}
+
+	// 2. Re-defer and update indexer config via PUT /api/config/indexers -> releases deferred job.
+	if _, err := h.store.ClaimNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Defer(ctx, job.ID, "indexer background budget exhausted (nzbgeek: aiolib daily cap)", future); err != nil {
+		t.Fatal(err)
+	}
+	rec = h.do(http.MethodPut, "/api/config/indexers", `[{"id":"ix-1","name":"nzbgeek","url":"https://api.nzbgeek.info","apiKey":"k","dailyLimit":2000,"enabled":true}]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT /api/config/indexers status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	got, err = h.store.GetQueueItem(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NotBefore != 0 || got.LastError != "" {
+		t.Fatalf("after config update job = %+v, want not_before=0 and empty last_error", got)
+	}
+}

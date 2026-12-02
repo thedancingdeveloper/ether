@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/blobcache"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/newznab"
 	"github.com/braedonsaunders/ether/internal/usenet"
 	"github.com/braedonsaunders/ether/internal/usenet/nntptest"
 )
@@ -1786,5 +1789,143 @@ func TestQueueParallelCrossLibraryMovieAndTV(t *testing.T) {
 	}
 	if !movieInFirst4 {
 		t.Fatalf("movies starved behind TV episodes; first 8 started TMDB IDs: %v", startOrder[:8])
+	}
+}
+
+type capturedLogRecord struct {
+	Level   slog.Level
+	Message string
+	Attrs   map[string]string
+}
+
+type captureLogHandler struct {
+	mu      *sync.Mutex
+	records *[]capturedLogRecord
+}
+
+func (h *captureLogHandler) Enabled(_ context.Context, lvl slog.Level) bool {
+	return lvl >= slog.LevelWarn
+}
+
+func (h *captureLogHandler) Handle(_ context.Context, r slog.Record) error {
+	attrs := make(map[string]string)
+	r.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.String()
+		return true
+	})
+	h.mu.Lock()
+	*h.records = append(*h.records, capturedLogRecord{
+		Level:   r.Level,
+		Message: r.Message,
+		Attrs:   attrs,
+	})
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *captureLogHandler) WithAttrs(_ []slog.Attr) slog.Handler { return h }
+func (h *captureLogHandler) WithGroup(_ string) slog.Handler      { return h }
+
+func TestQueueWorkerBudgetDeferralWarnLogAndActionableLastError(t *testing.T) {
+	s, c := newTestStore(t)
+	ctx := context.Background()
+
+	var logMu sync.Mutex
+	var logs []capturedLogRecord
+	logger := slog.New(&captureLogHandler{mu: &logMu, records: &logs})
+
+	// 1. aiolib daily cap exhaustion: dailyCap=1 -> BackgroundLimit(1, 0.20) = 0?
+	// Use dailyCap=5 -> BackgroundLimit(5, 0.20) = 4; pre-spend 4 background calls.
+	idxCap := &fakeIndexer{name: "nzbgeek", dailyCap: 5}
+	for i := 0; i < 4; i++ {
+		ok, err := s.TryReserveBackgroundCapped(ctx, "nzbgeek", 5, 0.20)
+		if err != nil || !ok {
+			t.Fatalf("pre-spend %d: %v %v", i, ok, err)
+		}
+	}
+	nzbStore, _ := newTestBlobNZBStore(t)
+	worker, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idxCap),
+		Validator: &stubValidator{},
+		NZBStore:  nzbStore,
+		Targets: TargetResolverFunc(func(_ context.Context, job QueueItem, _ *Monitor) (SearchTarget, error) {
+			return SearchTarget{Request: core.SearchRequest{Type: core.TypeMovie, Title: "Test"}}, nil
+		}),
+	}, QueueWorkerOptions{
+		Now:    c.now,
+		Logger: logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	j1, _, _ := s.Enqueue(ctx, 901, 0, 0, ReasonInitial, 0)
+	res1, worked, err := worker.RunOnce(ctx)
+	if err != nil || !worked || res1.Outcome != OutcomeDeferred {
+		t.Fatalf("RunOnce 1 = %+v, %v, %v; want worked OutcomeDeferred", res1, worked, err)
+	}
+	got1, _ := s.GetQueueItem(ctx, j1.ID)
+	if !strings.Contains(got1.LastError, "nzbgeek") || !strings.Contains(got1.LastError, "aiolib daily cap") {
+		t.Fatalf("j1 LastError = %q, want indexer name and aiolib daily cap", got1.LastError)
+	}
+	if len(logs) != 1 || logs[0].Level != slog.LevelWarn || logs[0].Attrs["indexer"] != "nzbgeek" || logs[0].Attrs["budget_source"] != "aiolib daily cap" {
+		t.Fatalf("unexpected Warn logs after 1st deferral: %+v", logs)
+	}
+
+	// Second deferral 1 minute later on same indexer/source must be rate-limited.
+	c.t = c.t.Add(1 * time.Minute)
+	_, _, _ = s.Enqueue(ctx, 902, 0, 0, ReasonInitial, 0)
+	res2, worked, err := worker.RunOnce(ctx)
+	if err != nil || !worked || res2.Outcome != OutcomeDeferred {
+		t.Fatalf("RunOnce 2 = %+v, %v, %v; want worked OutcomeDeferred", res2, worked, err)
+	}
+	if len(logs) != 1 {
+		t.Fatalf("expected Warn log to be rate-limited (len=1), got %d: %+v", len(logs), logs)
+	}
+
+	// Advance past 5m rate-limit window -> Warn log fires again.
+	c.t = c.t.Add(5 * time.Minute)
+	_, _, _ = s.Enqueue(ctx, 903, 0, 0, ReasonInitial, 0)
+	res3, worked, err := worker.RunOnce(ctx)
+	if err != nil || !worked || res3.Outcome != OutcomeDeferred {
+		t.Fatalf("RunOnce 3 = %+v, %v, %v; want worked OutcomeDeferred", res3, worked, err)
+	}
+	if len(logs) != 2 {
+		t.Fatalf("expected 2nd Warn log after interval, got %d: %+v", len(logs), logs)
+	}
+
+	// 2. newznab speculative_share / discovery share exhaustion.
+	idxSpec := &fakeIndexer{
+		name:      "drunkenslug",
+		dailyCap:  100,
+		searchErr: fmt.Errorf("indexer %q background hit share: %w: %w", "drunkenslug", newznab.ErrSpeculativeShare, core.ErrBudgetExhausted),
+	}
+	workerSpec, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idxSpec),
+		Validator: &stubValidator{},
+		NZBStore:  nzbStore,
+		Targets: TargetResolverFunc(func(_ context.Context, job QueueItem, _ *Monitor) (SearchTarget, error) {
+			return SearchTarget{Request: core.SearchRequest{Type: core.TypeMovie, Title: "Test"}}, nil
+		}),
+	}, QueueWorkerOptions{
+		Now:    c.now,
+		Logger: logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j4, _, _ := s.Enqueue(ctx, 904, 0, 0, ReasonInitial, 0)
+	res4, worked, err := workerSpec.RunOnce(ctx)
+	if err != nil || !worked || res4.Outcome != OutcomeDeferred {
+		t.Fatalf("RunOnce 4 = %+v, %v, %v; want worked OutcomeDeferred", res4, worked, err)
+	}
+	got4, _ := s.GetQueueItem(ctx, j4.ID)
+	if !strings.Contains(got4.LastError, "drunkenslug") || !strings.Contains(got4.LastError, "speculative_share") {
+		t.Fatalf("j4 LastError = %q, want drunkenslug and speculative_share", got4.LastError)
+	}
+	if len(logs) != 3 || logs[2].Attrs["indexer"] != "drunkenslug" || !strings.Contains(logs[2].Attrs["budget_source"], "speculative_share") {
+		t.Fatalf("unexpected Warn log for speculative_share: %+v", logs)
 	}
 }
