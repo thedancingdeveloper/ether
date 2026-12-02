@@ -3515,6 +3515,25 @@ func (s *Server) handlePart(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// A session that ended on a permanent source failure (download-range
+	// read, no failover) is gone. A ranged retry would prepare another
+	// release and serve its bytes at this file's offset, so refuse it; a
+	// read from byte 0 starts over on the next copy.
+	// Only download-range reads from an identified client are remembered or
+	// refused: a normal ranged read keeps its failover, and two devices of one
+	// user without a client id must not share the entry.
+	endedKey := sourceEndedKey{viewer: pr.User.ID, client: pr.ClientID, key: key}
+	trackEnded := download && pr.ClientID != "" && key.IsPluginKey()
+	if trackEnded {
+		if s.sourceEnded.has(endedKey, s.now()) {
+			if !rangeFromStart(r) {
+				w.Header().Set("Cache-Control", "no-store")
+				http.Error(w, "source changed; restart playback", http.StatusConflict)
+				return
+			}
+			s.sourceEnded.clear(endedKey)
+		}
+	}
 	// Clients may fall back from a failed decision to the original part URL.
 	// Do not launch the same failed acquisition again during that attempt.
 	if releaseID == "" && pr.ClientID != "" {
@@ -3695,6 +3714,9 @@ func (s *Server) handlePart(w http.ResponseWriter, r *http.Request) {
 	q := parts.Request(r)
 	if download {
 		q = q.WithContext(frontend.WithDownloadRange(q.Context()))
+		if trackEnded {
+			q = q.WithContext(frontend.WithDownloadSourceEnded(q.Context(), func() { s.sourceEnded.mark(endedKey, s.now()) }))
+		}
 	}
 	var recoverOriginal func()
 	if reader, ok := s.broker().(frontend.OriginalRangeReader); ok && !download {

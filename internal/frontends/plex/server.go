@@ -208,6 +208,7 @@ type Server struct {
 	readCaps          *readCapabilityStore
 	deliveryGrants    *deliveryGrantStore
 	recentClients     recentPartClients
+	sourceEnded       sourceEnded
 	companion         *companionRelay
 	liveManifests     liveManifestRefetches
 	extraPlay         *extraPlayStore
