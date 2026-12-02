@@ -218,6 +218,8 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 				a.aiolibQueue.Wake()
 			}
 		},
+		OnSynced:    a.syncArrSourceLibrary,
+		OnReconcile: a.reconcileArrSourceLibraries,
 	}, aiolib.ArrSyncOptions{
 		Now:    now,
 		Logger: a.log.With("component", "aiolib-arr-sync"),

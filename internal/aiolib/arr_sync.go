@@ -46,11 +46,13 @@ type ArrSyncSourceStatus struct {
 
 // ArrSyncDeps holds dependencies for ArrSyncScheduler.
 type ArrSyncDeps struct {
-	Store      *Store
-	Sources    func() []ArrSyncSourceConfig
-	HTTPClient *http.Client
-	IDResolver ArrIDResolver
-	WakeWorker func()
+	Store       *Store
+	Sources     func() []ArrSyncSourceConfig
+	HTTPClient  *http.Client
+	IDResolver  ArrIDResolver
+	WakeWorker  func()
+	OnSynced    func(ctx context.Context, src ArrSyncSourceConfig, res ArrImportResult)
+	OnReconcile func(ctx context.Context, sources []ArrSyncSourceConfig)
 }
 
 // ArrSyncOptions tunes ArrSyncScheduler behavior.
@@ -136,6 +138,9 @@ func (s *ArrSyncScheduler) Run(ctx context.Context) error {
 // attempted.
 func (s *ArrSyncScheduler) SyncDue(ctx context.Context) int {
 	sources := s.deps.Sources()
+	if s.deps.OnReconcile != nil {
+		s.deps.OnReconcile(ctx, sources)
+	}
 	if len(sources) == 0 {
 		return 0
 	}
@@ -228,6 +233,9 @@ func (s *ArrSyncScheduler) SyncSource(ctx context.Context, src ArrSyncSourceConf
 	if src.QueueSearch && res.Queued > 0 && s.deps.WakeWorker != nil {
 		s.deps.WakeWorker()
 	}
+	if s.deps.OnSynced != nil {
+		s.deps.OnSynced(ctx, src, res)
+	}
 	s.log.Info("aiolib arr ongoing sync completed",
 		"source_id", key,
 		"type", st.Type,
@@ -257,6 +265,11 @@ func (s *ArrSyncScheduler) Status() map[string]ArrSyncSourceStatus {
 		out[k] = v
 	}
 	return out
+}
+
+// ArrSyncKey returns the stable identifier for an Arr sync source.
+func ArrSyncKey(src ArrSyncSourceConfig) string {
+	return arrSyncKey(src)
 }
 
 func arrSyncKey(src ArrSyncSourceConfig) string {
