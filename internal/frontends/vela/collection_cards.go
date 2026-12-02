@@ -2,8 +2,10 @@ package vela
 
 import (
 	"net/http"
+	"net/url"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/ids"
 )
 
 func (i *instance) openCollectionCard(w http.ResponseWriter, r *http.Request) {
@@ -72,4 +74,60 @@ func (i *instance) openCollectionCard(w http.ResponseWriter, r *http.Request) {
 	}
 	varyLanguage(w)
 	cache(w, r, out)
+}
+
+func (i *instance) openCollectionLayout(w http.ResponseWriter, r *http.Request) {
+	viewer, token, err := i.viewer(r)
+	if err != nil {
+		fail(w, err, r)
+		return
+	}
+	source, ok := i.host.Experience.(frontend.CollectionLayoutReader)
+	k, err := key(r)
+	if !ok || err != nil || k.Kind() != frontend.KindSmart {
+		fail(w, frontend.ErrNotFound, r)
+		return
+	}
+	page, err := source.OpenCollectionLayout(r.Context(), viewer, requestDevice(r), k)
+	if err != nil {
+		fail(w, err, r)
+		return
+	}
+	rows := make([]object, 0, len(page.Rows))
+	var titles []frontend.Title
+	index := map[frontend.RatingKey]int{}
+	for _, row := range page.Rows {
+		if row.Hidden {
+			continue
+		}
+		for _, t := range row.Items {
+			if _, ok := index[t.Key]; !ok {
+				index[t.Key] = len(titles)
+				titles = append(titles, t)
+			}
+		}
+	}
+	wire, err := i.titles(r, viewer, token, titles)
+	if err != nil {
+		fail(w, err, r)
+		return
+	}
+	for _, row := range page.Rows {
+		if row.Hidden || len(row.Items) == 0 {
+			continue
+		}
+		items := make([]object, 0, len(row.Items))
+		for _, t := range row.Items {
+			title := wire[index[t.Key]]
+			items = append(items, object{"id": title["id"], "kind": "title", "title": title, "receiptToken": ""})
+		}
+		rows = append(rows, object{"id": row.RowID, "title": row.Title, "presentation": row.Present, "items": items})
+	}
+	id := ids.RatingKeyGUID(k)
+	varyLanguage(w)
+	cache(w, r, object{
+		"collection": object{"id": id, "kind": "collection", "name": page.Collection.Title, "summary": page.Collection.Summary},
+		"rows":       rows,
+		"seeAll":     object{"href": "/vela/v0/collections/" + url.PathEscape(id)},
+	})
 }

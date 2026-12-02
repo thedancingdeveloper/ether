@@ -96,6 +96,7 @@ export interface RowPage {
   mode: PageMode;
   length: PageLength;
   picks: boolean;
+  openCollectionCards?: boolean;
   tuning?: PageTuning;
   skipHome?: boolean | null;
   rows: PageRow[];

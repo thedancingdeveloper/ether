@@ -1058,6 +1058,7 @@ func (i *instance) routes() {
 	i.route("GET", "/people/{id}", i.person)
 	i.route("GET", "/people/{id}/titles", i.personTitles)
 	i.route("GET", "/collections/{id}", i.openCollectionCard)
+	i.route("GET", "/collections/{id}/page", i.openCollectionLayout)
 	i.route("GET", "/capabilities", func(w http.ResponseWriter, r *http.Request) { cache(w, r, i.requestCapabilities(r)) })
 	i.route("POST", "/negotiate", i.negotiate)
 	i.route("POST", "/auth/revoke", i.revoke)

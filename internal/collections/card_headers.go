@@ -168,14 +168,14 @@ func (s *Service) collectionCardHeaders(ctx context.Context, user *core.User, ke
 // CollectionCardPage reads only the requested window of a shared Home card.
 // The mixed page merges movie and show visibility in the stored member order.
 func (s *Service) CollectionCardPage(ctx context.Context, user *core.User, key core.RatingKey, after int64, offset, limit int) ([]core.CollectionCardMember, string, error) {
-	return s.collectionCardPage(ctx, user, key, after, offset, limit, false)
+	return s.collectionCardPage(ctx, user, key, after, offset, limit, false, nil)
 }
 
 func (s *Service) CollectionReadPage(ctx context.Context, user *core.User, key core.RatingKey, after int64, offset, limit int) ([]core.CollectionCardMember, string, error) {
-	return s.collectionCardPage(ctx, user, key, after, offset, limit, true)
+	return s.collectionCardPage(ctx, user, key, after, offset, limit, true, nil)
 }
 
-func (s *Service) collectionCardPage(ctx context.Context, user *core.User, key core.RatingKey, after int64, offset, limit int, extended bool) ([]core.CollectionCardMember, string, error) {
+func (s *Service) collectionCardPage(ctx context.Context, user *core.User, key core.RatingKey, after int64, offset, limit int, extended bool, layout *core.Collection) ([]core.CollectionCardMember, string, error) {
 	source, ok := s.cat.(cardMemberSource)
 	base, section := key.CollectionSection()
 	if !ok || s.cardFilter == nil || user == nil || base.Kind() != core.KindSmart || (!extended && section != "") || key.IsEphemeral() {
@@ -193,7 +193,15 @@ func (s *Service) collectionCardPage(ctx context.Context, user *core.User, key c
 	if !local && (row.itemCount == 0 || row.buildHash == "") {
 		return nil, "", core.ErrNotFound
 	}
-	limit = min(limit, 101)
+	if layout == nil {
+		limit = min(limit, 101)
+	} else {
+		*layout = s.collectionWithArt(ctx, row, "", nil, nil)
+		if row.spec.MediaType == MediaMixed {
+			layout.Type = ""
+		}
+		limit = maxMembers
+	}
 	cap := row.spec.Limit
 	if extended {
 		cap = collectionReadLimit(row.spec)
@@ -222,7 +230,16 @@ func (s *Service) collectionCardPage(ctx context.Context, user *core.User, key c
 		}
 		var anyPersonal *core.FilterGroup
 		filter.Group, anyPersonal = cardPersonalRules(row.spec, user.ID)
-		window, err := source.CollectionCardMembers(ctx, filter, row.id, facet, value, anyPersonal, row.spec.ReleaseMode, row.spec.LookaheadDays, after, limit)
+		var window []core.CollectionCardMember
+		if layout == nil {
+			window, err = source.CollectionCardMembers(ctx, filter, row.id, facet, value, anyPersonal, row.spec.ReleaseMode, row.spec.LookaheadDays, after, limit)
+		} else {
+			read, ok := s.cat.(collectionLayoutMemberSource)
+			if !ok {
+				return nil, "", core.ErrNotAvailable
+			}
+			window, err = read.CollectionLayoutMembers(ctx, filter, row.id, facet, value, anyPersonal, row.spec.ReleaseMode, row.spec.LookaheadDays, limit, maxMembers)
+		}
 		if err != nil {
 			return nil, "", err
 		}
@@ -230,6 +247,16 @@ func (s *Service) collectionCardPage(ctx context.Context, user *core.User, key c
 	}
 	slices.SortFunc(members, func(a, b core.CollectionCardMember) int { return cmp.Compare(a.Position, b.Position) })
 	return members[:min(len(members), limit)], revision, nil
+}
+
+type collectionLayoutMemberSource interface {
+	CollectionLayoutMembers(context.Context, core.Filter, int64, string, string, *core.FilterGroup, string, int, int, int) ([]core.CollectionCardMember, error)
+}
+
+func (s *Service) CollectionLayoutMembers(ctx context.Context, viewer *core.User, key core.RatingKey) (core.Collection, []core.CollectionCardMember, error) {
+	var collection core.Collection
+	members, _, err := s.collectionCardPage(ctx, viewer, key, -1, 0, maxMembers, false, &collection)
+	return collection, members, err
 }
 
 func collectionReadLimit(spec core.CollectionSpec) int {

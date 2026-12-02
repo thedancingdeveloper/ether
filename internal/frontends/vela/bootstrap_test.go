@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/catalog"
+	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/experience"
 	"github.com/braedonsaunders/ether/internal/frontend"
@@ -461,6 +463,14 @@ func (bootstrapCardHeaders) CollectionCardPage(_ context.Context, _ *core.User, 
 	return members[start:min(start+limit, len(members))], "revision", nil
 }
 
+func (bootstrapCardHeaders) CollectionLayoutMembers(_ context.Context, _ *core.User, key core.RatingKey) (core.Collection, []core.CollectionCardMember, error) {
+	members := []core.CollectionCardMember{{Key: core.MovieKey(1), CatalogAddedAt: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)}, {Key: core.ShowKey(1), CatalogAddedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}}
+	if key == core.SmartKey(1) {
+		members = members[:1]
+	}
+	return core.Collection{Key: key, Title: "Services"}, members, nil
+}
+
 type bootstrapCardExperience struct {
 	frontendtest.Experience
 	service *experience.Service
@@ -468,6 +478,10 @@ type bootstrapCardExperience struct {
 
 func (s bootstrapCardExperience) OpenCollectionCard(ctx context.Context, viewer *frontend.Viewer, key frontend.RatingKey, after int64, offset, limit int) (frontend.CollectionCardPage, error) {
 	return s.service.OpenCollectionCard(ctx, viewer, key, after, offset, limit)
+}
+
+func (s bootstrapCardExperience) OpenCollectionLayout(ctx context.Context, viewer *frontend.Viewer, device frontend.Device, key frontend.RatingKey) (frontend.CollectionLayout, error) {
+	return s.service.OpenCollectionLayout(ctx, viewer, device, key)
 }
 
 type bootstrapCardImages struct {
@@ -501,11 +515,32 @@ func (s bootstrapCardImages) SignPage(ctx context.Context, q frontend.ImagePageR
 
 func TestBootstrapCollectionCardsThroughArtworkPolicy(t *testing.T) {
 	db := store.OpenTest(t)
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	cat, err := catalog.New(db, nil, config.Catalog{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := personalize.New(personalize.Options{DB: db, Catalog: cat, Now: func() time.Time { return now }, Location: time.UTC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.Close)
+	page, _ := engine.Page(t.Context(), core.PageCollection)
+	page.OpenCollectionCards = true
+	page.Rows[0].Source.Params["days"] = "4"
+	added := page.Rows[0]
+	added.ID, added.Name = "", "Added to Ether"
+	added.Source.Params = map[string]string{"date": "added", "days": "4"}
+	page.Rows = append(page.Rows, added)
+	if _, err = engine.SavePage(t.Context(), page); err != nil {
+		t.Fatal(err)
+	}
+
 	get := func(context.Context, *core.User, core.RatingKey) (*core.Title, error) {
 		return nil, core.ErrNotFound
 	}
 	service, err := experience.NewService(experience.ServiceDeps{
-		Protocol: "vela", Active: func(context.Context, int64) (*core.User, error) { return &core.User{ID: 1}, nil },
+		CollectionLayout: engine, Protocol: "vela", Active: func(context.Context, int64) (*core.User, error) { return &core.User{ID: 1}, nil },
 		Get: get, Children: func(context.Context, *core.User, core.RatingKey) ([]core.Title, error) { return nil, nil },
 		State: state.New(db, state.Options{}), Rows: &experience.RowsService{},
 		Search: experience.Search{Catalog: func(context.Context, string, []core.MediaType, int) ([]core.Title, error) { return nil, nil }},
@@ -515,8 +550,8 @@ func TestBootstrapCollectionCardsThroughArtworkPolicy(t *testing.T) {
 		},
 		CachedGetMany: func(context.Context, []core.RatingKey) (map[core.RatingKey]core.Title, error) {
 			return map[core.RatingKey]core.Title{
-				core.MovieKey(1): {Key: core.MovieKey(1), Type: core.TypeMovie, Title: "Movie"},
-				core.ShowKey(1):  {Key: core.ShowKey(1), Type: core.TypeShow, Title: "Show"},
+				core.MovieKey(1): {Key: core.MovieKey(1), Type: core.TypeMovie, Title: "Movie", Released: now.AddDate(0, 0, -2)},
+				core.ShowKey(1):  {Key: core.ShowKey(1), Type: core.TypeShow, Title: "Show", Released: now.AddDate(0, 0, -1)},
 			}, nil
 		},
 		Collections: personalize.NewDiscovery(db, nil, nil, nil).ReviewCollections(bootstrapCardHeaders{}),
@@ -593,4 +628,27 @@ func TestBootstrapCollectionCardsThroughArtworkPolicy(t *testing.T) {
 	if opened.Continuation != "exhausted" || len(opened.Items) != 1 || opened.Items[0].ID != ids.RatingKeyGUID(core.ShowKey(1)) {
 		t.Fatal("collection did not continue to its show")
 	}
+	var designed struct {
+		Collection struct{ ID string }
+		Rows       []struct {
+			ID, Title string
+			Items     []struct{ ID string }
+		}
+		SeeAll struct{ Href string }
+	}
+	getPage("collections/"+target+"/page", &designed)
+	if designed.Collection.ID != target || designed.SeeAll.Href != "/vela/v0/collections/"+target || len(designed.Rows) != 4 {
+		t.Fatalf("collection page header or rows = %+v", designed)
+	}
+	movies, shows := ids.RatingKeyGUID(core.MovieKey(1)), ids.RatingKeyGUID(core.ShowKey(1))
+	recent := designed.Rows[0].Items
+	addedItems := designed.Rows[3].Items
+	if len(recent) != 2 || recent[0].ID != shows || recent[1].ID != movies || len(addedItems) != 1 || addedItems[0].ID != shows {
+		t.Fatalf("release row = %v, added row = %v", recent, addedItems)
+	}
+	getPage("collections/"+wire.Rows[0].Items[0].TargetID+"/page", &designed)
+	if len(designed.Rows) != 2 || len(designed.Rows[0].Items) != 1 || designed.Rows[0].Items[0].ID != movies {
+		t.Fatalf("the same layout must draw only from the selected collection: %+v", designed.Rows)
+	}
+
 }

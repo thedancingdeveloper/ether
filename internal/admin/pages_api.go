@@ -123,6 +123,8 @@ func pageSummaries(ctx context.Context, e RecommendationPages) ([]core.PageSumma
 		return nil, err
 	}
 	out := []core.PageSummary{summary(home.Page, home.Saved, "Home", 0, "", "", []string{"vela", "plex", "mediaBrowser", "silo"})}
+	collection, saved := e.Page(ctx, core.PageCollection)
+	out = append(out, summary(collection, saved, "Collection pages", 0, "", "watch", []string{"vela"}))
 	for _, l := range home.Libraries {
 		for i, t := range l.RowsTabs {
 			key := core.LibraryPage(l.ID, t.Key)

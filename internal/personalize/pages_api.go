@@ -18,12 +18,14 @@ import (
 // library behind it and the viewers with changes.
 func (e *Engine) PageDocument(ctx context.Context, key core.PageKey) (core.PageDocument, error) {
 	if !key.Valid() {
-		return core.PageDocument{}, &ValidationError{Problems: []Problem{{"page", "must be home or library:<id>/<tab>"}}}
+		return core.PageDocument{}, &ValidationError{Problems: []Problem{{"page", "must be home, collection or library:<id>/<tab>"}}}
 	}
 	p, saved := e.Page(ctx, key)
 	doc := core.PageDocument{Page: p, Saved: saved, ViewersWithChanges: []core.ViewerChanges{}, DefaultLength: e.opts.MaxHomeRows}
-	libs := e.pageLibraries(ctx)
-	if id, _, ok := key.Library(); ok {
+	if key == core.PageCollection {
+		doc.DefaultLength = e.opts.MaxSectionRows
+	} else if id, _, ok := key.Library(); ok {
+		libs := e.pageLibraries(ctx)
 		doc.DefaultLength = e.opts.MaxSectionRows
 		for i := range libs {
 			if libs[i].ID == id {
@@ -32,7 +34,7 @@ func (e *Engine) PageDocument(ctx context.Context, key core.PageKey) (core.PageD
 			}
 		}
 	} else {
-		doc.Libraries = libs
+		doc.Libraries = e.pageLibraries(ctx)
 	}
 	for _, v := range p.Variants {
 		doc.ViewersWithChanges = append(doc.ViewersWithChanges, core.ViewerChanges{ID: v.Viewer, Changes: len(v.Rows)})
@@ -54,7 +56,21 @@ func (e *Engine) pageLibraries(ctx context.Context) []core.PageLibrary {
 // the page's libraries can feed it, and how many rows of it the page has.
 func (e *Engine) PageSources(ctx context.Context, key core.PageKey) (core.PageSources, error) {
 	if !key.Valid() {
-		return core.PageSources{}, &ValidationError{Problems: []Problem{{"page", "must be home or library:<id>/<tab>"}}}
+		return core.PageSources{}, &ValidationError{Problems: []Problem{{"page", "must be home, collection or library:<id>/<tab>"}}}
+	}
+	if key == core.PageCollection {
+		p, _ := e.Page(ctx, key)
+		out := core.PageSources{Sources: []core.PageSource{}, Libraries: []core.PageLibrary{}}
+		for _, s := range collectionPageSources() {
+			ps := core.PageSource{RowSourceInfo: s, Available: true}
+			for _, row := range p.Rows {
+				if row.Source.Kind == s.Kind {
+					ps.Used++
+				}
+			}
+			out.Sources = append(out.Sources, ps)
+		}
+		return out, nil
 	}
 	libs := e.pageLibraries(ctx)
 	pageLibs := libs

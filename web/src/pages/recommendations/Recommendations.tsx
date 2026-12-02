@@ -528,14 +528,16 @@ function PageRowView({
           <AlertTriangle size={12} /> {f}
         </p>
       ))}
-      <RowBody
-        row={r}
-        showRating={showRating}
-        style={pageRow?.look.style}
-        card={pageRow?.look.card}
-        numbered={pageRow?.look.numbered ?? undefined}
-        pluginName={pluginName}
-      />
+      {r.kind.startsWith("collection-") && r.kind !== "collection-cards" ? null : (
+        <RowBody
+          row={r}
+          showRating={showRating}
+          style={pageRow?.look.style}
+          card={pageRow?.look.card}
+          numbered={pageRow?.look.numbered ?? undefined}
+          pluginName={pluginName}
+        />
+      )}
     </section>
   );
 }
@@ -809,6 +811,7 @@ export default function Recommendations() {
   const editingViewer = editingFor != null ? (viewerById.get(editingFor) ?? null) : null;
   const previewViewer = previewAs != null ? (viewerById.get(previewAs) ?? null) : null;
   const summary = pages.data?.find((p) => p.key === pageKey);
+  const collectionPage = pageKey === "collection";
   const pageLibrary = doc.data?.library ?? null;
   const libraries = useMemo(
     () => doc.data?.libraries ?? sources.data?.libraries ?? (pageLibrary ? [pageLibrary] : []),
@@ -819,12 +822,41 @@ export default function Recommendations() {
   const isLibraryPage = Boolean(pageLibrary) || (pageKey ?? "").startsWith("library:");
   const pageSources = useMemo(() => {
     return sources.data?.sources.map((source) => {
+      if (collectionPage) {
+        const labels: Record<string, string> = {
+          Recent: t("Recent"),
+          Popular: t("Popular"),
+          "Top rated": t("Top rated"),
+          Genre: t("Genre"),
+          "Date to use": t("Date to use"),
+          "Release date": t("Release date"),
+          "Date added to Ether": t("Date added to Ether"),
+          Days: t("Days"),
+          Titles: t("Titles"),
+          "Movies and series": t("Movies and series"),
+          Movies: t("Movies"),
+          Series: t("Series"),
+          "Minimum rating out of 10": t("Minimum rating out of 10"),
+        };
+        return {
+          ...source,
+          title: labels[source.title] ?? source.title,
+          params: source.params?.map((param) => ({
+            ...param,
+            label: labels[param.label] ?? param.label,
+            choices: param.choices?.map((choice) => ({
+              ...choice,
+              label: labels[choice.label] ?? choice.label,
+            })),
+          })),
+        };
+      }
       const title = availabilityTitle(source.kind);
       return title
         ? { ...source, title, description: t("Titles that just became playable here.") }
         : source;
     });
-  }, [sources.data, locale]);
+  }, [sources.data, locale, collectionPage]);
   const sourceByKind = useMemo(
     () => new Map((pageSources ?? []).map((source) => [source.kind, source])),
     [pageSources],
@@ -1472,7 +1504,12 @@ export default function Recommendations() {
     return true;
   };
   const resetPage = async () => {
-    const done = await withTemplate((p, tpl) => ({ ...tpl, key: p.key, revision: p.revision }));
+    const done = await withTemplate((p, tpl) => ({
+      ...tpl,
+      key: p.key,
+      revision: p.revision,
+      openCollectionCards: p.openCollectionCards,
+    }));
     if (!done) return;
     setConfirmReset(false);
     toast.success(t("Default rows are in the draft: save the page to keep them"));
@@ -1489,11 +1526,15 @@ export default function Recommendations() {
         const current = p.key === pageKey;
         const kept = current ? draft : peekDraft(p.key);
         const edited = current ? dirty : Boolean(kept);
+        const name = p.key === "collection" ? t("Collection pages") : p.name;
         const pageMode = kept ? kept.mode : p.mode;
         return {
           value: p.key,
-          label: edited ? `${p.name} •` : p.name,
-          group: p.key === PAGE_HOME ? t("Everywhere") : experienceLabel(p.experience),
+          label: edited ? `${name} •` : name,
+          group:
+            p.key === PAGE_HOME || p.key === "collection"
+              ? t("Everywhere")
+              : experienceLabel(p.experience),
           icon: p.key === PAGE_HOME ? <Sparkles size={14} /> : <Library size={14} />,
           hint: [
             current && onPage != null
@@ -1541,7 +1582,9 @@ export default function Recommendations() {
   ];
 
   // ---- layout ------------------------------------------------------------------------
-  const pageName = summary?.name ?? (pageKey === PAGE_HOME ? t("Home") : t("This page"));
+  const pageName = collectionPage
+    ? t("Collection pages")
+    : (summary?.name ?? (pageKey === PAGE_HOME ? t("Home") : t("This page")));
   const viewerChanges = editingFor != null && draft ? changeCount(draft, editingFor) : 0;
 
   const actions = (
@@ -1597,7 +1640,9 @@ export default function Recommendations() {
               onClick={() => setQuery({ page: p.key })}
               className="flex w-full items-center justify-between rounded-xl border border-border bg-surface px-4 py-3 text-left hover:border-primary"
             >
-              <span className="font-medium text-fg">{p.name}</span>
+              <span className="font-medium text-fg">
+                {p.key === "collection" ? t("Collection pages") : p.name}
+              </span>
               <ChevronRight size={16} className="text-fg-subtle" />
             </button>
           ))}
@@ -1644,6 +1689,24 @@ export default function Recommendations() {
         dials={editingFor == null && !curated}
       />
     </div>
+  ) : null;
+  const collectionSettings = draft ? (
+    <Line
+      label={t("Open collection cards as pages in Vela")}
+      hint={t(
+        "Use this layout for every collection card. Viewers can still choose See all for the full grid.",
+      )}
+    >
+      <Switch
+        aria-label={t("Open collection cards as pages in Vela")}
+        checked={Boolean(draft.openCollectionCards)}
+        disabled={editingFor != null}
+        onChange={(e) => {
+          const openCollectionCards = e.currentTarget.checked;
+          update((p) => ({ ...p, openCollectionCards }));
+        }}
+      />
+    </Line>
   ) : null;
   const settingsBody = draft ? (
     <div className="space-y-5">
@@ -1950,6 +2013,11 @@ export default function Recommendations() {
 
   const pageView = (
     <div>
+      {collectionPage ? (
+        <p className="mb-3 text-sm text-fg-muted">
+          {t("These rows fill with titles from the collection a viewer opens.")}
+        </p>
+      ) : null}
       {editingFor != null || previewViewer ? (
         <p
           className={cn(
@@ -2207,16 +2275,22 @@ export default function Recommendations() {
         }
       >
         <div className="space-y-4">
-          <SubtabNav
-            ariaLabel={t("Page settings")}
-            active={settingsTab}
-            onSelect={(k) => setSettingsTab(k as "settings" | "tuning")}
-            tabs={[
-              { key: "settings", label: t("Settings") },
-              { key: "tuning", label: t("Tuning") },
-            ]}
-          />
-          {settingsTab === "tuning" ? tuningBody : settingsBody}
+          {collectionPage ? null : (
+            <SubtabNav
+              ariaLabel={t("Page settings")}
+              active={settingsTab}
+              onSelect={(k) => setSettingsTab(k as "settings" | "tuning")}
+              tabs={[
+                { key: "settings", label: t("Settings") },
+                { key: "tuning", label: t("Tuning") },
+              ]}
+            />
+          )}
+          {collectionPage
+            ? collectionSettings
+            : settingsTab === "tuning"
+              ? tuningBody
+              : settingsBody}
         </div>
       </Drawer>
       <RowDrawer

@@ -622,9 +622,9 @@ function ParamControl({
   }
   if (param.type === "text") {
     return (
-      <Line label={t("Collection name starts with")}>
+      <Line label={param.key === "genre" ? param.label : t("Collection name starts with")}>
         <Input
-          aria-label={t("Collection name starts with")}
+          aria-label={param.key === "genre" ? param.label : t("Collection name starts with")}
           value={value}
           maxLength={param.max}
           disabled={disabled}
@@ -1171,18 +1171,20 @@ function LookSection({
               />
             </Line>
           ) : null}
-          <Line label={t("Titles other rows show")}>
-            <Segmented
-              ariaLabel={t("Titles other rows show")}
-              size="sm"
-              value={look.keepWhole ? "keep" : "skip"}
-              onChange={(v) => patch({ keepWhole: v === "keep" })}
-              options={[
-                { value: "skip", label: t("Skip them") },
-                { value: "keep", label: t("Keep this row whole") },
-              ]}
-            />
-          </Line>
+          {source.kind.startsWith("collection-") ? null : (
+            <Line label={t("Titles other rows show")}>
+              <Segmented
+                ariaLabel={t("Titles other rows show")}
+                size="sm"
+                value={look.keepWhole ? "keep" : "skip"}
+                onChange={(v) => patch({ keepWhole: v === "keep" })}
+                options={[
+                  { value: "skip", label: t("Skip them") },
+                  { value: "keep", label: t("Keep this row whole") },
+                ]}
+              />
+            </Line>
+          )}
         </>
       ) : null}
     </Section>
@@ -1999,7 +2001,10 @@ export function RowDrawer({
                   />
                 </Line>
               </Section>
-              {ctx.library === null && source && source.kind !== "collection-cards" ? (
+              {ctx.pageKey !== "collection" &&
+              ctx.library === null &&
+              source &&
+              source.kind !== "collection-cards" ? (
                 <LibrariesSection
                   row={row}
                   source={source}

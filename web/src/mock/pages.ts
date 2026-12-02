@@ -425,10 +425,12 @@ export function createPagesMock(deps: Deps) {
     ];
   const pageKeys = () => [
     "home",
+    "collection",
     ...libs().flatMap((l) => tabsOf(l).map((t) => `library:${l.id}/${t.key}`)),
   ];
   const pageName = (key: string) => {
     if (key === "home") return "Home";
+    if (key === "collection") return "Collection pages";
     const l = libOf(key);
     const tab = l && tabsOf(l).find((t) => key.endsWith(`/${t.key}`));
     return l ? `${l.name} › ${tab?.label ?? "Recommendations"}` : key;
@@ -443,6 +445,26 @@ export function createPagesMock(deps: Deps) {
       look: extra.look ?? {},
       placement: extra.placement ?? { mode: "show", audience: { mode: "everyone" } },
     });
+    if (key === "collection") {
+      return {
+        key,
+        mode: "curated",
+        length: {},
+        picks: false,
+        revision: 0,
+        rows: [
+          row("collection-recent"),
+          row("collection-popular", {
+            name: "Popular movies",
+            source: { kind: "collection-popular", params: { media: "movie" } },
+          }),
+          row("collection-popular", {
+            name: "Popular series",
+            source: { kind: "collection-popular", params: { media: "show" } },
+          }),
+        ],
+      };
+    }
     if (key === "home") {
       const kid = deps.viewers().find((v) => v.id === KID);
       const col = deps.collections()[0];
@@ -585,6 +607,72 @@ export function createPagesMock(deps: Deps) {
     const { page } = current(key);
     const used = new Map<string, number>();
     for (const r of page.rows) used.set(r.source.kind, (used.get(r.source.kind) ?? 0) + 1);
+    if (key === "collection") {
+      const media = {
+        key: "media",
+        label: "Titles",
+        type: "choice" as const,
+        default: "all",
+        choices: [
+          { value: "all", label: "Movies and series" },
+          { value: "movie", label: "Movies" },
+          { value: "show", label: "Series" },
+        ],
+      };
+      const sources: PageSource[] = [
+        {
+          kind: "collection-recent",
+          title: "Recent",
+          group: "new",
+          params: [
+            {
+              key: "date",
+              label: "Date to use",
+              type: "choice",
+              default: "release",
+              choices: [
+                { value: "release", label: "Release date" },
+                { value: "added", label: "Date added to Ether" },
+              ],
+            },
+            { key: "days", label: "Days", type: "count", default: "30", min: 1, max: 365 },
+            media,
+          ],
+        },
+        { kind: "collection-popular", title: "Popular", group: "top", params: [media] },
+        {
+          kind: "collection-rated",
+          title: "Top rated",
+          group: "top",
+          params: [
+            {
+              key: "rating",
+              label: "Minimum rating out of 10",
+              type: "count",
+              default: "7",
+              min: 1,
+              max: 10,
+            },
+            media,
+          ],
+        },
+        {
+          kind: "collection-genre",
+          title: "Genre",
+          group: "browse",
+          params: [{ key: "genre", label: "Genre", type: "text", required: true, max: 80 }, media],
+        },
+      ].map((source): PageSource => ({
+        ...(source as Pick<PageSource, "kind" | "title" | "group" | "params">),
+        description: "",
+        personal: false,
+        look: {},
+        available: true,
+        libraries: [],
+        used: used.get(source.kind) ?? 0,
+      }));
+      return { sources, libraries: [] };
+    }
     const sources: PageSource[] = builtinSources().map((s) => {
       const fits = pageLibs.filter((l) => (s.needs ?? []).every((n) => capsOf(l).includes(n)));
       const missingMetadata =
@@ -630,6 +718,8 @@ export function createPagesMock(deps: Deps) {
   }
 
   function sourceInfo(kind: string) {
+    if (kind.startsWith("collection-") && kind !== "collection-cards")
+      return sourcesFor("collection").sources.find((s) => s.kind === kind);
     return builtinSources().find((s) => s.kind === kind);
   }
 
@@ -830,16 +920,17 @@ export function createPagesMock(deps: Deps) {
           },
           title: titleFor(r, libName, key),
           kind: r.source.kind,
-          items: surface
-            ? []
-            : r.source.kind === "collection-cards"
-              ? collectionCards(r, perRow)
-              : items(
-                  `${r.id}${r.source.kind}${JSON.stringify(r.source.params)}${l?.id ?? ""}`,
-                  l ?? pageLib,
-                  kid,
-                  perRow,
-                ),
+          items:
+            surface || key === "collection"
+              ? []
+              : r.source.kind === "collection-cards"
+                ? collectionCards(r, perRow)
+                : items(
+                    `${r.id}${r.source.kind}${JSON.stringify(r.source.params)}${l?.id ?? ""}`,
+                    l ?? pageLib,
+                    kid,
+                    perRow,
+                  ),
         };
       });
       if (mode === "curated") {
@@ -1034,9 +1125,11 @@ export function createPagesMock(deps: Deps) {
           rowCount: page.rows.length,
           saved: isSaved,
           apps:
-            l?.experience === "listen"
-              ? ["vela", "plex", "mediaBrowser"]
-              : ["plex", "mediaBrowser", "vela", "silo"],
+            key === "collection"
+              ? ["vela"]
+              : l?.experience === "listen"
+                ? ["vela", "plex", "mediaBrowser"]
+                : ["plex", "mediaBrowser", "vela", "silo"],
         };
       });
       return ok(out);
@@ -1075,6 +1168,7 @@ export function createPagesMock(deps: Deps) {
     }
     if (sub === "sources" && method === "GET") return ok(sourcesFor(key));
     if (sub === "template" && method === "GET") {
+      if (key === "collection") return ok(seeded(key));
       // The page's default rows: Continue Watching pinned first, the rest Auto.
       const everyone = { mode: "everyone" as const };
       const tpl: RowPage = {

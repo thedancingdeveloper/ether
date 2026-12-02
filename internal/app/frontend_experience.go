@@ -803,6 +803,9 @@ func (a *App) newSurfaceExperience(protocol core.Protocol, artwork ...frontend.A
 			return core.WithLocalResponse(catalog.WithReadWaitBudget(ctx, 0))
 		}
 	}
+	if protocol == "vela" {
+		deps.CollectionLayout = a.personalize
+	}
 	service, err := experience.NewService(deps)
 	if err != nil {
 		return nil, err

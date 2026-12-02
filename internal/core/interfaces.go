@@ -479,12 +479,18 @@ type CollectionCardHeaders interface {
 }
 
 type CollectionCardMember struct {
-	Position int64
-	Key      RatingKey
+	Position       int64
+	Key            RatingKey
+	CatalogAddedAt time.Time
 }
 
 type CollectionCardMembers interface {
 	CollectionCardPage(ctx context.Context, viewer *User, key RatingKey, after int64, offset, limit int) ([]CollectionCardMember, string, error)
+}
+
+// CollectionLayoutMembers reads the bounded members of an owner collection card.
+type CollectionLayoutMembers interface {
+	CollectionLayoutMembers(context.Context, *User, RatingKey) (Collection, []CollectionCardMember, error)
 }
 
 // CollectionPlaceholder resolves a future title only through a visible,
