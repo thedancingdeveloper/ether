@@ -10,9 +10,7 @@ import (
 func TestAudioFallbackCache(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	m := &Manager{
-		deps: Deps{
-			Now: func() time.Time { return now },
-		},
+		now: func() time.Time { return now },
 	}
 
 	const (
