@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/aiolib"
 	"github.com/braedonsaunders/ether/internal/collections"
@@ -83,7 +84,10 @@ func (a *App) syncArrSourceLibrary(ctx context.Context, src aiolib.ArrSyncSource
 		}
 	}
 
-	now := parityClock()()
+	now := time.Now().UTC()
+	if clock := parityClock(); clock != nil {
+		now = clock()
+	}
 	importColl := func(collID int64) (int64, error) {
 		tx, terr := a.db.BeginTx(ctx, nil)
 		if terr != nil {
