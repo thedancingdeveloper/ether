@@ -368,6 +368,7 @@ func kindLabel(kind string) (string, bool) {
 // apiRequest is one provider API call.
 type apiRequest struct {
 	retryDelay *time.Duration
+	reply      *apiReply // when set, receives the response status and headers
 	pace       *accountPacer
 	retry      bool
 	paced      bool
@@ -377,6 +378,12 @@ type apiRequest struct {
 	form       url.Values // urlencoded body
 	body       io.Reader  // raw body (with contentType)
 	ctype      string
+}
+
+// apiReply is the status and headers of a provider response.
+type apiReply struct {
+	status int
+	header http.Header
 }
 
 type diagnosticKey struct{}
@@ -541,6 +548,9 @@ func call(ctx context.Context, hc *http.Client, base string, r apiRequest, auth 
 	}
 	if r.retryDelay != nil {
 		*r.retryDelay, _ = retryafter.Parse(resp.Header.Get("Retry-After"), time.Now(), maxBackoff)
+	}
+	if r.reply != nil {
+		*r.reply = apiReply{status: resp.StatusCode, header: resp.Header}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
