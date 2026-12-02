@@ -85,13 +85,14 @@ func (a *fakeArtwork) RoundTrip(r *http.Request) (*http.Response, error) {
 // Catalog
 
 type fakeCatalog struct {
-	state    *fakeState
-	mu       sync.Mutex
-	titles   map[core.RatingKey]core.Title
-	children map[core.RatingKey][]core.RatingKey
-	facets   map[string][]core.FacetValue
-	lastQ    core.BrowseQuery
-	failOnce map[core.RatingKey]bool // the next Get of these keys fails
+	state     *fakeState
+	mu        sync.Mutex
+	titles    map[core.RatingKey]core.Title
+	children  map[core.RatingKey][]core.RatingKey
+	facets    map[string][]core.FacetValue
+	lastQ     core.BrowseQuery
+	failOnce  map[core.RatingKey]bool // the next Get of these keys fails
+	browseErr error                   // Browse fails with it when set
 }
 
 func (c *fakeCatalog) StoredTitle(ctx context.Context, k core.RatingKey) (*core.Title, error) {
@@ -183,6 +184,9 @@ func (c *fakeCatalog) Browse(_ context.Context, q core.BrowseQuery) (core.Page, 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.lastQ = q
+	if c.browseErr != nil {
+		return core.Page{}, c.browseErr
+	}
 	var all []core.Title
 	for _, t := range c.titles {
 		if !fakeFilterMatch(t, q.Filter) || !c.matchGroup(t, q.Filter.Group) {

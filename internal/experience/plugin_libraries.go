@@ -1022,6 +1022,33 @@ func (s *Service) pluginCursorScope(ctx context.Context, scope string) string {
 // a ref and a sort value, far smaller than the 500 full items Browse steps use.
 const pluginSkipStep = 5000
 
+// Per-request budgets for reaching a deep page. A request that spends one
+// returns frontend.ErrPageScanBudget after storing its checkpoint; the retry
+// resumes from it, so each retry advances by at least the budget.
+const (
+	// pluginSkipRowBudget is how many rows one request may pass by key alone
+	// (SkipBrowse). It is far above the deepest page a library has (21,600 is
+	// the deepest one measured), so a key-only skip finishes in one request.
+	pluginSkipRowBudget = 250_000
+	// pluginFallbackRowBudget is how many rows one request may load in full
+	// while paging to an offset with Browse: the walk used for sorts the key
+	// skip declines, for adapters without it, and for child lists.
+	pluginFallbackRowBudget = 5_000
+)
+
+// pluginDeepPageBudgetExhausted is the one answer for a deep page whose walk
+// spent its request budget: reached is the offset the walk checkpointed at and
+// wanted the offset the page starts at. Every budget stop goes through it so
+// the answer can be changed in one place; today it is the retryable
+// frontend.ErrPageScanBudget, which the Plex frontend answers with 503 and
+// Retry-After.
+func (s *Service) pluginDeepPageBudgetExhausted(ctx context.Context, walk string, reached, wanted int) error {
+	if s.d.Log != nil {
+		s.d.Log.DebugContext(ctx, "deep plugin page walk spent its request budget", "walk", walk, "reached", reached, "wanted", wanted)
+	}
+	return frontend.ErrPageScanBudget
+}
+
 // pluginCatalogRulesApply reports whether catalogue viewer rules can judge
 // any title q may return. They judge only movie and show titles (see
 // libraryfilter.Filter.MatchedHideRule), so a query that reads only other
@@ -1272,8 +1299,12 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 		stepQ.NoTotal = true
 		stepQ.CheapTotal = false
 		skipper, _ := s.d.PluginLibraries.(PluginBrowseSkipper)
+		skipBudget := pluginSkipRowBudget
 		for skipper != nil && curOffset < offset {
-			step := min(offset-curOffset, pluginSkipStep)
+			if skipBudget <= 0 {
+				return core.Page{}, s.pluginDeepPageBudgetExhausted(ctx, "skip", curOffset, offset)
+			}
+			step := min(offset-curOffset, pluginSkipStep, skipBudget)
 			next, skipped, ok, err := skipper.SkipBrowse(ctx, lib, stepQ, cursor, step)
 			if err != nil && ctx.Err() != nil {
 				return core.Page{}, err
@@ -1285,13 +1316,18 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 				return core.Page{Items: []core.Title{}, Total: curOffset + skipped, TotalExact: true}, nil
 			}
 			curOffset += skipped
+			skipBudget -= skipped
 			cursor = next
 			if s.pluginCursors != nil {
 				s.pluginCursors.put(prefix, curOffset, cursor)
 			}
 		}
+		fallbackBudget := pluginFallbackRowBudget
 		for curOffset < offset {
-			step := min(offset-curOffset, 500)
+			if fallbackBudget <= 0 {
+				return core.Page{}, s.pluginDeepPageBudgetExhausted(ctx, "browse", curOffset, offset)
+			}
+			step := min(offset-curOffset, 500, fallbackBudget)
 			page, err := s.d.PluginLibraries.Browse(ctx, lib, stepQ, cursor, step)
 			if err != nil {
 				return core.Page{}, err
@@ -1300,6 +1336,7 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 				return core.Page{Items: []core.Title{}, Total: curOffset + len(page.Items), TotalExact: true}, nil
 			}
 			curOffset += len(page.Items)
+			fallbackBudget -= len(page.Items)
 			cursor = page.NextCursor
 			if s.pluginCursors != nil {
 				s.pluginCursors.put(prefix, curOffset, cursor)
@@ -1446,8 +1483,12 @@ func (s *Service) pluginChildren(ctx context.Context, v *core.User, parent core.
 				curOffset = at
 			}
 		}
+		fallbackBudget := pluginFallbackRowBudget
 		for curOffset < offset {
-			step := min(offset-curOffset, 500)
+			if fallbackBudget <= 0 {
+				return core.Page{}, s.pluginDeepPageBudgetExhausted(ctx, "children", curOffset, offset)
+			}
+			step := min(offset-curOffset, 500, fallbackBudget)
 			page, err := fetchChildren(cursor, step)
 			if err != nil {
 				return core.Page{}, err
@@ -1456,6 +1497,7 @@ func (s *Service) pluginChildren(ctx context.Context, v *core.User, parent core.
 				return core.Page{Items: []core.Title{}, Total: page.Total}, nil
 			}
 			curOffset += len(page.Items)
+			fallbackBudget -= len(page.Items)
 			cursor = page.NextCursor
 			if s.pluginCursors != nil {
 				s.pluginCursors.put(prefix, curOffset, cursor)

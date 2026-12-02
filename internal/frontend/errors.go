@@ -33,6 +33,13 @@ var ErrRowViewStale = errors.New("frontend: row view snapshot expired or changed
 // ErrLiveGuideStale asks the caller to restart a changed guide snapshot.
 var ErrLiveGuideStale = errors.New("frontend: live guide snapshot changed")
 
+// ErrPageScanBudget reports that a deep library page needs more work than one
+// request may do. The progress is kept: the walk stored its checkpoint before
+// returning, so retrying the same request continues from there and a bounded
+// number of retries reaches the page. It is not a failure of the library; a
+// frontend answers it with its retryable "try again" status.
+var ErrPageScanBudget = errors.New("frontend: page scan budget spent, retry to continue")
+
 // ErrStreamLimit identifies exhausted playback admission.
 var ErrStreamLimit = core.ErrStreamLimit
 
