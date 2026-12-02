@@ -449,6 +449,7 @@ export interface EtherConfig {
     ownerUsername: string;
     claimed: boolean;
     usePlexMetadata?: boolean | null;
+    disableWebhooks?: boolean;
     remoteAccess: boolean;
     useUpnp: boolean;
     publicPort: number;

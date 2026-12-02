@@ -371,6 +371,7 @@ type App struct {
 	screenPublish      *screens.PublishStore
 	agentRT            *agentRuntime
 	eventBus           *events.Bus
+	plexWebhooks       *plextv.WebhookDelivery
 	eventRegistry      *events.Registry
 	systemEvents       *systemEventHooks
 	flowsRT            *flowsRuntime

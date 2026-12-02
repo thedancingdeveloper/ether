@@ -199,6 +199,8 @@ type Deps struct {
 	// PlexAuth drives wizard step 1 (plex.tv PIN sign-in and claim).
 	PlexAuth PlexAuth
 
+	PlexWebhookStatus func() string
+
 	// SignIn powers "Sign in with Plex" on the admin login screen.
 	SignIn SignIn
 	// PlexOwnerConfigured reports whether the active owner has a Plex identity

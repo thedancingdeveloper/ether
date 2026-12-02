@@ -19,7 +19,7 @@ import { SaveBar, useDraft } from "../../components/SaveBar";
 import { SettingsRow } from "../../components/SettingsRow";
 import { t, tx } from "../../i18n";
 import { ApiError, api, apiFetch, errorMessage } from "../../lib/api";
-import { useAsync } from "../../lib/hooks";
+import { useAsync, useInterval } from "../../lib/hooks";
 import type { EtherConfig } from "../../lib/types";
 import { SchemaField, type FieldDef } from "../settings/SchemaForm";
 import * as schema from "../settings/schema";
@@ -466,6 +466,7 @@ export function PlexApp({
       {active === "account" ? (
         <>
           <PlexMetadata claimed={plexAccountClaimed(plex)} />
+          <PlexWebhooks plex={plex} onSaved={config.reload} />
           <OptionGroup
             group={compatibility}
             value={draft.plex}
@@ -592,6 +593,71 @@ function PlexMetadata({ claimed }: { claimed: boolean }) {
                 body: JSON.stringify({ usePlexMetadata: next }),
               })
                 .then(() => setSaved(next))
+                .catch((err) => toast.error(t("Couldn't save"), { description: errorMessage(err) }))
+                .finally(() => setSaving(false));
+            }}
+          />
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+type PlexWebhookStatus = "disabled" | "unclaimed" | "waiting" | "unavailable" | "empty" | "ready";
+
+function PlexWebhooks({
+  plex,
+  onSaved,
+}: {
+  plex: EtherConfig["plex"];
+  onSaved: () => Promise<void>;
+}) {
+  const claimed = plexAccountClaimed(plex);
+  const [saving, setSaving] = useState(false);
+  const on = !plex.disableWebhooks;
+  const status = useAsync(
+    (signal) =>
+      claimed && on
+        ? apiFetch<{ webhooks: PlexWebhookStatus }>("/plex/status", { signal })
+        : Promise.resolve(undefined),
+    [claimed, on, plex.ownerPlexId],
+  );
+  useInterval(() => void status.reload(), claimed && on ? 15_000 : null);
+
+  let description = t("Ether checks your Plex account when playback starts.");
+  if (!claimed) {
+    description = t("Claim this server to use Plex webhooks.");
+  } else if (!on || status.data?.webhooks === "disabled") {
+    description = t("Webhook delivery is off.");
+  } else if (status.data?.webhooks === "unavailable") {
+    description = t(
+      "Ether couldn't read your Plex webhooks. Check your Plex account and Plex Pass. No webhooks are sent.",
+    );
+  } else if (status.data?.webhooks === "empty") {
+    description = t("There are no webhook URLs in your Plex account.");
+  } else if (status.data?.webhooks === "ready") {
+    description = t("Playback notifications go to the webhook URLs saved in your Plex account.");
+  }
+
+  return (
+    <SettingsSection title={t("Webhooks")}>
+      <SettingsRow
+        setting="send-plex-webhooks"
+        title={t("Send Plex webhooks")}
+        description={description}
+        control={
+          <Switch
+            aria-label={t("Send Plex webhooks")}
+            checked={on}
+            disabled={!claimed || saving}
+            onChange={(e) => {
+              const next = e.currentTarget.checked;
+              setSaving(true);
+              void apiFetch("/config/plex", {
+                method: "PUT",
+                body: JSON.stringify({ disableWebhooks: !next }),
+              })
+                .then(onSaved)
                 .catch((err) => toast.error(t("Couldn't save"), { description: errorMessage(err) }))
                 .finally(() => setSaving(false));
             }}

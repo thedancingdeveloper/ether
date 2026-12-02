@@ -282,6 +282,9 @@ func (h *Handler) handlePlexStatus(w http.ResponseWriter, r *http.Request) {
 		"ownerPlexId":   cfg.Plex.OwnerPlexID,
 		"detail":        h.safeStatus(r, func(context.Context) any { return h.deps.PlexAuth.Status() }),
 	}
+	if h.deps.PlexWebhookStatus != nil {
+		out["webhooks"] = h.deps.PlexWebhookStatus()
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

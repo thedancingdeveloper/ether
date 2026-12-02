@@ -274,6 +274,7 @@ type Plex struct {
 	// apps still display Plex's own rating. Date-added stays the catalogue
 	// release/air date.
 	UsePlexMetadata *bool `json:"usePlexMetadata,omitempty"`
+	DisableWebhooks bool  `json:"disableWebhooks,omitempty"`
 	// Delivery is how a direct-play media route reaches the client: "relay"
 	// (default) streams the bytes through Ether; "redirect" answers an
 	// eligible TorBox part read with a temporary file URL after admission.

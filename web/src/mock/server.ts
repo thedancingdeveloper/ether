@@ -4893,6 +4893,14 @@ export function createFakeServer(opts: FakeOptions = {}) {
           requiredComplete: true,
           steps: [],
         });
+      case "GET /plex/status":
+        return json({
+          webhooks: state.config.plex.disableWebhooks
+            ? "disabled"
+            : state.config.plex.claimed
+              ? "ready"
+              : "unclaimed",
+        });
       case "POST /plex/pin":
         return json({ id: "pin1", code: "WXYZ", authUrl: "https://app.plex.tv/auth#?code=WXYZ" });
       case "POST /plex/claim":

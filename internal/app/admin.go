@@ -91,6 +91,8 @@ func (a *App) buildAdmin() http.Handler {
 		Version:          a.opts.Version,
 		PlexAuth:         &plexAuth{app: a, pins: map[string]*plextv.PIN{}},
 		SignIn:           &plexSignIn{app: a, pins: map[string]*plextv.PIN{}},
+
+		PlexWebhookStatus: a.plexWebhookStatus,
 		PlexOwnerConfigured: func() bool {
 			viewer := a.users.ActivePlexUserByPlexID(a.users.OwnerPlexID())
 			return viewer != nil && viewer.IsOwner
