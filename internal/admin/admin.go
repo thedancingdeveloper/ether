@@ -498,7 +498,12 @@ func (h *Handler) shouldDebugLogRequest(r *http.Request) bool {
 		return false
 	}
 	// Exclude /api/logs* to avoid recursive log spam when viewing or streaming logs.
-	return r.URL.Path != "/api/logs" && !strings.HasPrefix(r.URL.Path, "/api/logs/")
+	if r.URL.Path == "/api/logs" || strings.HasPrefix(r.URL.Path, "/api/logs/") {
+		return false
+	}
+	// Gate debug request logging on a verified owner context so unauthenticated
+	// and non-owner requests do not trigger debug middleware logs.
+	return h.isOwner(r, tokenFromRequest(r))
 }
 
 // serveAPIWithDebugLog logs only registered route patterns (never raw paths,

@@ -92,4 +92,23 @@ func TestRequestDebugLog(t *testing.T) {
 			t.Fatalf("expected non-API route not to emit admin: request log, got: %s", buf.String())
 		}
 	})
+
+	t.Run("does not log unauthenticated API requests", func(t *testing.T) {
+		buf.Reset()
+		r := req(http.MethodGet, "/ether/api/users/7", "")
+		serve(h, r)
+		if strings.Contains(buf.String(), "admin: request") {
+			t.Fatalf("expected unauthenticated request not to emit admin: request log, got: %s", buf.String())
+		}
+	})
+
+	t.Run("does not log non-owner API requests", func(t *testing.T) {
+		buf.Reset()
+		r := req(http.MethodGet, "/ether/api/users/7", "")
+		r.Header.Set("Authorization", "Bearer viewer-non-owner-token")
+		serve(h, r)
+		if strings.Contains(buf.String(), "admin: request") {
+			t.Fatalf("expected non-owner request not to emit admin: request log, got: %s", buf.String())
+		}
+	})
 }
