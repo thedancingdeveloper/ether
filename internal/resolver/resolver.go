@@ -336,6 +336,7 @@ type Service struct {
 	quality              config.Quality
 	catalogLang          string // catalogue metadata language ("en-US"): the server's language
 	debridCachedOnly     bool
+	pinUpkeep            bool // config.Availability.PinUpkeep (pin_upkeep.go)
 	videoTranscodingOff  bool
 	videoUnavailable     func() bool
 	remoteMaxBitrateKbps int
@@ -551,6 +552,7 @@ func (s *Service) UpdateConfig(cfg config.Config) {
 	s.quality = cfg.Quality
 	s.catalogLang = cfg.Catalog.Language
 	s.debridCachedOnly = cfg.Debrid.CachedOnly
+	s.pinUpkeep = cfg.Availability.PinUpkeep
 	s.videoTranscodingOff = cfg.Transcode.VideoTranscodingOff() || cfg.Transcode.VideoEncodeBlocked()
 	s.remoteMaxBitrateKbps = cfg.Transcode.RemoteMaxBitrateKbps
 	s.scorer, s.scorerErr = NewFormatScorer(cfg.Resolver.CustomFormats)

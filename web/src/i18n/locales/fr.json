@@ -1182,6 +1182,7 @@
   "m_033b4e5ea6b58e": "Restaurer une sauvegarde",
   "m_033c0e3f33af11": "{source} : {list}",
   "m_033d5430e592e3": "Partez d’un modèle, décrivez une idée, ou créez une collection de zéro.",
+  "m_033d838430bc5f": "Manquante",
   "m_033e1b29e527c4": "Port d’écoute",
   "m_033eaa02935eb0": "Chaque spectateur le voit la première fois qu’il lance un titre, puis plus jamais pour ce titre.",
   "m_033fe4a1feed79": "Choisissez quels titres de {name} apparaissent dans cette vue enregistrée.",
@@ -1905,6 +1906,7 @@
     "other": "{count} ans"
   },
   "m_053ec0411c08b6": "Retirer {folder}",
+  "m_05408944f78036": "Une fois par jour, quand rien n'est en lecture, lit la liste des torrents de chaque compte debrid et indique sur la page Épinglées si le torrent de chaque épingle préférée est toujours là. Lecture seule : elle n'ajoute, ne retire ni ne bloque jamais une version.",
   "m_054096f34be58c": "Sections Listes et alertes",
   "m_054284a7aa7b4e": "Les groupes que votre fournisseur ajoutera restent exclus jusqu’à ce que vous les incluiez ici.",
   "m_0542fa99e12a0f": "Films historiques",
@@ -6978,6 +6980,7 @@
   "m_133be4cc5ae18c": "Le jeton {id} cesse de fonctionner immédiatement. Les nœuds qui ont déjà rejoint ne sont pas affectés.",
   "m_133d99086ab5d9": "Activez-le dans Spectateurs",
   "m_133ffd3f53770a": "Rechercher dans la bibliothèque",
+  "m_1340cafc99fbae": "Vérifier les épingles préférées",
   "m_1340ce1b897abc": "Ordonnés par clé de corrélation",
   "m_1340e827526923": "Nouvelle source IPTV",
   "m_13411c6d3331c3": "Que doit contenir cette collection ?",

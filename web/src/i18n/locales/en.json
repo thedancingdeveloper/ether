@@ -1157,6 +1157,7 @@
   "m_033b4e5ea6b58e": "Restore a backup",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Start with a template, describe an idea, or build a collection from scratch.",
+  "m_033d838430bc5f": "Missing",
   "m_033e1b29e527c4": "Listening port",
   "m_033eaa02935eb0": "Each viewer sees it the first time they play a title, not again for that title.",
   "m_033fe4a1feed79": "Choose which titles from {name} appear in this saved view.",
@@ -1869,6 +1870,7 @@
     "other": "{count} years"
   },
   "m_053ec0411c08b6": "Remove {folder}",
+  "m_05408944f78036": "Once a day, while nothing plays, read each debrid account's torrent list and show on the Pinned page whether each preferred pin's torrent is still there. It only reads: it never adds, removes or blocks a release.",
   "m_054096f34be58c": "Lists and alerts sections",
   "m_054284a7aa7b4e": "Groups your provider adds later stay out until you include them here.",
   "m_0542fa99e12a0f": "Historical Movies",
@@ -6822,6 +6824,7 @@
   "m_133be4cc5ae18c": "Token {id} stops working right away. Nodes that already joined are not affected.",
   "m_133d99086ab5d9": "Turn it on in Viewers",
   "m_133ffd3f53770a": "Search Library",
+  "m_1340cafc99fbae": "Check preferred pins",
   "m_1340ce1b897abc": "Ordered by correlation key",
   "m_1340e827526923": "New IPTV source",
   "m_13411c6d3331c3": "What should this collection be?",

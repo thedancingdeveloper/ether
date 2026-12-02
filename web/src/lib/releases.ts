@@ -78,6 +78,7 @@ export interface ConsoleRelease {
 }
 
 type PinStatus = "" | "healthy" | "unhealthy" | "rejected" | "unavailable";
+export type PinUpkeep = "ready" | "missing" | "unknown";
 
 export interface Pin {
   titleKey: string;
@@ -90,6 +91,11 @@ export interface Pin {
   lastStatus?: PinStatus;
   lastReason?: string;
   lastCheckedAt?: string;
+  // While the daily check is on, upkeep marks a pin it checks (a preferred
+  // torrent pin), with what it last found.
+  upkeep?: boolean;
+  upkeepStatus?: PinUpkeep;
+  upkeepCheckedAt?: string;
 }
 
 export interface ConsoleSearch {
@@ -538,4 +544,10 @@ export const PIN_STATUS_LABEL = localized<Record<Exclude<PinStatus, "">, string>
   unhealthy: t("Failing"),
   rejected: t("Not playable here"),
   unavailable: t("Check failed"),
+}));
+
+export const PIN_UPKEEP_LABEL = localized<Record<PinUpkeep, string>>(() => ({
+  ready: t("Ready"),
+  missing: t("Missing"),
+  unknown: t("Unknown"),
 }));

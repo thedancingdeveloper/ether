@@ -489,10 +489,18 @@ func (r *registry) admit(ctx context.Context, user *core.User, id identity, clai
 // units (which replace their programme sources), oldest first, each tagged
 // with its node.
 func (r *registry) remoteSessions(ctx context.Context) []*core.PlaySession {
-	rows, err := r.remoteRows(ctx, r.db, r.liveNodes(ctx), true)
+	out, err := r.readRemoteSessions(ctx)
 	if err != nil {
 		r.warn("read other nodes' sessions", err)
-		return nil
+	}
+	return out
+}
+
+// readRemoteSessions is remoteSessions with the read error.
+func (r *registry) readRemoteSessions(ctx context.Context) ([]*core.PlaySession, error) {
+	rows, err := r.remoteRows(ctx, r.db, r.liveNodes(ctx), true)
+	if err != nil {
+		return nil, err
 	}
 	groups := map[string]bool{}
 	for _, u := range rows {
@@ -518,7 +526,7 @@ func (r *registry) remoteSessions(ctx context.Context) []*core.PlaySession {
 		}
 		return out[i].ID < out[j].ID
 	})
-	return out
+	return out, nil
 }
 
 // RemoteSessions returns the sessions other cluster nodes are serving, as
@@ -529,4 +537,14 @@ func (m *Manager) RemoteSessions(ctx context.Context) []*core.PlaySession {
 		return nil
 	}
 	return m.reg.remoteSessions(ctx)
+}
+
+// ReadRemoteSessions is RemoteSessions with the error when the other nodes'
+// sessions could not be read, so a caller that must not run during
+// playback can treat that as busy.
+func (m *Manager) ReadRemoteSessions(ctx context.Context) ([]*core.PlaySession, error) {
+	if m.reg == nil {
+		return nil, nil
+	}
+	return m.reg.readRemoteSessions(ctx)
 }

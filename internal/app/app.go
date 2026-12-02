@@ -223,6 +223,10 @@ type App struct {
 	// clusterFatal receives the error that ended this node's cluster
 	// membership (a duplicate node identity); nil on a standalone server.
 	clusterFatal chan error
+
+	// pinUpkeepNotBefore holds back preferred pin upkeep after a failed
+	// save (pin_upkeep.go).
+	pinUpkeepNotBefore atomic.Int64
 	// dbAvail is this node's view of shared-database reachability: the
 	// heartbeat and the outboxes that hold progress, resume and play
 	// records through an outage report to it. Nil on a standalone server.
@@ -1046,6 +1050,7 @@ func (a *App) Run(ctx context.Context) error {
 	background.start(func() { a.cluster.RunAsLeader(ctx, "favorite episode alerts", a.runFavoriteEpisodeAlerts) })
 	background.start(func() { a.cluster.RunAsLeader(ctx, "viewer push delivery", a.runViewerPush) })
 	background.start(func() { a.cluster.RunAsLeader(ctx, "quality profile sync", a.runQualitySync) })
+	background.start(func() { a.cluster.RunAsLeader(ctx, "preferred pin upkeep", a.runPinUpkeep) })
 	if a.clustered() {
 		background.start(func() { a.sampleHealth(ctx) })
 	}

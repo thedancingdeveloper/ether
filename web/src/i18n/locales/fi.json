@@ -1157,6 +1157,7 @@
   "m_033b4e5ea6b58e": "Palauta varmuuskopio",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Aloita mallista, kuvaile idea tai rakenna kokoelma alusta alkaen.",
+  "m_033d838430bc5f": "Puuttuu",
   "m_033e1b29e527c4": "Kuunteluportti",
   "m_033eaa02935eb0": "Jokainen katselija näkee sen, kun toistaa nimikkeen ensimmäistä kertaa, eikä enää uudelleen saman nimikkeen kohdalla.",
   "m_033fe4a1feed79": "Valitse, mitkä kirjaston {name} nimikkeet näkyvät tässä tallennetussa näkymässä.",
@@ -1866,6 +1867,7 @@
     "other": "{count} vuotta"
   },
   "m_053ec0411c08b6": "Poista {folder}",
+  "m_05408944f78036": "Kerran päivässä, kun mitään ei toisteta, lukee jokaisen debrid-tilin torrent-luettelon ja näyttää Kiinnitetyt-sivulla, onko kunkin ensisijaisen kiinnityksen torrent yhä tallessa. Se vain lukee: se ei koskaan lisää, poista tai estä julkaisua.",
   "m_054096f34be58c": "Listat- ja Ilmoitukset-osiot",
   "m_054284a7aa7b4e": "Palveluntarjoajan myöhemmin lisäämät ryhmät pysyvät poissa, kunnes otat ne mukaan täällä.",
   "m_0542fa99e12a0f": "Historialliset elokuvat",
@@ -6815,6 +6817,7 @@
   "m_133be4cc5ae18c": "Token {id} lakkaa toimimasta heti. Jo liittyneisiin solmuihin tämä ei vaikuta.",
   "m_133d99086ab5d9": "Ota käyttöön Katselijat-sivulla",
   "m_133ffd3f53770a": "Hae kirjastosta",
+  "m_1340cafc99fbae": "Tarkista ensisijaiset kiinnitykset",
   "m_1340ce1b897abc": "Järjestetty korrelaatioavaimen mukaan",
   "m_1340e827526923": "Uusi IPTV-lähde",
   "m_13411c6d3331c3": "Millainen tämän kokoelman pitäisi olla?",

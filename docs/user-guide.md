@@ -970,6 +970,28 @@ log says what changed.
     a strict pin sends the "pin unhealthy" event, so flows that remove dead pins
     and pin alerts leave a preference in place.
 
+  With **Check preferred pins** on (Sources › Indexers, Daily budgets; off by
+  default), each preferred torrent pin also shows, under its last status, what
+  a daily check found on your debrid accounts: **Ready** (a Real-Debrid account
+  lists the torrent as downloaded; that does not show the pinned file inside a
+  pack is selected), **Missing** (every enabled account's whole torrent list
+  was read and the torrent is not on any of them, or its only entry there ended
+  in an error), **Unknown** for anything else, or **Not checked yet** until a
+  check has run, with when it was checked. Missing needs every enabled debrid
+  account to be read in full, which only Real-Debrid accounts can be today, so
+  with another provider enabled, or an enabled account that cannot be used, a
+  pin shows Ready or Unknown. A list that changes or does not add up while it
+  is read counts as not read for that day. Usenet and strict pins are not
+  checked. The check runs on the cluster leader at most once a day, only while
+  nothing plays on any node, and stops before its next request when playback
+  starts, this setting or any other setting changes, or the leader changes; a
+  stopped check saves nothing and runs again later. It reads only each
+  account's torrent list, a page of 5,000 at a time through the account's usual
+  request pacing, so a rate limit pauses that account as any other request
+  would. It never adds or removes a torrent, never blocks a release, and
+  leaves the pin and its last status as they are; Auto still tries a Missing
+  pin first.
+
   Choose **Play Version** to play a different release once, or remove the pin to
   restore automatic selection. A viewer's own remembered version choice comes
   before either mode. Offline downloads use their own profile.

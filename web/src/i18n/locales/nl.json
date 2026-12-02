@@ -1157,6 +1157,7 @@
   "m_033b4e5ea6b58e": "Een back-up herstellen",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Begin met een sjabloon, beschrijf een idee of bouw een collectie helemaal zelf op.",
+  "m_033d838430bc5f": "Ontbreekt",
   "m_033e1b29e527c4": "Luisterpoort",
   "m_033eaa02935eb0": "Elke kijker ziet hem de eerste keer dat hij een titel afspeelt, daarna niet meer bij die titel.",
   "m_033fe4a1feed79": "Kies welke titels uit {name} in deze opgeslagen weergave verschijnen.",
@@ -1866,6 +1867,7 @@
     "other": "{count} jaar"
   },
   "m_053ec0411c08b6": "{folder} verwijderen",
+  "m_05408944f78036": "Eén keer per dag, terwijl er niets speelt, wordt de torrentlijst van elk debrid-account gelezen en toont de pagina Vastgepind of de torrent van elke voorkeurspin er nog is. Alleen lezen: er wordt nooit een release toegevoegd, verwijderd of geblokkeerd.",
   "m_054096f34be58c": "Secties voor lijsten en meldingen",
   "m_054284a7aa7b4e": "Groepen die je aanbieder later toevoegt blijven weg tot je ze hier opneemt.",
   "m_0542fa99e12a0f": "Historische films",
@@ -6815,6 +6817,7 @@
   "m_133be4cc5ae18c": "Token {id} werkt direct niet meer. Nodes die al zijn toegetreden, worden niet beïnvloed.",
   "m_133d99086ab5d9": "Schakel dit in bij Kijkers",
   "m_133ffd3f53770a": "Bibliotheek doorzoeken",
+  "m_1340cafc99fbae": "Voorkeurspins controleren",
   "m_1340ce1b897abc": "Rangschikking op correlatiesleutel",
   "m_1340e827526923": "Nieuwe IPTV-bron",
   "m_13411c6d3331c3": "Wat moet deze collectie worden?",

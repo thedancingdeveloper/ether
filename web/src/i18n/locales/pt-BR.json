@@ -1182,6 +1182,7 @@
   "m_033b4e5ea6b58e": "Restaurar um backup",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Comece com um modelo, descreva uma ideia ou crie uma coleção do zero.",
+  "m_033d838430bc5f": "Ausente",
   "m_033e1b29e527c4": "Porta de escuta",
   "m_033eaa02935eb0": "Cada espectador vê na primeira vez que assiste a um título, e não vê de novo naquele título.",
   "m_033fe4a1feed79": "Escolha quais títulos de {name} aparecem nesta visualização salva.",
@@ -1905,6 +1906,7 @@
     "other": "{count} anos"
   },
   "m_053ec0411c08b6": "Remover {folder}",
+  "m_05408944f78036": "Uma vez por dia, enquanto nada está tocando, lê a lista de torrents de cada conta debrid e mostra na página Fixados se o torrent de cada fixação preferida ainda está lá. Somente leitura: nunca adiciona, remove ou bloqueia um lançamento.",
   "m_054096f34be58c": "Seções de listas e alertas",
   "m_054284a7aa7b4e": "Os grupos que seu provedor adicionar depois ficam de fora até você incluí-los aqui.",
   "m_0542fa99e12a0f": "Filmes históricos",
@@ -6978,6 +6980,7 @@
   "m_133be4cc5ae18c": "O token {id} deixa de funcionar imediatamente. Os nós que já ingressaram não são afetados.",
   "m_133d99086ab5d9": "Ative em Espectadores",
   "m_133ffd3f53770a": "Buscar na biblioteca",
+  "m_1340cafc99fbae": "Verificar fixações preferidas",
   "m_1340ce1b897abc": "Ordenado por chave de correlação",
   "m_1340e827526923": "Nova fonte de IPTV",
   "m_13411c6d3331c3": "O que esta coleção deve ser?",

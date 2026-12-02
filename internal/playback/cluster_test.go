@@ -273,6 +273,21 @@ func TestClusterAdmissionFailsOpen(t *testing.T) {
 	}
 }
 
+// Other nodes' sessions that cannot be read are an error for a caller that
+// asks for it, and still an empty list for the status page.
+func TestClusterRemoteSessionsReadError(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	broken := store.OpenTest(t)
+	broken.Close()
+	r := newRegistry(h.m, broken, clusterbus.NewHub().Node("x"))
+	if got, err := r.readRemoteSessions(context.Background()); err == nil || got != nil {
+		t.Fatalf("read with a closed database: %v %v", got, err)
+	}
+	if got := r.remoteSessions(context.Background()); got != nil {
+		t.Fatalf("status list with a closed database: %v", got)
+	}
+}
+
 // Standalone managers (no Cluster) never touch the shared table.
 func TestStandaloneWritesNoSessionRows(t *testing.T) {
 	h := newHarness(t, []*fakeRelease{mkv("A", 10000, time.Minute)}, []string{"A"})

@@ -452,10 +452,7 @@ func (h *consoleAPI) forget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *consoleAPI) listPins(w http.ResponseWriter, r *http.Request) {
-	pins := h.s.Pins()
-	for i := range pins {
-		pins[i] = browserPin(pins[i])
-	}
+	pins, _ := h.s.pinViews(r.Context())
 	consoleJSON(w, http.StatusOK, map[string]any{"pins": pins})
 }
 

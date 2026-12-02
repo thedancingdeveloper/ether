@@ -1207,6 +1207,7 @@
   "m_033b4e5ea6b58e": "Przywróć kopię zapasową",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Zacznij od szablonu, opisz pomysł albo zbuduj kolekcję od zera.",
+  "m_033d838430bc5f": "Brak",
   "m_033e1b29e527c4": "Port nasłuchiwania",
   "m_033eaa02935eb0": "Każdy widz zobaczy go przy pierwszym odtworzeniu tytułu i już nie przy kolejnych.",
   "m_033fe4a1feed79": "Wybierz, które tytuły z biblioteki {name} pojawią się w tym zapisanym widoku.",
@@ -1944,6 +1945,7 @@
     "other": "{count} roku"
   },
   "m_053ec0411c08b6": "Usuń {folder}",
+  "m_05408944f78036": "Raz dziennie, gdy nic nie jest odtwarzane, odczytuje listę torrentów każdego konta debrid i pokazuje na stronie Przypięte, czy torrent każdego preferowanego przypięcia nadal tam jest. Tylko odczyt: nigdy nie dodaje, nie usuwa ani nie blokuje wydania.",
   "m_054096f34be58c": "Sekcje list i powiadomień",
   "m_054284a7aa7b4e": "Grupy dodane później przez dostawcę pozostają pominięte, dopóki ich tu nie uwzględnisz.",
   "m_0542fa99e12a0f": "Filmy historyczne",
@@ -7143,6 +7145,7 @@
   "m_133be4cc5ae18c": "Token {id} przestaje działać natychmiast. Węzły, które już dołączyły, nie są dotknięte.",
   "m_133d99086ab5d9": "Włącz to w sekcji Widzowie",
   "m_133ffd3f53770a": "Szukaj w bibliotece",
+  "m_1340cafc99fbae": "Sprawdzaj preferowane przypięcia",
   "m_1340ce1b897abc": "Sortowane wg klucza korelacji",
   "m_1340e827526923": "Nowe źródło IPTV",
   "m_13411c6d3331c3": "Jaka ma być ta kolekcja?",

@@ -1157,6 +1157,7 @@
   "m_033b4e5ea6b58e": "Gendan en backup",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Start med en skabelon, beskriv en idé, eller opbyg en samling fra bunden.",
+  "m_033d838430bc5f": "Mangler",
   "m_033e1b29e527c4": "Lytteport",
   "m_033eaa02935eb0": "Hver seer ser den første gang, de afspiller en titel, og ikke igen for den titel.",
   "m_033fe4a1feed79": "Vælg, hvilke titler fra {name} der vises i denne gemte visning.",
@@ -1866,6 +1867,7 @@
     "other": "{count} år"
   },
   "m_053ec0411c08b6": "Fjern {folder}",
+  "m_05408944f78036": "Én gang om dagen, mens intet afspilles, læses hver debrid-kontos torrentliste, og siden Fastgjort viser, om hver foretrukken fastgørelses torrent stadig findes. Den læser kun: den tilføjer, fjerner eller blokerer aldrig en udgivelse.",
   "m_054096f34be58c": "Sektionerne Lister og Advarsler",
   "m_054284a7aa7b4e": "Grupper, som din udbyder tilføjer senere, holdes ude, indtil du medtager dem her.",
   "m_0542fa99e12a0f": "Historiske film",
@@ -6815,6 +6817,7 @@
   "m_133be4cc5ae18c": "Token {id} holder straks op med at virke. Noder, der allerede er tilsluttet, påvirkes ikke.",
   "m_133d99086ab5d9": "Slå det til under Seere",
   "m_133ffd3f53770a": "Søg i bibliotek",
+  "m_1340cafc99fbae": "Tjek foretrukne fastgørelser",
   "m_1340ce1b897abc": "Ordnet efter korrelationsnøgle",
   "m_1340e827526923": "Ny IPTV-kilde",
   "m_13411c6d3331c3": "Hvad skal denne samling være?",

@@ -1157,6 +1157,7 @@
   "m_033b4e5ea6b58e": "Gjenopprett en sikkerhetskopi",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Start med en mal, beskriv en idé, eller bygg en samling fra bunnen av.",
+  "m_033d838430bc5f": "Mangler",
   "m_033e1b29e527c4": "Lytteport",
   "m_033eaa02935eb0": "Hver seer ser den første gang de spiller av en tittel, og ikke igjen for den tittelen.",
   "m_033fe4a1feed79": "Velg hvilke titler fra {name} som vises i denne lagrede visningen.",
@@ -1866,6 +1867,7 @@
     "other": "{count} år"
   },
   "m_053ec0411c08b6": "Fjern {folder}",
+  "m_05408944f78036": "Én gang om dagen, mens ingenting spilles av, leses torrentlisten til hver debrid-konto, og siden Festet viser om torrenten til hver foretrukne festing fortsatt finnes. Den bare leser: den legger aldri til, fjerner eller blokkerer en utgivelse.",
   "m_054096f34be58c": "Seksjonene Lister og varsler",
   "m_054284a7aa7b4e": "Grupper leverandøren legger til senere, holdes utenfor til du tar dem med her.",
   "m_0542fa99e12a0f": "Historiske filmer",
@@ -6815,6 +6817,7 @@
   "m_133be4cc5ae18c": "Token {id} slutter å virke med en gang. Noder som allerede har blitt med, påvirkes ikke.",
   "m_133d99086ab5d9": "Slå det på under Seere",
   "m_133ffd3f53770a": "Søk i biblioteket",
+  "m_1340cafc99fbae": "Sjekk foretrukne festinger",
   "m_1340ce1b897abc": "Sortert etter korrelasjonsnøkkel",
   "m_1340e827526923": "Ny IPTV-kilde",
   "m_13411c6d3331c3": "Hva skal denne samlingen være?",

@@ -1157,6 +1157,7 @@
   "m_033b4e5ea6b58e": "Backup wiederherstellen",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Starte mit einer Vorlage, beschreibe eine Idee oder erstelle eine Sammlung von Grund auf.",
+  "m_033d838430bc5f": "Fehlt",
   "m_033e1b29e527c4": "Empfangsport",
   "m_033eaa02935eb0": "Jeder Zuschauer sieht ihn beim ersten Abspielen eines Titels, danach bei diesem Titel nicht mehr.",
   "m_033fe4a1feed79": "Wähle aus, welche Titel aus {name} in dieser gespeicherten Ansicht erscheinen.",
@@ -1866,6 +1867,7 @@
     "other": "{count} Jahre"
   },
   "m_053ec0411c08b6": "{folder} entfernen",
+  "m_05408944f78036": "Einmal am Tag, während nichts abgespielt wird, wird die Torrent-Liste jedes Debrid-Kontos gelesen und auf der Seite Angeheftet angezeigt, ob der Torrent jedes bevorzugten Pins noch vorhanden ist. Nur lesend: Es fügt nie ein Release hinzu, entfernt oder sperrt keines.",
   "m_054096f34be58c": "Bereiche „Listen“ und „Benachrichtigungen“",
   "m_054284a7aa7b4e": "Gruppen, die dein Anbieter später hinzufügt, bleiben draußen, bis du sie hier aufnimmst.",
   "m_0542fa99e12a0f": "Historienfilme",
@@ -6815,6 +6817,7 @@
   "m_133be4cc5ae18c": "Token {id} funktioniert sofort nicht mehr. Bereits beigetretene Knoten sind nicht betroffen.",
   "m_133d99086ab5d9": "Unter Zuschauer aktivieren",
   "m_133ffd3f53770a": "Mediathek durchsuchen",
+  "m_1340cafc99fbae": "Bevorzugte Pins prüfen",
   "m_1340ce1b897abc": "Nach Korrelationsschlüssel geordnet",
   "m_1340e827526923": "Neue IPTV-Quelle",
   "m_13411c6d3331c3": "Was soll diese Sammlung zeigen?",

@@ -1207,6 +1207,7 @@
   "m_033b4e5ea6b58e": "Obnovit zálohu",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Začněte šablonou, popište nápad nebo vytvořte kolekci od nuly.",
+  "m_033d838430bc5f": "Chybí",
   "m_033e1b29e527c4": "Naslouchací port",
   "m_033eaa02935eb0": "Každý divák ho uvidí při prvním přehrání titulu a u téhož titulu už ne.",
   "m_033fe4a1feed79": "Vyberte, které tituly z knihovny {name} se zobrazí v tomto uloženém zobrazení.",
@@ -1944,6 +1945,7 @@
     "other": "{count} let"
   },
   "m_053ec0411c08b6": "Odebrat {folder}",
+  "m_05408944f78036": "Jednou denně, když se nic nepřehrává, přečte seznam torrentů každého debrid účtu a na stránce Připnuté ukáže, zda je torrent každého preferovaného připnutí stále k dispozici. Pouze čte: nikdy vydání nepřidá, neodebere ani nezablokuje.",
   "m_054096f34be58c": "Sekce Seznamy a Upozornění",
   "m_054284a7aa7b4e": "Skupiny, které poskytovatel přidá později, zůstanou vynechané, dokud je tu nezahrnete.",
   "m_0542fa99e12a0f": "Historické filmy",
@@ -7143,6 +7145,7 @@
   "m_133be4cc5ae18c": "Token {id} přestane okamžitě fungovat. Uzly, které se již připojily, to neovlivní.",
   "m_133d99086ab5d9": "Zapněte jej v části Diváci",
   "m_133ffd3f53770a": "Hledat v knihovně",
+  "m_1340cafc99fbae": "Kontrolovat preferované připnutí",
   "m_1340ce1b897abc": "Seřazeno podle korelačního klíče",
   "m_1340e827526923": "Nový zdroj IPTV",
   "m_13411c6d3331c3": "Jaká má tato kolekce být?",

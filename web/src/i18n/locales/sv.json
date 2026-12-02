@@ -1157,6 +1157,7 @@
   "m_033b4e5ea6b58e": "Återställ en säkerhetskopia",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Börja med en mall, beskriv en idé eller bygg en samling från grunden.",
+  "m_033d838430bc5f": "Saknas",
   "m_033e1b29e527c4": "Lyssningsport",
   "m_033eaa02935eb0": "Varje tittare ser den första gången de spelar en titel, sedan inte igen för den titeln.",
   "m_033fe4a1feed79": "Välj vilka titlar från {name} som visas i den här sparade vyn.",
@@ -1866,6 +1867,7 @@
     "other": "{count} år"
   },
   "m_053ec0411c08b6": "Ta bort {folder}",
+  "m_05408944f78036": "En gång om dagen, när inget spelas, läses varje debrid-kontos torrentlista och sidan Fästa visar om varje föredragen fästnings torrent fortfarande finns. Endast läsning: den lägger aldrig till, tar bort eller blockerar en utgåva.",
   "m_054096f34be58c": "Avsnitt för listor och aviseringar",
   "m_054284a7aa7b4e": "Grupper som leverantören lägger till senare hålls utanför tills du tar med dem här.",
   "m_0542fa99e12a0f": "Historiska filmer",
@@ -6815,6 +6817,7 @@
   "m_133be4cc5ae18c": "Token {id} slutar fungera direkt. Noder som redan har anslutit påverkas inte.",
   "m_133d99086ab5d9": "Slå på det under Tittare",
   "m_133ffd3f53770a": "Sök i biblioteket",
+  "m_1340cafc99fbae": "Kontrollera föredragna fästningar",
   "m_1340ce1b897abc": "Ordnade efter korrelationsnyckel",
   "m_1340e827526923": "Ny IPTV-källa",
   "m_13411c6d3331c3": "Vad ska den här samlingen vara?",

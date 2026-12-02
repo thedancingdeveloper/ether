@@ -1182,6 +1182,7 @@
   "m_033b4e5ea6b58e": "Ripristina un backup",
   "m_033c0e3f33af11": "{source}: {list}",
   "m_033d5430e592e3": "Parti da un modello, descrivi un'idea o crea una raccolta da zero.",
+  "m_033d838430bc5f": "Mancante",
   "m_033e1b29e527c4": "Porta di ascolto",
   "m_033eaa02935eb0": "Ogni spettatore lo vede la prima volta che avvia un titolo, poi non più per quel titolo.",
   "m_033fe4a1feed79": "Scegli quali titoli di {name} appaiono in questa vista salvata.",
@@ -1905,6 +1906,7 @@
     "other": "{count} anni"
   },
   "m_053ec0411c08b6": "Rimuovi {folder}",
+  "m_05408944f78036": "Una volta al giorno, quando non è in riproduzione nulla, legge l'elenco dei torrent di ogni account debrid e mostra nella pagina Fissati se il torrent di ogni pin preferito è ancora presente. Legge soltanto: non aggiunge, rimuove né blocca mai una release.",
   "m_054096f34be58c": "Sezioni Liste e avvisi",
   "m_054284a7aa7b4e": "I gruppi che il fornitore aggiungerà restano esclusi finché non li includi qui.",
   "m_0542fa99e12a0f": "Film storici",
@@ -6978,6 +6980,7 @@
   "m_133be4cc5ae18c": "Il token {id} smette di funzionare subito. I nodi che hanno già aderito non sono interessati.",
   "m_133d99086ab5d9": "Attivalo in Spettatori",
   "m_133ffd3f53770a": "Cerca nella libreria",
+  "m_1340cafc99fbae": "Controlla i pin preferiti",
   "m_1340ce1b897abc": "Ordinati per chiave di correlazione",
   "m_1340e827526923": "Nuova fonte IPTV",
   "m_13411c6d3331c3": "Cosa deve essere questa raccolta?",
