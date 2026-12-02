@@ -159,9 +159,8 @@ export function usenetProblem(state: unknown, lastError?: unknown): string | nul
     lower.includes("timed out")
   ) {
     if (
-      lower.includes("nntp:") ||
-      lower.includes("stat pipeline") ||
-      lower.includes("read tcp")
+      !lower.includes("dial tcp") &&
+      (lower.includes("nntp:") || lower.includes("stat pipeline") || lower.includes("read tcp"))
     ) {
       return t("Provider timed out responding to NNTP commands.");
     }

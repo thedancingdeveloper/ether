@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
-
+	"net"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -1036,13 +1037,40 @@ func (p *pool) stat(ctx context.Context, id string) (bool, error) {
 	return ok, nil
 }
 
-const defaultStatPipelineLimit = 64
+const (
+	defaultStatPipelineLimit = 64
+	statSequentialBatchSize  = 8
+)
 
 func stepDownStatPipelineLimit(current int) int {
 	if current > 16 {
 		return 16
 	}
 	return 1
+}
+
+// isStatPipelineStallOrDrop reports whether a mid-batch STAT pipeline error is
+// a real pipeline stall or transport drop (EOF, timeout, broken socket) rather
+// than a genuine service/auth/protocol error.
+func isStatPipelineStallOrDrop(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, ErrServiceUnavailable) || errors.Is(err, ErrAuthFailed) {
+		return false
+	}
+	var pe *ProtocolError
+	if errors.As(err, &pe) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrConnBroken) {
+		return true
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	return isNetworkError(err)
 }
 
 func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, error) {
@@ -1059,8 +1087,10 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 		}
 		limit := max(1, int(p.statPipeLimit.Load()))
 		if limit == 1 {
-			batch := remaining
-			remaining = nil
+			n := min(statSequentialBatchSize, len(remaining))
+			batch := remaining[:n]
+			rest := remaining[n:]
+			remaining = rest
 			err := p.withConn(ctx, prio, func(c *Conn) error {
 				started := time.Now()
 				defer func() {
@@ -1070,7 +1100,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 				for i, id := range batch {
 					ok, e := c.Stat(ctx, id)
 					if e != nil {
-						remaining = batch[i:]
+						remaining = append(batch[i:], rest...)
 						return e
 					}
 					result[id] = ok
@@ -1081,7 +1111,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			if err != nil {
 				return nil, err
 			}
-			break
+			continue
 		}
 
 		n := min(limit, len(remaining))
@@ -1106,7 +1136,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			// replies, step down to sequential STAT for this provider, and
 			// finish the remaining IDs on a fresh connection without tripping
 			// the circuit breaker.
-			if len(partial) > 0 && len(sub) > 1 && ctx.Err() == nil {
+			if len(partial) > 0 && len(sub) > 1 && ctx.Err() == nil && isStatPipelineStallOrDrop(e) {
 				for k, v := range partial {
 					result[k] = v
 				}

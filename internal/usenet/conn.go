@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/yenc"
 )
 
@@ -469,11 +470,12 @@ func normalizeMessageID(id string) (string, error) {
 	return "<" + id + ">", nil
 }
 
-// withStatIdle temporarily raises the per-read inactivity window for STAT /
-// StatMany (default 15s vs 5s for BODY reads) so high-latency retention lookups
-// do not false-timeout while keeping BODY stall detection tight.
-func (c *Conn) withStatIdle() func() {
-	if c.paced == nil || c.statIdleTimeout <= 0 {
+// withStatIdle temporarily raises the per-read inactivity window for
+// background prefetch STAT / StatMany (default 15s vs 5s) so high-latency
+// retention lookups do not false-timeout while keeping live start-up and BODY
+// stall detection tight at 5s.
+func (c *Conn) withStatIdle(ctx context.Context) func() {
+	if c.paced == nil || c.statIdleTimeout <= 0 || commandPriority(ctx) != core.PriorityPrefetch {
 		return func() {}
 	}
 	c.paced.mu.Lock()
@@ -489,7 +491,7 @@ func (c *Conn) withStatIdle() func() {
 
 // Stat reports whether the server has the article (223) or not (430).
 func (c *Conn) Stat(ctx context.Context, messageID string) (bool, error) {
-	defer c.withStatIdle()()
+	defer c.withStatIdle(ctx)()
 	id, err := normalizeMessageID(messageID)
 	if err != nil {
 		return false, err
@@ -511,7 +513,7 @@ func (c *Conn) Stat(ctx context.Context, messageID string) (bool, error) {
 // flushed before any response is read. The connection is discarded by the
 // pool if a pipeline is interrupted or its replies become desynchronised.
 func (c *Conn) StatMany(ctx context.Context, messageIDs []string) (map[string]bool, error) {
-	defer c.withStatIdle()()
+	defer c.withStatIdle(ctx)()
 	out := make(map[string]bool, len(messageIDs))
 	if len(messageIDs) == 0 {
 		return out, nil

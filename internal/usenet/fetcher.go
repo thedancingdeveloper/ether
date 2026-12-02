@@ -733,15 +733,19 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 		if untrusted {
 			claimedSet = make(map[string]bool)
 		}
-		pipeLimit := max(1, int(p.statPipeLimit.Load()))
-		connBudget := p.target()
+		var workers int
 		if commandPriority(ctx) == core.PriorityPrefetch {
+			pipeLimit := max(1, int(p.statPipeLimit.Load()))
+			connBudget := p.target()
 			if pm := p.sem.stats().PrefetchMax; pm > 0 {
 				connBudget = min(connBudget, pm)
 			}
+			maxUseful := max(1, (len(ids)+pipeLimit-1)/pipeLimit)
+			workers = max(1, min(connBudget, maxUseful, len(ids)))
+		} else {
+			// Preserve existing 4-way start-up fan-out for live checks.
+			workers = max(1, min(4, p.target(), len(ids)))
 		}
-		maxUseful := max(1, (len(ids)+pipeLimit-1)/pipeLimit)
-		workers := max(1, min(connBudget, maxUseful, len(ids)))
 		chunks := make([][]string, workers)
 		for i, id := range ids {
 			chunks[i%workers] = append(chunks[i%workers], id)

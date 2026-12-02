@@ -1241,3 +1241,88 @@ func TestWarmWithShrunkSemaphoreDoesNotDeadlock(t *testing.T) {
 		t.Fatalf("Warm = %v", err)
 	}
 }
+
+func TestStatStreamLiveUsesFourWayFanout(t *testing.T) {
+	// With 22 articles and 15ms latency per STAT reply, a 1-connection serial
+	// pipeline takes ~330ms, while 4-way fan-out finishes in ~90-120ms.
+	s := nntptest.Start(t, nntptest.Options{Latency: 15 * time.Millisecond})
+	ids := make([]string, 22)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("live-%02d@x", i)
+		addSeg(t, s, ids[i], []byte("x"))
+	}
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{MinIdle: -1})
+	if err := f.Warm(context.Background(), 4); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	got, err := f.StatMany(context.Background(), ids)
+	elapsed := time.Since(start)
+	if err != nil || len(got) != len(ids) {
+		t.Fatalf("StatMany = (%d, %v), want %d", len(got), err, len(ids))
+	}
+	if elapsed > 240*time.Millisecond {
+		t.Fatalf("live 22-article StatMany took %s (expected 4-way fan-out < 240ms)", elapsed)
+	}
+}
+
+func TestStatManyProtocolErrorDoesNotDemotePipeline(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	ids := []string{"ok1@x", "ok2@x", "fail@x", "ok3@x"}
+	for _, id := range ids {
+		addSeg(t, s, id, []byte("x"))
+	}
+	s.SetFault(func(cmd, arg string) nntptest.Fault {
+		if cmd == "STAT" && arg == "<fail@x>" {
+			return nntptest.Fault{Code: 502, Text: "service unavailable"}
+		}
+		return nntptest.Fault{}
+	})
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 2)}, Options{MinIdle: -1, Retries: -1})
+	p := f.pools[0]
+	before := p.statPipeLimit.Load()
+	_, err := p.statMany(context.Background(), ids)
+	if err == nil {
+		t.Fatal("expected 502 error")
+	}
+	if after := p.statPipeLimit.Load(); after != before {
+		t.Fatalf("protocol 502 error demoted statPipeLimit from %d to %d", before, after)
+	}
+}
+
+func TestStatManySequentialFallbackYieldsBetweenBatches(t *testing.T) {
+	// With 1 connection and 20ms latency per STAT, a 24-article background
+	// sequential chunk (3 batches of 8) yields between batches so a live
+	// request does not wait for all 24 articles (~480ms).
+	s := nntptest.Start(t, nntptest.Options{Latency: 20 * time.Millisecond})
+	ids := make([]string, 24)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("bg-%02d@x", i)
+		addSeg(t, s, ids[i], []byte("x"))
+	}
+	addSeg(t, s, "live@x", []byte("x"))
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 1)}, Options{MinIdle: -1})
+	p := f.pools[0]
+	p.statPipeLimit.Store(1)
+
+	bgCtx := core.WithBackgroundCheck(context.Background())
+	bgDone := make(chan error, 1)
+	go func() {
+		_, err := f.StatMany(bgCtx, ids)
+		bgDone <- err
+	}()
+	time.Sleep(40 * time.Millisecond)
+
+	liveStart := time.Now()
+	ok, err := f.Stat(context.Background(), "live@x")
+	liveElapsed := time.Since(liveStart)
+	if err != nil || !ok {
+		t.Fatalf("live Stat = (%v, %v)", ok, err)
+	}
+	if liveElapsed > 320*time.Millisecond {
+		t.Fatalf("live Stat waited %s behind background sequential STAT (expected yield after <= 8-article batch)", liveElapsed)
+	}
+	if err := <-bgDone; err != nil {
+		t.Fatalf("background StatMany: %v", err)
+	}
+}
