@@ -71,13 +71,21 @@ func rangeFromStart(r *http.Request) bool {
 		return true
 	}
 	spec, ok := strings.CutPrefix(h, "bytes=")
-	if !ok {
+	if !ok || strings.Contains(spec, ",") {
 		return false
 	}
-	start, _, ok := strings.Cut(strings.TrimSpace(spec), "-")
+	start, end, ok := strings.Cut(strings.TrimSpace(spec), "-")
 	if !ok {
 		return false
 	}
 	n, err := strconv.ParseInt(strings.TrimSpace(start), 10, 64)
-	return err == nil && n == 0
+	if err != nil || n != 0 {
+		return false
+	}
+	end = strings.TrimSpace(end)
+	if end == "" {
+		return true
+	}
+	n, err = strconv.ParseInt(end, 10, 64)
+	return err == nil && n >= 0
 }

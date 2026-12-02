@@ -53,6 +53,27 @@ func kindPartRead(t *testing.T, srv *Server, client, rng string) *httptest.Respo
 	return rec
 }
 
+func TestRangeFromStartRequiresSingleValidRange(t *testing.T) {
+	for _, tc := range []struct {
+		rangeHeader string
+		want        bool
+	}{
+		{"", true},
+		{"bytes=0-", true},
+		{"bytes=0-99", true},
+		{"bytes=100-", false},
+		{"bytes=-100", false},
+		{"bytes=0-99,200-299", false},
+		{"bytes=0-invalid", false},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Range", tc.rangeHeader)
+		if got := rangeFromStart(req); got != tc.want {
+			t.Errorf("rangeFromStart(%q) = %v, want %v", tc.rangeHeader, got, tc.want)
+		}
+	}
+}
+
 // After a download-range session ends on a permanent source failure, a ranged
 // retry from the same viewer, client and key gets 409 and never reaches
 // playback; a read from byte 0 starts over, and another client is untouched.
