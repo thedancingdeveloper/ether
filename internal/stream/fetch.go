@@ -628,8 +628,17 @@ func (e *Engine) bodyPart(ctx context.Context, pf *postedFile, i int, id string,
 	e.noteBodyOutcome(id, err, ctx)
 	if err == nil {
 		e.repairRate.add(int64(len(data)))
-		e.fetches.Add(1)
-		e.fetchedBytes.Add(int64(len(data)))
+		n := e.fetches.Add(1)
+		totalBytes := e.fetchedBytes.Add(int64(len(data)))
+		if n%100 == 0 {
+			e.log.Debug("stream: segment cache summary",
+				"fetches", n,
+				"fetched_bytes", totalBytes,
+				"hot_hits", e.hotHits.Load(),
+				"cache_hits", e.cacheHits.Load(),
+				"coalesced", e.coalesced.Load(),
+			)
+		}
 	}
 	return data, part, err
 }

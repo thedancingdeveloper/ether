@@ -1,7 +1,9 @@
 package resolver
 
 import (
+	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/braedonsaunders/ether/internal/core"
 )
@@ -221,4 +223,134 @@ func sourceSelectionDetail(tr *Trace, req core.ResolveRequest, res *core.Resolut
 	default:
 		return "Auto found no eligible HDR or Dolby Vision source"
 	}
+}
+
+func summarizeDiscovery(discovery []DiscoveryTrace) []string {
+	if len(discovery) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(discovery))
+	for _, d := range discovery {
+		label := d.Path
+		if d.Rescue {
+			label += "(rescue)"
+		}
+		out = append(out, fmt.Sprintf("%s:%d", label, d.Count))
+	}
+	return out
+}
+
+func rejectionBucket(c CandidateTrace) string {
+	r := strings.ToLower(c.Reason)
+	switch {
+	case strings.Contains(r, "marked bad"),
+		strings.Contains(r, "excluded"),
+		strings.Contains(r, "release rejected for this title"),
+		strings.Contains(r, "blocked term"),
+		strings.Contains(r, "blocked group"),
+		strings.Contains(r, "passworded"),
+		r == "sample":
+		return "blocklist"
+	case c.HealthChecked && !c.Healthy,
+		strings.Contains(r, "health"),
+		strings.Contains(r, "nzb fetch"),
+		strings.Contains(r, "not cached"),
+		strings.Contains(r, "missing"),
+		strings.Contains(r, "article"),
+		strings.Contains(r, "timeout"):
+		return "health"
+	case strings.Contains(r, "size"),
+		strings.Contains(r, "mb/min"),
+		strings.Contains(r, "bytes"),
+		strings.Contains(r, "too small"),
+		strings.Contains(r, "too large"):
+		return "size"
+	case strings.Contains(r, "resolution"),
+		strings.Contains(r, "transcode"),
+		strings.Contains(r, "not a video file"),
+		strings.Contains(r, "score"),
+		strings.Contains(r, "quality"),
+		strings.Contains(r, "cam"),
+		strings.Contains(r, "hdr"),
+		strings.Contains(r, "dolby"),
+		strings.Contains(r, "codec"),
+		strings.Contains(r, "bitrate"):
+		return "quality"
+	case strings.Contains(r, "language"),
+		strings.Contains(r, "audio"),
+		strings.Contains(r, "dub"):
+		return "language"
+	case strings.Contains(r, "title"),
+		strings.Contains(r, "year"),
+		strings.Contains(r, "season"),
+		strings.Contains(r, "episode"),
+		strings.Contains(r, "mismatch"),
+		strings.Contains(r, "imdb"),
+		strings.Contains(r, "tmdb"),
+		strings.Contains(r, "tvdb"),
+		strings.Contains(r, "identity"):
+		return "identity"
+	default:
+		return "other"
+	}
+}
+
+func summarizeRejections(candidates []CandidateTrace) (int, map[string]int) {
+	rejected := 0
+	var summary map[string]int
+	for _, c := range candidates {
+		if !c.Rejected {
+			continue
+		}
+		rejected++
+		if summary == nil {
+			summary = make(map[string]int)
+		}
+		summary[rejectionBucket(c)]++
+	}
+	return rejected, summary
+}
+
+func (s *Service) logResolveEnd(tr Trace, resolved *core.Resolution, resolveErr error) {
+	rejected, summary := summarizeRejections(tr.Candidates)
+	attrs := []any{
+		"title_key", tr.TitleKey,
+		"title", tr.TitleName,
+		"profile", tr.Profile,
+		"speculative", tr.Speculative,
+		"failover", tr.Failover,
+		"candidates_total", len(tr.Candidates),
+		"candidates_rejected", rejected,
+		"search_ms", tr.SearchDuration.Milliseconds(),
+		"prep_ms", tr.SourcePreparationDuration.Milliseconds(),
+		"duration_ms", tr.TotalDuration.Milliseconds(),
+	}
+	if disc := summarizeDiscovery(tr.Discovery); len(disc) > 0 {
+		attrs = append(attrs, "discovery", disc)
+	}
+	if len(summary) > 0 {
+		attrs = append(attrs, "rejection_summary", summary)
+	}
+	if resolved != nil {
+		attrs = append(attrs,
+			"chosen", resolved.Release.ID,
+			"chosen_name", resolved.Release.Name,
+			"chosen_indexer", resolved.Release.Indexer,
+		)
+		for _, c := range tr.Candidates {
+			if c.ReleaseID == resolved.Release.ID {
+				attrs = append(attrs, "chosen_score", c.Score)
+				break
+			}
+		}
+	}
+	if tr.Unverified {
+		attrs = append(attrs, "unverified", true)
+	}
+	if resolveErr != nil {
+		attrs = append(attrs, "err", resolveErr)
+	} else if tr.Err != "" && resolved == nil {
+		attrs = append(attrs, "err", tr.Err)
+	}
+	s.logger().Debug("resolver: resolve end", attrs...)
 }

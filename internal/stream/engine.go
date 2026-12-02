@@ -433,6 +433,7 @@ func (e *Engine) OpenForProbe(ctx context.Context, releaseID string, data []byte
 }
 
 func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, rel *release) (core.MediaSource, error) {
+	openStart := time.Now()
 	liveStart, missingStart := rel.liveArticles.Load(), rel.missingEpoch.Load()
 	// The plan probe is the cold-start head of line: its reads are one stream.
 	priority := core.PriorityLive
@@ -473,10 +474,27 @@ func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, 
 		})
 	}
 	if p.kind == kindArchiveRaw {
+		e.log.Debug("stream: release opened",
+			"release", releaseID,
+			"kind", p.kind,
+			"name", p.name,
+			"size", p.size,
+			"restored", p.restored,
+			"head_tail_cache", false,
+			"duration", time.Since(openStart),
+		)
 		return e.openArchiveVolumesSource(rel, p, releaseID, liveStart, missingStart), nil
 	}
 	src := newSource(e, rel, p, releaseID)
 	src.liveStart, src.missingStart = liveStart, missingStart
+	e.log.Debug("stream: release opened",
+		"release", releaseID,
+		"kind", p.kind,
+		"name", p.name,
+		"size", p.size,
+		"restored", p.restored,
+		"duration", time.Since(openStart),
+	)
 	return src, nil
 }
 

@@ -380,6 +380,12 @@ func (e *Engine) repairArticle(parent context.Context, r *release, pf *postedFil
 		return nil, false
 	}
 	e.repairAttempts.Add(1)
+	e.log.Debug("stream: repair triggered",
+		"release", fo.cacheID,
+		"file", pf.Name(),
+		"slot", slot,
+		"prio", prio,
+	)
 	success := false
 	defer func() {
 		if !success {
@@ -611,6 +617,14 @@ func (e *Engine) repairArticle(parent context.Context, r *release, pf *postedFil
 	}
 	success = true
 	e.repairSuccesses.Add(1)
+	e.log.Debug("stream: repair succeeded",
+		"release", fo.cacheID,
+		"file", pf.Name(),
+		"slot", slot,
+		"span_first", first,
+		"span_last", last,
+		"bytes", len(data),
+	)
 	return seg, true
 }
 

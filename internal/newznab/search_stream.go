@@ -83,6 +83,7 @@ func (c *Client) getSearchStream(ctx context.Context, rawURL string, emit func([
 		return nil, redactURLError(err)
 	}
 	defer resp.Body.Close()
+	recordHTTPStatus(hctx, resp.StatusCode)
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return nil, c.recordRateLimit(hctx, resp.Header.Get("Retry-After"), rateLimitResponse(resp, c.now()))
 	}

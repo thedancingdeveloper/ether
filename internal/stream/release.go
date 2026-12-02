@@ -8,6 +8,7 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/archive"
 	"github.com/braedonsaunders/ether/internal/core"
@@ -143,6 +144,7 @@ func (r *release) ensurePlanWithCandidate(ctx context.Context, prio core.Priorit
 			// records retain their fast restore path.
 			if !isRestoredDiscCandidate(p) {
 				r.plan = p
+				r.e.log.Debug("stream: restored saved plan", "release", cacheID, "kind", p.kind, "name", p.name, "size", p.size, "volumes", len(p.vols))
 				return p, nil
 			}
 			b.e.log.Debug("replanning legacy vault disc layout", "name", p.member, "kind", p.kind)
@@ -193,6 +195,7 @@ type candidate struct {
 }
 
 func (b *builder) build(ctx context.Context) (*plan, error) {
+	buildStart := time.Now()
 	menuNavigation := core.DiscNavigation(ctx)
 	// A menu may need PAR2 descriptions to recover authored paths, while an
 	// archive planner independently reads the RAR directory. Start the small
@@ -213,6 +216,7 @@ func (b *builder) build(ctx context.Context) (*plan, error) {
 	hint, nonVideo := b.rel.doc.NonVideoHint()
 	cands := b.candidates(b.rel.files)
 	if !hint.ExplicitFile && b.shouldProbe(cands) {
+		b.e.log.Debug("stream: probing obfuscated release", "release", b.fo.cacheID, "files", len(b.rel.files), "candidates", len(cands))
 		if err := b.identifyObfuscated(ctx); err != nil {
 			return nil, err
 		}
@@ -270,7 +274,16 @@ func (b *builder) build(ctx context.Context) (*plan, error) {
 					return nil, err
 				}
 			}
-			b.e.log.Debug("stream plan", "kind", p.kind, "name", p.name, "size", p.size, "volumes", len(p.vols))
+			b.e.log.Debug("stream plan",
+				"release", b.fo.cacheID,
+				"kind", p.kind,
+				"name", p.name,
+				"size", p.size,
+				"volumes", len(p.vols),
+				"candidates", len(cands),
+				"candidate_index", i,
+				"duration", time.Since(buildStart),
+			)
 			// A PAR2 index already loaded (obfuscated post, or a health
 			// check reading it alongside) checks the first volume now; the
 			// head is in memory. Open never waits for PAR2.
@@ -306,6 +319,7 @@ func (b *builder) build(ctx context.Context) (*plan, error) {
 			if firstErr == nil || errors.Is(firstErr, ErrNoPlayableFile) {
 				firstErr = err
 			}
+			b.e.log.Debug("stream: candidate rejected; trying next", "release", b.fo.cacheID, "candidate_index", i, "kind", c.kind, "err", err)
 			continue
 		}
 		if firstErr == nil {

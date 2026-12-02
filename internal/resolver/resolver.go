@@ -951,6 +951,13 @@ func (s *Service) searchNeedsRefresh(ctx context.Context, title *core.Title, req
 	return len(results) == 0
 }
 
+func (s *Service) logger() *slog.Logger {
+	if s != nil && s.log != nil {
+		return s.log
+	}
+	return slog.Default()
+}
+
 // Resolve implements core.Resolver. Concurrent calls for the same
 // title+profile share one search via a singleflight.
 func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.Resolution, error) {
@@ -994,6 +1001,7 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 		s.flightMu.Lock()
 		if f, ok := s.flights[key]; ok {
 			s.flightMu.Unlock()
+			s.logger().Debug("resolver: joined inflight", "title_key", req.Title.Key, "profile", profile.Name, "playback", playback)
 			if core.ExplicitPlay(ctx) {
 				f.play() // a Play joined: what the search prepares from now on is for a Play
 			}
@@ -1107,6 +1115,15 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	}
 	var choiceReason string
 	trace.Limits = &TraceLimits{ProfileMinHeight: profile.MinHeight, ProfileMaxHeight: profile.MaxHeight, ProfileConfiguredMaxHeight: traceConfiguredMaxHeight(profile), ClientMaxHeight: req.Client.MaxHeight, ClientMaxBitrateKbps: req.Client.MaxBitrateKbps, AllowHDR: profile.AllowHDR, AllowDolbyVision: profile.AllowDolbyVision}
+	s.logger().Debug("resolver: resolve start",
+		"title_key", t.Key,
+		"title", trace.TitleName,
+		"profile", profile.Name,
+		"speculative", trace.Speculative,
+		"failover", hasExclude,
+		"prefer", req.Prefer,
+		"preferred_only", req.PreferredOnly,
+	)
 	defer func() {
 		if resolved != nil && req.Client.Protocol == "vela" {
 			copy := *resolved
@@ -1136,6 +1153,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		if trace.Ceiling != "" {
 			s.log.Info("resolver: below 4K", "title", trace.TitleName, "profile", profile.Name, "why", trace.Ceiling)
 		}
+		s.logResolveEnd(trace, resolved, resolveErr)
 		s.addTrace(trace)
 		s.queueHistory(trace, nil)
 		s.emitResolveOutcome(req, profile, trace, resolved, resolveErr)
@@ -1434,6 +1452,13 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		trace.Discovery = append(trace.Discovery, DiscoveryTrace{Path: path, Count: len(results)})
 	}
 	trace.SearchDuration = time.Since(searchStart)
+	s.logger().Debug("resolver: search completed",
+		"title_key", t.Key,
+		"path", path,
+		"results", len(results),
+		"duration_ms", trace.SearchDuration.Milliseconds(),
+		"err", searchErr,
+	)
 	if searchErr != nil {
 		core.NoteSearchIncomplete(ctx) // the search did not finish
 		if prepared == nil && pin == nil && len(discovered) == 0 && len(library) == 0 {
