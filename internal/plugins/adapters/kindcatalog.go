@@ -509,6 +509,37 @@ func (c *KindCatalog) RootMediaType(ctx context.Context, lib core.Library) core.
 	return proj.Type
 }
 
+// BrowseMediaTypes implements experience.PluginQueryTypes: the core media
+// types of the levels Browse reads for q (the same levels it picks). ok is
+// false when the library, the level or the match is unknown.
+func (c *KindCatalog) BrowseMediaTypes(ctx context.Context, lib core.Library, q frontend.ItemQuery) ([]core.MediaType, bool) {
+	if c == nil || c.items == nil {
+		return nil, false
+	}
+	rec, err := c.items.GetKindByLibrary(ctx, lib.ID)
+	if err != nil || len(rec.Decl.Levels) == 0 {
+		return nil, false
+	}
+	level, levels, anyLevel, matched := browseLevelsForQuery(rec.Decl, lib.Present, q)
+	if !matched {
+		return nil, false
+	}
+	switch {
+	case anyLevel:
+		levels = nil
+		for _, lv := range rec.Decl.Levels {
+			levels = append(levels, lv.Key)
+		}
+	case level != "":
+		levels = []string{level}
+	}
+	out := make([]core.MediaType, 0, len(levels))
+	for _, key := range levels {
+		out = append(out, pluginitems.Project(core.KindItem{Level: key}, rec.Decl, lib.Present).Type)
+	}
+	return out, len(out) > 0
+}
+
 // OptInLibrary implements experience.PluginOptInLibraries: the library's
 // kind starts unpublished in protocol's app (manifest presentation
 // default:false), so it is private content an owner opted that app into.

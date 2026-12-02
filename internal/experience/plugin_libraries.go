@@ -936,6 +936,41 @@ func pluginQuerySQLReady(q frontend.ItemQuery) bool {
 // With no ViewerRules source a non-nil policy is treated as judging, so a
 // partially wired service keeps the in-process check.
 func (s *Service) pluginPolicyPassive(v *core.User) bool {
+	return s.pluginPolicyPassiveFor(context.Background(), v, core.Library{}, frontend.ItemQuery{}, false)
+}
+
+// PluginQueryTypes is an optional capability of a plugin library adapter: it
+// names the core media types of the levels a browse query reads, the same
+// levels the store picks. ok is false when it cannot tell.
+type PluginQueryTypes interface {
+	BrowseMediaTypes(ctx context.Context, lib core.Library, q frontend.ItemQuery) (types []core.MediaType, ok bool)
+}
+
+// pluginCatalogRulesApply reports whether catalogue viewer rules can judge
+// any title q may return. They judge only movie and show titles (see
+// libraryfilter.Filter.MatchedHideRule), so a query that reads only other
+// levels (music albums and tracks) is out of their reach. Unknown means yes.
+func (s *Service) pluginCatalogRulesApply(ctx context.Context, lib core.Library, q frontend.ItemQuery) bool {
+	r, ok := s.d.PluginLibraries.(PluginQueryTypes)
+	if !ok {
+		return true
+	}
+	types, ok := r.BrowseMediaTypes(ctx, lib, q)
+	if !ok || len(types) == 0 {
+		return true
+	}
+	for _, t := range types {
+		if t == core.TypeMovie || t == core.TypeShow {
+			return true
+		}
+	}
+	return false
+}
+
+// pluginPolicyPassiveFor is pluginPolicyPassive for a page request: when
+// narrow is set, catalogue rules that cannot judge what q returns do not
+// count as judging.
+func (s *Service) pluginPolicyPassiveFor(ctx context.Context, v *core.User, lib core.Library, q frontend.ItemQuery, narrow bool) bool {
 	if s.d.Visibility.Policy == nil {
 		return true
 	}
@@ -946,7 +981,7 @@ func (s *Service) pluginPolicyPassive(v *core.User) bool {
 		return false
 	}
 	_, judged := s.d.ViewerRules(v)
-	return !judged
+	return !judged || (narrow && !s.pluginCatalogRulesApply(ctx, lib, q))
 }
 
 // pluginShareCap folds plex.tv share filters to the one clause the plugin
@@ -984,16 +1019,18 @@ func (s *Service) pluginBrowseQuery(ctx context.Context, v *core.User, lib core.
 	out := q
 	out.Filter.MaxContentRating = tightenRating(q.Filter.MaxContentRating, v.MaxContentRating)
 	if s.d.PageExclusions == nil {
-		if s.pluginPolicyPassive(v) {
+		if s.pluginPolicyPassiveFor(ctx, v, lib, q, true) {
 			return out, true
 		}
 		return q, false
 	}
+	// Catalogue rules judge only movie and show titles; a query that reads
+	// other levels (music albums, tracks) is not held back by them.
 	if s.d.ViewerRules != nil {
-		if _, judged := s.d.ViewerRules(v); judged {
+		if _, judged := s.d.ViewerRules(v); judged && s.pluginCatalogRulesApply(ctx, lib, q) {
 			return q, false
 		}
-	} else if s.d.Visibility.Policy != nil && ViewerRestricted(s.d.Visibility.Policy, v) {
+	} else if s.d.Visibility.Policy != nil && ViewerRestricted(s.d.Visibility.Policy, v) && s.pluginCatalogRulesApply(ctx, lib, q) {
 		return q, false
 	}
 	ex := s.d.PageExclusions(ctx, v, s.d.PluginLibraries.RootMediaType(ctx, lib))
