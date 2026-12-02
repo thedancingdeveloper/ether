@@ -45,6 +45,7 @@ import {
   decisionLabel as historyDecisionLabel,
   failedReason,
   formatSeconds,
+  formatViewingTime,
   reasonPhrase,
   startTone,
 } from "./experience-format";
@@ -630,11 +631,7 @@ export function PlayDrawer({
               <Kpi
                 label={t("Transferred")}
                 value={bytes ? formatBytes(bytes) : DASH}
-                detail={
-                  p?.watchedMs
-                    ? t("{minutes} min", { minutes: fixed(p.watchedMs / 60000, 0) })
-                    : undefined
-                }
+                detail={p?.watchedMs ? formatViewingTime(p.watchedMs) : undefined}
               />
               <Kpi
                 label={t("Start time")}
@@ -651,7 +648,7 @@ export function PlayDrawer({
             <div className="grid grid-cols-2 gap-3">
               <Kpi
                 label={t("Watched")}
-                value={t("{minutes} min", { minutes: fixed(p.watchedMs / 60000, 0) })}
+                value={formatViewingTime(p.watchedMs)}
                 detail={
                   !isLivePlay && p.durationMs
                     ? t("{percent} of {length}", {

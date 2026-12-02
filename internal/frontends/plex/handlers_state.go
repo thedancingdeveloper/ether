@@ -177,9 +177,13 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 	user := pr.User
 	s.log.Debug("playback timeline", "user", user.ID, "client", pr.ClientID, "key", key, "state", state, "position", offset, "duration", duration)
 	var ps *frontend.PlaySession
+	nativeClient := ""
 	if pb := s.playback(); pb != nil {
 		if p, ok := pb.SessionFor(user.ID, pr.ClientID, key); ok {
 			ps = p
+		} else if id := s.nativePlayerClient(pr, key); id != "" {
+			ps, _ = pb.SessionFor(user.ID, id, key)
+			nativeClient = id
 		}
 	}
 	tids := s.transcodes.forClient(user.ID, pr.ClientID, key)
@@ -278,6 +282,13 @@ func (s *Server) handleTimeline(w http.ResponseWriter, r *http.Request) {
 	// session-intent signal reaches the broker for it.
 	if !foreign && !s.reportBrokerTimeline(ctx, pr, key, offset, duration, state, sanitizeSessionID(q.Get("session"))) {
 		s.log.Warn("timeline report", "key", key, "state", state)
+	}
+	if nativeClient != "" {
+		// The app's timeline is the only viewer report its native player's
+		// session gets: its liveness, stop and viewing time follow it.
+		if progress, ok := s.playback().(frontend.PlaybackTimeline); ok {
+			progress.PlaybackProgress(user.ID, nativeClient, key, offset, state)
+		}
 	}
 	if reason := stalled; reason != "" {
 		// The player took the media and never started. End this attempt

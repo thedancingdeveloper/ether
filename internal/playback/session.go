@@ -232,6 +232,7 @@ type session struct {
 	viewerPosition        time.Duration // guarded by mu, from authenticated Plex timeline
 	viewerAt              time.Time
 	viewerState           string
+	viewing               viewingClock    // guarded by mu
 	choiceStartSet        bool            // guarded by mu; tracks real-play duration on an explicit version
 	choiceLastPos         time.Duration   // guarded by mu
 	choicePlayed          time.Duration   // guarded by mu
@@ -617,6 +618,7 @@ func (s *session) snapshot(now time.Time) *core.PlaySession {
 		offset := s.viewerPosition.Milliseconds()
 		ps.ViewOffset = &offset
 	}
+	ps.Watched, ps.PlayedTo = s.viewing.watched, s.viewing.reached
 	if !s.caps.NoPlaybackTelemetry {
 		ps.Experience = s.exp.snapshot(now)
 	}

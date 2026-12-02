@@ -33,6 +33,7 @@ func (m *Manager) PlaybackProgress(userID int64, clientID string, key core.Ratin
 	}
 	m.mu.Unlock()
 	now := m.now()
+	watching := viewingSession(sessions)
 	for _, s := range sessions {
 		s.mu.Lock()
 		prevState := s.viewerState
@@ -41,6 +42,7 @@ func (m *Manager) PlaybackProgress(userID int64, clientID string, key core.Ratin
 		prevProgressAt := s.lastProgressAt
 		stateChanged := s.viewerAt.IsZero() || s.viewerState != state
 		newPos := max(0, position)
+		s.viewing.observe(now, newPos, state, s == watching)
 		s.viewerPosition = newPos
 		s.viewerAt = now
 		s.lastProgressAt = now

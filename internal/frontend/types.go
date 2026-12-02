@@ -86,6 +86,9 @@ type HomeSituation = core.HomeSituation
 // Playback session and decision values stay owned by core. Adapters
 // observe and render them through these aliases.
 type PlaySession = core.PlaySession
+
+// PlaybackTimeline applies a viewer's timeline report to its playback sessions.
+type PlaybackTimeline = core.PlaybackTimeline
 type DecisionKind = core.DecisionKind
 type DecisionCandidate = core.DecisionCandidate
 type DecisionTrace = core.DecisionTrace
