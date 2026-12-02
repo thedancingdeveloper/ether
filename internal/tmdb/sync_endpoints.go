@@ -61,7 +61,7 @@ func (c *Client) getUncachedJSON(ctx context.Context, path string, q url.Values,
 		return ErrNoKey
 	}
 	full, _ := c.buildURLs(path, q, cfg)
-	body, _, _, err := c.doWithRetry(ctx, full, "", cfg)
+	body, _, _, err := c.doWithRetry(ctx, path, full, "", cfg)
 	if err != nil {
 		return err
 	}

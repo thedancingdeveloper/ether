@@ -32,6 +32,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5/middleware"
+
 	"github.com/braedonsaunders/ether/internal/artwork"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
@@ -483,8 +485,56 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Cache-Control", "no-store")
+		if h.shouldDebugLogRequest(r) {
+			h.serveAPIWithDebugLog(w, r)
+			return
+		}
 	}
 	h.mux.ServeHTTP(w, r)
+}
+
+func (h *Handler) shouldDebugLogRequest(r *http.Request) bool {
+	if h.log == nil || !h.log.Enabled(r.Context(), slog.LevelDebug) {
+		return false
+	}
+	// Exclude /api/logs* to avoid recursive log spam when viewing or streaming logs.
+	return r.URL.Path != "/api/logs" && !strings.HasPrefix(r.URL.Path, "/api/logs/")
+}
+
+// serveAPIWithDebugLog logs only registered route patterns (never raw paths,
+// query strings, tokens, or auth headers).
+func (h *Handler) serveAPIWithDebugLog(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	recorder := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+	defer func() {
+		status := recorder.Status()
+		if status == 0 {
+			status = http.StatusOK
+		}
+		pattern := r.Pattern
+		if _, p, ok := strings.Cut(pattern, " "); ok {
+			pattern = p
+		}
+		if pattern == "" {
+			pattern = "unmatched"
+		}
+		h.log.DebugContext(r.Context(), "admin: request",
+			"method", safeHTTPMethod(r.Method),
+			"route", pattern,
+			"status", status,
+			"duration", time.Since(start),
+		)
+	}()
+	h.mux.ServeHTTP(recorder, r)
+}
+
+func safeHTTPMethod(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodOptions, http.MethodPatch:
+		return method
+	default:
+		return "OTHER"
+	}
 }
 
 func (h *Handler) routes() *route.Mux {

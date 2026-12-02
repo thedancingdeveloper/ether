@@ -139,6 +139,9 @@ func (s *Service) setColumn(ctx context.Context, id core.LibraryID, col string, 
 		return core.ErrNotFound
 	}
 	s.gen.Add(1)
+	if s.log != nil {
+		s.log.DebugContext(ctx, "libraries: updated setting", "library_id", id, "column", col)
+	}
 	return nil
 }
 

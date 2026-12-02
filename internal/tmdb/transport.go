@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -230,6 +231,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 	if e, ok := c.cache.get(cacheKey); ok && time.Now().Before(e.expires) {
 		body := append([]byte(nil), e.body...)
 		c.mu.Unlock()
+		c.logDebug(ctx, "tmdb: cache hit", "path", path)
 		return body, nil
 	}
 	c.mu.Unlock()
@@ -244,6 +246,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 		if cached && now.Before(e.expires) {
 			// Filled by a request that finished as this one started.
 			c.mu.Unlock()
+			c.logDebug(ctx, "tmdb: cache hit", "path", path)
 			return e.body, nil
 		}
 		// Keep the stale body with its ETag: the entry may be evicted while
@@ -264,6 +267,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 						c.cache.put(cacheKey, de, now)
 					}
 					c.mu.Unlock()
+					c.logDebug(ctx, "tmdb: disk cache hit", "path", path)
 					return de.body, nil
 				}
 				if de.etag != "" && now.Sub(de.expires) <= staleRetention {
@@ -272,7 +276,8 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 			}
 		}
 
-		body, newETag, notModified, err := c.doWithRetry(ctx, full, etag, cfg)
+		c.logDebug(ctx, "tmdb: cache miss", "path", path, "revalidating", etag != "")
+		body, newETag, notModified, err := c.doWithRetry(ctx, path, full, etag, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -305,11 +310,18 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 	return append([]byte(nil), body...), nil
 }
 
-func (c *Client) doWithRetry(ctx context.Context, full, etag string, cfg clientSettings) (body []byte, newETag string, notModified bool, err error) {
+func (c *Client) logDebug(ctx context.Context, msg string, args ...any) {
+	if c.log != nil && c.log.Enabled(ctx, slog.LevelDebug) {
+		c.log.DebugContext(ctx, msg, args...)
+	}
+}
+
+func (c *Client) doWithRetry(ctx context.Context, path, full, etag string, cfg clientSettings) (body []byte, newETag string, notModified bool, err error) {
 	if c.brk.open(time.Now()) {
+		c.logDebug(ctx, "tmdb: circuit open", "path", path)
 		return nil, "", false, ErrUnavailable
 	}
-	body, newETag, notModified, err = c.doAttempts(ctx, full, etag, cfg)
+	body, newETag, notModified, err = c.doAttempts(ctx, path, full, etag, cfg)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		// The caller gave up; that says nothing about TMDB.
@@ -336,7 +348,7 @@ func retryableFailure(err error) bool {
 	return true
 }
 
-func (c *Client) doAttempts(ctx context.Context, full, etag string, cfg clientSettings) (body []byte, newETag string, notModified bool, err error) {
+func (c *Client) doAttempts(ctx context.Context, path, full, etag string, cfg clientSettings) (body []byte, newETag string, notModified bool, err error) {
 	if cfg.operator {
 		ctx = egress.WithOperatorCredential(ctx)
 	}
@@ -358,9 +370,11 @@ func (c *Client) doAttempts(ctx context.Context, full, etag string, cfg clientSe
 		if etag != "" {
 			req.Header.Set("If-None-Match", etag)
 		}
+		start := time.Now()
 		resp, err := c.opts.httpClient.Do(req)
 		if err != nil {
 			lastErr = redactURLError(err)
+			c.logDebug(ctx, "tmdb: request failed", "path", path, "attempt", attempt+1, "duration", time.Since(start), "err", lastErr)
 			if ctx.Err() != nil {
 				return nil, "", false, ctx.Err()
 			}
@@ -372,18 +386,23 @@ func (c *Client) doAttempts(ctx context.Context, full, etag string, cfg clientSe
 			resp.Body.Close()
 			if rerr != nil {
 				lastErr = rerr
+				c.logDebug(ctx, "tmdb: request read failed", "path", path, "status", resp.StatusCode, "attempt", attempt+1, "duration", time.Since(start), "err", rerr)
 			} else if resp.StatusCode == http.StatusNotModified {
+				c.logDebug(ctx, "tmdb: request", "path", path, "status", resp.StatusCode, "duration", time.Since(start))
 				return nil, etag, true, nil
 			} else if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				// Validate before caching: a gateway's malformed 200 response
 				// must not keep failing metadata reads for the entire cache TTL.
 				if len(b) > 32<<20 || !json.Valid(b) {
+					c.logDebug(ctx, "tmdb: invalid response", "path", path, "status", resp.StatusCode, "duration", time.Since(start))
 					return nil, "", false, errors.New("tmdb: invalid or oversized JSON response")
 				}
+				c.logDebug(ctx, "tmdb: request", "path", path, "status", resp.StatusCode, "duration", time.Since(start))
 				return b, resp.Header.Get("ETag"), false, nil
 			} else {
 				he := parseHTTPError(resp.StatusCode, b)
 				if resp.StatusCode == http.StatusNotFound {
+					c.logDebug(ctx, "tmdb: request", "path", path, "status", resp.StatusCode, "duration", time.Since(start))
 					return nil, "", false, fmt.Errorf("%w: %v", core.ErrNotFound, he)
 				}
 				if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
@@ -393,14 +412,17 @@ func (c *Client) doAttempts(ctx context.Context, full, etag string, cfg clientSe
 						wait = ra
 					}
 					if attempt < c.opts.maxRetries && !c.brk.open(time.Now()) {
+						c.logDebug(ctx, "tmdb: rate-limit backoff", "path", path, "status", resp.StatusCode, "attempt", attempt+1, "wait", wait, "duration", time.Since(start))
 						if err := sleepCtx(ctx, wait); err != nil {
 							return nil, "", false, err
 						}
 						backoff *= 2
 						continue
 					}
+					c.logDebug(ctx, "tmdb: request", "path", path, "status", resp.StatusCode, "duration", time.Since(start))
 					return nil, "", false, he
 				}
+				c.logDebug(ctx, "tmdb: request", "path", path, "status", resp.StatusCode, "duration", time.Since(start))
 				return nil, "", false, he
 			}
 		}
@@ -486,7 +508,7 @@ func (c *Client) getFreshJSON(ctx context.Context, path string, q url.Values, ou
 		return ErrNoKey
 	}
 	full, sanitized := c.buildURLs(path, q, cfg)
-	body, etag, _, err := c.doWithRetry(ctx, full, "", cfg)
+	body, etag, _, err := c.doWithRetry(ctx, path, full, "", cfg)
 	if err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"github.com/braedonsaunders/ether/internal/store"
 	"slices"
 	"sort"
@@ -200,7 +201,7 @@ func (c *Catalog) SearchAll(ctx context.Context, query string, types []core.Medi
 	return c.searchWithOpts(ctx, query, types, limit, true)
 }
 
-func (c *Catalog) searchWithOpts(ctx context.Context, query string, types []core.MediaType, limit int, unfiltered bool) ([]core.Title, error) {
+func (c *Catalog) searchWithOpts(ctx context.Context, query string, types []core.MediaType, limit int, unfiltered bool) (items []core.Title, err error) {
 	defer core.MeasureSearch(ctx, "catalog")()
 	query = strings.TrimSpace(query)
 	if query == "" {
@@ -209,6 +210,12 @@ func (c *Catalog) searchWithOpts(ctx context.Context, query string, types []core
 	if limit <= 0 {
 		limit = 20
 	}
+	start := time.Now()
+	defer func() {
+		if c.log != nil && c.log.Enabled(ctx, slog.LevelDebug) {
+			c.log.DebugContext(ctx, "catalog: search", "results", len(items), "types", len(types), "limit", limit, "unfiltered", unfiltered, "took", time.Since(start), "err", err)
+		}
+	}()
 	coldCtx := ctx
 	if core.ColdSearch(ctx) && c.TMDBConfigured() {
 		// Share the allowance across provider search, an exact release
@@ -219,7 +226,7 @@ func (c *Catalog) searchWithOpts(ctx context.Context, query string, types []core
 		// the same provider allowance.
 		coldCtx = WithReadWaitBudget(ctx, coldSourceSearchWait)
 	}
-	items, err := c.searchTitlesOpts(ctx, coldCtx, query, types, limit, 0, unfiltered)
+	items, err = c.searchTitlesOpts(ctx, coldCtx, query, types, limit, 0, unfiltered)
 	if err != nil || len(items) > 0 {
 		return items, err
 	}

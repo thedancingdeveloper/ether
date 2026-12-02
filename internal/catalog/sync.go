@@ -307,6 +307,7 @@ func (c *Catalog) runSync(ctx context.Context, full bool) error {
 		trigger = "manual"
 	}
 	startedAt := c.now()
+	c.log.Info("catalog: sync started", "trigger", trigger)
 	c.setProgress(func(p *SyncProgress) {
 		*p = SyncProgress{Running: true, StartedAt: startedAt, LastError: c.getMeta(ctx, "sync_error")}
 	})
@@ -351,8 +352,10 @@ func (c *Catalog) runSync(ctx context.Context, full bool) error {
 	if err != nil && !transient {
 		_ = c.setMeta(ctx, "sync_error", err.Error())
 	}
-	var addedCount int
+	var pagesDone, titlesSeen, addedCount int
 	c.setProgress(func(p *SyncProgress) {
+		pagesDone = p.PagesDone
+		titlesSeen = p.TitlesSeen
 		addedCount = p.TitlesAdded
 		p.Running = false
 		p.FinishedAt = c.now()
@@ -366,11 +369,30 @@ func (c *Catalog) runSync(ctx context.Context, full bool) error {
 			p.LastError = err.Error()
 		}
 	})
+	dur := c.now().Sub(startedAt).Milliseconds()
+	if dur < 0 {
+		dur = 0
+	}
+	if err == nil {
+		c.log.Info("catalog: sync completed",
+			"trigger", trigger,
+			"pages_done", pagesDone,
+			"titles_seen", titlesSeen,
+			"titles_added", addedCount,
+			"duration_ms", dur,
+		)
+	} else if !errors.Is(err, tmdb.ErrNoKey) && !errors.Is(err, context.Canceled) {
+		c.log.Warn("catalog: sync failed",
+			"trigger", trigger,
+			"transient", transient,
+			"pages_done", pagesDone,
+			"titles_seen", titlesSeen,
+			"titles_added", addedCount,
+			"duration_ms", dur,
+			"err", err,
+		)
+	}
 	if c.onSyncEvent != nil {
-		dur := c.now().Sub(startedAt).Milliseconds()
-		if dur < 0 {
-			dur = 0
-		}
 		if err == nil {
 			c.onSyncEvent(SyncEvent{Phase: "completed", Added: addedCount, DurationMS: dur})
 		} else if !errors.Is(err, tmdb.ErrNoKey) && !errors.Is(err, context.Canceled) {
@@ -462,6 +484,9 @@ func (c *Catalog) syncLocked(ctx context.Context) error {
 		}
 		now := backlog[:min(len(backlog), syncFillBudget)]
 		c.setProgress(func(p *SyncProgress) { p.Phase = typ + "/fill" })
+		if len(now) > 0 {
+			c.log.Info("catalog: fill backlog", "type", typ, "batch", len(now), "remaining", len(backlog)-len(now))
+		}
 		if _, err := c.fillByID(ctx, tv, now); err != nil {
 			return err
 		}
@@ -582,11 +607,18 @@ func (c *Catalog) qualifiesNewRelease(t core.Title) bool {
 // ignored so minimal test fixtures are unaffected.
 func (c *Catalog) syncNewReleases(ctx context.Context) {
 	if !c.TMDBConfigured() || ctx.Err() != nil {
+		if ctx.Err() == nil && c.log != nil {
+			c.log.DebugContext(ctx, "catalog: new releases sync skipped", "reason", "tmdb_not_configured")
+		}
 		return
 	}
 	demand := c.tmdbDemand()
 	if !demand.any() {
 		return
+	}
+	start := time.Now()
+	if c.log != nil {
+		c.log.DebugContext(ctx, "catalog: new releases sync started")
 	}
 	var batch []core.Title
 	seen := map[core.RatingKey]bool{}
@@ -616,6 +648,9 @@ func (c *Catalog) syncNewReleases(ctx context.Context) {
 	if len(batch) > 0 {
 		_ = c.upsertMany(ctx, batch, upsertOpts{browsable: true})
 	}
+	if c.log != nil {
+		c.log.DebugContext(ctx, "catalog: new releases sync finished", "added", len(batch), "took", time.Since(start))
+	}
 }
 
 // WarmDetails enriches up to limit browsable titles whose detailed metadata
@@ -632,6 +667,7 @@ func (c *Catalog) WarmDetails(ctx context.Context, limit int) (int, error) {
 	if !demand.any() {
 		return 0, nil
 	}
+	start := time.Now()
 	now := c.now()
 	recentCutoff := now.Add(-120 * 24 * time.Hour).Unix()
 	staleCutoff := now.Add(-c.staleAfter).Unix()
@@ -698,7 +734,11 @@ func (c *Catalog) WarmDetails(ctx context.Context, limit int) (int, error) {
 			return 0, err
 		}
 	}
-	return c.warmKeys(ctx, keys)
+	warmed, err := c.warmKeys(ctx, keys)
+	if c.log != nil {
+		c.log.DebugContext(ctx, "catalog: warm details batch", "candidates", len(keys), "warmed", warmed, "took", time.Since(start), "err", err)
+	}
+	return warmed, err
 }
 
 // warmQueueSQL is the undetailed-by-popularity read of WarmDetails. The
