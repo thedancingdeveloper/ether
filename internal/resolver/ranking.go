@@ -171,7 +171,7 @@ type rankContext struct {
 	priority          map[string]int  // indexer id → priority
 	addonOrder        map[string]bool // indexer id → keep add-on result order
 	sourceBand        map[string]int  // indexer id → priority band (nil when no source uses add-on order)
-	defaultSourceBand int             // band for sources outside cfg.Indexers (e.g. plugin add-ons)
+	defaultSourceBand int             // band for sources outside cfg.Indexers
 	reliability       func(indexer string) float64
 }
 
@@ -234,9 +234,11 @@ func computeSourceBands(indexers []config.Indexer) (addonOrder map[string]bool, 
 			bands[e.id] = band
 		}
 	}
-	// Sources not in cfg.Indexers (such as plugin-contributed add-on rows
-	// appended at priority 1<<20) join the trailing profile band, or sit in a
-	// band after the last add-on-ordered source.
+	// Sources not in cfg.Indexers (plugin source rows arrive in it, in the
+	// one search order, but a release can still name a source the list
+	// does not: a plugin installed since the last config push) join the
+	// trailing profile band, or sit in a band after the last add-on-ordered
+	// source.
 	if lastWasProfile {
 		defaultBand = band
 	} else {

@@ -790,11 +790,14 @@ func (a *App) applyConfig(c config.Config) {
 	a.llm.UpdateConfig(c.LLM)
 	a.fetcher.UpdateConfig(c.Usenet)
 	a.sites.ApplyConfig(c)
-	a.indexers.ApplyConfig(a.withAddonIndexers(c))
+	// Plugin sources join the search manager and the resolver in the one
+	// search order, so fan-out and ranking ties follow the same priorities.
+	sources := a.withAddonIndexers(c)
+	a.indexers.ApplyConfig(sources)
 	a.engine.UpdateRepair(c.Usenet.Repair)
 	a.engine.UpdateParallelism(c.Usenet.StreamParallelism())
 	a.debrid.UpdateConfig(c.Debrid)
-	a.resolver.UpdateConfig(c)
+	a.resolver.UpdateConfig(sources)
 	a.catalog.UpdateConfig(c.Catalog)
 	a.configureCache(c.Cache)
 	c.Cache = a.runningCacheConfig()

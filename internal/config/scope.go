@@ -32,6 +32,7 @@ var sectionScopes = map[string]Scope{
 	"sharedCache":    Shared,
 	"availability":   Shared,
 	"indexers":       Shared,
+	"pluginIndexers": Shared, // one search order for the cluster
 	"clientIdentity": Shared, // one wire identity for every node
 	"prowlarr":       Shared, // one connection, and the indexers it syncs, for the cluster
 	"catalog":        Shared,

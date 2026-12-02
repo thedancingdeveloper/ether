@@ -89,7 +89,7 @@ func (e *streamTestEnv) syncRows(ctx context.Context) {
 			rows = append(rows, config.Indexer{ID: "addon-" + r.ID, Name: r.Name, Kind: config.IndexerKindAddon, Plugin: r.ID, Enabled: true})
 		}
 	}
-	e.nzb.Reload(adapters.ExpandAddonIndexers(ctx, e.mgr, rows))
+	e.nzb.Reload(adapters.ExpandAddonIndexers(ctx, e.mgr, rows, nil))
 }
 
 func newStreamTestEnv(t *testing.T, opts ...func(*resolver.Options)) *streamTestEnv {

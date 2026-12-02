@@ -5,6 +5,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +43,11 @@ type Config struct {
 	Plex        Plex      `json:"plex"`
 	Usenet      Usenet    `json:"usenet"`
 	Indexers    []Indexer `json:"indexers"`
+	// PluginIndexers places installed plugins' release sources in the one
+	// indexer search order, on the same Priority scale as Indexers. A plugin
+	// source without an entry is searched after every placed row (see
+	// UnplacedPluginPriority).
+	PluginIndexers []PluginIndexer `json:"pluginIndexers,omitempty"`
 	// ClientIdentity is the client Ether presents to Newznab/Torznab
 	// indexers. Zero value keeps the Ether identity.
 	ClientIdentity ClientIdentity `json:"clientIdentity"`
@@ -477,6 +484,36 @@ type Indexer struct {
 	// still holds that value, so owner edits survive syncs. Nil for
 	// indexers not imported from Prowlarr.
 	ProwlarrImport *IndexerImport `json:"prowlarrImport,omitempty"`
+}
+
+// PluginIndexer is where one installed plugin's release source sits in the
+// indexer search order. The plugin is the source's configuration; this
+// entry only records its place, so Indexers stays the owner's own rows.
+type PluginIndexer struct {
+	Plugin   string `json:"plugin"`
+	Priority int    `json:"priority"`
+}
+
+// UnplacedPluginPriority is the priority of a plugin source the owner never
+// placed: after every owner row and placed plugin, in plugin name order.
+// It is how plugin sources were always searched, so an upgrade with no
+// placements searches exactly as before.
+const UnplacedPluginPriority = 1 << 20
+
+// PluginIndexerPrefix starts the indexer id of a plugin source row.
+const PluginIndexerPrefix = "plugin:"
+
+// PluginIndexerID is the indexer id of an installed plugin's source row.
+func PluginIndexerID(plugin string) string { return PluginIndexerPrefix + plugin }
+
+// PluginIndexerPriority is the search priority of a plugin's source row.
+func (c Config) PluginIndexerPriority(plugin string) (int, bool) {
+	for _, p := range c.PluginIndexers {
+		if p.Plugin == plugin {
+			return p.Priority, true
+		}
+	}
+	return UnplacedPluginPriority, false
 }
 
 // IndexerImport is one Prowlarr sync's values for an imported indexer.
@@ -1801,3 +1838,52 @@ func stripRetiredLiveTV(file map[string]any) bool {
 // PlexMetadataOn reports whether Plex apps get Plex's metadata. It is on
 // unless the owner turned it off.
 func (p Plex) PlexMetadataOn() bool { return p.UsePlexMetadata == nil || *p.UsePlexMetadata }
+
+// SetIndexerOrder makes order the one indexer search order. order lists
+// owner indexer ids and plugin source ids (PluginIndexerID); each takes
+// its position as priority. Owner rows order leaves out keep their old
+// relative order after it, and placements of plugins it leaves out are
+// dropped, so those sources go back to the end (UnplacedPluginPriority).
+// An id that is neither an owner row nor a plugin source id, or one listed
+// twice, is an error and changes nothing.
+func (c *Config) SetIndexerOrder(order []string) error {
+	owner := make(map[string]int, len(c.Indexers))
+	for i, ix := range c.Indexers {
+		owner[ix.ID] = i
+	}
+	pos := make(map[string]int, len(order))
+	var placed []PluginIndexer
+	for i, id := range order {
+		if _, dup := pos[id]; dup {
+			return fmt.Errorf("%q is listed more than once", id)
+		}
+		pos[id] = i
+		if _, ok := owner[id]; ok {
+			continue
+		}
+		plugin, ok := strings.CutPrefix(id, PluginIndexerPrefix)
+		if !ok || strings.TrimSpace(plugin) == "" {
+			return fmt.Errorf("%q is not an indexer", id)
+		}
+		placed = append(placed, PluginIndexer{Plugin: plugin, Priority: i})
+	}
+	rest := make([]int, 0, len(c.Indexers))
+	for i, ix := range c.Indexers {
+		if _, ok := pos[ix.ID]; !ok {
+			rest = append(rest, i)
+		}
+	}
+	slices.SortStableFunc(rest, func(a, b int) int { return cmp.Compare(c.Indexers[a].Priority, c.Indexers[b].Priority) })
+	next := slices.Clone(c.Indexers)
+	for i := range next {
+		if p, ok := pos[next[i].ID]; ok {
+			next[i].Priority = p
+		}
+	}
+	for k, i := range rest {
+		next[i].Priority = len(order) + k
+	}
+	c.Indexers = next
+	c.PluginIndexers = placed
+	return nil
+}

@@ -1,6 +1,7 @@
 package adapters
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -761,32 +762,58 @@ func directStream(guid string) (plugin, kind, ref string, ok bool) {
 }
 
 // ExpandAddonIndexers is the indexer list the running search manager
-// searches: the owner's rows, then one row per installed plugin that serves
+// searches: the owner's rows and one row per installed plugin that serves
 // streams (an Ether source plugin, or a Stremio add-on installed from
-// Plugins with its streams on). Plugin rows are never saved: the plugin is
-// their configuration, and the Indexers page stays the owner's own list.
-func ExpandAddonIndexers(ctx context.Context, mgr *plugins.Manager, rows []config.Indexer) []config.Indexer {
-	out := make([]config.Indexer, 0, len(rows))
+// Plugins with its streams on), in the one search order. Plugin rows are
+// never saved as indexers: the plugin is their configuration and
+// placed holds only their priority (config.Config.PluginIndexers); an
+// unplaced plugin is searched after every placed row.
+func ExpandAddonIndexers(ctx context.Context, mgr *plugins.Manager, rows []config.Indexer, placed []config.PluginIndexer) []config.Indexer {
+	var recs []plugins.Record
+	if mgr != nil {
+		recs, _ = mgr.List(ctx)
+	}
+	return OrderSourceRows(rows, PluginSourceRows(recs, placed, false))
+}
+
+// PluginSourceRows are the indexer rows of installed plugins that serve
+// streams, with their placed priority. withOff also lists sources that are
+// switched off (the plugin, or its streams role), disabled, so the console
+// can show them in place; the search manager never gets those.
+func PluginSourceRows(recs []plugins.Record, placed []config.PluginIndexer, withOff bool) []config.Indexer {
+	prio := make(map[string]int, len(placed))
+	for _, p := range placed {
+		prio[p.Plugin] = p.Priority
+	}
+	var out []config.Indexer
+	for _, r := range recs {
+		on := r.Enabled && r.Manifest.HasCapability(plugins.CapStreamSource)
+		if !on && (!withOff || !slices.Contains(r.Manifest.AddonRoles(), plugins.CapStreamSource)) {
+			continue
+		}
+		p, ok := prio[r.ID]
+		if !ok {
+			p = config.UnplacedPluginPriority
+		}
+		out = append(out, config.Indexer{
+			ID: config.PluginIndexerID(r.ID), Name: r.Name, Kind: config.IndexerKindAddon, Plugin: r.ID,
+			URL: r.SourceURL, Protocol: "torrent", Enabled: on, Priority: p,
+		})
+	}
+	return out
+}
+
+// OrderSourceRows is the owner's rows (saved add-on rows dropped) and the
+// plugin rows in search order: ascending priority, an owner row before a
+// plugin row of equal priority, and otherwise the order given.
+func OrderSourceRows(rows, pluginRows []config.Indexer) []config.Indexer {
+	out := make([]config.Indexer, 0, len(rows)+len(pluginRows))
 	for _, ix := range rows {
 		if !ix.IsAddon() {
 			out = append(out, ix)
 		}
 	}
-	if mgr == nil {
-		return out
-	}
-	recs, err := mgr.List(ctx)
-	if err != nil {
-		return out
-	}
-	for _, r := range recs {
-		if !r.Enabled || !r.Manifest.HasCapability(plugins.CapStreamSource) {
-			continue
-		}
-		out = append(out, config.Indexer{
-			ID: "plugin:" + r.ID, Name: r.Name, Kind: config.IndexerKindAddon, Plugin: r.ID,
-			URL: r.SourceURL, Protocol: "torrent", Enabled: true, Priority: 1 << 20,
-		})
-	}
+	out = append(out, pluginRows...)
+	slices.SortStableFunc(out, func(a, b config.Indexer) int { return cmp.Compare(a.Priority, b.Priority) })
 	return out
 }

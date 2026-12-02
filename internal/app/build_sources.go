@@ -127,7 +127,7 @@ func (a *App) buildSources(ctx context.Context, cfg config.Config) error {
 			return a.cfg.Get().ClientIdentity
 		},
 	})
-	a.indexers = newznab.NewManager(a.db, a.addonIndexers(context.Background(), cfg.Indexers), newznab.Options{
+	a.indexers = newznab.NewManager(a.db, a.addonIndexers(context.Background(), cfg), newznab.Options{
 		PluginReferences: a.cfg,
 		Logger:           log.With("component", "newznab"),
 		Events:           a.eventBus,
