@@ -284,6 +284,7 @@ livetv/handler.go ownerHandler GET /policies/{id} | read
 livetv/handler.go ownerHandler GET /search | read
 livetv/handler.go ownerHandler GET /sources | read
 livetv/handler.go ownerHandler GET /sources/progress/{id} | read
+livetv/handler.go ownerHandler GET /sources/{id}/playback-cdn-domains | read
 livetv/handler.go ownerHandler GET /usage | read
 livetv/preview.go previewRoutes GET /sessions/{session} | media
 livetv/preview.go previewRoutes GET /sessions/{session}/index.m3u8 | media
