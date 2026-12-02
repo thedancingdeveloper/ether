@@ -2503,7 +2503,7 @@ func (m *Manager) resumeResolution(ctx context.Context, userID int64, key core.R
 		return nil
 	}
 	m.log.Debug("reusing stored release", "key", key, "release", rec.release.Name)
-	return &core.Resolution{Title: key, Release: rec.release, NZB: nzb, ResolvedAt: rec.updatedAt, VersionSelector: rec.versionSelector}
+	return &core.Resolution{Title: key, Release: rec.release, NZB: nzb, HealthVerified: rec.healthVerified, ResolvedAt: rec.updatedAt, VersionSelector: rec.versionSelector}
 }
 
 // saveResume remembers the release now serving a session.
@@ -2559,6 +2559,7 @@ func (m *Manager) saveResume(ctx context.Context, s *session, g *generation) {
 		versionSelector:  selector,
 		size:             g.src.Size(),
 		duration:         info.Duration,
+		healthVerified:   g.res.HealthVerified,
 		updatedAt:        m.now(),
 	}
 	nzb := append([]byte(nil), g.res.NZB...)
@@ -2690,6 +2691,7 @@ func (m *Manager) Remember(ctx context.Context, user *core.User, key core.Rating
 		release:          res.Release,
 		profile:          profile,
 		originalLanguage: current,
+		healthVerified:   res.HealthVerified,
 		updatedAt:        m.now(),
 	}, res.NZB)
 }
