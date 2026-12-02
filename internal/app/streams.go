@@ -189,20 +189,24 @@ func (s subtitleSurface) SearchSubtitles(ctx context.Context, t *core.Title, u *
 	return out, nil
 }
 
+func (s subtitleSurface) BackgroundSubtitlePick(id int64) bool {
+	return s.app.lang != nil && langfeat.IsTranslationOffer(id)
+}
+
 func (s subtitleSurface) DownloadSubtitle(ctx context.Context, t *core.Title, user *core.User, id int64) (core.StreamInfo, error) {
+	clientID := ""
+	if pr := plex.FromContext(ctx); pr != nil {
+		clientID = pr.ClientID
+	}
 	if s.app.lang != nil && langfeat.IsReserved(id) {
-		st, err := s.app.lang.Fulfill(ctx, user, t, id)
-		if err == nil || !errors.Is(err, core.ErrNotFound) {
+		st, err := s.app.lang.Fulfill(ctx, user, t, id, clientID)
+		if !errors.Is(err, core.ErrNotFound) {
 			return st, err
 		}
 	}
 	st, err := s.app.subtitles.DownloadOnDemand(ctx, t, id)
 	if err != nil {
 		return st, err
-	}
-	clientID := ""
-	if pr := plex.FromContext(ctx); pr != nil {
-		clientID = pr.ClientID
 	}
 	s.app.startSubtitleCorrection(ctx, t, st.ExternalURL, s.app.playSession(user, t, clientID))
 	return st, nil

@@ -34,6 +34,7 @@ func init() {
  DROP TABLE subtitles_auto_attempts;
  ALTER TABLE subtitles_auto_attempts_by_language RENAME TO subtitles_auto_attempts;
  `)
+	store.Register("subtitles_auto", 3, `ALTER TABLE subtitles_auto_attempts ADD COLUMN lookup_key TEXT NOT NULL DEFAULT '';`)
 	store.RegisterViewerPurge("subtitles_auto", []string{"subtitles_auto_attempts"}, func(ctx context.Context, tx *sql.Tx, id int64) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM subtitles_auto_attempts WHERE viewer_id=?`, id)
 		return err
@@ -80,7 +81,7 @@ func (b *AutomaticBudget) Begin(ctx context.Context, viewer int64, key core.Rati
 	result, err := b.db.ExecContext(ctx, `INSERT INTO subtitles_auto_attempts(viewer_id,rating_key,language,token,retry_at,spent,status)
  SELECT ?,?,?,?,?,0,'searching' WHERE NOT EXISTS
  (SELECT 1 FROM subtitles_auto_attempts WHERE viewer_id=? AND rating_key=? AND language='' AND (spent=1 OR retry_at>?))
- ON CONFLICT(viewer_id,rating_key,language) DO UPDATE SET token=excluded.token,retry_at=excluded.retry_at,status='searching'
+ ON CONFLICT(viewer_id,rating_key,language) DO UPDATE SET token=excluded.token,retry_at=excluded.retry_at,status='searching',lookup_key=''
  WHERE subtitles_auto_attempts.spent=0 AND subtitles_auto_attempts.retry_at<=?`,
 		viewer, int64(key), language, a.token, now.Add(6*time.Hour).UnixMilli(), viewer, int64(key), now.UnixMilli(), now.UnixMilli())
 	if err != nil {
@@ -113,6 +114,10 @@ func (b *AutomaticBudget) Spend(ctx context.Context, a AutomaticAttempt, now tim
 // reservation. Failure to persist a status cannot turn an uncertain request into
 // a retry. A search finishing after replacement cannot change the new worker.
 func (b *AutomaticBudget) Finish(ctx context.Context, a AutomaticAttempt, status string) error {
+	return b.finish(ctx, a, status, "")
+}
+
+func (b *AutomaticBudget) finish(ctx context.Context, a AutomaticAttempt, status, lookupKey string) error {
 	if b == nil || b.db == nil || a.token == "" {
 		return ErrAutomaticBudgetUnavailable
 	}
@@ -121,9 +126,9 @@ func (b *AutomaticBudget) Finish(ctx context.Context, a AutomaticAttempt, status
 	default:
 		return errors.New("invalid automatic subtitle status")
 	}
-	_, err := b.db.ExecContext(ctx, `UPDATE subtitles_auto_attempts SET status=?,
+	_, err := b.db.ExecContext(ctx, `UPDATE subtitles_auto_attempts SET status=?,lookup_key=?,
  retry_at=CASE WHEN ?='paused' THEN COALESCE((SELECT until_at FROM subtitles_auto_provider_pause WHERE provider='opensubtitles'),retry_at) ELSE retry_at END
- WHERE viewer_id=? AND rating_key=? AND language=? AND token=?`, status, status, a.viewer, int64(a.key), a.language, a.token)
+ WHERE viewer_id=? AND rating_key=? AND language=? AND token=?`, status, lookupKey, status, a.viewer, int64(a.key), a.language, a.token)
 	return err
 }
 
@@ -152,6 +157,14 @@ type AutomaticStatus struct {
 	Status  string
 	Spent   bool
 	RetryAt time.Time
+}
+
+func (b *AutomaticBudget) recentLookupMiss(ctx context.Context, viewer int64, key core.RatingKey, lang, lookupKey string, now time.Time) bool {
+	var found bool
+	err := b.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subtitles_auto_attempts
+ WHERE viewer_id=? AND rating_key=? AND language=? AND status='no_match' AND lookup_key=? AND retry_at>?)`,
+		viewer, int64(key), lang, lookupKey, now.UnixMilli()).Scan(&found)
+	return err == nil && found
 }
 
 func (b *AutomaticBudget) Status(ctx context.Context, viewer int64, key core.RatingKey, language string) (AutomaticStatus, error) {

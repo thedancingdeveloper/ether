@@ -515,6 +515,7 @@ function defaultConfig(remoteBudgetDemo = false): EtherConfig {
     },
     trakt: { enabled: false, clientId: "", clientSecret: "" },
     plexServers: { enabled: true },
+    subtitles: { translateMissing: false },
     openSubtitles: {
       enabled: false,
       apiKey: "",

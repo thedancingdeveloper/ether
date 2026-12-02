@@ -1042,11 +1042,12 @@ type SubtitleProvider struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// Subtitles is the owner's subtitle provider order. Search results from
+// Subtitles holds the owner's subtitle settings. Search results from
 // every enabled provider merge into one ranked list; the order breaks
 // ties. Empty means OpenSubtitles alone.
 type Subtitles struct {
-	Providers []SubtitleProvider `json:"providers,omitempty"`
+	TranslateMissing bool               `json:"translateMissing"`
+	Providers        []SubtitleProvider `json:"providers,omitempty"`
 }
 
 // LiveTV holds owner Live TV options.

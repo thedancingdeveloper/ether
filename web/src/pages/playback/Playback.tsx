@@ -38,6 +38,22 @@ const TABS = localized(
     ] as const,
 );
 
+const SUBTITLE_TRANSLATION = localized(() => [
+  {
+    title: t("Subtitle translation"),
+    fields: [
+      {
+        key: "translateMissing",
+        label: t("Translate missing subtitles with AI"),
+        kind: "bool" as const,
+        help: t(
+          "When playback starts and the usual lookup finds no subtitle in the viewer’s preferred language, translate an existing text track in the background.",
+        ),
+      },
+    ],
+  },
+]);
+
 function TrailerStatus({ draft }: { draft: Record<string, unknown> }) {
   if (!draft.enabled || String(draft.resolverCommand ?? "").trim()) return null;
   return (
@@ -196,6 +212,26 @@ export default function Playback() {
           )}
         </p>
       ) : null}
+      <ConfigSection
+        hidden={tab !== "subtitles" || subtitlesPart !== "settings"}
+        configKey="subtitles"
+        groups={SUBTITLE_TRANSLATION}
+        label={t("Subtitle translation")}
+        afterGroup={() => (
+          <p className="max-w-3xl text-sm text-fg-muted">
+            {tx("Uses your {model}. Paid hosted services may charge for subtitle translation.", {
+              model: (
+                <Link
+                  to="/services/llm#language-model"
+                  className="font-medium text-primary underline"
+                >
+                  {t("language model in Integrations")}
+                </Link>
+              ),
+            })}
+          </p>
+        )}
+      />
       {tab === "subtitles" && subtitlesPart === "timing" ? <SubtitleTiming /> : null}
     </DomainPage>
   );

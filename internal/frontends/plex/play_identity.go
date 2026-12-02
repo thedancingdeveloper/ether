@@ -76,8 +76,9 @@ type playIdentity struct {
 	admittedRelease string
 	// autoAligned is the admitted release the pinned Auto row was last
 	// relabelled for (see alignAuto).
-	autoAligned string
-	media       map[int64]*issuedMedia
+	autoAligned                       string
+	media                             map[int64]*issuedMedia
+	translationSource, translationURL string
 }
 
 type issuedMedia struct {

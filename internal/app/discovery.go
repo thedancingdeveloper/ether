@@ -156,6 +156,7 @@ func (a *App) buildDiscovery() {
 		Audio:      a.languageAudio,
 		SourceText: a.languageSourceText,
 	})
+	a.closers = append(a.closers, a.lang.Close)
 	a.discoveryFeatures.OverviewTranslate = a.lang.Overview
 }
 

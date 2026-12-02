@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"context"
-	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
@@ -56,7 +55,7 @@ func (b *Broker) enqueueSubtitleWork(s *brokerSession) {
 		b.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
 	current.autoSubtitleQueued = true
 	current.autoSubtitleEpoch = epoch
 	current.autoSubtitleCancel = cancel

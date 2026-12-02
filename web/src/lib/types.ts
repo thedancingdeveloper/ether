@@ -660,6 +660,7 @@ export interface EtherConfig {
     stability?: "fastest" | "balanced" | "rocksolid" | "";
   };
   subtitles?: {
+    translateMissing?: boolean;
     providers?: { id: string; kind: string; name?: string; enabled: boolean }[];
   };
   openSubtitles: {

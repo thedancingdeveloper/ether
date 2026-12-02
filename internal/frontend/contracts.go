@@ -1711,3 +1711,8 @@ type NeutralImpression = core.NeutralImpression
 type DeliveredRowRecorder interface {
 	RecordDeliveredRows(*Viewer, []NeutralImpression)
 }
+
+// BackgroundSubtitlePick identifies downloads whose shared worker owns their lifetime.
+type BackgroundSubtitlePick interface {
+	BackgroundSubtitlePick(id int64) bool
+}

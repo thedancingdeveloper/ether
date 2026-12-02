@@ -819,6 +819,9 @@ func (s *Server) mediaInfoWithResumed(ctx context.Context, pr *Request, t *front
 		return frontend.MediaInfo{Estimated: true, Duration: dur}, nil, resumedVersionResult{}, false
 	}
 	if pr.User != nil {
+		if ps := s.playingTranslatedSubtitle(pr, t.Key); ps != nil {
+			return ps.Info, ps, resumedVersionResult{}, !ps.Info.Estimated
+		}
 		if ps, ok := s.playback().SessionFor(pr.User.ID, pr.ClientID, t.Key); ok && ps != nil {
 			return ps.Info, ps, resumedVersionResult{}, !ps.Info.Estimated && len(ps.Info.Streams) > 0
 		}
