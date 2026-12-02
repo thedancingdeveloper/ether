@@ -26,7 +26,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/authhdr"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/reqmemo"
@@ -1029,7 +1028,7 @@ func (i *instance) route(method, path string, h http.HandlerFunc) {
 		handler := h
 		h = func(w http.ResponseWriter, r *http.Request) {
 			if !i.offersFavorites() {
-				r = r.WithContext(core.WithHiddenFavoritesPlaylist(r.Context()))
+				r = r.WithContext(frontend.WithHiddenFavoritesPlaylist(r.Context()))
 			}
 			handler(w, r)
 		}
