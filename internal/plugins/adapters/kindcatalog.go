@@ -797,19 +797,54 @@ func (c *KindCatalog) Browse(ctx context.Context, lib core.Library, q frontend.I
 	if q.Filter.Person != 0 && !core.IsPluginPersonID(q.Filter.Person) {
 		return experience.PluginBrowsePage{Items: []core.Title{}, Total: 0, TotalExact: true}, nil
 	}
-	rec, err := c.items.GetKindByLibrary(ctx, lib.ID)
+	rec, bq, matched, err := c.browseQuery(ctx, lib, q, cursor, limit)
 	if err != nil {
 		return experience.PluginBrowsePage{}, err
 	}
-	level, levels, anyLevel, matched := browseLevelsForQuery(rec.Decl, lib.Present, q)
 	if !matched {
 		return experience.PluginBrowsePage{Items: []core.Title{}, Total: 0, TotalExact: true}, nil
 	}
-	policy, err := c.items.LibraryPolicy(ctx, lib)
+	page, err := c.items.Browse(ctx, bq)
 	if err != nil {
 		return experience.PluginBrowsePage{}, err
 	}
-	bq := pluginitems.BrowseQuery{
+	titles := c.projectItems(ctx, rec, lib, page.Items)
+	if flatAudioQuery(rec.Decl, lib.Present, q) {
+		for i, item := range page.Items {
+			if item.Playable && item.Unavailable == nil {
+				titles[i] = flatAlbumIncarnation(titles[i])
+			}
+		}
+	} else {
+		c.rememberBrowseViews(ctx, rec, lib, page.Items, titles)
+	}
+	return experience.PluginBrowsePage{
+		Items:      titles,
+		Total:      page.Total,
+		TotalExact: page.TotalExact,
+		NextCursor: page.NextCursor,
+	}, nil
+}
+
+// browseQuery builds the store query for one Browse or SkipBrowse call, so
+// both read the same rows. matched is false when no level can answer q.
+func (c *KindCatalog) browseQuery(ctx context.Context, lib core.Library, q frontend.ItemQuery, cursor string, limit int) (rec pluginitems.KindRecord, bq pluginitems.BrowseQuery, matched bool, err error) {
+	rec, err = c.items.GetKindByLibrary(ctx, lib.ID)
+	if err != nil {
+		return rec, bq, false, err
+	}
+	var level string
+	var levels []string
+	var anyLevel bool
+	level, levels, anyLevel, matched = browseLevelsForQuery(rec.Decl, lib.Present, q)
+	if !matched {
+		return rec, bq, false, nil
+	}
+	policy, err := c.items.LibraryPolicy(ctx, lib)
+	if err != nil {
+		return rec, bq, false, err
+	}
+	bq = pluginitems.BrowseQuery{
 		NoTotal:          q.NoTotal,
 		CheapTotal:       q.CheapTotal,
 		Policy:           policy,
@@ -834,30 +869,33 @@ func (c *KindCatalog) Browse(ctx context.Context, lib core.Library, q frontend.I
 	if len(q.Filter.TabRules) > 0 || q.Filter.TabFallback != "" {
 		tp, tpErr := c.items.CompilePolicy(ctx, lib.ID, q.Filter.TabRules, q.Filter.TabFallback)
 		if tpErr != nil {
-			return experience.PluginBrowsePage{}, tpErr
+			return rec, bq, false, tpErr
 		}
 		bq.TabPolicy = tp
 	}
-	page, err := c.items.Browse(ctx, bq)
+	return rec, bq, true, nil
+}
+
+var _ experience.PluginBrowseSkipper = (*KindCatalog)(nil)
+
+// SkipBrowse implements experience.PluginBrowseSkipper: the cursor after the
+// first n rows of the browse, read from item_ref and the sort key alone. It
+// builds the query Browse builds and projects nothing.
+func (c *KindCatalog) SkipBrowse(ctx context.Context, lib core.Library, q frontend.ItemQuery, cursor string, n int) (string, int, bool, error) {
+	if c == nil || c.items == nil {
+		return "", 0, false, core.ErrNotFound
+	}
+	if q.Filter.Person != 0 && !core.IsPluginPersonID(q.Filter.Person) {
+		return "", 0, true, nil
+	}
+	_, bq, matched, err := c.browseQuery(ctx, lib, q, cursor, n)
 	if err != nil {
-		return experience.PluginBrowsePage{}, err
+		return "", 0, false, err
 	}
-	titles := c.projectItems(ctx, rec, lib, page.Items)
-	if flatAudioQuery(rec.Decl, lib.Present, q) {
-		for i, item := range page.Items {
-			if item.Playable && item.Unavailable == nil {
-				titles[i] = flatAlbumIncarnation(titles[i])
-			}
-		}
-	} else {
-		c.rememberBrowseViews(ctx, rec, lib, page.Items, titles)
+	if !matched {
+		return "", 0, true, nil
 	}
-	return experience.PluginBrowsePage{
-		Items:      titles,
-		Total:      page.Total,
-		TotalExact: page.TotalExact,
-		NextCursor: page.NextCursor,
-	}, nil
+	return c.items.SkipBrowse(ctx, bq, n)
 }
 
 // Item implements experience.PluginLibraries.

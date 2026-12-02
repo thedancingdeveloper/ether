@@ -946,6 +946,20 @@ type PluginQueryTypes interface {
 	BrowseMediaTypes(ctx context.Context, lib core.Library, q frontend.ItemQuery) (types []core.MediaType, ok bool)
 }
 
+// PluginBrowseSkipper is an optional capability of a plugin library adapter:
+// it returns the keyset cursor that follows the first n rows of a browse,
+// reading no more than the sort key and ref of each skipped row. skipped is
+// the number of rows passed; next is empty when no row follows them. ok is
+// false when it cannot (a sort or shape it does not support); the caller then
+// pages with Browse.
+type PluginBrowseSkipper interface {
+	SkipBrowse(ctx context.Context, lib core.Library, q frontend.ItemQuery, cursor string, n int) (next string, skipped int, ok bool, err error)
+}
+
+// pluginSkipStep is how many rows one SkipBrowse call passes. Skipped rows are
+// a ref and a sort value, far smaller than the 500 full items Browse steps use.
+const pluginSkipStep = 5000
+
 // pluginCatalogRulesApply reports whether catalogue viewer rules can judge
 // any title q may return. They judge only movie and show titles (see
 // libraryfilter.Filter.MatchedHideRule), so a query that reads only other
@@ -1195,6 +1209,25 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 		stepQ := q
 		stepQ.NoTotal = true
 		stepQ.CheapTotal = false
+		skipper, _ := s.d.PluginLibraries.(PluginBrowseSkipper)
+		for skipper != nil && curOffset < offset {
+			step := min(offset-curOffset, pluginSkipStep)
+			next, skipped, ok, err := skipper.SkipBrowse(ctx, lib, stepQ, cursor, step)
+			if err != nil && ctx.Err() != nil {
+				return core.Page{}, err
+			}
+			if err != nil || !ok {
+				break // the adapter cannot skip this shape, or the skip failed: page it with Browse
+			}
+			if skipped == 0 || next == "" {
+				return core.Page{Items: []core.Title{}, Total: curOffset + skipped, TotalExact: true}, nil
+			}
+			curOffset += skipped
+			cursor = next
+			if s.pluginCursors != nil {
+				s.pluginCursors.put(prefix+strconv.Itoa(curOffset), cursor)
+			}
+		}
 		for curOffset < offset {
 			step := min(offset-curOffset, 500)
 			page, err := s.d.PluginLibraries.Browse(ctx, lib, stepQ, cursor, step)
