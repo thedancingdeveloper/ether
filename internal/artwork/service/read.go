@@ -12,6 +12,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
 	kitimages "github.com/braedonsaunders/ether/internal/frontend/kit/images"
+	"github.com/braedonsaunders/ether/internal/livetv"
 )
 
 // Read re-enumerates under current policy and descriptors before touching bytes.
@@ -131,7 +132,13 @@ func (a Source) Read(ctx context.Context, req frontend.ArtworkRequest, img front
 			if a.URLImages == nil {
 				return nil, "", core.ErrNotAvailable
 			}
-			data, ct, err := a.URLImages.GetUntrustedURL(ctx, entry.channelLogo)
+			fetchCtx := ctx
+			if trust, ok := a.LiveTV.(interface {
+				ChannelLogoContext(context.Context, livetv.Channel, string, bool) context.Context
+			}); ok {
+				fetchCtx = trust.ChannelLogoContext(ctx, livetv.Channel{SourceID: entry.channelSourceID}, entry.channelLogo, false)
+			}
+			data, ct, err := a.URLImages.GetUntrustedURL(fetchCtx, entry.channelLogo)
 			if err != nil {
 				return nil, "", err
 			}

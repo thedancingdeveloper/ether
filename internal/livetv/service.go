@@ -397,6 +397,21 @@ func sourceOrigin(src Source) string {
 	}
 	return urlOrigin(src.GuideURL)
 }
+
+// ChannelLogoContext trusts a logo only when it targets the exact configured
+// origin that supplied it. Guide fallbacks use their guide source rather than
+// inheriting trust from the channel's playlist source.
+func (s *Service) ChannelLogoContext(ctx context.Context, c Channel, rawURL string, guide bool) context.Context {
+	sourceID := c.SourceID
+	if guide && c.GuideSourceID != "" {
+		sourceID = c.GuideSourceID
+	}
+	entry, err := s.sourceEntry(ctx, sourceID)
+	if err != nil {
+		return safefetch.WithTrustedOriginFor(ctx, "", rawURL)
+	}
+	return safefetch.WithTrustedOriginFor(ctx, entry.origin, rawURL)
+}
 func (s *Service) Close() error {
 	s.closeOnce.Do(func() {
 		s.searchMu.Lock()

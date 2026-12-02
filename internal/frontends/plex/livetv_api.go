@@ -1179,12 +1179,20 @@ func (s *Server) writeChannelLogo(w http.ResponseWriter, r *http.Request, c fron
 		ct   string
 	)
 	if src != "" && s.channelLogos != nil {
-		data, ct, err = s.channelLogos.GetUntrustedURL(r.Context(), src)
+		fetchCtx := r.Context()
+		if trust, ok := s.svc().liveTV.(frontend.LiveTVLogoContext); ok {
+			fetchCtx = trust.ChannelLogoContext(fetchCtx, c, src, false)
+		}
+		data, ct, err = s.channelLogos.GetUntrustedURL(fetchCtx, src)
 	}
 	if (src == "" || err != nil || len(data) == 0) && s.svc().liveTV != nil && s.channelLogos != nil && c.GuideID != "" {
 		if guideLogo := s.svc().liveTV.GuideChannelLogo(r.Context(), c); guideLogo != "" && guideLogo != c.Logo {
 			src = guideLogo
-			data, ct, err = s.channelLogos.GetUntrustedURL(r.Context(), src)
+			fetchCtx := r.Context()
+			if trust, ok := s.svc().liveTV.(frontend.LiveTVLogoContext); ok {
+				fetchCtx = trust.ChannelLogoContext(fetchCtx, c, src, true)
+			}
+			data, ct, err = s.channelLogos.GetUntrustedURL(fetchCtx, src)
 		}
 	}
 	if err == nil && len(data) > 0 {

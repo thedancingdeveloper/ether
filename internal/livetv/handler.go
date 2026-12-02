@@ -122,12 +122,14 @@ func (s *Service) ownerHandler(logos channelLogoFetcher) http.Handler {
 			ct   string
 		)
 		if src != "" {
-			data, ct, err = logos.GetUntrustedURL(r.Context(), src)
+			fetchCtx := s.ChannelLogoContext(r.Context(), c, src, false)
+			data, ct, err = logos.GetUntrustedURL(fetchCtx, src)
 		}
 		if (src == "" || err != nil || len(data) == 0) && c.GuideID != "" {
 			if guideLogo := s.GuideChannelLogo(r.Context(), c); guideLogo != "" && guideLogo != c.Logo {
 				src = guideLogo
-				data, ct, err = logos.GetUntrustedURL(r.Context(), src)
+				fetchCtx := s.ChannelLogoContext(r.Context(), c, src, true)
+				data, ct, err = logos.GetUntrustedURL(fetchCtx, src)
 			}
 		}
 		if err != nil || len(data) == 0 {

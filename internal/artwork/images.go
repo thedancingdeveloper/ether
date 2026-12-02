@@ -109,6 +109,7 @@ type Images struct {
 	items        *lru.Cache[string, *memImage]
 	negCache     *lru.Cache[string, *negEntry]
 	hostBackoff  *lru.Cache[string, *hostEntry]
+	blockedLog   *lru.Cache[string, bool]
 	revalidating map[string]bool
 	revalCond    *sync.Cond
 	closed       bool
@@ -193,6 +194,7 @@ func NewImages(o ImagesOptions) *Images {
 		}}),
 		negCache:     lru.New(lru.Options[string, *negEntry]{MaxEntries: maxNegEntries}),
 		hostBackoff:  lru.New(lru.Options[string, *hostEntry]{MaxEntries: maxHostEntries}),
+		blockedLog:   lru.New(lru.Options[string, bool]{MaxEntries: maxHostEntries}),
 		revalidating: make(map[string]bool),
 		bgCtx:        bgCtx,
 		bgCancel:     bgCancel,
@@ -650,6 +652,9 @@ func (im *Images) fetchURL(ctx context.Context, client *http.Client, rawURL stri
 	resp, err := client.Do(req)
 	now = im.now()
 	if err != nil {
+		if errors.Is(err, safefetch.ErrBlocked) {
+			im.logBlockedOrigin(rawURL)
+		}
 		return fetchResult{err: err}
 	}
 	defer resp.Body.Close()
@@ -735,6 +740,12 @@ func (im *Images) backoffActiveLocked(key, host string, now time.Time) bool {
 }
 
 func (im *Images) recordNeg(key string, res fetchResult, now time.Time, revalOnly bool) {
+	// A URL may become allowed as soon as its owning source is identified.
+	// Keeping a public-only refusal here would hide that policy change for the
+	// normal 15 minute-to-6 hour transient backoff window.
+	if errors.Is(res.err, safefetch.ErrBlocked) {
+		return
+	}
 	im.mu.Lock()
 	defer im.mu.Unlock()
 	failures := 1
@@ -759,6 +770,22 @@ func (im *Images) recordNeg(key string, res fetchResult, now time.Time, revalOnl
 		failures:  failures,
 		revalOnly: revalOnly,
 	})
+}
+
+func (im *Images) logBlockedOrigin(rawURL string) {
+	u, parseErr := url.Parse(rawURL)
+	if parseErr != nil || u.Scheme == "" || u.Host == "" {
+		return
+	}
+	origin := strings.ToLower(u.Scheme) + "://" + urlHost(rawURL)
+	im.mu.Lock()
+	if _, logged := im.blockedLog.Peek(origin); logged {
+		im.mu.Unlock()
+		return
+	}
+	im.blockedLog.Add(origin, true)
+	im.mu.Unlock()
+	im.log.Warn("Remote artwork origin blocked by network safety policy", "origin", origin)
 }
 
 func (im *Images) clearNeg(key string) {

@@ -258,12 +258,36 @@ func TestLiveChannelLogoPlezyCompatibility(t *testing.T) {
 	}
 }
 
-func TestLiveChannelLogoBlocksPrivateSource(t *testing.T) {
-	var requests atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(200) }))
+func TestLiveChannelLogoAllowsOnlyConfiguredPrivateSource(t *testing.T) {
+	var sameOriginRequests, otherOriginRequests atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherOriginRequests.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer other.Close()
+	var upstream *httptest.Server
+	upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/playlist.m3u":
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			_, _ = w.Write([]byte("#EXTM3U\n" +
+				"#EXTINF:-1 tvg-id=\"same\" tvg-logo=\"" + upstream.URL + "/logo.png\",Same origin\nhttps://stream.example.test/same\n" +
+				"#EXTINF:-1 tvg-id=\"other\" tvg-logo=\"" + other.URL + "/logo.png\",Other origin\nhttps://stream.example.test/other\n" +
+				"#EXTINF:-1 tvg-id=\"redirect\" tvg-logo=\"" + upstream.URL + "/redirect.png\",Private redirect\nhttps://stream.example.test/redirect\n"))
+		case "/logo.png":
+			sameOriginRequests.Add(1)
+			w.Header().Set("Content-Type", "image/png")
+			_ = png.Encode(w, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+		case "/redirect.png":
+			sameOriginRequests.Add(1)
+			http.Redirect(w, r, other.URL+"/logo.png", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	defer upstream.Close()
 	f, service, _ := liveFixture(t)
-	src := livetv.Source{Name: "Private logo", Playlist: "#EXTM3U\n#EXTINF:-1 tvg-id=\"private\" tvg-logo=\"" + upstream.URL + "\",Private logo\nhttps://stream.example.test/live\n"}
+	src := livetv.Source{Name: "Private logos", PlaylistURL: upstream.URL + "/playlist.m3u"}
 	if _, err := service.ImportSource(context.Background(), src); err != nil {
 		t.Fatal(err)
 	}
@@ -271,19 +295,25 @@ func TestLiveChannelLogoBlocksPrivateSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seen := map[string]bool{}
 	for _, c := range channels {
-		if c.Name == "Private logo" {
+		if c.Name == "Same origin" || c.Name == "Other origin" || c.Name == "Private redirect" {
+			seen[c.Name] = true
 			rec := f.get(t, "/photo/:/transcode?url="+url.QueryEscape(liveLogo(livetv.ToFrontendChannel(c))))
-			if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/png" {
-				t.Fatalf("fallback: %d", rec.Code)
+			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "image/png" {
+				t.Fatalf("%s logo: %d %s", c.Name, rec.Code, rec.Header().Get("Content-Type"))
 			}
-			if requests.Load() != 0 {
-				t.Fatal("private upstream reached")
-			}
-			return
 		}
 	}
-	t.Fatal("channel missing")
+	if !seen["Same origin"] || !seen["Other origin"] || !seen["Private redirect"] {
+		t.Fatalf("imported channels missing: %v", seen)
+	}
+	if sameOriginRequests.Load() != 2 {
+		t.Fatalf("same-origin private logo requests = %d, want 2", sameOriginRequests.Load())
+	}
+	if otherOriginRequests.Load() != 0 {
+		t.Fatalf("cross-origin private logo requests = %d, want 0", otherOriginRequests.Load())
+	}
 }
 
 func TestLiveChannelLogoFallsBackToGuideLogo(t *testing.T) {

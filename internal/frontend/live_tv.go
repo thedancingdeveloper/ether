@@ -255,6 +255,12 @@ type LiveTV interface {
 	LogoKey() []byte
 }
 
+// LiveTVLogoContext optionally binds a channel or guide logo fetch to the
+// exact configured source origin that supplied that URL.
+type LiveTVLogoContext interface {
+	ChannelLogoContext(context.Context, LiveTVChannel, string, bool) context.Context
+}
+
 var (
 	diagnoseLiveTVFunc   func(stage string, err error) LiveTVTuneDiagnosis
 	virtualDASHErrorFunc func(err error) (string, error, bool)

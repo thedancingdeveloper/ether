@@ -672,6 +672,7 @@ type authCache struct {
 type authEntry struct {
 	name          string
 	playlistHost  string
+	origin        string
 	unratedRating string
 	adultGroups   map[string]bool
 	pool          *Source

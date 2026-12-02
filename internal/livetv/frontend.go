@@ -414,6 +414,10 @@ func (h liveTVHost) GuideChannelLogo(ctx context.Context, c frontend.LiveTVChann
 	return h.s.GuideChannelLogo(ctx, FromFrontendChannel(c))
 }
 
+func (h liveTVHost) ChannelLogoContext(ctx context.Context, c frontend.LiveTVChannel, rawURL string, guide bool) context.Context {
+	return h.s.ChannelLogoContext(ctx, FromFrontendChannel(c), rawURL, guide)
+}
+
 func (h liveTVHost) TuneWithSession(ctx context.Context, u *frontend.User, id string, caps frontend.ClientCaps, sessionID string) (frontend.LiveTVSessionInfo, error) {
 	info, err := h.s.TuneWithSession(ctx, u, id, caps, sessionID)
 	if err != nil {
