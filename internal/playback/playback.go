@@ -325,6 +325,7 @@ type Manager struct {
 	onDemandWarmAt      map[int64]time.Time
 	onDemandWarmByAddon map[string][]time.Time
 	stalePrefers        map[stalePreferKey]stalePreference // picked releases that fell back (stalePreferTTL)
+	audioFallbacks      map[audioFallbackKey]time.Time     // releases accepted as audio fallback after exhausting candidates (audioFallbackTTL)
 	namesake            map[core.RatingKey]bool            // cached namesake lookups (namesake.go)
 	probedRuntimes      map[core.RatingKey]time.Duration   // consensus probed runtimes overriding stale metadata (namesake.go)
 

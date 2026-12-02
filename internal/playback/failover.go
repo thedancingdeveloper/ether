@@ -350,6 +350,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		fallbackGen = nil
 		if fallbackLanguage != "" {
 			m.selectAudioFallback(ctx, s, g, fallbackLanguage)
+			if ctx.Err() == nil && !fallbackBurned && g != nil && g.res != nil && g.res.Release.ID != "" {
+				m.rememberAudioFallback(s.ident.key, s.profileKey, fallbackLanguage, g.res.Release.ID)
+			}
 		}
 		return adoptInitial(g, extraTried...)
 	}
@@ -640,6 +643,10 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			audioOK := m.probedAudioAcceptable(s, profile, info)
 			if !audioOK && m.hasAuthoritativeAutoChoice(s, res.Release.ID) && m.ownerPinAllows(s, res.Release.ID) && m.rememberedChoiceAllows(s, res.Release.ID) {
 				audioOK = true
+			}
+			if !audioOK && required == "" && !burned && len(wanted) > 0 && m.audioFallbackCached(s.ident.key, s.profileKey, wanted[0], res.Release.ID) {
+				audioOK = true
+				m.selectAudioFallback(ctx, s, g, wanted[0])
 			}
 			if required != "" || !audioOK || len(audioRejected) != 0 {
 				m.persistReleaseProbe(ctx, res.Release, res.NZB, info)
