@@ -7,8 +7,10 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/agent/tools"
 	"github.com/braedonsaunders/ether/internal/config"
+	"github.com/braedonsaunders/ether/internal/safefetch"
 )
 
 func TestHostFetchRejectsRedirectOutsideNetworkGrant(t *testing.T) {
@@ -419,6 +422,37 @@ func TestLiveStreamAuthorizationUsesInstalledPluginKind(t *testing.T) {
 	}
 	if _, guarded, err := env.m.AuthorizeLiveStreamURL(ctx, native.ID, target); guarded || !errors.Is(err, ErrPermissionDenied) {
 		t.Fatal("native playback should require a matching network grant")
+	}
+	grant := func() bool { return true }
+	// Even an inherited local grant must not trust this playback-only host.
+	inherited := safefetch.WithTrustedHosts(ctx, []string{target.Host})
+	playback, guarded, err := env.m.AuthorizeLivePlaybackURL(inherited, native.ID, target, grant)
+	if err != nil || !guarded {
+		t.Fatalf("source grant should use public-only guarded egress: guarded=%v err=%v", guarded, err)
+	}
+	guard := &safefetch.Guard{
+		LookupIP: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil
+		},
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			t.Error("a playback-only grant allowed a local dial")
+			return nil, errors.New("unexpected dial")
+		},
+	}
+	req, err := http.NewRequestWithContext(playback, http.MethodGet, target.String(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := guard.Client(nil).Do(req); !errors.Is(err, safefetch.ErrBlocked) {
+		t.Fatalf("private DNS answer should still be blocked: %v", err)
+	}
+	downgrade := *target
+	downgrade.Scheme = "http"
+	if _, guarded, err := env.m.AuthorizeLivePlaybackURL(ctx, native.ID, &downgrade, grant); guarded || !errors.Is(err, ErrPermissionDenied) {
+		t.Fatal("source grant authorized an HTTP playback URL")
+	}
+	if env.m.AllowNetworkHost(ctx, native.ID, target.Hostname()) {
+		t.Fatal("source playback grant widened the plugin's general networking")
 	}
 	allowed := *target
 	allowed.Host = "allowed.example.net"

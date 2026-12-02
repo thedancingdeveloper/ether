@@ -302,8 +302,14 @@ func (e *liveStreamNetworkError) BlockedHost() string { return e.Host }
 func (e *liveStreamNetworkError) Error() string       { return ErrPermissionDenied.Error() }
 func (e *liveStreamNetworkError) Unwrap() error       { return ErrPermissionDenied }
 
-// AuthorizeLiveStreamURL checks current grants for each plugin playback request.
+// AuthorizeLiveStreamURL checks the plugin grants without source-specific playback grants.
 func (m *Manager) AuthorizeLiveStreamURL(ctx context.Context, pluginID string, u *url.URL) (context.Context, bool, error) {
+	return m.AuthorizeLivePlaybackURL(ctx, pluginID, u, nil)
+}
+
+// AuthorizeLivePlaybackURL can also use a current source grant for an HTTPS
+// playback destination. Source grants never mark a destination as trusted.
+func (m *Manager) AuthorizeLivePlaybackURL(ctx context.Context, pluginID string, u *url.URL, allowCDN func() bool) (context.Context, bool, error) {
 	h := &host{m: m, plugin: pluginID}
 	r, g, err := h.record(ctx)
 	if err != nil {
@@ -333,6 +339,9 @@ func (m *Manager) AuthorizeLiveStreamURL(ctx context.Context, pluginID string, u
 	if networkAllowedURL(r.Manifest.Ether.Permissions.Network, u) || g.allowsLocalURL(u) ||
 		(operator && g.allowsOperatorURL(u)) {
 		return safefetch.WithTrustedHosts(ctx, trustedFetchHosts(r.Manifest, g)), true, nil
+	}
+	if u.Scheme == "https" && allowCDN != nil && allowCDN() {
+		return safefetch.WithTrustedHosts(ctx, nil), true, nil
 	}
 	switch {
 	case operator:

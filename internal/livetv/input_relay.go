@@ -288,6 +288,11 @@ func (s *Service) grantInputForContext(ctx context.Context, ss *session, src Str
 	if err != nil {
 		return err
 	}
+	// Health sweeps retain the plugin's normal permissions. Only a tune
+	// can use the owner's source-specific CDN grant.
+	if ss.sweepEvidence != nil {
+		policy.allowCDN = nil
+	}
 	if _, _, err := policy.authorizeURL(ctx, u); err != nil {
 		return err
 	}

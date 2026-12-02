@@ -523,11 +523,12 @@ var errStreamDestination = fmt.Errorf("%w: stream destination is outside the plu
 
 // streamURLPolicy is carried into playback so redirects and playlist
 // resources use the same plugin identity as the initial stream URL.
-type streamURLAuthorizer func(context.Context, string, *url.URL) (context.Context, bool, error)
+type streamURLAuthorizer func(context.Context, string, *url.URL, func() bool) (context.Context, bool, error)
 
 type streamURLPolicy struct {
 	pluginID  string
 	authorize streamURLAuthorizer
+	allowCDN  func(context.Context, string) bool
 }
 
 func (p streamURLPolicy) authorizeURL(ctx context.Context, u *url.URL) (context.Context, bool, error) {
@@ -537,7 +538,9 @@ func (p streamURLPolicy) authorizeURL(ctx context.Context, u *url.URL) (context.
 	if p.authorize == nil || u == nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return ctx, false, errStreamDestination
 	}
-	authorized, guarded, err := p.authorize(ctx, p.pluginID, u)
+	authorized, guarded, err := p.authorize(ctx, p.pluginID, u, func() bool {
+		return u.Scheme == "https" && p.allowCDN != nil && p.allowCDN(ctx, u.Hostname())
+	})
 	if err != nil {
 		var blocked interface{ BlockedHost() string }
 		detail := Diagnose("stream_destination", errStreamDestination)
@@ -613,6 +616,7 @@ func (s *Service) streamPolicy(ctx context.Context, c Channel, input StreamSourc
 
 func (s *Service) loadStreamPolicy(ctx context.Context, c Channel, input StreamSource, requireOwner bool) (streamURLPolicy, error) {
 	var pluginID string
+	var allowCDN func(context.Context, string) bool
 	if sourceID := streamSourceOwner(c, input); sourceID != "" {
 		src, err := s.storedSourceByID(ctx, sourceID)
 		if err != nil {
@@ -626,9 +630,11 @@ func (s *Service) loadStreamPolicy(ctx context.Context, c Channel, input StreamS
 		if src.Disabled {
 			return streamURLPolicy{}, core.ErrNotAvailable
 		}
-		pluginID = livePluginID(src.Kind)
-		if pluginID == "" {
-			pluginID = livePluginID(src.PlaylistURL)
+		pluginID = sourcePluginID(src)
+		if inputPlugin := livePluginID(input.URL); pluginID != "" && (inputPlugin == "" || inputPlugin == pluginID) {
+			allowCDN = func(ctx context.Context, host string) bool {
+				return s.sourceAllowsPlaybackHost(ctx, sourceID, pluginID, host)
+			}
 		}
 	}
 	if pluginID == "" {
@@ -646,7 +652,7 @@ func (s *Service) loadStreamPolicy(ctx context.Context, c Channel, input StreamS
 	r.mu.RLock()
 	authorize := r.streamAuthorize
 	r.mu.RUnlock()
-	return streamURLPolicy{pluginID: pluginID, authorize: authorize}, nil
+	return streamURLPolicy{pluginID: pluginID, authorize: authorize, allowCDN: allowCDN}, nil
 }
 
 var errSilentInput = errors.New("live input has no audio")

@@ -1034,6 +1034,7 @@ export function SourceEditor({
             </Link>
           </div>
         ) : null}
+        {source && pluginBacked ? <PlaybackDomains key={source.id} sourceId={source.id} /> : null}
         {kind === "playlist" && !pluginBacked ? (
           <Field label={t("Connect with")}>
             <Segmented
@@ -1430,6 +1431,87 @@ export function SourceEditor({
       ) : null}
       {!setFooter ? footerNode : null}
     </div>
+  );
+}
+
+function PlaybackDomains({ sourceId }: { sourceId: string }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const request = new AbortController();
+    void tv.playbackDomains(sourceId, request.signal).then(
+      (domains) => {
+        const current = domains.join(", ");
+        setSaved(current);
+        setValue(current);
+      },
+      () => {
+        if (!request.signal.aborted) setError(t("Something went wrong"));
+      },
+    );
+    return () => request.abort();
+  }, [sourceId]);
+
+  const save = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const domains = await tv.savePlaybackDomains(
+        sourceId,
+        value
+          .split(",")
+          .map((entry) => entry.trim())
+          .filter(Boolean),
+      );
+      const normalized = domains.join(", ");
+      setSaved(normalized);
+      setValue(normalized);
+      toast.success(t("Changes saved"));
+    } catch {
+      setError(t("Couldn't save the change"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Field
+      label={t("Playback CDN domains")}
+      htmlFor="src-playback-cdn"
+      hint={t(
+        "For HTTPS playback on this source. Use domain names or *. for subdomains. Separate entries with commas.",
+      )}
+    >
+      <div className="flex items-center gap-2">
+        <Input
+          id="src-playback-cdn"
+          value={value}
+          placeholder="cdn.example.com, *.video.example.com"
+          autoComplete="off"
+          spellCheck={false}
+          disabled={busy || saved === null}
+          onChange={(e) => {
+            setValue(e.currentTarget.value);
+            setError("");
+          }}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy || saved === null || value === saved}
+          onClick={() => void save()}
+        >
+          {t("Save")}
+        </Button>
+      </div>
+      {error ? (
+        <p role="alert" className="mt-1 text-sm text-danger">
+          {error}
+        </p>
+      ) : null}
+    </Field>
   );
 }
 

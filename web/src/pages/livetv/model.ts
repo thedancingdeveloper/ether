@@ -880,6 +880,10 @@ export const tv = {
       json(s.id ? "PUT" : "POST", s),
     );
   },
+  playbackDomains: (id: string, signal: AbortSignal) =>
+    apiFetch<string[]>(`/livetv/sources/${enc(id)}/playback-cdn-domains`, { signal }),
+  savePlaybackDomains: (id: string, domains: string[]) =>
+    apiFetch<string[]>(`/livetv/sources/${enc(id)}/playback-cdn-domains`, json("PUT", domains)),
   sourceProgress: (id: string) =>
     apiFetch<SourceProgress | null>(`/livetv/sources/progress/${enc(id)}`),
   uploadSource: (id: string, part: "playlist" | "guide", file: File) =>

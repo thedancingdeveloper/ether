@@ -307,6 +307,18 @@ func (s *Service) ownerHandler(logos channelLogoFetcher) http.Handler {
 	}
 	r.Post("/sources", importSource)
 	r.Put("/sources/{id}", importSource)
+	r.Get("/sources/{id}/playback-cdn-domains", func(w http.ResponseWriter, r *http.Request) {
+		src, err := s.storedSourceByID(r.Context(), chi.URLParam(r, "id"))
+		ownerResult(w, append([]string{}, src.PlaybackCDNDomains...), err)
+	})
+	r.Put("/sources/{id}/playback-cdn-domains", func(w http.ResponseWriter, r *http.Request) {
+		var domains []string
+		if !ownerBody(w, r, &domains) {
+			return
+		}
+		v, err := s.setPlaybackDomains(r.Context(), chi.URLParam(r, "id"), domains)
+		ownerResult(w, v, err)
+	})
 	upload := func(part string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			max := int64(maxPlaylistBytes)

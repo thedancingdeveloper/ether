@@ -3182,6 +3182,7 @@ func nameCandidates(cs []Channel, channels map[string]Channel, names map[string]
 // SavePendingSource stores a named source that will receive a file upload
 // next. A body that already has a playlist or guide is imported instead.
 func (s *Service) SavePendingSource(ctx context.Context, src Source) (Source, error) {
+	src.PlaybackCDNDomains = nil
 	if src.ID == "" {
 		src.ID = randomID()
 	}

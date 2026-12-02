@@ -276,6 +276,8 @@ type Source struct {
 	// the playlist's #EXTM3U header (x-tvg-url / url-tvg) because the owner
 	// set no guide of their own.
 	PlaylistGuide bool `json:"playlistGuide,omitempty"`
+	// PlaybackCDNDomains are owner-approved HTTPS hosts for this plugin source.
+	PlaybackCDNDomains []string `json:"playbackCdnDomains,omitempty"`
 	// Inline uploads are supplied on import and are not returned by GET.
 	Playlist  string    `json:"playlist,omitempty"`
 	Guide     string    `json:"guide,omitempty"`
