@@ -533,11 +533,13 @@ export function ServerAddressPanel({
   configData,
   configError,
   onReloadConfig,
+  proxyAuthEnabled,
 }: {
   frontends: HubFrontendInfo[];
   configData?: EtherConfig;
   configError?: unknown;
   onReloadConfig?: () => Promise<unknown>;
+  proxyAuthEnabled?: boolean;
 }) {
   const internalConfig = useAsync(
     () =>
@@ -620,33 +622,41 @@ export function ServerAddressPanel({
           <SettingsRow
             setting="allowRemoteConsole"
             title={t("Open this console from outside your network")}
-            description={t(
-              "For reaching this console through your own domain or reverse proxy when you're away. Only the Plex account that owns this server can sign in. Off keeps it to your home network and VPN.",
-            )}
+            description={
+              proxyAuthEnabled
+                ? t("Your reverse proxy controls access to this console.")
+                : t(
+                    "For reaching this console through your own domain or reverse proxy when you're away. Only the Plex account that owns this server can sign in. Off keeps it to your home network and VPN.",
+                  )
+            }
             control={
-              <Switch
-                aria-label={t("Open this console from outside your network")}
-                checked={allowRemote}
-                disabled={savingSwitch}
-                onChange={(e) => {
-                  const next = e.currentTarget.checked;
-                  setRemoteOverride(next);
-                  setSavingSwitch(true);
-                  void apiFetch("/config/server", {
-                    method: "PUT",
-                    body: JSON.stringify({ allowRemoteConsole: next }),
-                  })
-                    .then(async () => {
-                      await reloadConfig();
-                      setRemoteOverride(undefined);
+              proxyAuthEnabled ? (
+                <span className="text-sm text-fg-muted">{t("Not applicable")}</span>
+              ) : (
+                <Switch
+                  aria-label={t("Open this console from outside your network")}
+                  checked={allowRemote}
+                  disabled={savingSwitch}
+                  onChange={(e) => {
+                    const next = e.currentTarget.checked;
+                    setRemoteOverride(next);
+                    setSavingSwitch(true);
+                    void apiFetch("/config/server", {
+                      method: "PUT",
+                      body: JSON.stringify({ allowRemoteConsole: next }),
                     })
-                    .catch((err: unknown) => {
-                      setRemoteOverride(undefined);
-                      toast.error(t("Couldn't save"), { description: errorMessage(err) });
-                    })
-                    .finally(() => setSavingSwitch(false));
-                }}
-              />
+                      .then(async () => {
+                        await reloadConfig();
+                        setRemoteOverride(undefined);
+                      })
+                      .catch((err: unknown) => {
+                        setRemoteOverride(undefined);
+                        toast.error(t("Couldn't save"), { description: errorMessage(err) });
+                      })
+                      .finally(() => setSavingSwitch(false));
+                  }}
+                />
+              )
             }
           />
           {moreFields.length > 0 && draft ? (
@@ -749,11 +759,13 @@ function StatusIndicator({
 export function AppOverviewRow({
   info,
   busy,
+  fixed,
   disabled,
   onToggle,
 }: {
   info: HubFrontendInfo;
   busy: boolean;
+  fixed?: boolean;
   disabled: boolean;
   onToggle: (enabled: boolean) => void;
 }) {
@@ -811,7 +823,8 @@ export function AppOverviewRow({
           <Switch
             aria-label={t("{app} enabled", { app: name })}
             checked={info.enabled}
-            disabled={busy || disabled}
+            disabled={busy || disabled || fixed}
+            title={fixed ? t("Fixed by operator policy") : undefined}
             onChange={(e) => onToggle(e.currentTarget.checked)}
           />
           <ChevronRight

@@ -175,7 +175,7 @@ func (s *Store) attachShared(ctx context.Context, b SharedBackend, o SharedOptio
 		s.writeMu.Unlock()
 		return errors.New("config: shared settings already attached")
 	}
-	before := s.Get()
+	before := s.storedConfig()
 	lctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	doc, found, err := b.LoadShared(lctx)
 	if err == nil && !found {
@@ -264,7 +264,9 @@ func (s *Store) attachShared(ctx context.Context, b SharedBackend, o SharedOptio
 		o.Logger.Info("config: settled the cluster's quality profiles", "changes", settled)
 	}
 	s.mu.Lock()
-	s.cfg, s.sharedVer = next, doc.Version
+	s.setConfigs(next)
+	effective := s.cfg
+	s.sharedVer = doc.Version
 	s.generation++
 	s.shared, s.sharedOpts = b, o
 	saveErr := s.save()
@@ -290,7 +292,7 @@ func (s *Store) attachShared(ctx context.Context, b SharedBackend, o SharedOptio
 	}
 	if !sameConfig(before, next) {
 		for _, f := range subs {
-			f(clone(next))
+			f(clone(effective))
 		}
 	}
 	return nil
@@ -398,7 +400,7 @@ func (s *Store) refreshShared(ctx context.Context) error {
 		s.writeMu.Unlock()
 		return err
 	}
-	before := s.Get()
+	before := s.storedConfig()
 	next, settled, err := s.mergeDoc(before, doc)
 	if err != nil {
 		s.writeMu.Unlock()
@@ -410,7 +412,9 @@ func (s *Store) refreshShared(ctx context.Context) error {
 		o.Logger.Warn("config: shared settings held unsettled quality profiles", "changes", settled)
 	}
 	s.mu.Lock()
-	s.cfg, s.sharedVer = next, doc.Version
+	s.setConfigs(next)
+	effective := s.cfg
+	s.sharedVer = doc.Version
 	s.generation++
 	changed := !sameConfig(before, next)
 	var saveErr error
@@ -422,7 +426,7 @@ func (s *Store) refreshShared(ctx context.Context) error {
 	s.writeMu.Unlock()
 	if changed {
 		for _, f := range subs {
-			f(clone(next))
+			f(clone(effective))
 		}
 	}
 	if saveErr != nil {
@@ -438,18 +442,17 @@ func (s *Store) updateClustered(fn func(*Config) error) error {
 	s.mu.RUnlock()
 	ctx, cancel := context.WithTimeout(context.Background(), o.Timeout)
 	defer cancel()
-	start := s.Get()
+	start := s.storedConfig()
 	base := start
 	var next Config
 	published := false
 	for attempt := 1; ; attempt++ {
-		next = clone(base)
-		if err := fn(&next); err != nil {
+		var err error
+		next, err = s.prepareUpdate(base, fn)
+		if err != nil {
 			s.writeMu.Unlock()
 			return err
 		}
-		DropFrontendServerNames(&next)
-		syncDerived(&next)
 		newShared := SharedJSON(next)
 		if bytes.Equal(newShared, SharedJSON(base)) {
 			break
@@ -483,7 +486,9 @@ func (s *Store) updateClustered(fn func(*Config) error) error {
 		ver = doc.Version
 	}
 	s.mu.Lock()
-	s.cfg, s.sharedVer = next, ver
+	s.setConfigs(next)
+	effective := s.cfg
+	s.sharedVer = ver
 	s.generation++
 	saveErr := s.save()
 	subs := append([]func(Config){}, s.subs...)
@@ -499,7 +504,7 @@ func (s *Store) updateClustered(fn func(*Config) error) error {
 	// the running settings follow the database.
 	if !sameConfig(start, next) {
 		for _, f := range subs {
-			f(clone(next))
+			f(clone(effective))
 		}
 	}
 	return saveErr

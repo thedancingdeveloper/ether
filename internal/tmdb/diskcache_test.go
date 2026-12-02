@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -163,7 +164,89 @@ func TestDiskCacheNeverWritesAPIKeyToDisk(t *testing.T) {
 	}
 }
 
+func TestDiskCacheNeverWritesBearerTokenToDisk(t *testing.T) {
+	const secretToken = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJ0bWRiIn0.secret-v4-token"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+secretToken {
+			http.Error(w, "missing bearer", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("ETag", `"bearer-1"`)
+		fmt.Fprint(w, `{"id":550,"title":"Fjord Harbor"}`)
+	}))
+	defer srv.Close()
+
+	dir := filepath.Join(t.TempDir(), "tmdb")
+	c := testClient(t, srv, secretToken, WithCacheDir(dir), WithCacheTTL(time.Hour))
+	if _, err := c.MovieDetails(context.Background(), 550); err != nil {
+		t.Fatalf("MovieDetails: %v", err)
+	}
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(raw, []byte(secretToken)) {
+			t.Fatalf("raw file %q leaked bearer token", path)
+		}
+		z, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return err
+		}
+		plain, readErr := io.ReadAll(z)
+		closeErr := z.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		if bytes.Contains(plain, []byte(secretToken)) || bytes.Contains(plain, []byte("Authorization")) {
+			t.Fatalf("decompressed file %q leaked bearer token: %s", path, plain)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("WalkDir: %v", err)
+	}
+}
+
+func TestDiskCacheReadOnlyDirectoryFallsBackToNetwork(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX directory permissions")
+	}
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, `{"id":550,"title":"Fjord Harbor"}`)
+	}))
+	defer srv.Close()
+
+	dir := filepath.Join(t.TempDir(), "tmdb")
+	if err := os.MkdirAll(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	c := testClient(t, srv, "key", WithCacheDir(dir), WithCacheTTL(time.Hour))
+	got, err := c.MovieDetails(context.Background(), 550)
+	if err != nil || got.Title != "Fjord Harbor" || hits.Load() != 1 {
+		t.Fatalf("read-only cache: title=%q hits=%d err=%v", got.Title, hits.Load(), err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("read-only cache wrote %d entries", len(entries))
+	}
+}
+
 func TestDiskCacheBoundsEntriesAndSize(t *testing.T) {
+	if got := int64(defaultDiskCacheSlots) * int64(defaultDiskCacheMaxEntry); got > 512<<20 {
+		t.Fatalf("default disk cache bound = %d bytes, want <= 512 MiB", got)
+	}
 	dir := t.TempDir()
 	d := newDiskCache(dir, 4, 256)
 

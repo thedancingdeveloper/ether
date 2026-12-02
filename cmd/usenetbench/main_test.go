@@ -229,3 +229,73 @@ func TestPercentileNearestRank(t *testing.T) {
 		t.Fatalf("empty %v", got)
 	}
 }
+
+func TestServeCapsTotalFixtureSize(t *testing.T) {
+	err := run(context.Background(), []string{"serve", "-dir", t.TempDir(), "-size-mib", "1024", "-files", "3"}, io.Discard, io.Discard)
+	if err == nil {
+		t.Fatal("accepted total fixture size exceeding limit")
+	}
+}
+
+func TestDownloadRejectsInvalidPaceValues(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	path := streamsFixture(t, s, 1, 256<<10, 64<<10)
+	for _, bad := range []string{"NaN", "+Inf", "-Inf", "-1"} {
+		t.Run(bad, func(t *testing.T) {
+			var out bytes.Buffer
+			err := run(context.Background(), []string{"download", "-manifest", path, "-streams", "1", "-stream-mbit", bad}, &out, io.Discard)
+			if err == nil {
+				t.Fatalf("accepted invalid -stream-mbit=%s", bad)
+			}
+			if out.Len() != 0 {
+				t.Fatalf("expected no report output on invalid pace, got %q", out.String())
+			}
+		})
+	}
+}
+
+func TestDownloadConcurrentStreamsOverlapWithPlaybackReadAhead(t *testing.T) {
+	// Three paced 24 MiB streams at 160 Mbit/s (20 MB/s) each take ~1.2s of
+	// playback time. Once each reader passes playahead's 16 MiB trigger
+	// (playMinConsumed), playback read-ahead fills the remaining segments into
+	// the disk segcache, producing CacheHits > 0 (which fails if
+	// -playback-read-ahead is 0). Sequential execution would take ~3.6s, while
+	// concurrent overlapping readers finish in ~1.2s.
+	const (
+		clipSize = 24 << 20
+		partSize = 1 << 20
+	)
+	s := nntptest.Start(t, nntptest.Options{})
+	path := streamsFixture(t, s, 3, clipSize, partSize)
+	r := runStreamsJSON(t,
+		"-manifest", path,
+		"-streams", "3",
+		"-stream-mbit", "160",
+		"-stream-buffer", "100ms",
+		"-hot-mib", "4",
+		"-read-ahead-mib", "1",
+		"-playback-read-ahead", "5m",
+		"-connections", "6",
+		"-read-kib", "1024",
+	)
+	st := r.Streams
+	if !r.Verified || st == nil || st.Count != 3 || len(st.PerStream) != 3 {
+		t.Fatalf("report %+v streams %+v", r, st)
+	}
+	var sumSeconds float64
+	for _, p := range st.PerStream {
+		if !p.Verified || p.Bytes != clipSize || p.Error != "" {
+			t.Fatalf("stream %+v", p)
+		}
+		sumSeconds += p.Seconds
+	}
+	if st.WallSeconds >= sumSeconds*0.75 {
+		t.Fatalf("expected streams to overlap concurrently: wall=%.3fs sum=%.3fs", st.WallSeconds, sumSeconds)
+	}
+	if r.Engine == nil || r.Engine.Fetches < 3*(clipSize/partSize) {
+		t.Fatalf("engine %+v", r.Engine)
+	}
+	if r.Engine.CacheHits == 0 {
+		t.Fatalf("expected playback read-ahead to populate disk segment cache (CacheHits > 0), got engine %+v", r.Engine)
+	}
+}

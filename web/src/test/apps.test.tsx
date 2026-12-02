@@ -22,7 +22,8 @@ vi.mock("../lib/api", async (importOriginal) => {
     apiBlob: (...args: unknown[]) => apiBlob(...args),
   };
 });
-vi.mock("../app-context", () => ({
+vi.mock("../app-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../app-context")>()),
   useApp: () => ({
     dashboard: { sections: { remote: {} } },
     reloadBoot: vi.fn(),

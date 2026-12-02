@@ -5,14 +5,17 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/disc"
 	"github.com/braedonsaunders/ether/internal/experience"
 	"github.com/braedonsaunders/ether/internal/extras"
 	"github.com/braedonsaunders/ether/internal/frontend"
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 	playlimits "github.com/braedonsaunders/ether/internal/playback"
 	"github.com/braedonsaunders/ether/internal/resolver"
 	"github.com/braedonsaunders/ether/internal/sessions"
@@ -52,7 +55,21 @@ func (a *App) newSessionBroker(events *sessions.EventBus) (*sessions.Broker, err
 			tc = a.spikeLibrary.Transcoder()
 		}
 	}
+	discCacheDir := filepath.Join(a.opts.DataDir, "cache", "disc-menus")
+	if a.cache != nil {
+		discCacheDir = filepath.Join(a.cache.Directory(), "disc-menus")
+	}
 	return sessions.NewBroker(sessions.BrokerDeps{SurfacePolicy: sessionPolicy,
+		DiscCacheDir: discCacheDir,
+		DiscPrewarmAllowed: func(format disc.DiscFormat) bool {
+			if !a.discMenusEnabled() {
+				return false
+			}
+			if format != disc.BDJ {
+				return true
+			}
+			return a.cfg.Read().DiscMenus.Java && a.cfg.OperatorPolicy().Allows(operatorpolicy.DiscMenusJava)
+		},
 		ExtraLookup: func(key core.RatingKey) (frontend.Extra, bool) {
 			if a.extras == nil || !a.extras.Enabled() {
 				return frontend.Extra{}, false
@@ -114,6 +131,13 @@ func (a *App) newSessionBroker(events *sessions.EventBus) (*sessions.Broker, err
 			// that detail pages issued. Concrete sources are checked when the
 			// selected slot is resolved, never by reranking this listing.
 			return scorecardVariants(core.WithLocalResponse(ctx), a, v, t, caps)
+		},
+		DiscVariants: func(ctx context.Context, v *core.Viewer, t *core.Title, caps core.ClientCaps, exact string, exclude []string) ([]core.ReleaseVariant, error) {
+			if a.resolver == nil {
+				return nil, core.ErrNotAvailable
+			}
+			ctx = core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback)
+			return a.resolver.DiscVariants(ctx, core.ResolveRequest{Title: t, User: a.withEffectiveLanguages(ctx, v), Client: caps}, exact, exclude)
 		},
 		SelectScopedTracks: func(ctx context.Context, viewer *core.Viewer, device core.Device, title *core.Title, info core.MediaInfo, opts core.DecideOptions, audioSet, subtitleSet bool) (core.DecideOptions, error) {
 			if a.trackprefs == nil {

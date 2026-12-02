@@ -42,7 +42,11 @@ import { api, apiFetch, ApiError, errorMessage, type TestFn } from "../../lib/ap
 import { useAsync } from "../../lib/hooks";
 import type { EtherConfig } from "../../lib/types";
 import { MetadataCatalogue } from "./MetadataCatalogue";
-import { builtinMetadataSources, metadataSources } from "../../lib/metadataSources";
+import {
+  builtinMetadataSources,
+  metadataSourcesOverview,
+  type MetadataEndpoints,
+} from "../../lib/metadataSources";
 import { TmdbCatalogueSettings } from "./TmdbCatalogueSettings";
 import { PlexDiscoverSettings } from "./PlexDiscoverSettings";
 import { NewReleasesSettings } from "../libraries/browser/NewReleasesSettings";
@@ -152,6 +156,7 @@ interface Service {
     onChange: (next: Obj) => void;
     errors: Record<string, string>;
     footer: ReactNode;
+    endpoints?: MetadataEndpoints;
   }) => ReactNode;
   testLabel?: string;
   test?: (value: Obj) => ReturnType<TestFn>;
@@ -202,7 +207,9 @@ const SERVICES: Service[] = localized(() => [
     flag: "enabled",
     label: "MDBList",
     groups: [],
-    form: ({ footer }) => <MDBListSettings footer={footer} />,
+    form: ({ footer, endpoints }) => (
+      <MDBListSettings footer={footer} customEndpoint={endpoints?.mdblist} />
+    ),
   },
   {
     tab: "llm",
@@ -222,7 +229,8 @@ const SERVICES: Service[] = localized(() => [
     ),
     testLabel: t("Test endpoint"),
     test: (v) => api.testLLM(v as EtherConfig["llm"]),
-    blockEnable: (v) => (String(v.model ?? "").trim() ? null : t("Needs a model")),
+    blockEnable: (v) =>
+      v.builtIn === true || String(v.model ?? "").trim() ? null : t("Needs a model"),
     requiredField: "model",
   },
   {
@@ -343,6 +351,7 @@ function textField(section: Obj, key: string, fallback: string): string {
 /** A saved language model can translate and answer search. */
 function languageModelReady(section: Obj | undefined): boolean {
   if (!section || section.enabled !== true) return false;
+  if (section.builtIn === true) return true;
   const model = textField(section, "model", "").trim();
   if (!model) return false;
   const provider = textField(section, "provider", "");
@@ -405,7 +414,8 @@ function mergeSection(
         ...base,
         mdblist: { enabled: boolField(section, "enabled", base.mdblist?.enabled ?? false) },
       };
-    case "llm":
+    case "llm": {
+      const builtIn = section.builtIn === true;
       return {
         ...base,
         llm: {
@@ -414,11 +424,13 @@ function mergeSection(
           baseUrl: textField(section, "baseUrl", base.llm.baseUrl),
           apiKey: textField(section, "apiKey", base.llm.apiKey),
           model: textField(section, "model", base.llm.model),
+          ...(builtIn ? { builtIn: true } : {}),
           speechBaseUrl: textField(section, "speechBaseUrl", base.llm.speechBaseUrl ?? ""),
           speechApiKey: textField(section, "speechApiKey", base.llm.speechApiKey ?? ""),
           speechModel: textField(section, "speechModel", base.llm.speechModel ?? ""),
         },
       };
+    }
     case "openSubtitles":
       return {
         ...base,
@@ -509,10 +521,12 @@ export function ConnectedServices({
   const config = useAsync(() => api.getConfig(), []);
   const ratings = useAsync(() => apiFetch<RatingSettings>("/discovery/ratings/settings"), []);
   const cfg = config.data;
-  const sources = useAsync(metadataSources, []);
-  const tmdb = sources.data?.find((source) => source.id === "tmdb");
-  const tvdbFromEnvironment =
-    sources.data?.find((source) => source.id === "tvdb")?.keySource === "environment";
+  const sources = useAsync(metadataSourcesOverview, []);
+  const metadataList = sources.data?.sources;
+  const metadataEndpoints = sources.data?.endpoints;
+  const tmdb = metadataList?.find((source) => source.id === "tmdb");
+  const tvdb = metadataList?.find((source) => source.id === "tvdb");
+  const tvdbFromEnvironment = tvdb?.keySource === "environment";
   // i18n: memo holds no copy — only stable config keys and stored values.
   const stored = useMemo(() => {
     if (!cfg) return null;
@@ -686,7 +700,9 @@ export function ConnectedServices({
           const res = await api.putSection(s.endpoint, sent);
           const latest = model.current.draft ?? draftNow;
           const storedLatest = model.current.stored ?? storedNow;
-          const section = { ...asObj(storedLatest[s.configKey]), ...asObj(res.value) };
+          const resVal = asObj(res.value);
+          const section = { ...asObj(storedLatest[s.configKey]), ...resVal };
+          if (s.configKey === "llm" && resVal.builtIn !== true) delete section.builtIn;
           const editedSinceSend = JSON.stringify(latest[s.configKey]) !== JSON.stringify(sent);
           // The server accepted this body. Adopt its normalized document when
           // the user has not typed over it; otherwise keep the newer draft dirty.
@@ -732,7 +748,9 @@ export function ConnectedServices({
         const res = await api.putSection(service.endpoint, sent);
         const storedLatest = model.current.stored ?? storedNow;
         const draftLatest = model.current.draft ?? draftNow;
-        const section = { ...asObj(storedLatest[service.configKey]), ...asObj(res.value) };
+        const resVal = asObj(res.value);
+        const section = { ...asObj(storedLatest[service.configKey]), ...resVal };
+        if (service.configKey === "llm" && resVal.builtIn !== true) delete section.builtIn;
         section[service.flag] = next;
         const baseline = enablingDraft ? current : saved;
         const unchanged =
@@ -798,10 +816,12 @@ export function ConnectedServices({
         const res = await api.putSection(setup.service.endpoint, body);
         const storedLatest = model.current.stored ?? {};
         const draftLatest = model.current.draft ?? {};
+        const resVal = asObj(res.value);
         const section = {
           ...asObj(storedLatest[setup.service.configKey]),
-          ...asObj(res.value),
+          ...resVal,
         };
+        if (setup.service.configKey === "llm" && resVal.builtIn !== true) delete section.builtIn;
         section[setup.service.flag] = true;
         applySection(setup.service.configKey, section, {
           ...draftLatest,
@@ -937,6 +957,7 @@ export function ConnectedServices({
               configured={Boolean(tmdb?.configured)}
               bundled={tmdb?.keySource === "built-in"}
               fromEnvironment={tmdb?.keySource === "environment"}
+              customEndpoint={metadataEndpoints?.tmdb}
               disabled={locked || saving}
               draft={draft.catalog ?? {}}
               onChange={(catalog) => setDraft({ ...draft, catalog })}
@@ -975,6 +996,9 @@ export function ConnectedServices({
               tmdbBundled={tmdb?.keySource === "built-in"}
               tmdbFromEnvironment={tmdb?.keySource === "environment"}
               tvdbFromEnvironment={tvdbFromEnvironment}
+              tvdbBundled={tvdb?.keySource === "built-in"}
+              tvdbHasDefault={tvdb?.hasDefault === true}
+              metadataEndpoints={metadataEndpoints}
               onMetadataSave={(patch) =>
                 enqueue(async () => {
                   const res = await api.putSection("catalog", patch);
@@ -1025,6 +1049,9 @@ export function ConnectedServices({
               name={s.label}
               enabled={flagOf(stored?.[s.configKey], s.flag)}
               ready={!s.blockEnable?.(stored?.[s.configKey] ?? {})}
+              statusLabel={
+                s.tab === "llm" && stored?.llm?.builtIn === true ? t("Built in") : undefined
+              }
               onToggle={(next) => void toggleService(s, next)}
               disabled={locked}
               test={testButton}
@@ -1062,6 +1089,7 @@ export function ConnectedServices({
                   onChange={set}
                   errors={errors}
                   footer={null}
+                  endpoints={metadataEndpoints}
                 />
               ) : (
                 <SchemaGroups service={s} value={value} set={set} errors={errors} footer={null} />
@@ -1101,6 +1129,7 @@ export function ConnectedServices({
           >
             <RatingSources
               keysOnly
+              mdblistEndpoint={metadataEndpoints?.mdblist}
               saved={ratings.data ?? null}
               disabled={locked}
               persist={enqueue}
@@ -1190,6 +1219,9 @@ function ServiceOverview({
   tmdbBundled,
   tmdbFromEnvironment,
   tvdbFromEnvironment = false,
+  tvdbBundled,
+  tvdbHasDefault,
+  metadataEndpoints,
   onMetadataSave,
   onRatingsSetup,
 }: {
@@ -1197,6 +1229,10 @@ function ServiceOverview({
   tmdbFromEnvironment: boolean;
   /** ETHER_TVDB_API_KEY sets the TheTVDB key. */
   tvdbFromEnvironment?: boolean;
+  tvdbBundled: boolean;
+  tvdbHasDefault: boolean;
+  /** Active environment base URL overrides for metadata services. */
+  metadataEndpoints?: MetadataEndpoints;
   onMetadataSave: (patch: Record<string, string | boolean>) => Promise<void>;
   onRatingsSetup: (next: boolean) => void;
   posterCards: ReactNode;
@@ -1244,10 +1280,20 @@ function ServiceOverview({
       <IntegrationGroup
         title={t("Catalogues")}
         footer={
-          <Button variant="secondary" onClick={() => setAddingSource(true)}>
-            <Plus size={14} />
-            {t("Add catalogue source")}
-          </Button>
+          <div className="space-y-2">
+            <Button variant="secondary" onClick={() => setAddingSource(true)}>
+              <Plus size={14} />
+              {t("Add catalogue source")}
+            </Button>
+            {metadataEndpoints?.cinemeta ? (
+              <p className="[overflow-wrap:anywhere] text-xs text-fg-muted">
+                {t("Cinemeta uses a custom endpoint ({variable}): {url}", {
+                  variable: metadataEndpoints.cinemeta.variable,
+                  url: metadataEndpoints.cinemeta.url,
+                })}
+              </p>
+            ) : null}
+          </div>
         }
       >
         {(["tmdb", "tvdb"] as const).map((source) => (
@@ -1256,12 +1302,14 @@ function ServiceOverview({
             identity={{ id: source, name: builtinMetadataSources[source].name }}
             source={source}
             storedKey={String(stored?.catalog?.[builtinMetadataSources[source].key] ?? "")}
-            bundled={source === "tmdb" && tmdbBundled}
+            bundled={source === "tmdb" ? tmdbBundled : tvdbBundled}
+            hasDefault={source === "tvdb" && tvdbHasDefault}
             fromEnvironment={source === "tmdb" ? tmdbFromEnvironment : tvdbFromEnvironment}
+            customEndpoint={metadataEndpoints?.[source]}
             enabled={
               source === "tmdb"
                 ? stored?.catalog?.tmdbDisabled !== true
-                : tvdbFromEnvironment || secretConfigured(stored?.catalog?.tvdbKey)
+                : tvdbFromEnvironment || tvdbBundled || secretConfigured(stored?.catalog?.tvdbKey)
             }
             onSetEnabled={async (enabled) => {
               await onMetadataSave(
@@ -1403,6 +1451,16 @@ function ServiceOverview({
           onToggle={(next) => onToggle(service("mdblist"), next)}
           configureHref="/services/mdblist"
           configureLabel={on("mdblist") ? t("Manage MDBList") : t("Set up MDBList")}
+          details={
+            metadataEndpoints?.mdblist ? (
+              <p className="[overflow-wrap:anywhere] text-xs text-fg-muted">
+                {t("Using custom endpoint ({variable}): {url}", {
+                  variable: metadataEndpoints.mdblist.variable,
+                  url: metadataEndpoints.mdblist.url,
+                })}
+              </p>
+            ) : null
+          }
         />
         <PlexServersCard
           enabled={on("plexservers")}
@@ -1439,6 +1497,16 @@ function ServiceOverview({
             configureLabel={t(secretConfigured(ratings?.apiKey) ? "Manage {app}" : "Set up {app}", {
               app: t("OMDb and MDBList"),
             })}
+            details={
+              metadataEndpoints?.mdblist ? (
+                <p className="[overflow-wrap:anywhere] text-xs text-fg-muted">
+                  {t("MDBList uses a custom endpoint ({variable}): {url}", {
+                    variable: metadataEndpoints.mdblist.variable,
+                    url: metadataEndpoints.mdblist.url,
+                  })}
+                </p>
+              ) : null
+            }
           />
         </IntegrationGroup>
       </>
@@ -1574,7 +1642,7 @@ function ServiceOverview({
           description={t(
             "Describe-it collections, themed Home rows, natural-language search and recaps.",
           )}
-          status={switchStatus(on("llm"), Boolean(saved("llm").model), t("Needs a model"))}
+          status={llmStatus(on("llm"), saved("llm"))}
           enabled={on("llm")}
           busy={locked || busyId === "llm"}
           disabled={switchesHeld}
@@ -1590,6 +1658,12 @@ function ServiceOverview({
       </div>
     </>
   );
+}
+
+function llmStatus(enabled: boolean, saved: Obj) {
+  if (!enabled) return <Badge variant="secondary">{t("Off")}</Badge>;
+  if (saved.builtIn === true) return <Badge variant="success">{t("Built in")}</Badge>;
+  return switchStatus(enabled, Boolean(saved.model), t("Needs a model"));
 }
 
 function introStatus(enabled: boolean, apiKey: unknown) {

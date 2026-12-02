@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/plugins"
@@ -118,12 +119,14 @@ func TestBrowseIndexedFieldSort(t *testing.T) {
 func TestBrowseIndexedFieldSortPlan(t *testing.T) {
 	ctx := context.Background()
 	count := 50_000
-	if os.Getenv("ETHER_TEST_MILLION_FIELD_SORT") == "1" {
+	million := os.Getenv("ETHER_TEST_MILLION_FIELD_SORT") == "1"
+	if million {
 		count = 1_000_000
 	}
+	fileBacked := million && os.Getenv(store.TestPostgresEnv) == ""
 	var s *Service
 	var db *sql.DB
-	if count == 1_000_000 && os.Getenv(store.TestPostgresEnv) == "" {
+	if fileBacked {
 		// The deserialized in-memory fixture has a maximum size. Use a fresh
 		// SQLite file for the million-row version of this test.
 		var err error
@@ -150,23 +153,39 @@ func TestBrowseIndexedFieldSortPlan(t *testing.T) {
 	}
 	// Half the rows share the same value. An offset or a value-only seek
 	// would revisit a large prefix of that bucket on each deep page.
-	seed := []string{
-		`WITH RECURSIVE nums(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM nums WHERE n < ?)
+	batchSize := count
+	if fileBacked {
+		batchSize = 10_000
+	}
+	for start := 1; start <= count; start += batchSize {
+		end := min(start+batchSize-1, count)
+		lo, hi := fmt.Sprintf("pk:test.scale:book:%07d", start), fmt.Sprintf("pk:test.scale:book:%07d", end)
+		for _, seed := range []struct {
+			sql  string
+			args []any
+		}{
+			{`WITH RECURSIVE nums(n) AS (SELECT CAST(? AS INTEGER) UNION ALL SELECT n+1 FROM nums WHERE n < ?)
 		INSERT INTO plugin_items (item_ref, seq, plugin_id, kind_key, library_id, external_id, level, title, sort_title, added_at, updated_at, seen_at, presence_counted)
 		SELECT 'pk:test.scale:book:' || substr('0000000' || CAST(n AS TEXT), length(CAST(n AS TEXT))+1),
-			n, 'test.scale', 'book', 84, substr('0000000' || CAST(n AS TEXT), length(CAST(n AS TEXT))+1), 'book', 'Book', 'book', 1, 1, 1, 1 FROM nums`,
-		`INSERT INTO plugin_item_fields (item_ref, field, v_int) SELECT item_ref, 'pages', CASE WHEN seq <= ?/2 THEN 1 ELSE 2 END FROM plugin_items`,
-		`INSERT INTO plugin_item_fields (item_ref, field, v_real) SELECT item_ref, 'score', CASE WHEN seq <= ?/2 THEN 1.5 ELSE 2.5 END FROM plugin_items`,
-		`INSERT INTO plugin_item_field_presence (library_id, level, is_root, field, n, text_n) VALUES (84, 'book', 1, '', ?, 0), (84, 'book', 1, 'pages', ?, 0), (84, 'book', 1, 'score', ?, 0)`,
-		`ANALYZE plugin_items`,
-		`ANALYZE plugin_item_fields`,
-	}
-	for _, stmt := range seed {
-		args := make([]any, strings.Count(stmt, "?"))
-		for i := range args {
-			args[i] = count
+			n, 'test.scale', 'book', 84, substr('0000000' || CAST(n AS TEXT), length(CAST(n AS TEXT))+1), 'book', 'Book', 'book', 1, 1, 1, 1 FROM nums`, []any{start, end}},
+			{`INSERT INTO plugin_item_fields (item_ref, field, v_int) SELECT item_ref, 'pages', CASE WHEN seq <= ? THEN 1 ELSE 2 END FROM plugin_items WHERE item_ref BETWEEN ? AND ?`, []any{count / 2, lo, hi}},
+			{`INSERT INTO plugin_item_fields (item_ref, field, v_real) SELECT item_ref, 'score', CASE WHEN seq <= ? THEN 1.5 ELSE 2.5 END FROM plugin_items WHERE item_ref BETWEEN ? AND ?`, []any{count / 2, lo, hi}},
+		} {
+			if _, err := db.ExecContext(ctx, seed.sql, seed.args...); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if _, err := db.ExecContext(ctx, stmt, args...); err != nil {
+		if fileBacked {
+			if _, err := store.TruncateWAL(ctx, db, time.Second); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO plugin_item_field_presence (library_id, level, is_root, field, n, text_n) VALUES (84, 'book', 1, '', ?, 0), (84, 'book', 1, 'pages', ?, 0), (84, 'book', 1, 'score', ?, 0)`, count, count, count); err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{`ANALYZE plugin_items`, `ANALYZE plugin_item_fields`} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
 	}

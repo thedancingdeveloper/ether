@@ -68,7 +68,7 @@ func (s *Server) serverInfoAttrs(ctx context.Context, providers bool, viewer *fr
 	if !providers {
 		attrs = append(attrs, model.A("hubSearch", true), model.A("itemClusters", false))
 	}
-	if c.Plex.Claimed || c.Plex.Token != "" {
+	if s.downloadsAllowedByOperator() && (c.Plex.Claimed || c.Plex.Token != "") {
 		attrs = append(attrs, model.A("offlineTranscode", 1))
 	}
 	attrs = append(attrs,
@@ -367,9 +367,9 @@ func (s *Server) handleMyPlexAccount(w http.ResponseWriter, r *http.Request) {
 		acct.SubscriptionState = "Active"
 		acct.SubscriptionFeatures = strings.Join(id.OwnerFeatures, ",")
 	}
-	if c.Plex.PublicHost != "" {
-		acct.PublicAddress = c.Plex.PublicHost
-		acct.PublicPort = c.Plex.PublicPort
+	if host := c.Plex.EffectivePublicHost(); host != "" {
+		acct.PublicAddress = host
+		acct.PublicPort = c.Plex.EffectivePublicPort()
 		if acct.PublicPort == 0 {
 			acct.PublicPort = c.Server.Port
 		}
@@ -383,7 +383,7 @@ func (s *Server) handleMyPlexAccount(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRefreshReachability(w http.ResponseWriter, r *http.Request) {
 	c := s.cfg()
-	reachable := c.Plex.RemoteAccess && (c.Plex.Claimed || c.Plex.Token != "")
+	reachable := (c.Plex.EffectiveRemoteAccess() || len(c.Plex.EffectiveCustomURLs()) > 0) && (c.Plex.Claimed || c.Plex.Token != "")
 	s.publishNotification(model.NotificationContainer{
 		Type: "reachability",
 		Size: 1,
@@ -417,7 +417,7 @@ func (s *Server) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	if c.Plex.SecureConnections == "" {
 		secure = 1
 	}
-	port := c.Plex.PublicPort
+	port := c.Plex.EffectivePublicPort()
 	if port == 0 {
 		port = c.Server.Port
 	}
@@ -430,11 +430,11 @@ func (s *Server) handlePrefs(w http.ResponseWriter, r *http.Request) {
 		{ID: "OnDeckLimit", Label: "Maximum number of Continue Watching items which will appear.", Summary: "Limits the number of shows which will appear Continue Watching. Setting it too high can affect performance.", Type: "int", Default: plexOnDeckLimit, Value: plexOnDeckLimit, Group: "library", Advanced: true},
 		{ID: "OnDeckIncludePremieres", Label: "Include season premieres in Continue Watching", Summary: "Unfinished series, including season premieres, remain eligible regardless of age.", Type: "bool", Default: true, Value: true, Group: "library", Advanced: true},
 		{ID: "MachineIdentifier", Label: "", Summary: "", Type: "text", Default: "", Value: id.MachineIdentifier, Hidden: true, Group: ""},
-		{ID: "PublishServerOnPlexOnlineKey", Label: "Publish server on Plex Online", Summary: "", Type: "bool", Default: false, Value: c.Plex.RemoteAccess, Group: "network"},
-		{ID: "ManualPortMappingMode", Label: "Manually specify public port", Summary: "", Type: "bool", Default: false, Value: c.Plex.PublicPort != 0, Group: "network"},
+		{ID: "PublishServerOnPlexOnlineKey", Label: "Publish server on Plex Online", Summary: "", Type: "bool", Default: false, Value: c.Plex.EffectiveRemoteAccess(), Group: "network"},
+		{ID: "ManualPortMappingMode", Label: "Manually specify public port", Summary: "", Type: "bool", Default: false, Value: c.Plex.EffectivePublicPort() != 0, Group: "network"},
 		{ID: "ManualPortMappingPort", Label: "", Summary: "", Type: "int", Default: 32400, Value: port, Hidden: true, Group: ""},
 		{ID: "secureConnections", Label: "Secure connections", Summary: "", Type: "int", Default: 1, Value: secure, Advanced: true, Group: "network", EnumValues: "1:Preferred|0:Required"},
-		{ID: "customConnections", Label: "Custom server access URLs", Summary: "", Type: "text", Default: "", Value: strings.Join(c.Plex.CustomURLs, ","), Group: "network", Advanced: true},
+		{ID: "customConnections", Label: "Custom server access URLs", Summary: "", Type: "text", Default: "", Value: strings.Join(c.Plex.EffectiveCustomURLs(), ","), Group: "network", Advanced: true},
 		{ID: "WanPerStreamMaxUploadRate", Label: "Limit remote stream bitrate", Summary: "", Type: "int", Default: 0, Value: c.Transcode.RemoteMaxBitrateKbps, Group: "network"},
 		{ID: "TranscoderTempDirectory", Label: "Transcoder temporary directory", Summary: "", Type: "text", Default: "", Value: c.Transcode.TempDir, Group: "transcoder", Advanced: true},
 		{ID: "HardwareAcceleratedCodecs", Label: "Use hardware acceleration when available", Summary: "", Type: "bool", Default: true, Value: c.Transcode.HWAccel != "none", Group: "transcoder"},

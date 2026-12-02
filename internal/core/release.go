@@ -102,6 +102,8 @@ type Release struct {
 	Info       ReleaseInfo `json:"info"`
 	Score      float64     `json:"score"`
 
+	EnclosureLength int64 `json:"enclosureLength,omitempty"` // Newznab enclosure length, when positive
+
 	// DisplayName overrides a synthetic Name with source-supplied display text.
 	// A pointer to an empty string marks a source with no display name.
 	DisplayName *string `json:"-"`
@@ -117,6 +119,9 @@ type Release struct {
 	TitleIDs IDs `json:"titleIds,omitempty"`
 	// TitleIDsEchoed marks request IDs echoed by a source, not reported evidence.
 	TitleIDsEchoed bool `json:"titleIdsEchoed,omitempty"`
+	// StremioMovieLookup records the IMDb or TMDB ID used on the add-on's
+	// movie stream route. It is lookup provenance, not a reported title ID.
+	StremioMovieLookup IDs `json:"stremioMovieLookup,omitzero"`
 	// FileName retains the add-on's matched filename for torrent file selection.
 	FileName string `json:"fileName,omitempty"`
 
@@ -465,6 +470,12 @@ type Resolution struct {
 	Alternates      []Release `json:"alternates"` // next candidates, best first
 	FailedReleases  []string  `json:"-"`          // concrete release IDs rejected during this resolve
 	ResolvedAt      time.Time `json:"resolvedAt"`
+	// PreferenceFailed is the owner's preferred release (a pin with fallback)
+	// that this resolve tried and could not use before ranking took over.
+	PreferenceFailed string `json:"-"`
+	// PreferenceUsed is the owner's preferred release when this resolve
+	// selected it; playback reports on the pin when it fails to open.
+	PreferenceUsed string `json:"-"`
 	// ValidationFallback is the last unverified candidate after bounded validation.
 	ValidationFallback bool `json:"-"`
 }

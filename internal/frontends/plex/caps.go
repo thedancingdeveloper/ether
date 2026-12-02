@@ -183,28 +183,6 @@ func promoteWebHDRFromProfile(c *frontend.ClientCaps, product string, ev profile
 	}
 }
 
-// limitationDeniesHDR reports profile-extra limits that mean this client
-// cannot take HEVC HDR10 (8-bit cap or explicit PQ rejection).
-func limitationDeniesHDR(a map[string]string) bool {
-	sn := normalizeCodec(a["scopeName"])
-	if sn != "hevc" && sn != "av1" && sn != "*" && sn != "" {
-		return false
-	}
-	name, typ := a["name"], a["type"]
-	val := limitationValue(a)
-	switch a["scope"] {
-	case "videoCodec":
-		if name == "video.bitDepth" && typ == "upperBound" {
-			n, err := strconv.Atoi(val)
-			return err == nil && n < 10
-		}
-		if name == "video.colorTrc" && typ == "notMatch" {
-			return strings.Contains(val, "smpte2084")
-		}
-	}
-	return false
-}
-
 // limitationScopesHDRCodec and the helpers below read profile-extra limits
 // that affirmatively claim 10-bit and/or PQ (HDR10) support, the signals PMS
 // Firefox sent when it Direct Streamed an HDR10 HEVC remux.

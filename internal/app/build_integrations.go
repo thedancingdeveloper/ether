@@ -107,11 +107,9 @@ func (a *App) buildIntegrations(ctx context.Context, cfg config.Config) error {
 	a.closers = append(a.closers, a.frontends.close)
 	a.cfg.Subscribe(a.frontends.reconcile)
 	consoleMux := http.NewServeMux()
-	consoleMux.Handle("/ether/", a.perf.wrap("console", lanOnly(a.buildAdmin(), a.cfg.TrustedProxyCIDRs, a.cfg.AllowRemoteConsole)))
+	consoleMux.Handle("/ether/", a.perf.wrap("console", a.buildAdmin()))
 	a.mountExtensibility(consoleMux)
-	consoleRedirect := lanOnly(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/ether/", http.StatusFound)
-	}), a.cfg.TrustedProxyCIDRs, a.cfg.AllowRemoteConsole)
+	consoleRedirect := a.consoleRedirect()
 	consoleMux.Handle("/ether", consoleRedirect)
 	consoleMux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
@@ -178,14 +176,10 @@ func (a *App) consoleListenerStatus() admin.ConsoleListenerStatus {
 	}
 }
 
-// browserRootRedirect sends a person who types the server's address into a
+// browserRootRedirectWhen sends a person who types the server's address into a
 // browser to the console instead of Plex's 401. Only a bare GET or HEAD of
 // "/" that asks for HTML and carries nothing of Plex's (no X-Plex-* header,
 // no query) is redirected; every client request reaches Plex unchanged.
-func browserRootRedirect(next http.Handler) http.Handler {
-	return browserRootRedirectWhen(nil, next)
-}
-
 func browserRootRedirectWhen(allow func() bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if (allow == nil || allow()) && isBrowserRootRequest(r) {

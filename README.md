@@ -273,6 +273,7 @@ services:
       # ETHER_TMDB_API_KEY: ""    # optional: TMDB key from the environment (overrides Catalog settings)
       # ETHER_TVDB_API_KEY: ""    # optional: TheTVDB key from the environment (overrides the console)
       # ETHER_TRUSTED_PROXIES: "" # optional: reverse proxies to trust, e.g. "10.42.0.0/16" (replaces the console list)
+      # ETHER_PUBLIC_URL: ""      # optional: the one public address behind a proxy, e.g. "https://alice.example.com:443" (replaces the saved Plex address settings)
     volumes:
       - ./config:/config
       - ./cache:/cache            # used automatically on a fresh install

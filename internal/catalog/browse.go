@@ -1415,11 +1415,36 @@ func (c *Catalog) countBrowseCheap(ctx context.Context, f core.Filter, ckey, whe
 		return 0, false, err
 	}
 	if !ok {
-		if !cheapCountableFilter(f) {
+		if f.FirstCharacter != "" && (f.Type == core.TypeMovie || f.Type == core.TypeShow) {
+			// A rule-group letter count may not have a maintained tally.
+			// Prove the indexed title range is small before counting its
+			// matches. Large ranges remain inexact.
+			rangeSQL, rangeArgs := sortNameRangeOf(f).sql("t.sort_title")
+			if rangeSQL != "" {
+				const maxLetterCandidates = 2048
+				var candidates int
+				query := `WITH candidates AS MATERIALIZED (
+					SELECT t.key FROM catalog_titles t WHERE ` + rangeSQL + `
+					ORDER BY t.sort_title LIMIT ?
+				)
+				SELECT COUNT(*), COUNT(CASE WHEN ` + where + ` THEN 1 END)
+				FROM candidates k JOIN catalog_titles t ON t.key=k.key`
+				bind := append(append(rangeArgs, maxLetterCandidates+1), args...)
+				err := c.db.QueryRowContext(ctx, query, bind...).Scan(&candidates, &total)
+				if err != nil || candidates > maxLetterCandidates {
+					return 0, false, err
+				}
+				ok = true
+			}
+		}
+
+		if !ok && !cheapCountableFilter(f) {
 			return 0, false, nil
 		}
-		if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM catalog_titles t`+c.topicIndexHint(f)+` WHERE `+where, args...).Scan(&total); err != nil {
-			return 0, false, err
+		if !ok {
+			if err := c.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM catalog_titles t`+c.topicIndexHint(f)+` WHERE `+where, args...).Scan(&total); err != nil {
+				return 0, false, err
+			}
 		}
 	}
 	if cacheable {
@@ -1499,6 +1524,24 @@ func (c *Catalog) FacetFilter(ctx context.Context, f core.Filter, facet string) 
 	}
 	if cached && ent.gen == gen && ent.minute == minBucket {
 		return append([]core.FacetValue(nil), ent.vals...), nil
+	}
+	if core.IndexedFacetReads(ctx) {
+		base, args, err := c.browseWhere(f)
+		if err != nil {
+			return nil, err
+		}
+		if values, ok, err := c.facetFromTally(ctx, f, facet, base, args); err != nil || ok {
+			return values, err
+		}
+		if cacheable {
+			_ = c.hydrate(ctx, "facet:"+fkey, 0, func(ctx context.Context) error {
+				ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				_, err := c.countFacet(ctx, f, facet)
+				return err
+			})
+		}
+		return []core.FacetValue{}, nil
 	}
 	if cached && facet == "firstCharacter" && time.Since(ent.counted) < jumpBarRecountEvery {
 		// The jump bar's counts must match the listing, so they are not

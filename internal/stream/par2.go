@@ -189,10 +189,11 @@ func identifyByPar2(set *par2.Set, pf *postedFile, head *segData) *par2.File {
 
 // nameFromPar2 gives a posted file the real name recorded in PAR2.
 func (b *builder) nameFromPar2(pf *postedFile, f *par2.File) bool {
+	isDisc := pf.rememberDiscName(f.Name)
 	name := f.BaseName()
 	info := nzb.Classify(name)
 	if name == "" || name == "." || info.Kind == nzb.KindUnknown {
-		return false
+		return isDisc
 	}
 	if pf.Name() != name {
 		b.e.par2Named.Add(1)

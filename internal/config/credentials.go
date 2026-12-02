@@ -466,6 +466,8 @@ func clone(c Config) Config {
 	var out Config
 	_ = json.Unmarshal(b, &out)
 	syncDerived(&out)
+	out.operatorPolicy = c.operatorPolicy
+	out.Transcode.videoEncodeBlocked = c.Transcode.videoEncodeBlocked
 	return out
 }
 

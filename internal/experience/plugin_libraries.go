@@ -1082,10 +1082,6 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 		ctx = core.WithCatalogViewer(ctx, v)
 	}
 	if query := strings.TrimSpace(q.Filter.Query); query != "" {
-		limit := q.Limit
-		if limit <= 0 {
-			limit = 200
-		}
 		// One fixed candidate window for every page: a window that grew with
 		// the offset ranked a different set per page, so pages repeated and
 		// skipped titles. Searches deeper than the window end with it.
@@ -1558,6 +1554,7 @@ const pluginSearchConcurrency = 8
 // catalogue's scale by unscopedPluginScore; best is the highest score
 // before that, on the plugin's own scale.
 func (s *Service) pluginSearchItems(ctx context.Context, v *core.User, query string, q frontend.ItemQuery, window int) (items []core.Title, best float64, err error) {
+	defer core.MeasureSearch(ctx, "plugins")()
 	if s.d.PluginLibraries == nil || strings.TrimSpace(query) == "" || q.CatalogueOnly {
 		return nil, 0, nil
 	}

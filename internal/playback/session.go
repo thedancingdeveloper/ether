@@ -14,16 +14,18 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debrid"
 )
 
 // identity is what makes two Prepare calls the same playback.
 type identity struct {
-	userID   int64
-	clientID string
-	key      core.RatingKey
-	surface  string
-	variant  string
-	exact    bool
+	userID         int64
+	clientID       string
+	key            core.RatingKey
+	surface        string
+	variant        string
+	exact          bool
+	discNavigation bool
 }
 
 // generation is one opened source of a session. A failover creates a new
@@ -198,6 +200,19 @@ func (g *generation) timeMapSnapshot() TimeMap {
 	return tm
 }
 
+// resetTriedForNewPlayLocked starts a new play's recovery chain after a pause
+// or stop. A preferred release the session tried, or fell back from, stays
+// tried, so the running session never returns to it. Callers hold s.mu.
+func (s *session) resetTriedForNewPlayLocked() {
+	if s.preference != "" && slices.Contains(s.tried, s.preference) {
+		s.preferenceFailed = true
+	}
+	s.tried = nil
+	if s.preferenceFailed && s.preference != "" {
+		s.tried = []string{s.preference}
+	}
+}
+
 func (g *generation) releaseID() string {
 	if g.res == nil {
 		return ""
@@ -291,6 +306,8 @@ type session struct {
 	virtualGen         *generation // generation whose layout virtual mirrors
 	gens               int
 	tried              []string
+	preference         string // owner's preferred release when the session opened
+	preferenceFailed   bool   // the session tried the preference and fell back; survives unpause
 	alternates         []core.Release
 	altVersionSelector string // slot selector carried by alternates when a slot pick fails over
 	altQualityFallback string // fallback note carried by alternates when a stepped-down pick fails over
@@ -745,7 +762,9 @@ func (g *generation) noteReadFailure(err error) {
 	// Keep the strongest evidence for recovery and slot cooldown decisions.
 	if g.readFailure == nil || errors.Is(err, core.ErrOriginalLost) ||
 		(!permanentSourceFailure(g.readFailure) &&
-			(permanentSourceFailure(err) || (truncatedSourceFailure(err) && !truncatedSourceFailure(g.readFailure)))) {
+			(permanentSourceFailure(err) ||
+				(truncatedSourceFailure(err) && !truncatedSourceFailure(g.readFailure)) ||
+				(errors.Is(err, debrid.ErrRateLimited) && !truncatedSourceFailure(g.readFailure)))) {
 		g.readFailure = err
 	}
 }

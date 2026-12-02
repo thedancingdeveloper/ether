@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/braedonsaunders/ether/internal/admin"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/auth"
@@ -81,6 +82,7 @@ func (a *App) buildSourceRole(ctx context.Context, cfg config.Config) error {
 	var tc core.Transcoder = sourceProbeOnly{prober: a.sourceProber}
 	a.playback, err = playback.New(playback.Deps{
 		OpenResolution:         a.openVaultResolution,
+		CheckResolution:        a.checkReleaseResolution,
 		Resolver:               a.resolver,
 		Engine:                 playbackEngine(a),
 		Transcoder:             tc,
@@ -120,6 +122,7 @@ func (a *App) buildSourceRole(ctx context.Context, cfg config.Config) error {
 // applySourceConfig updates only source-owned services. Shared credential and
 // routing changes must not leave a specialist on the old provider pools.
 func (a *App) applySourceConfig(c config.Config) {
+	c = admin.RuntimeSourceConfig(c)
 	c.Cache = c.EffectiveCache()
 	a.applyOutbound(c)
 	a.tmdb.UpdateConfig(c.Catalog)
@@ -128,6 +131,7 @@ func (a *App) applySourceConfig(c config.Config) {
 	a.sites.ApplyConfig(c)
 	a.indexers.ApplyConfig(a.withAddonIndexers(c))
 	a.engine.UpdateRepair(c.Usenet.Repair)
+	a.engine.UpdateParallelism(c.Usenet.StreamParallelism())
 	a.debrid.UpdateConfig(c.Debrid)
 	a.resolver.UpdateConfig(c)
 	a.configureCache(c.Cache)

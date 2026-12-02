@@ -5,11 +5,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"path"
 	"slices"
 	"strings"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 )
 
@@ -247,6 +249,134 @@ func (m *Manager) ownerPinAllowsRequest(req core.ResolveRequest, releaseID strin
 		return id == "" || id == releaseID
 	}
 	return true
+}
+
+// preferredRelease is the owner's preferred release (a pin with fallback)
+// that applies to this session, and whether it may be tried now. Unlike a
+// strict pin it never forbids another release; it only orders the first try.
+func (m *Manager) preferredRelease(s *session) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	return m.preferredReleaseRequest(core.ResolveRequest{Title: s.title, Client: s.caps, User: &s.user, Prefer: s.preferenceSelector()})
+}
+
+func (m *Manager) preferredReleaseRequest(req core.ResolveRequest) (string, bool) {
+	if pins, ok := m.deps.Resolver.(interface {
+		PreferredRelease(core.ResolveRequest) (string, bool)
+	}); ok && req.Title != nil {
+		return pins.PreferredRelease(req)
+	}
+	return "", false
+}
+
+// notePreferredOpenFailure reports to the resolver that releaseID, the
+// preferred release (preferred) that this Play's resolution selected, failed
+// to open, so the pin no longer reads as playing. A cancelled open, a closing
+// session, an exact pick, an offline download, a provisional probe outcome,
+// a detail-page probe and a background analysis report nothing. A failure markBad handled already shows on the pin
+// through the blocklist. A rejection for this title, or content that is not
+// this title, is a rejection; anything else is unavailable.
+func (m *Manager) notePreferredOpenFailure(ctx context.Context, s *session, preferred, releaseID string, err error) {
+	if preferred == "" || releaseID != preferred || s.exact || s.offlineOriginal != nil || ctx.Err() != nil || m.ctx.Err() != nil ||
+		core.IndexerPurpose(ctx) == core.IndexerPurposeDetail || core.IsBackgroundAnalysis(ctx) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, errRuntimeMismatchDeferred) || errors.Is(err, frontend.ErrTrackSourceUnavailable) {
+		return
+	}
+	rejected := errors.Is(err, core.ErrWrongContent)
+	if permanentSourceFailure(err) {
+		if !errors.Is(err, core.ErrReleaseRejected) || m.releaseBlockedLocally(releaseID) {
+			return
+		}
+		rejected = true
+	}
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if pins, ok := m.deps.Resolver.(interface {
+		NotePreferredOpenFailure(context.Context, core.ResolveRequest, string, string, bool)
+	}); ok && !closed {
+		pins.NotePreferredOpenFailure(ctx, core.ResolveRequest{Title: s.title, Client: s.caps}, releaseID, OwnerError(err), rejected)
+	}
+}
+
+// preferenceSelector is the selector the owner's preference is looked up with:
+// an Auto start that opened its release by id (bound as Auto) is still Auto,
+// not an explicit pick of that release.
+func (s *session) preferenceSelector() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.binding == core.SourceBindingAuto {
+		return ""
+	}
+	return s.prefer
+}
+
+// notePreferenceLocked records the session's preference and, when the
+// session plays another release, that it fell back from it for good.
+// Callers hold s.mu.
+func (s *session) notePreferenceLocked(pref, playing string) {
+	if s.preference != pref {
+		s.preference, s.preferenceFailed = pref, false
+	}
+	if s.preference != "" && playing != "" && playing != s.preference {
+		s.preferenceFailed = true
+		if !slices.Contains(s.tried, s.preference) {
+			s.tried = append(s.tried, s.preference)
+		}
+	}
+}
+
+// untriedPreference is the eligible preferred release this session has not
+// tried yet, or "". While it is set, warm and remembered sources and cached
+// alternates give way so a Resolve tries the preference first. A preference
+// the session tried, or fell back from, stays tried for the whole session.
+func (m *Manager) untriedPreference(s *session, tried []string) string {
+	id, eligible := m.preferredRelease(s)
+	if id == "" || !eligible || slices.Contains(tried, id) {
+		return ""
+	}
+	s.mu.Lock()
+	done := slices.Contains(s.tried, id) || (s.preferenceFailed && s.preference == id)
+	s.mu.Unlock()
+	if done {
+		return ""
+	}
+	return id
+}
+
+// preferenceGate orders stored sources around the preferred release: while it
+// is untried only it may be used, and while it is inside its failure window it
+// is not reused from warm, resume or cached alternates.
+type preferenceGate struct{ untried, failed string }
+
+func (g preferenceGate) blocks(releaseID string) bool {
+	return (g.untried != "" && releaseID != g.untried) || (g.failed != "" && releaseID == g.failed)
+}
+
+func (m *Manager) preferenceGate(s *session, tried []string) preferenceGate {
+	if id, eligible := m.preferredRelease(s); id != "" && !eligible {
+		return preferenceGate{failed: id}
+	}
+	return preferenceGate{untried: m.untriedPreference(s, tried)}
+}
+
+// preferenceAllows reports whether releaseID may be used without first
+// trying an eligible, untried preferred release, and is not a preference
+// inside its failure window.
+func (m *Manager) preferenceAllows(s *session, releaseID string, tried []string) bool {
+	return !m.preferenceGate(s, tried).blocks(releaseID)
+}
+
+// ownerChoiceCovers reports whether releaseID plays under an owner pin's
+// exemptions: any release while a strict pin applies (nothing else can open),
+// or the preferred release itself when it is the one being used.
+func (m *Manager) ownerChoiceCovers(s *session, releaseID string) bool {
+	if !m.ownerPinAllows(s, "") {
+		return true
+	}
+	id, _ := m.preferredRelease(s)
+	return id != "" && id == releaseID
 }
 
 // Alternate file numbers are valid only for the canonical episode the resolver

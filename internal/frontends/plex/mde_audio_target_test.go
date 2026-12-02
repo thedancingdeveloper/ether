@@ -1,6 +1,8 @@
 package plex
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -82,6 +84,105 @@ func TestRokuMDEWithDolbyTargetKeepsSurround(t *testing.T) {
 	}
 	if d := rokuMDEStart(t, "dts", true); d.AudioCopy || d.AudioCodec != "eac3" {
 		t.Errorf("dts source: audio copy=%v codec=%q (reason %q), want encoded to eac3", d.AudioCopy, d.AudioCodec, d.Reason)
+	}
+}
+
+// Roku 9.22 on OS 16 appends AV1 to the named Roku profile's HLS target; it
+// does not replace the profile's baseline H.264 target. Losing that baseline
+// made Ether encode an already-compatible H.264 picture in real time. Roku
+// then canceled its request for segment 1 before the encoder produced it.
+func TestRokuHLSMDEAppendedAV1KeepsH264VideoCopy(t *testing.T) {
+	f := newFixture()
+	f.srv.setTranscoder(&realDecider{f.trans})
+	defer f.srv.Close()
+	f.trans.rungs = []core.HLSRung{
+		{ID: "base", Bandwidth: 44_000_000},
+		{ID: "480p1500k", Bandwidth: 1_500_000},
+		{ID: "360p800k", Bandwidth: 800_000},
+	}
+
+	streams := []core.StreamInfo{
+		{Index: 0, Type: "video", Codec: "h264", Profile: "High", Level: 41, BitDepth: 8, Width: 1920, Height: 1080, FrameRate: 23.976, BitrateKbps: 25000},
+		{Index: 1, Type: "audio", Codec: "eac3", Profile: "E-AC-3+Atmos / E-AC-3", Title: "DD+ Atmos 5.1", Language: "spa", Channels: 6, ChannelLayout: "5.1(side)", SampleRate: 48000, BitrateKbps: 640, Default: true},
+	}
+	for i := 2; i < 5; i++ {
+		streams = append(streams, core.StreamInfo{Index: i, Type: "subtitle", Codec: "hdmv_pgs_subtitle"})
+	}
+	f.playback.info = core.MediaInfo{Container: "mkv", Duration: sampleInfo.Duration, Size: 6_406_889_968, BitrateKbps: 5_360, Streams: streams}
+
+	extra := "add-limitation(scope=videoCodec&scopeName=hevc&type=notMatch&name=video.DOVIProfile&value=5)" +
+		"+add-limitation(scope=videoCodec&scopeName=av1&type=notMatch&name=video.DOVIProfile&value=5)" +
+		"+add-limitation(scope=videoTranscodeTarget&scopeName=hevc&scopeType=videoCodec&context=streaming&protocol=hls&type=match&name=video.colorTrc&list=bt709|bt470m|bt470bg|smpte170m|smpte240m|bt2020-10|bt2020-10&isRequired=false)" +
+		"+add-limitation(scope=videoTranscodeTarget&scopeName=av1&scopeType=videoCodec&context=streaming&protocol=hls&type=match&name=video.colorTrc&list=bt709|bt470m|bt470bg|smpte170m|smpte240m|bt2020-10|bt2020-10&isRequired=false)" +
+		"+append-transcode-target-codec(type=videoProfile&context=streaming&protocol=hls&videoCodec=av1)" +
+		"+add-limitation(scope=videoCodec&scopeName=av1&type=upperBound&name=video.bitDepth&value=10&isRequired=false)" +
+		"+add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.level&value=41)" +
+		"+add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.refFrames&value=8&replace=true)" +
+		"+add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.frameRate&value=30&isRequired=false)" +
+		"+add-limitation(scope=videoAudioCodec&scopeName=mp3&type=upperBound&name=audio.channels&replace=true&value=0)"
+	hdr := []string{
+		"X-Plex-Product", "Plex for Roku", "X-Plex-Platform", "Roku", "X-Plex-Platform-Version", "16.x",
+		"X-Plex-Device", "Streaming Stick", "X-Plex-Model", "3840X", "X-Plex-Version", "9.22.12.12224-75ec5824f-Plex",
+		"X-Plex-Client-Identifier", "roku-3840x", "X-Plex-Session-Identifier", "roku-3840x-playback",
+	}
+	common := "path=/library/metadata/" + fightClub.Key.String() +
+		"&mediaIndex=0&partIndex=0&protocol=hls&directPlay=0&directStream=1&videoQuality=100&videoResolution=1920x1080" +
+		"&audioStreamID=1&subtitleStreamID=-1&session=roku-3840x-hls&X-Plex-Client-Profile-Extra=" + url.QueryEscape(extra)
+	if rec := f.get(t, "/video/:/transcode/universal/decision?"+common+"&hasMDE=1", append(jsonAccept, hdr...)...); rec.Code != 200 {
+		t.Fatalf("decision: %d %s", rec.Code, rec.Body.String())
+	}
+	start := f.get(t, "/video/:/transcode/universal/start.m3u8?"+common, hdr...)
+	if start.Code != 200 {
+		t.Fatalf("start.m3u8: %d %s", start.Code, start.Body.String())
+	}
+	if body := start.Body.String(); !strings.Contains(body, "/base/index.m3u8") || strings.Contains(body, "480p1500k") || strings.Contains(body, "360p800k") {
+		t.Fatalf("copy-capable Roku master exposed cold encoded variants:\n%s", body)
+	}
+	if body := start.Body.String(); !strings.Contains(body, "mp4a.40.2") || strings.Contains(body, "ec-3") {
+		t.Fatalf("Roku HLS master advertised audio outside its effective target:\n%s", body)
+	}
+	f.trans.mu.Lock()
+	h := f.trans.sessions["roku-3840x-hls"]
+	f.trans.mu.Unlock()
+	if h == nil {
+		t.Fatal("start.m3u8 started no encoder session")
+	}
+	d := h.req.Decision
+	if h.req.StartupSegments != 4 {
+		t.Fatalf("startup segments = %d, want 4 for Roku VOD", h.req.StartupSegments)
+	}
+	if !h.req.Continuous {
+		t.Fatal("copy-capable Roku HLS retained a cross-resolution fast-start handoff")
+	}
+	if !d.VideoCopy || d.VideoCodec != "h264" {
+		t.Fatalf("decision = %+v (reason %q), want H.264 video copy", d, d.Reason)
+	}
+	if d.AudioCopy || d.AudioCodec != "aac" || d.AudioChannels > 2 {
+		t.Fatalf("decision = %+v (reason %q), want Atmos E-AC-3 converted to Roku HLS AAC", d, d.Reason)
+	}
+}
+
+func TestRokuSingleRungOnlyForCopyCapableHLS(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/video/:/transcode/universal/start.m3u8", nil)
+	entry := &transcodeEntry{caps: core.ClientCaps{Product: "Plex for Roku", Platform: "Roku"}}
+	if !singleRungHLSClient(r, entry, core.Decision{VideoCopy: true}) {
+		t.Fatal("Roku copy session exposed cold encoded variants")
+	}
+	if singleRungHLSClient(r, entry, core.Decision{VideoCopy: false}) {
+		t.Fatal("Roku full transcode session lost its adaptive variants")
+	}
+	if !rokuCopyNeedsContinuousHLS(&Request{Product: "Plex for Roku", Platform: "Roku"}, core.Decision{VideoCopy: true}) {
+		t.Fatal("Roku copy session retained its encoded fast-start handoff")
+	}
+	if rokuCopyNeedsContinuousHLS(&Request{Product: "Plex for Roku", Platform: "Roku"}, core.Decision{VideoCopy: false}) {
+		t.Fatal("Roku video transcode unnecessarily disabled fast start")
+	}
+	entry.caps = core.ClientCaps{Product: "Plex for iOS", Platform: "iOS"}
+	if singleRungHLSClient(r, entry, core.Decision{VideoCopy: true}) {
+		t.Fatal("non-Roku copy session was changed")
+	}
+	if rokuCopyNeedsContinuousHLS(&Request{Product: "Plex for iOS", Platform: "iOS"}, core.Decision{VideoCopy: true}) {
+		t.Fatal("non-Roku copy session lost fast start")
 	}
 }
 

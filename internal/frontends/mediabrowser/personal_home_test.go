@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -320,6 +321,27 @@ func TestNowAvailableLibraryDoesNotUseThePersonalizedRowBudget(t *testing.T) {
 	}, "Family picks: Now available")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"Name":"Trending"`) || !strings.Contains(w.Body.String(), `"Name":"Family picks: Now available"`) || strings.Contains(w.Body.String(), "Dune and Similar") {
 		t.Fatalf("views %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestNowAvailableLibraryKeepsRecommendationsOrder(t *testing.T) {
+	title := func(key frontend.RatingKey) []frontend.RowEntry {
+		item := frontend.Title{Key: key, Type: "movie", Title: "Movie"}
+		return []frontend.RowEntry{{Kind: frontend.RowEntryTitle, Title: &item}}
+	}
+	rows := []frontend.Row{
+		{ID: "watchlist.saved.available", Title: "Now available", Purpose: frontend.RowWatchlist, Entries: title(1)},
+		{ID: "home.trending", Title: "Trending", Purpose: frontend.RowRecommendation, Entries: title(2)},
+		{ID: "home.because", Title: "Because you watched", Purpose: frontend.RowRecommendation, Entries: title(3)},
+	}
+
+	got := shelvesFromRows(personalHomeConfig{count: 1}, &frontend.Viewer{ID: 7}, rows, frontend.PlacementHome, "")
+	ids := make([]string, len(got))
+	for n := range got {
+		ids[n] = got[n].row.ID
+	}
+	if !slices.Equal(ids, []string{"watchlist.saved.available", "home.trending"}) {
+		t.Fatalf("projected order = %v, want [watchlist.saved.available home.trending]", ids)
 	}
 }
 

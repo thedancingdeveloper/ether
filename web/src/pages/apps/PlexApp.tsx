@@ -1,3 +1,4 @@
+import { useAppOptional } from "../../app-context";
 import { SubtabNav } from "../../components/layout";
 import {
   Button,
@@ -25,6 +26,7 @@ import * as schema from "../settings/schema";
 import { PlexDiscoverSettings } from "../settings/PlexDiscoverSettings";
 import { PlexStatus } from "../settings/sections";
 import { claimFailureMessage, plexAccountClaimed, translatePlexFieldError } from "./plex-account";
+import { PublicUrlEnvironmentNote, usePublicUrlEnvironment } from "./AwayFromHome";
 import { StatusRow, ConnectionStatusRow } from "../../components/AppStatusList";
 import {
   AppAddressCard,
@@ -191,11 +193,7 @@ function PlexAccount({
     setBusy(true);
     setNotice("");
     try {
-      const live = await fetchEtherConfig();
-      await apiFetch("/config/plex", {
-        method: "PUT",
-        body: JSON.stringify({ ...live.plex, claimed: false }),
-      });
+      await api.putSection("plex", { claimed: false });
       await onChanged();
       setNotice("");
     } catch (error) {
@@ -298,6 +296,7 @@ export function PlexApp({
   const navigate = useNavigate();
   const { boot, dashboard, refreshDashboard } = useApp();
   const config = useAsync(() => fetchEtherConfig(), []);
+  const publicUrlEnv = usePublicUrlEnvironment(!hidden && plexSection(section) === "remote");
   const saved = useMemo<PlexDraft | null>(() => {
     const cfg = config.data;
     if (!cfg) return null;
@@ -311,7 +310,8 @@ export function PlexApp({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<unknown>();
   const [saving, setSaving] = useState(false);
-  const active = plexSection(section);
+  const allowDownloads = useAppOptional()?.boot.capabilities?.downloads !== false;
+  const active = section === "downloads" && !allowDownloads ? "account" : plexSection(section);
   const activeErrors = errors;
   const status = info?.status;
 
@@ -361,7 +361,7 @@ export function PlexApp({
       }}
     />
   );
-  const downloads = (
+  const downloads = allowDownloads && (
     <ConfigSection
       configKey="downloads"
       groups={schema.DOWNLOADS}
@@ -429,7 +429,7 @@ export function PlexApp({
   const tabs = [
     { key: "account", label: t("Account") },
     { key: "remote", label: t("Remote access") },
-    { key: "downloads", label: t("Downloads") },
+    ...(allowDownloads ? [{ key: "downloads", label: t("Downloads") }] : []),
   ];
   const plex = config.data.plex;
   const away = awaySummary(status, { remoteAccess: plex.remoteAccess !== false });
@@ -493,7 +493,18 @@ export function PlexApp({
               }
             />
           </SettingsSection>
-          <OptionGroup group={remote} value={draft.plex} errors={activeErrors} onChange={setPlex} />
+          {publicUrlEnv.data ? (
+            <SettingsSection title={remote.title} description={remote.description}>
+              <PublicUrlEnvironmentNote env={publicUrlEnv.data} />
+            </SettingsSection>
+          ) : (
+            <OptionGroup
+              group={remote}
+              value={draft.plex}
+              errors={activeErrors}
+              onChange={setPlex}
+            />
+          )}
           <OptionGroup group={secure} value={draft.plex} errors={activeErrors} onChange={setPlex} />
           <RemoteDiagnostics />
         </>

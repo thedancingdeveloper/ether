@@ -39,6 +39,8 @@ type searchPreparation struct {
 	closed     bool        // set by close; no check starts after it
 	partial    atomic.Bool // set before returning an early Play start
 	hedge      *time.Timer // pumps again when a held-back grab may start
+	offerReady func([]core.Release) bool
+	offerCount int
 }
 
 // earlyCheckLimit caps speculative checks per Play. Four run at once; a
@@ -99,6 +101,9 @@ func (p *searchPreparation) arrived(batch []core.Release) {
 	}
 	if p.first.IsZero() {
 		p.first = time.Now()
+	}
+	if p.offerReady != nil {
+		return
 	}
 	if len(added) > 0 {
 		ranked, _, err := p.svc.rankCandidatesLocal(p.ctx, p.req, p.search, p.profile, added, nil, "", false)
@@ -268,6 +273,17 @@ func (p *searchPreparation) readyResultsAfter(window time.Duration) []core.Relea
 	if p.disabled || p.first.IsZero() || time.Since(p.first) < window {
 		return nil
 	}
+	if p.offerReady != nil {
+		if p.offerCount == len(p.all) {
+			return nil
+		}
+		p.offerCount = len(p.all)
+		results := append([]core.Release(nil), p.all...)
+		if p.offerReady(results) {
+			return results
+		}
+		return nil
+	}
 	if len(p.ranked) > 1 {
 		p.ranked = p.svc.orderCandidates(p.ranked, p.req.Title, nil)
 	}
@@ -334,7 +350,7 @@ func (p *searchPreparation) searchLive(ctx context.Context, indexer core.Streami
 	// Detach from Play cancel so a first healthy hit can start while the
 	// remaining indexers finish into the search cache (better versions and
 	// failover). Close still cancels and joins via bgCtx/bgWG.
-	searchCtx, cancel := context.WithCancel(core.CarrySearchLog(core.CarrySearchCoverage(core.InheritIndexerPurpose(p.svc.bgCtx, ctx), ctx), ctx))
+	searchCtx, cancel := context.WithCancel(core.CarrySearchGather(core.CarrySearchLog(core.CarrySearchCoverage(core.InheritIndexerPurpose(p.svc.bgCtx, ctx), ctx), ctx), ctx))
 	coverage := core.SearchCoverageFrom(ctx)
 	type answer struct {
 		releases []core.Release
@@ -365,7 +381,7 @@ func (p *searchPreparation) searchLive(ctx context.Context, indexer core.Streami
 		if e == nil && len(r) > 0 {
 			norm = p.svc.normalizeSearchResults(req, append([]core.Release(nil), r...))
 			if !coverage.Incomplete() {
-				p.svc.storeSearchCache(req, norm)
+				p.svc.storeSearchCachePrivate(req, norm, core.PrivateHashesFrom(searchCtx).Hashes())
 			}
 		}
 		p.svc.finishLiveSearch(ls, norm)
@@ -380,6 +396,9 @@ func (p *searchPreparation) searchLive(ctx context.Context, indexer core.Streami
 		case <-ticker.C:
 			ready := p.readyResults()
 			why := "source discovery finished on playable candidate"
+			if p.offerReady != nil {
+				why = "source discovery found an eligible disc offer"
+			}
 			if len(ready) == 0 {
 				ready = p.overdueResults(ctx)
 				why = "source discovery stopped waiting on slow indexers"
@@ -453,7 +472,7 @@ func (p *searchPreparation) overdueResults(ctx context.Context) []core.Release {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.disabled || p.first.IsZero() || len(p.all) == 0 || time.Since(p.first) < playStartDeadline {
+	if p.disabled || p.offerReady != nil || p.first.IsZero() || len(p.all) == 0 || time.Since(p.first) < playStartDeadline {
 		return nil
 	}
 	return append([]core.Release(nil), p.all...)

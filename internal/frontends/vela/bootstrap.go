@@ -223,6 +223,11 @@ func (i *instance) bootstrap(w http.ResponseWriter, r *http.Request) {
 		if buildErr == nil {
 			payload, buildErr = json.Marshal(out)
 		}
+		// playheadMoved: only the viewer's resume positions changed during
+		// assembly (playback on another device persists progress about once a
+		// second). Rows, cursors and policy still match, so the payload is
+		// served, but it is not cached under a revision it may not reflect.
+		playheadMoved := false
 		if buildErr == nil && cacheable {
 			after, available, revisionErr := source.HomeRevision(request.Context(), v)
 			afterSpoilerFree, sfErr := i.viewerSpoilerFree(request.Context(), v)
@@ -230,8 +235,13 @@ func (i *instance) bootstrap(w http.ResponseWriter, r *http.Request) {
 				buildErr = revisionErr
 			} else if sfErr != nil {
 				buildErr = sfErr
-			} else if !available || before != after || freshness != i.bootstrapFreshness() || afterSpoilerFree != spoilerFree || i.plexHomeSwitchAllowed(v) != plexHomeSwitchAllowed {
+			} else if !available || freshness != i.bootstrapFreshness() || afterSpoilerFree != spoilerFree || i.plexHomeSwitchAllowed(v) != plexHomeSwitchAllowed {
 				buildErr = frontend.ErrRowViewStale
+			} else if before != after {
+				playheadMoved = before.Listing != "" && before.Listing == after.Listing && before.Policy == after.Policy
+				if !playheadMoved {
+					buildErr = frontend.ErrRowViewStale
+				}
 			}
 		}
 		if buildErr == nil {
@@ -247,7 +257,7 @@ func (i *instance) bootstrap(w http.ResponseWriter, r *http.Request) {
 					total += len(old.payload)
 				}
 			}
-			if buildErr == nil && !lease.partial && total <= bootstrapBytes {
+			if buildErr == nil && !lease.partial && !playheadMoved && total <= bootstrapBytes {
 				pending.payload = payload
 				pending.expires = lease.expires
 				pending.rows = lease.rows

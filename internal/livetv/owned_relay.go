@@ -124,13 +124,6 @@ type relayProducer struct {
 // bind points the producer at the published session after a staged tune.
 func (p *relayProducer) bind(ss *session) { p.sess.Store(ss) }
 
-// current is the relay session producing now (tests and diagnostics).
-func (p *relayProducer) current() core.HLSSession {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.hls
-}
-
 // relayTargetFloor is the cut itself: an Apple player reloads a changed
 // live playlist only once per target duration, so a target longer than the
 // segments delivers each one late. Copy cuts at the first source keyframe

@@ -885,13 +885,3 @@ func (c *librariesConsole) handleTabsPreview(w http.ResponseWriter, r *http.Requ
 		})
 	}
 }
-
-func isValidPluginTabSort(decl plugins.MediaKindMeta, sort string) bool {
-	if core.IsLastViewedSort(sort) {
-		return true
-	}
-	if len(decl.Browse.Sorts) == 0 {
-		return sort == "server"
-	}
-	return slices.Contains(decl.Browse.Sorts, sort)
-}

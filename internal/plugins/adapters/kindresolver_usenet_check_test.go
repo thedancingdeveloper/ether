@@ -272,17 +272,12 @@ func TestKindResolverUsenetCheckPlaybackFailureRecording(t *testing.T) {
 		}
 	}
 
-	// 2. Real playback opens with an explicit fileIndex target (non-video) and
-	//    encounters a mid-stream missing article on ReadAtContext.
+	// 2. Whole-release playback encounters a missing article on ReadAtContext.
 	eng.openSource = &failingReadMediaSource{
 		id:      "rel-broken",
 		readErr: fmt.Errorf("segment 42: %w", core.ErrArticleMissing),
 	}
-	fileIdx := 0
-	ms, err := kr.openRelease(ctx, core.ReleaseHint{
-		NZBURL:    "https://idx1.example/broken.nzb",
-		FileIndex: &fileIdx,
-	})
+	ms, err := kr.openRelease(ctx, core.ReleaseHint{NZBURL: "https://idx1.example/broken.nzb"})
 	if err != nil {
 		t.Fatalf("openRelease: %v", err)
 	}
@@ -349,6 +344,107 @@ func TestKindResolverUsenetCheckPlaybackFailureRecording(t *testing.T) {
 	}
 	if _, hit := kr.lookupUsenetCheck("https://idx1.example/transient.nzb", "", ""); hit {
 		t.Fatal("transient playback errors must not record a playbackFailed verdict")
+	}
+}
+
+const twoFileNZB = `<nzb>
+  <file subject="Track01.flac"><groups><group>test</group></groups><segments><segment bytes="100" number="1">m1@test</segment></segments></file>
+  <file subject="Track02.flac"><groups><group>test</group></groups><segments><segment bytes="100" number="1">m2@test</segment></segments></file>
+</nzb>`
+
+func TestKindResolverUsenetCheckFileCache(t *testing.T) {
+	const link = "https://idx.example/two.nzb"
+	idx := &stubUsenetIndexer{nzbs: map[string][]byte{link: []byte(twoFileNZB)}}
+	engine := stream.New(&oneMissingArticleFetcher{}, nil, stream.Options{}, nil)
+	t.Cleanup(func() { _ = engine.Close() })
+	r := NewKindResolver(KindResolverDeps{Indexer: idx, Engine: engine})
+	t.Cleanup(r.Close)
+	check := func(index *int, file string) core.UsenetCheckResult {
+		t.Helper()
+		got, err := r.ResolveSources(t.Context(), "plugin", core.SourceQuery{
+			Kind: "usenet_check", Candidate: &core.SourceCandidate{NZBURL: link, FileIndex: index, File: file},
+		})
+		if err != nil || len(got) != 1 || got[0].UsenetCheck == nil {
+			t.Fatalf("check returned %+v, %v", got, err)
+		}
+		return *got[0].UsenetCheck
+	}
+	wantMissing := core.UsenetMissingFile{Index: 0, Path: "Track01.flac", Missing: 1}
+	for _, index := range []*int{nil, new(0)} {
+		got := check(index, "")
+		if got.Available || got.Cached || len(got.MissingFiles) != 1 || got.MissingFiles[0] != wantMissing {
+			t.Fatalf("missing verdict = %+v", got)
+		}
+	}
+	if got := check(new(1), ""); !got.Available || got.Checked != 1 || got.Cached {
+		t.Fatalf("healthy sibling = %+v", got)
+	}
+	if got := check(nil, "album/Track02.flac"); !got.Available || got.Checked != 1 {
+		t.Fatalf("healthy named file = %+v", got)
+	}
+	if got := check(new(0), ""); got.Available || !got.Cached || len(got.MissingFiles) != 1 || got.MissingFiles[0] != wantMissing {
+		t.Fatalf("cached affected file = %+v", got)
+	}
+}
+
+type oneMissingArticleFetcher struct{ zeroCallArticleFetcher }
+
+func (*oneMissingArticleFetcher) Stat(_ context.Context, id string) (bool, error) {
+	return id != "m1@test", nil
+}
+
+func TestKindResolverUsenetTargetedPlaybackFailure(t *testing.T) {
+	const link = "https://idx.example/two.nzb"
+	for _, tc := range []struct {
+		name    string
+		hint    core.ReleaseHint
+		failed  core.SourceCandidate
+		sibling core.SourceCandidate
+	}{
+		{"index", core.ReleaseHint{FileIndex: new(0)}, core.SourceCandidate{FileIndex: new(0)}, core.SourceCandidate{FileIndex: new(1)}},
+		{"path", core.ReleaseHint{File: "Track01.flac"}, core.SourceCandidate{File: "album/Track01.flac"}, core.SourceCandidate{File: "Track02.flac"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			idx := &stubUsenetIndexer{nzbs: map[string][]byte{link: []byte(twoFileNZB)}}
+			eng := &stubUsenetEngine{checkRes: core.UsenetCheckResult{Available: true, Checked: 2}}
+			r := NewKindResolver(KindResolverDeps{Indexer: idx, Engine: eng})
+			t.Cleanup(r.Close)
+			query := func(cand core.SourceCandidate) core.SourceQuery {
+				cand.NZBURL = link
+				return core.SourceQuery{Kind: "usenet_check", Candidate: &cand}
+			}
+			if _, err := r.ResolveSources(t.Context(), "plugin", query(core.SourceCandidate{})); err != nil {
+				t.Fatal(err)
+			}
+			if got, ok := r.PeekUsenetCheck("plugin", query(tc.failed)); !ok || !got.UsenetCheck.Available {
+				t.Fatalf("whole positive verdict did not answer file query: %+v", got)
+			}
+			tc.hint.NZBURL = link
+			eng.openSource = &failingReadMediaSource{readErr: core.ErrArticleMissing}
+			src, err := r.openRelease(t.Context(), tc.hint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = src.ReadAt(make([]byte, 1), 0)
+			_ = src.Close()
+			if !errors.Is(err, core.ErrArticleMissing) {
+				t.Fatalf("read returned %v", err)
+			}
+			got, ok := r.PeekUsenetCheck("plugin", query(tc.failed))
+			if !ok || got.UsenetCheck.Available || !got.UsenetCheck.PlaybackFailed {
+				t.Fatalf("failed file verdict: %+v", got)
+			}
+			if !r.usenetPlaybackFailed(core.PlayableSource{Release: &tc.hint}) {
+				t.Fatal("failed file remains eligible for cached playback")
+			}
+			for _, c := range []core.SourceCandidate{{}, tc.sibling} {
+				q := query(c)
+				got, ok := r.PeekUsenetCheck("plugin", q)
+				if !ok || !got.UsenetCheck.Available || r.usenetPlaybackFailed(core.PlayableSource{Release: &core.ReleaseHint{Candidate: q.Candidate}}) {
+					t.Fatalf("targeted failure affected another selection: %+v", got)
+				}
+			}
+		})
 	}
 }
 

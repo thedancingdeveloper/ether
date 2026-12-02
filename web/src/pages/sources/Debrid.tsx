@@ -20,7 +20,7 @@ import {
 } from "@braedonsaunders/appkit-ui";
 import { Cloud, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useApp } from "../../app-context";
 import { MoreOptions } from "../../components/ConfigSection";
 import { ErrorPanel, LoadingRows } from "../../components/feedback";
@@ -41,10 +41,9 @@ import type {
   EtherConfig,
 } from "../../lib/types";
 import { SchemaField, useSettingsSchema, type FieldDef } from "../settings/SchemaForm";
-import { DEBRID_KINDS, DEBRID_TOKEN_URL, PluginSourceCards, SourceCard, debridFix } from "./cards";
+import { PluginSourceCards, SourceCard, debridFix } from "./cards";
+import { addableKinds, debridKindsFrom, kindInfo, kindLabel, kindOptions } from "./debrid-kinds";
 import { debridMark } from "./marks";
-
-export { DEBRID_KINDS };
 import {
   OrderButtons,
   RecordDrawer,
@@ -57,8 +56,10 @@ import {
 } from "./form";
 import { SortableList } from "../../components/Sortable";
 
-function debridKindLabel(kind: string): string {
-  return DEBRID_KINDS.find((k) => k.value === kind)?.label ?? kind;
+type KindList = ReturnType<typeof debridKindsFrom>;
+
+function debridKindLabel(kinds: KindList, kind: string): string {
+  return kindLabel(kinds, kind);
 }
 
 /** Defaults for servers that report no debrid section yet. */
@@ -74,19 +75,19 @@ export function hasUsableDebrid(cfg: EtherConfig): boolean {
   return (cfg.debrid?.providers ?? []).some((p) => p.enabled && p.apiKey !== "");
 }
 
-function blankProvider(priority: number): DebridProvider {
+function blankProvider(priority: number, kind: DebridKind): DebridProvider {
   return {
     id: newId("debrid"),
     name: "",
-    kind: "realdebrid",
+    kind,
     apiKey: "",
     priority,
     enabled: true,
   };
 }
 
-function providerName(p: DebridProvider, i: number) {
-  return p.name || debridKindLabel(p.kind) || t("Provider {number}", { number: i + 1 });
+function providerName(kinds: KindList, p: DebridProvider, i: number) {
+  return p.name || debridKindLabel(kinds, p.kind) || t("Provider {number}", { number: i + 1 });
 }
 
 function role(i: number) {
@@ -241,7 +242,7 @@ export function DebridSources({
   /** Set when the add gallery picks a debrid service. */
   addKind?: { nonce: number; kind: DebridKind } | null;
 } = {}) {
-  const { refreshDashboard } = useApp();
+  const { boot, refreshDashboard } = useApp();
   const config = useAsync(() => api.getConfig(), [importVersion]);
   // Live status refreshes on its own; a failed poll leaves the list usable.
   const status = useAsync(() => api.debridStatus().catch(() => null), [importVersion]);
@@ -257,13 +258,18 @@ export function DebridSources({
   const [saving, setSaving] = useState(false);
   const { tests, runTest, reset } = useTests();
   const seenAdd = useRef(0);
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const providerParam = params.get("provider");
 
   const cfg = config.data;
-  const debrid = cfg ? debridOf(cfg) : null;
+  const kinds = debridKindsFrom(status.data?.kinds, boot.debridKinds);
+  const newKind = addableKinds(kinds)[0]?.kind;
+  const debrid = useMemo(() => (cfg ? debridOf(cfg) : null), [cfg]);
   const providers = useMemo(
     () => [...(debrid?.providers ?? [])].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0)),
-
-    [JSON.stringify(debrid?.providers ?? [])],
+    [debrid],
   );
   const live = status.data?.providers ?? [];
   const engine = engineSummary(status.data?.engine);
@@ -291,14 +297,31 @@ export function DebridSources({
     setErrors({});
     setError(null);
     reset(draft.id);
-    setEditing({ index, draft: structuredClone(draft) });
+    setEditing({
+      index,
+      draft: { ...draft, baseUrl: draft.baseUrl?.trim() ? draft.baseUrl : undefined },
+    });
   };
   useEffect(() => {
     if (!addKind || !debrid || seenAdd.current === addKind.nonce) return;
     seenAdd.current = addKind.nonce;
-    open(providers.length, { ...blankProvider(providers.length), kind: addKind.kind });
+    if (kindInfo(kinds, addKind.kind)?.allowed !== false) {
+      open(providers.length, blankProvider(providers.length, addKind.kind));
+    }
     // Open once per gallery choice. `open` closes over the list at that moment.
-  }, [addKind, debrid, providers.length]);
+  }, [addKind, debrid, kinds, providers.length]);
+  useEffect(() => {
+    if (providerParam === null || !debrid) return;
+    const provider = debrid.providers?.[Number(providerParam)];
+    const index = provider ? providers.indexOf(provider) : -1;
+    if (provider && index >= 0 && editing?.index !== index) open(index, provider);
+    const next = new URLSearchParams(location.search);
+    next.delete("provider");
+    void navigate(
+      { pathname: location.pathname, search: next.toString(), hash: location.hash },
+      { replace: true },
+    );
+  }, [providerParam, debrid, providers, editing?.index, location, navigate]);
   const close = () => {
     if (!saving) setEditing(null);
   };
@@ -331,7 +354,7 @@ export function DebridSources({
       title: t("Remove provider?"),
       message: t(
         "{provider} will no longer be used for streaming. Its API key is deleted from Ether.",
-        { provider: providerName(draft, index) },
+        { provider: providerName(kinds, draft, index) },
       ),
       confirmLabel: t("Remove"),
       tone: "danger",
@@ -367,11 +390,14 @@ export function DebridSources({
   if (!cfg || !debrid) return <LoadingRows rows={3} />;
 
   const draft = editing?.draft;
+  const defaultAddress = draft && boot.debridDefaultUrls?.[draft.kind];
+  const usesDefaultAddress = defaultAddress && (defaultAddress.locked || !draft?.baseUrl?.trim());
+  const blocked = draft && kindInfo(kinds, draft.kind)?.allowed === false;
   const selectedStatus = live.find((p) => p.id === draft?.id);
   const set = (patch: Partial<DebridProvider>) =>
     setEditing((e) => (e ? { ...e, draft: { ...e.draft, ...patch } } : e));
   const isNew = editing ? editing.index >= providers.length : false;
-  const name = draft && editing ? providerName(draft, editing.index) : "";
+  const name = draft && editing ? providerName(kinds, draft, editing.index) : "";
   const needsTorrentSource = hasUsableDebrid(cfg) && torrentIndexers === 0;
 
   return (
@@ -399,9 +425,14 @@ export function DebridSources({
           "Ether asks these accounts in order when a torrent needs a debrid service. The first one that can stream it is used.",
         )}
         actions={
-          <Button size="sm" onClick={() => open(providers.length, blankProvider(providers.length))}>
-            <Plus size={14} /> {t("Add a debrid service")}
-          </Button>
+          newKind && (
+            <Button
+              size="sm"
+              onClick={() => open(providers.length, blankProvider(providers.length, newKind))}
+            >
+              <Plus size={14} /> {t("Add a debrid service")}
+            </Button>
+          )
         }
         bodyClassName="space-y-3 p-4"
       >
@@ -421,7 +452,7 @@ export function DebridSources({
             onReorder={(next) => void commit(next, t("Provider order saved"))}
             renderItem={(p, handle, i) => {
               const s = live.find((x) => x.id === p.id);
-              const label = providerName(p, i);
+              const label = providerName(kinds, p, i);
               const latency = latencySummary(s?.latency);
               const retrySeconds = s?.rateLimitedUntil
                 ? Math.ceil((Date.parse(s.rateLimitedUntil) - Math.max(now, Date.now())) / 1000)
@@ -434,7 +465,7 @@ export function DebridSources({
                   {retrySeconds > 0 ? (
                     <span className="block text-danger">
                       {t("{provider} asked Ether to slow down; retrying in {seconds}s", {
-                        provider: debridKindLabel(p.kind),
+                        provider: debridKindLabel(kinds, p.kind),
                         seconds: formatNumber(retrySeconds),
                       })}
                     </span>
@@ -458,8 +489,12 @@ export function DebridSources({
                   problem={retrySeconds > 0 ? null : debridFix(p.enabled, s?.state)}
                   meta={
                     <>
-                      <Badge variant="outline">{debridKindLabel(p.kind)}</Badge>
-                      <StateBadge p={p} s={s} />
+                      <Badge variant="outline">{debridKindLabel(kinds, p.kind)}</Badge>
+                      {kindInfo(kinds, p.kind)?.allowed === false ? (
+                        <Badge variant="secondary">{t("Disabled by operator policy")}</Badge>
+                      ) : (
+                        <StateBadge p={p} s={s} />
+                      )}
                     </>
                   }
                   order={
@@ -509,10 +544,11 @@ export function DebridSources({
                 description={
                   !draft.enabled || selectedStatus ? (
                     <>
-                      {debridKindLabel(draft.kind)} · <StateBadge p={draft} s={selectedStatus} />
+                      {debridKindLabel(kinds, draft.kind)} ·{" "}
+                      <StateBadge p={draft} s={selectedStatus} />
                     </>
                   ) : (
-                    debridKindLabel(draft.kind)
+                    debridKindLabel(kinds, draft.kind)
                   )
                 }
               />
@@ -564,6 +600,7 @@ export function DebridSources({
         onSave={() => void save()}
         saving={saving}
         saveLabel={t("Save")}
+        saveDisabled={blocked}
         onRemove={isNew ? undefined : () => void remove()}
         removeLabel={t("Remove")}
         error={error}
@@ -573,12 +610,16 @@ export function DebridSources({
               <TestButton
                 state={tests[draft.id] ?? { status: "idle" }}
                 onTest={() => runTest(draft.id, () => api.testDebrid(draft))}
-                disabled={!draft.apiKey || speedTest.running}
+                disabled={!draft.apiKey || speedTest.running || blocked}
               />
               {savedProvider && (
                 <ProviderSpeedButton
                   running={speedTest.running}
-                  disabled={!savedProvider.enabled || tests[draft.id]?.status === "running"}
+                  disabled={
+                    !savedProvider.enabled ||
+                    tests[draft.id]?.status === "running" ||
+                    kindInfo(kinds, savedProvider.kind)?.allowed === false
+                  }
                   run={speedTest.run}
                 />
               )}
@@ -591,11 +632,12 @@ export function DebridSources({
             <TextRow
               label={t("Name")}
               value={draft.name}
-              placeholder={debridKindLabel(draft.kind)}
+              placeholder={debridKindLabel(kinds, draft.kind)}
               error={errors.name}
               onChange={(v) => set({ name: v })}
             />
             <SettingsRow
+              setting="debrid-kind"
               title={t("Service")}
               description={
                 errors.kind ? (
@@ -608,8 +650,8 @@ export function DebridSources({
                 <div className="w-48">
                   <SearchSelect
                     value={draft.kind}
-                    onChange={(v) => set({ kind: v as DebridKind })}
-                    options={DEBRID_KINDS}
+                    onChange={(v) => set({ kind: v as DebridKind, baseUrl: undefined })}
+                    options={kindOptions(kinds, isNew ? "" : draft.kind)}
                     ariaLabel={t("Service")}
                     searchable={false}
                     placeholder={t("Select…")}
@@ -619,21 +661,49 @@ export function DebridSources({
                 </div>
               }
             />
+            {kindInfo(kinds, draft.kind)?.needsBaseUrl || draft.baseUrl || errors.baseUrl ? (
+              <TextRow
+                setting="debrid-baseUrl"
+                label={t("Service address")}
+                value={
+                  (defaultAddress?.locked
+                    ? defaultAddress.url
+                    : (draft.baseUrl ?? defaultAddress?.url)) ?? ""
+                }
+                readOnly={defaultAddress?.locked}
+                placeholder="https://debridge.example.com"
+                help={
+                  usesDefaultAddress ? (
+                    <span className="flex flex-wrap gap-1">
+                      <Badge variant="secondary">{t("Built in")}</Badge>
+                      {defaultAddress.locked && <Badge variant="secondary">{t("Locked")}</Badge>}
+                    </span>
+                  ) : (
+                    t("The address of your {service} service.", {
+                      service: debridKindLabel(kinds, draft.kind),
+                    })
+                  )
+                }
+                error={errors.baseUrl}
+                onChange={(v) => set({ baseUrl: v })}
+              />
+            ) : null}
             <SettingsRow
+              setting="debrid-apiKey"
               stacked
               title={t("API key")}
               description={
                 <>
                   {t("From your debrid account's settings.")}{" "}
-                  {DEBRID_TOKEN_URL[draft.kind] ? (
+                  {kindInfo(kinds, draft.kind)?.tokenUrl ? (
                     <a
                       className="text-primary underline"
-                      href={DEBRID_TOKEN_URL[draft.kind]}
+                      href={kindInfo(kinds, draft.kind)?.tokenUrl}
                       target="_blank"
                       rel="noreferrer"
                     >
                       {t("Find your {service} API token", {
-                        service: debridKindLabel(draft.kind),
+                        service: debridKindLabel(kinds, draft.kind),
                       })}
                     </a>
                   ) : null}

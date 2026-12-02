@@ -393,7 +393,7 @@ func openSQLiteWithLog(ctx context.Context, path string, log *slog.Logger, files
 	// request, from every row (RefreshStatistics). Best effort: stale
 	// statistics must not stop the server from starting.
 	WorkProgress(ctx, "optimizing", 0, 0)
-	if _, err := RefreshStatistics(ctx, db); err != nil {
+	if _, err := refreshStatistics(ctx, db, true); err != nil {
 		log.Warn("store: could not refresh planner statistics", "err", err)
 	}
 	if path != ":memory:" {

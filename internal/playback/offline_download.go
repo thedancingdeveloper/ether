@@ -108,6 +108,16 @@ func (m *Manager) OpenOriginalDownload(ctx context.Context, viewer *core.Viewer,
 	return media, nil
 }
 
+// ReleaseBlocked asks the resolver's blocklist directly. Unlike releaseBlocked,
+// a failed lookup is returned, so it never moves a download to another file.
+func (m *Manager) ReleaseBlocked(ctx context.Context, id string) (bool, error) {
+	checker, ok := m.deps.Resolver.(core.ReleaseBlockChecker)
+	if !ok || id == "" {
+		return false, nil
+	}
+	return checker.ReleaseBlocked(ctx, id)
+}
+
 type offlineGeneration struct {
 	manager    *Manager
 	generation *generation

@@ -298,6 +298,7 @@ export function settingsIndex(): SettingHit[] {
     ),
     ...groupHits(S.STREAM_LIMITS, "/playback/transcoding", playback),
     ...groupHits(S.TRANSCODE, "/playback/transcoding", playback),
+    ...groupHits(S.DEVICE_PLAYBACK, "/playback/transcoding", playback),
     ...groupHits(S.EXTRAS, "/playback/prerolls", playback),
     ...rows("/playback/extras", `${playback} › ${t("Skip buttons")}`, [
       ["skip-intro", t("Skip intro")],

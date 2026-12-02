@@ -267,7 +267,7 @@ func (s *Service) fetchPlaybackCandidate(ctx context.Context, rel core.Release) 
 	if !core.PlaybackAudioSearch(ctx).Admit() {
 		return nil, errHealthBudget
 	}
-	return s.indexer.FetchNZB(ctx, rel)
+	return s.FetchPlaybackNZB(ctx, rel, s.indexer.FetchNZB)
 }
 
 func (s *Service) validateOne(ctx context.Context, rel core.Release) validation {
@@ -287,6 +287,7 @@ func (s *Service) validateOne(ctx context.Context, rel core.Release) validation 
 		}
 	}
 	v := validation{rel: rel}
+	searchHealthKeys := s.releaseHealth.KeysForObservation(rel)
 	at := time.Now()
 	v.nzb, v.err = s.fetchPlaybackCandidate(ctx, rel)
 	v.fetchDuration = time.Since(at)
@@ -342,6 +343,11 @@ func (s *Service) validateOne(ctx context.Context, rel core.Release) validation 
 			}
 			if !reusedVerdict {
 				healthCtx, cancelHealth := withForegroundHealthDeadline(ctx)
+				var evidence *core.ReleaseEvidence
+				healthKeys := s.releaseHealth.KeysForObservation(rel)
+				if s.releaseHealth != nil && protocolOf(rel) == core.ProtocolUsenet && playbackSearch(ctx) && s.releaseHealth.Observing() {
+					healthCtx, evidence = core.WithReleaseEvidence(healthCtx)
+				}
 				if s.usenetBackingOff() && protocolOf(rel) == core.ProtocolUsenet {
 					v.healthy, v.err = core.CheckReleaseHealth(healthCtx, s.health, rel.ID, v.nzb)
 					if v.healthy && v.err == nil && ctx.Value(speculativeHealthKey{}) == nil {
@@ -349,6 +355,9 @@ func (s *Service) validateOne(ctx context.Context, rel core.Release) validation 
 					}
 				} else {
 					v.healthy, v.healthCached, v.err = s.checkHealthCachedKeys(healthCtx, rel.ID, verifyKeys, v.nzb)
+				}
+				if evidence != nil && !v.healthCached {
+					s.releaseHealth.Observe(healthCtx, rel, append(healthKeys, searchHealthKeys...), v.nzb, evidence, v.err, v.healthy, false, true)
 				}
 				cancelHealth()
 				if !v.healthCached && ctx.Value(speculativeHealthKey{}) == nil {

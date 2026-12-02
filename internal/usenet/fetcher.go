@@ -17,6 +17,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -188,6 +189,10 @@ type Fetcher struct {
 
 	bodyLogSeq atomic.Uint64
 
+	// updateMu orders UpdateConfig calls, so the settings applied to the
+	// pools (outside mu) are those of the call stored last.
+	updateMu sync.Mutex
+
 	mu      sync.RWMutex
 	pools   []*pool   // every enabled provider, in config order
 	retired []*pool   // removed pools with article windows still finishing
@@ -255,10 +260,12 @@ func (f *Fetcher) Redial() {
 }
 
 // UpdateConfig applies an edited Usenet config: the provider list (see
-// Update), the load mode and the MinIdle warm floor, live and without a
-// restart.
+// Update), the load mode, the MinIdle warm floor and the prefetch share of
+// each provider's connections, live and without a restart.
 // MinIdle 0 takes the default; negative disables the floor.
 func (f *Fetcher) UpdateConfig(u config.Usenet) {
+	f.updateMu.Lock()
+	defer f.updateMu.Unlock()
 	n := u.MinIdle
 	if n == 0 {
 		n = DefaultMinIdle
@@ -271,6 +278,9 @@ func (f *Fetcher) UpdateConfig(u config.Usenet) {
 	floorChanged := f.minIdle != n
 	f.minIdle = n
 	f.balanced = u.Balanced()
+	// Pools created below read it through their *Options.
+	fraction := u.PrefetchFraction()
+	f.o.PrefetchFraction = fraction
 	retired := f.replacePoolsLocked(u.Providers)
 	pools := f.pools
 	if floorChanged {
@@ -279,6 +289,10 @@ func (f *Fetcher) UpdateConfig(u config.Usenet) {
 		}
 	}
 	f.mu.Unlock()
+	// Outside f.mu like SetConnectionShare: pool resizes take pool locks.
+	for _, p := range pools {
+		p.setPrefetchFraction(fraction)
+	}
 	if floorChanged {
 		for _, p := range pools {
 			p.maintainFloor()
@@ -681,6 +695,12 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 		}
 	}
 	all, spill := f.route(ctx, routeReq{prio: commandPriority(ctx), health: true}, nil)
+	evidence := core.ReleaseEvidenceFrom(ctx)
+	completeMiss := func(id string, st *statPending) {
+		if evidence != nil && st.directMisses == len(all) {
+			evidence.NoteAbsent(id, evidencePoolHosts(all))
+		}
+	}
 	if len(all) == 0 {
 		return ErrNoProviders
 	}
@@ -792,6 +812,7 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 				}
 				if !ok {
 					st.missed = true
+					st.directMisses++
 					f.noteMissing(id, p)
 					if backbone != "" {
 						st.backbones = append(st.backbones, backbone)
@@ -801,6 +822,7 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 					// rather than waiting for the slowest chunk.
 					if lastPool && !st.uncertain {
 						delete(pend, id)
+						completeMiss(id, st)
 						if !fn(st.caller, false) {
 							stopped = true
 							break
@@ -853,6 +875,7 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 			continue
 		}
 		if st.missed && !st.uncertain {
+			completeMiss(id, st)
 			if !fn(st.caller, false) {
 				return nil
 			}
@@ -992,6 +1015,8 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 	if len(pools) == 0 {
 		return ErrNoProviders
 	}
+	evidence := core.ReleaseEvidenceFrom(ctx)
+	directMisses := 0
 	var (
 		answered, missing int
 		lastErr, corrupt  error
@@ -1031,6 +1056,9 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 		for attempt := 0; attempt <= f.o.Retries; attempt++ {
 			err := op(ctx, p)
 			if err == nil {
+				if kind == "body" || kind == "fetch-body" {
+					evidence.NoteHost(p.cfg.Host)
+				}
 				if hint != nil {
 					hint.Hit(p.key)
 				}
@@ -1057,6 +1085,7 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 				prevReason = "slot_mismatch"
 				break attempts
 			case errors.Is(err, ErrNoSuchArticle):
+				directMisses++
 				missing++
 				lastMissing = err
 				same := f.noteMissing(id, p)
@@ -1121,14 +1150,19 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 		}
 	}
 	switch {
+
 	case answered > 0 && missing == answered:
+		miss := fmt.Errorf("%s: %w", id, core.ErrArticleMissing)
 		if lastMissing != nil {
-			// Decision unchanged (still ErrArticleMissing); the wrapped
-			// reply keeps its NNTP code reachable via errors.As
-			// (*ProtocolError) and visible in the error string.
-			return fmt.Errorf("%s: %w: %w", id, core.ErrArticleMissing, lastMissing)
+			// Keep the original NNTP reply available through errors.As.
+			miss = fmt.Errorf("%s: %w: %w", id, core.ErrArticleMissing, lastMissing)
 		}
-		return fmt.Errorf("%s: %w", id, core.ErrArticleMissing)
+		if evidence != nil && directMisses == len(pools) {
+			hosts := evidencePoolHosts(pools)
+			evidence.NoteAbsent(id, hosts)
+			miss = core.WithConfirmedArticleAbsence(miss, hosts)
+		}
+		return miss
 	case answered == 0:
 		return fmt.Errorf("%w: %w", ErrNoProviders, lastErr)
 	case corrupt != nil && lastErr == nil:
@@ -1561,3 +1595,15 @@ func drainBodyBounded(c *Conn, reader *BodyReader, maxBytes int64) error {
 
 // OwnsArticleRetries signals that Fetcher enforces its own per-provider budget.
 func (*Fetcher) OwnsArticleRetries() {}
+
+func evidencePoolHosts(pools []*pool) []string {
+	hosts := make([]string, 0, len(pools))
+	for _, p := range pools {
+		host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(p.cfg.Host)), ".")
+		if host != "" {
+			hosts = append(hosts, host)
+		}
+	}
+	slices.Sort(hosts)
+	return slices.Compact(hosts)
+}

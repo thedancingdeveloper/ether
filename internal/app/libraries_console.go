@@ -32,7 +32,8 @@ import (
 // that construct App without pluginsRT.
 
 type librariesConsole struct {
-	app *App
+	app              *App
+	syncResponseWait time.Duration
 
 	once  sync.Once
 	items *pluginitems.Service
@@ -1435,7 +1436,11 @@ func (c *librariesConsole) handleSync(w http.ResponseWriter, r *http.Request) {
 	// Wait briefly so fast syncs (and immediate delete-guard aborts) return
 	// their final outcome directly while long syncs return 202 Accepted and
 	// report live progress via sync state and plugin Activity jobs.
-	timer := time.NewTimer(250 * time.Millisecond)
+	wait := c.syncResponseWait
+	if wait == 0 {
+		wait = 250 * time.Millisecond
+	}
+	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	select {
 	case run := <-done:

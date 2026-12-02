@@ -189,7 +189,6 @@ func (s *Service) withArtworkOnly(ctx context.Context, keys []core.RatingKey) (c
 	if s == nil {
 		return ctx, nil
 	}
-	ctx = s.WithSettingsSnapshot(ctx)
 	if prev, ok := ctx.Value(artworkPageKey{}).(map[core.RatingKey]Artwork); ok {
 		var missing []core.RatingKey
 		seen := make(map[core.RatingKey]bool, len(keys))
@@ -203,9 +202,9 @@ func (s *Service) withArtworkOnly(ctx context.Context, keys []core.RatingKey) (c
 			}
 		}
 		if len(missing) == 0 {
-			return ctx, nil
+			return s.WithSettingsSnapshot(ctx), nil
 		}
-		batch, err := s.ArtworkMany(ctx, missing)
+		ctx, batch, err := s.readArtworkPage(ctx, missing)
 		if err != nil {
 			return ctx, err
 		}
@@ -218,11 +217,25 @@ func (s *Service) withArtworkOnly(ctx context.Context, keys []core.RatingKey) (c
 		}
 		return context.WithValue(ctx, artworkPageKey{}, merged), nil
 	}
-	batch, err := s.ArtworkMany(ctx, keys)
+	ctx, batch, err := s.readArtworkPage(ctx, keys)
 	if err != nil {
 		return ctx, err
 	}
 	return context.WithValue(ctx, artworkPageKey{}, batch), nil
+}
+
+func (s *Service) readArtworkPage(ctx context.Context, keys []core.RatingKey) (context.Context, map[core.RatingKey]Artwork, error) {
+	_, snapshot := ctx.Value(settingsSnapshotKey{s}).(settingsSnapshot)
+	_, preview := ctx.Value(previewSettingsKey{}).(Settings)
+	if snapshot || preview || len(keys) == 0 {
+		batch, err := s.ArtworkMany(ctx, keys)
+		return s.WithSettingsSnapshot(ctx), batch, err
+	}
+	// Page signing needs settings and saved variants together. Use the same
+	// read snapshot and a single trip to the database.
+	settings := settingsSnapshot{value: normalizeSettings(Settings{})}
+	batch, err := s.artworkMany(ctx, keys, &settings)
+	return context.WithValue(ctx, settingsSnapshotKey{s}, settings), batch, err
 }
 
 // WithArtworkPage reads saved variants and active plugin badges for a grid once
@@ -271,6 +284,10 @@ func (s *Service) WithTitlePage(ctx context.Context, viewer *core.User, titles [
 }
 
 func (s *Service) ArtworkMany(ctx context.Context, keys []core.RatingKey) (map[core.RatingKey]Artwork, error) {
+	return s.artworkMany(ctx, keys, nil)
+}
+
+func (s *Service) artworkMany(ctx context.Context, keys []core.RatingKey, settings *settingsSnapshot) (map[core.RatingKey]Artwork, error) {
 	out := make(map[core.RatingKey]Artwork, len(keys))
 	for _, key := range keys {
 		out[key] = Artwork{}
@@ -291,23 +308,33 @@ func (s *Service) ArtworkMany(ctx context.Context, keys []core.RatingKey) (map[c
 		if store.DialectOf(s.db) == store.Postgres {
 			source = "SELECT CAST(value AS BIGINT) FROM json_array_elements_text(CAST(? AS JSON))"
 		}
-		rows, err := s.db.QueryContext(ctx, `SELECT item_key, value FROM overlays_artwork WHERE item_key IN (`+source+`)`, string(data))
+		query := `SELECT item_key, value FROM overlays_artwork WHERE item_key IN (` + source + `)`
+		if settings != nil {
+			query += ` UNION ALL SELECT CAST(NULL AS BIGINT), value FROM overlays_settings WHERE id=1`
+		}
+		rows, err := s.db.QueryContext(ctx, query, string(data))
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			var key int64
+			var key sql.NullInt64
 			var raw string
 			if err = rows.Scan(&key, &raw); err != nil {
 				rows.Close()
 				return nil, err
+			}
+			if !key.Valid && settings != nil {
+				var value Settings
+				settings.err = json.Unmarshal([]byte(raw), &value)
+				settings.value = normalizeSettings(value)
+				continue
 			}
 			var art Artwork
 			if err = json.Unmarshal([]byte(raw), &art); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			out[core.RatingKey(key)] = art
+			out[core.RatingKey(key.Int64)] = art
 		}
 		if err = rows.Err(); err != nil {
 			rows.Close()

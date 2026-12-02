@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/braedonsaunders/ether/internal/admin"
 	"path/filepath"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 )
 
 func (a *App) buildPersonalization(ctx context.Context, cfg config.Config) error {
+	cfg = admin.RuntimeSourceConfig(cfg)
 	log := a.log
 	dataDir := a.opts.DataDir
 	var err error

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -28,6 +29,31 @@ const (
 
 type usenetArticleChecker interface {
 	CheckArticles(ctx context.Context, releaseID string, nzbData []byte) (core.UsenetCheckResult, error)
+}
+
+type usenetFileArticleChecker interface {
+	CheckFileArticles(context.Context, string, []byte, *core.ReleaseTarget) (core.UsenetCheckResult, error)
+}
+
+func usenetFileSelector(index *int, name string) string {
+	name = strings.TrimSpace(name)
+	if name != "" {
+		name = path.Base(strings.ReplaceAll(name, `\`, "/"))
+	}
+	if index != nil {
+		return fmt.Sprintf("%d:%s", *index, name)
+	}
+	if name != "" {
+		return "name:" + name
+	}
+	return ""
+}
+
+func scopedUsenetKey(key, selector string) string {
+	if key == "" || selector == "" {
+		return key
+	}
+	return "usenet-file:" + hashNZBBytes([]byte(selector)) + ":" + key
 }
 
 func normalizeNZBKey(nzbURL string) string {
@@ -75,10 +101,10 @@ func (r *KindResolver) PeekUsenetCheck(pluginID string, q core.SourceQuery) (cor
 	}
 	cand := r.stripCandidateAuth(usenetCheckCandidate(q))
 	releaseKey := candidateNZBKey(cand)
-	if releaseKey == "" {
+	if releaseKey == "" || (cand.FileIndex != nil && *cand.FileIndex < 0) {
 		return core.SourceCandidate{}, false
 	}
-	verdict, ok := r.lookupUsenetCheck(releaseKey, "", "")
+	verdict, ok := r.lookupSelectedUsenetCheck(releaseKey, "", "", usenetFileSelector(cand.FileIndex, cand.File))
 	if !ok || !r.completeCachedUsenetCheck(pluginID, q.Probe, cand, &verdict) {
 		return core.SourceCandidate{}, false
 	}
@@ -90,7 +116,7 @@ func usenetProbeSource(cand core.SourceCandidate) core.PlayableSource {
 	// The probe is for this NZB even if the search result also has torrent
 	// locators. Use the same release and optional file selector as Play.
 	target := core.SourceCandidate{
-		NZBRef: cand.NZBRef, NZBURL: cand.NZBURL, FileIndex: cand.FileIndex,
+		NZBRef: cand.NZBRef, NZBURL: cand.NZBURL, FileIndex: cand.FileIndex, File: cand.File,
 		Indexer: cand.Indexer, IndexerID: cand.IndexerID,
 	}
 	return core.PlayableSource{Release: &core.ReleaseHint{Candidate: &target}}
@@ -113,9 +139,14 @@ func (r *KindResolver) checkUsenetCandidate(ctx context.Context, pluginID string
 	if releaseKey == "" {
 		return core.UsenetCheckResult{}, fmt.Errorf("kindresolver: usenet_check requires an nzbUrl")
 	}
-	cached, hit := r.lookupUsenetCheck(releaseKey, "", "")
+	if cand.FileIndex != nil && *cand.FileIndex < 0 {
+		return core.UsenetCheckResult{}, core.ErrWrongContent
+	}
+	selector := usenetFileSelector(cand.FileIndex, cand.File)
+	workKey := "usenet_check:" + scopedUsenetKey(releaseKey, selector)
+	cached, hit := r.lookupSelectedUsenetCheck(releaseKey, "", "", selector)
 	if hit && r.completeCachedUsenetCheck(pluginID, probe, cand, &cached) {
-		noteResolveSourceWork(ctx, "usenet_check:"+releaseKey, true)
+		noteResolveSourceWork(ctx, workKey, true)
 		return cached, nil
 	}
 	checker, ok := r.engine.(usenetArticleChecker)
@@ -127,11 +158,10 @@ func (r *KindResolver) checkUsenetCandidate(ctx context.Context, pluginID string
 		return core.UsenetCheckResult{}, core.ErrNotAvailable
 	}
 
-	// Build a whole-NZB release descriptor (ignoring any fileIndex on the
-	// candidate so FetchNZB returns the un-narrowed NZB through its
-	// originating indexer, sharing the vault with playback).
+	// Fetch the original descriptor through the indexer and shared vault so
+	// sample attribution uses the original NZB document indices.
 	wholeCand := cand
-	wholeCand.FileIndex = nil
+	wholeCand.FileIndex, wholeCand.File = nil, ""
 	wholeCand.InfoHash, wholeCand.Magnet, wholeCand.TorrentURL, wholeCand.TorrentRef = "", "", "", ""
 	rel, err := releaseFromHint(core.ReleaseHint{Candidate: &wholeCand}, "plugin-kind-usenet-check")
 	if err != nil {
@@ -150,15 +180,11 @@ func (r *KindResolver) checkUsenetCandidate(ctx context.Context, pluginID string
 		baseCtx = core.WithBackgroundBudget(baseCtx, func(context.Context, string, string, int64) error { return nil })
 	}
 
-	workKey := "usenet_check:" + releaseKey
 	timeout := usenetCheckTimeout
 	if probe {
 		// A probe flight serves only this plugin and file selection. It
 		// must never attach probe facts to the shared article verdict.
 		workKey += ":probe:" + hashNZBBytes([]byte(pluginID))
-		if cand.FileIndex != nil {
-			workKey += fmt.Sprintf(":%d", *cand.FileIndex)
-		}
 		timeout += plugins.MediaProbeTimeout
 	}
 	endWork := beginResolveSourceWork(ctx, workKey)
@@ -176,16 +202,26 @@ func (r *KindResolver) checkUsenetCandidate(ctx context.Context, pluginID string
 			return core.UsenetCheckResult{}, err
 		}
 		nzbHash := hashNZBBytes(data)
-		contentID, _, _, _ := nzb.InspectContent(data)
-		res, ok := r.lookupUsenetCheck(releaseKey, nzbHash, contentID)
+		var contentID string
+		if selector == "" {
+			contentID, _, _, _ = nzb.InspectContent(data)
+		}
+		res, ok := r.lookupSelectedUsenetCheck(releaseKey, nzbHash, contentID, selector)
 		if !ok {
-			res, err = checker.CheckArticles(checkCtx, rel.ID, data)
+			if selector == "" {
+				res, err = checker.CheckArticles(checkCtx, rel.ID, data)
+			} else if fileChecker, ok := checker.(usenetFileArticleChecker); ok {
+				target := &core.ReleaseTarget{FileIndex: cand.FileIndex, ExactFile: cand.File}
+				res, err = fileChecker.CheckFileArticles(checkCtx, rel.ID, data, target)
+			} else {
+				return core.UsenetCheckResult{}, core.ErrNotAvailable
+			}
 			if err != nil {
 				return core.UsenetCheckResult{}, err
 			}
 			res.Cached = false
 			res.CheckedAt = r.now().Unix()
-			res = r.storeUsenetCheck(releaseKey, nzbHash, contentID, res)
+			res = r.storeUsenetCheck(scopedUsenetKey(releaseKey, selector), scopedUsenetKey(nzbHash, selector), contentID, res)
 		}
 		if !r.completeCachedUsenetCheck(pluginID, probe, cand, &res) {
 			probeCand := r.publicLegacyCandidate(workCtx, cand)
@@ -288,6 +324,19 @@ func usenetProbeError(err error) string {
 	default:
 		return "unavailable"
 	}
+}
+
+func (r *KindResolver) lookupSelectedUsenetCheck(releaseKey, nzbHash, contentID, selector string) (core.UsenetCheckResult, bool) {
+	if selector == "" {
+		return r.lookupUsenetCheck(releaseKey, nzbHash, contentID)
+	}
+	// Content IDs ignore document order and file names. Only an identical
+	// descriptor can share a selector-scoped verdict across locators.
+	if res, ok := r.lookupUsenetCheck(scopedUsenetKey(releaseKey, selector), scopedUsenetKey(nzbHash, selector), ""); ok {
+		return res, true
+	}
+	res, ok := r.lookupUsenetCheck(releaseKey, nzbHash, contentID)
+	return res, ok && res.Available
 }
 
 func (r *KindResolver) lookupUsenetCheck(releaseKey, nzbHash, contentID string) (core.UsenetCheckResult, bool) {
@@ -583,5 +632,12 @@ func (r *KindResolver) usenetPlaybackFailed(src core.PlayableSource) bool {
 	if key == "" {
 		return false
 	}
-	return r.verdicts().PlaybackFailed(r.now(), key, "", "")
+	index, name := src.Release.FileIndex, strings.TrimSpace(src.Release.File)
+	if cand := src.Release.Candidate; cand != nil {
+		if index == nil {
+			index = cand.FileIndex
+		}
+		name = firstNonEmpty(name, cand.File)
+	}
+	return r.verdicts().PlaybackFailed(r.now(), scopedUsenetKey(key, usenetFileSelector(index, name)), "", "")
 }

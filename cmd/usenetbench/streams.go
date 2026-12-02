@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/segcache"
 	"github.com/braedonsaunders/ether/internal/stream"
 	"github.com/braedonsaunders/ether/internal/usenet"
 )
@@ -88,7 +90,22 @@ func runStreams(ctx context.Context, m manifest, fetcher *usenet.Fetcher, logger
 		}
 		nzbs[i] = raw
 	}
-	engine := stream.New(fetcher, nil, cfg.Options, logger)
+	var segCache core.SegmentCache
+	if cfg.Options.PlaybackReadAhead > 0 {
+		cacheDir, err := os.MkdirTemp("", "usenetbench-segcache-*")
+		if err != nil {
+			return nil, err
+		}
+		defer os.RemoveAll(cacheDir)
+		budget := max(int64(cfg.Streams)*(64<<20), 256<<20)
+		c, err := segcache.Open(cacheDir, budget, logger)
+		if err != nil {
+			return nil, err
+		}
+		defer c.Close()
+		segCache = c
+	}
+	engine := stream.New(fetcher, segCache, cfg.Options, logger)
 	defer engine.Close()
 	stop := context.AfterFunc(ctx, func() { engine.Close() })
 	defer stop()

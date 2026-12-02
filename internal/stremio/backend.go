@@ -247,6 +247,15 @@ func (b *Backend) Search(ctx context.Context, req core.SearchRequest, reserve fu
 			origin: b.origin(), instance: b.instance, season: look.season, entryEpisode: look.entryEpisode, specialEpisode: look.specialEpisode,
 			subtitleSealer: b.svc.sealer,
 		})
+		var movieLookup core.IDs
+		if look.kind == TypeMovie {
+			switch {
+			case strings.HasPrefix(look.id, "tt"):
+				movieLookup.IMDB = look.id
+			case strings.HasPrefix(look.id, "tmdb:"):
+				movieLookup.TMDB = req.IDs.TMDB
+			}
+		}
 		totalNoHash += skippedNoHash
 		totalAmbiguous += skippedAmbiguous
 		for _, rel := range rels {
@@ -254,6 +263,7 @@ func (b *Backend) Search(ctx context.Context, req core.SearchRequest, reserve fu
 				continue
 			}
 			seen[rel.GUID] = true
+			rel.StremioMovieLookup = movieLookup
 			merged = append(merged, rel)
 			if len(merged) >= maxResults {
 				break

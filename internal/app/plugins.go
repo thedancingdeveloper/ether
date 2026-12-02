@@ -27,6 +27,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/livetv"
 	"github.com/braedonsaunders/ether/internal/llm"
 	"github.com/braedonsaunders/ether/internal/notify"
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 	"github.com/braedonsaunders/ether/internal/playback"
 	"github.com/braedonsaunders/ether/internal/pluginitems"
 	"github.com/braedonsaunders/ether/internal/plugins"
@@ -85,6 +86,7 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 		ffmpeg, ffprobe = a.transcoder.FFmpegPath(), a.transcoder.FFprobePath()
 	}
 	mgr, err := plugins.New(plugins.Deps{
+		OperatorPolicy:    a.cfg.OperatorPolicy(),
 		FFmpeg:            ffmpeg,
 		FFprobe:           ffprobe,
 		DurableStorage:    durableStorage,
@@ -308,11 +310,12 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 	}
 	indexURL, indexKey := cfg.Plugins.Catalogue()
 	cat, err := catalogue.New(catalogue.Options{
-		DB:        a.db,
-		Manager:   mgr,
-		IndexURL:  indexURL,
-		PublicKey: indexKey,
-		Log:       a.log.With("component", "plugins-catalogue"),
+		OperatorPolicy: a.cfg.OperatorPolicy(),
+		DB:             a.db,
+		Manager:        mgr,
+		IndexURL:       indexURL,
+		PublicKey:      indexKey,
+		Log:            a.log.With("component", "plugins-catalogue"),
 	})
 	if err != nil {
 		return nil, err
@@ -332,6 +335,9 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 		a.log.Warn("plugin credentials unavailable", "err", err)
 	}
 	auth := remote.CredentialResolverFunc(func(ctx context.Context, credential string) (string, error) {
+		if err := cfg.OperatorPolicy().Require(operatorpolicy.PluginCode); err != nil {
+			return "", remote.ErrUnauthorized
+		}
 		if grants == nil {
 			return "", remote.ErrUnavailable
 		}
@@ -399,6 +405,9 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 	adapters.AttachMetadata(mgr, a.catalog)
 	adapters.AttachDebrid(mgr, a.debrid)
 	adapters.AttachDebridCacheHints(mgr, a.debrid)
+	// Search-time hint asks stop before the plugin runtimes and the
+	// database close.
+	a.closers = append(a.closers, a.debrid.Close)
 	subtitleProbe := adapters.NewSubtitleProbe(mgr, a.catalog)
 	a.closers = append(a.closers, subtitleProbe.Close)
 	markerCtx, cancelMarkers := context.WithCancel(context.Background())
@@ -599,25 +608,28 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 	}
 	unsubscribe := mgr.SubscribeInvalidations()
 
-	studioSvc := studio.New(studio.Deps{
-		Manager: mgr,
-		Engine:  engine,
-		Publish: func(pubCtx context.Context, event string, data any) error {
-			if a.streamRT != nil {
-				a.streamRT.Publish(pubCtx, event, data)
-			}
-			return nil
-		},
-		Logger: a.log.With("component", "plugins-studio"),
-		Installed: func(_ context.Context, rec plugins.Record) {
-			a.startPluginLiveTV(rec)
-		},
-	})
+	var studioSvc *studio.Studio
+	if cfg.OperatorPolicy().Allows(operatorpolicy.PluginCode) {
+		studioSvc = studio.New(studio.Deps{
+			Manager: mgr,
+			Engine:  engine,
+			Publish: func(pubCtx context.Context, event string, data any) error {
+				if a.streamRT != nil {
+					a.streamRT.Publish(pubCtx, event, data)
+				}
+				return nil
+			},
+			Logger: a.log.With("component", "plugins-studio"),
+			Installed: func(_ context.Context, rec plugins.Record) {
+				a.startPluginLiveTV(rec)
+			},
+		})
 
-	if err := studioSvc.OpenStorage(ctx, a.db); err != nil {
-		cancelRun()
-		unsubscribe()
-		return nil, err
+		if err := studioSvc.OpenStorage(ctx, a.db); err != nil {
+			cancelRun()
+			unsubscribe()
+			return nil, err
+		}
 	}
 	// Auto-import Live TV channels when a native channels plugin is newly installed.
 	mgr.OnInstall(func(_ context.Context, rec plugins.Record) {
@@ -626,7 +638,9 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 		}
 	})
 	// Removing a plugin removes the drafts it was installed from.
-	mgr.OnRemove(func(ctx context.Context, id string) { studioSvc.ForgetPlugin(ctx, id) })
+	if studioSvc != nil {
+		mgr.OnRemove(func(ctx context.Context, id string) { studioSvc.ForgetPlugin(ctx, id) })
+	}
 
 	// Event sources (SPEC §5.7): playback, watch state and notifications.
 	publish := func(ev plugins.Event) {
@@ -697,7 +711,9 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 	}
 
 	go mgr.Run(runCtx)
-	go cat.Run(runCtx, catalogue.DefaultRefreshInterval)
+	if a.cfg.OperatorPolicy().Allows(operatorpolicy.Marketplace) {
+		go cat.Run(runCtx, catalogue.DefaultRefreshInterval)
+	}
 	a.closers = append(a.closers, func() {
 		cancelRun()
 		kindResolver.Close()
@@ -732,11 +748,12 @@ func (a *App) pluginHandlers(m map[string]http.Handler) {
 			h = a.pluginsRT.studio.WrapPluginHandler(h)
 		}
 		h = a.wrapPluginLiveEventsHandler(h)
-		if a.pluginsRT.pairing != nil {
+		if a.pluginsRT.pairing != nil && a.cfg.OperatorPolicy().Allows(operatorpolicy.PluginCode) {
 			wrapped := a.pluginsRT.pairing.WrapOwner(h)
 			h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-				if len(parts) >= 2 && (parts[1] == "pair" || parts[1] == "pairings") {
+				id, pairing := remote.OwnerPath(r.URL.Path)
+				if len(parts) >= 2 && (parts[1] == "pair" || parts[1] == "pairings") || (pairing && id != "") {
 					access, ok := admin.RequestAccess(r.Context())
 					if !ok || !access.Owner {
 						http.Error(w, "owner authentication required", http.StatusUnauthorized)
@@ -772,6 +789,15 @@ func (a *App) publicExtensionHandlers() map[string]http.Handler {
 
 // mountPlugins mounts the plugin tunnel and plugin host API (WS8b).
 func (a *App) mountPlugins(mux *http.ServeMux) {
+	if err := a.cfg.OperatorPolicy().Require(operatorpolicy.PluginCode); err != nil {
+		deny := func(w http.ResponseWriter, _ *http.Request) {
+			operatorpolicy.DenyHTTP(w, err.Error())
+		}
+		mux.HandleFunc(remote.TunnelPath, deny)
+		mux.HandleFunc(remote.HostPath, deny)
+		mux.HandleFunc(remote.PairExchangePath, deny)
+		return
+	}
 	if a.pluginsRT == nil {
 		return
 	}
@@ -782,7 +808,7 @@ func (a *App) mountPlugins(mux *http.ServeMux) {
 		mux.Handle(remote.HostPath, a.perf.wrap("plugin-host", a.pluginsRT.pluginHost))
 	}
 	if a.pluginsRT.pairing != nil {
-		mux.Handle(remote.PairExchangePath, lanOnly(http.HandlerFunc(a.pluginsRT.pairing.Exchange), a.cfg.TrustedProxyCIDRs, nil))
+		mux.Handle(remote.PairExchangePath, a.proxyConsoleNetwork(http.HandlerFunc(a.pluginsRT.pairing.Exchange), nil))
 	}
 }
 

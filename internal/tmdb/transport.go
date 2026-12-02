@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/braedonsaunders/ether/internal/logredact"
 	"io"
 	"log/slog"
 	"math"
@@ -17,6 +16,8 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/egress"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/retryafter"
 )
 
@@ -348,6 +349,9 @@ func retryableFailure(err error) bool {
 }
 
 func (c *Client) doAttempts(ctx context.Context, path, full, etag string, cfg clientSettings) (body []byte, newETag string, notModified bool, err error) {
+	if cfg.operator {
+		ctx = egress.WithOperatorCredential(ctx)
+	}
 	var lastErr error
 	backoff := 500 * time.Millisecond
 	for attempt := 0; attempt <= c.opts.maxRetries; attempt++ {

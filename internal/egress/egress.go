@@ -1,11 +1,13 @@
 // Package egress routes Ether's outbound dials. One optional, node-local
 // proxy is off by default. While it is off, clients follow the process
-// environment the way they did before the setting existed. While it is on,
+// environment the way they did before the setting existed, while still
+// honoring outbound.bypass in addition to standard environment proxy rules. While it is on,
 // source traffic uses that proxy and does not fall back to a direct route,
-// and Plex, updates, UPnP and remote access stay direct.
+// and unrouted traffic stays direct.
 package egress
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -18,13 +20,14 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/config"
+	"golang.org/x/net/http/httpproxy"
 )
 
 // Capability is one class of outbound call.
 type Capability int
 
 const (
-	// CapDirect is Plex, the update feed, UPnP, reachability and anything
+	// CapDirect is the update feed, UPnP, reachability, Plex frontend traffic and anything
 	// else that must stay on the normal route while a source proxy is on.
 	CapDirect Capability = iota
 	// CapIndexers is Newznab, Torznab, built-in sites and their definitions.
@@ -50,6 +53,10 @@ const (
 	// CapExtras is trailers, extras and theme music (yt-dlp, ffmpeg and
 	// direct trailer fetches). It stays direct unless the owner opts in.
 	CapExtras
+	// CapPlexTV is Plex account/control-plane traffic: PIN sign-in, claim,
+	// registration, publishing, access tokens, shares, resources, presence
+	// and plex.direct certificate issuance. It excludes PMS/client streams.
+	CapPlexTV
 )
 
 // Policy is the live routing decision. Proxy is nil when there is nothing
@@ -64,6 +71,7 @@ type Policy struct {
 	Usenet   bool
 	Metadata bool
 	Extras   bool
+	PlexTV   bool
 	Bypass   []string
 }
 
@@ -119,6 +127,7 @@ func PolicyFrom(o config.Outbound) Policy {
 		Usenet:   o.Usenet,
 		Metadata: o.Metadata,
 		Extras:   o.Extras,
+		PlexTV:   o.PlexTV,
 		Bypass:   append([]string(nil), o.Bypass...),
 	}
 	if !o.Enabled {
@@ -158,7 +167,7 @@ func (p Policy) ProxyURL(cap Capability, targetURL string) (*url.URL, error) {
 		return nil, nil
 	}
 	if targetURL != "" {
-		if u, err := url.Parse(targetURL); err == nil && bypass(u.Hostname(), p.Bypass) {
+		if u, err := url.Parse(targetURL); err == nil && (bypass(u.Hostname(), p.Bypass) || envNoProxyMatches(u)) {
 			return nil, nil
 		}
 	}
@@ -225,23 +234,72 @@ func baseTransport() *http.Transport {
 	return &http.Transport{ForceAttemptHTTP2: true}
 }
 
+type operatorRouteKey struct{}
+
+// WithOperatorCredential routes requests carrying an operator credential
+// independently of settings the instance owner can change.
+func WithOperatorCredential(ctx context.Context) context.Context {
+	return context.WithValue(ctx, operatorRouteKey{}, true)
+}
+
+func operatorProxy(target *url.URL) (*url.URL, error) {
+	raw := strings.TrimSpace(os.Getenv("ETHER_OPERATOR_PROXY"))
+	switch raw {
+	case "":
+		return nil, nil
+	case "environment":
+		return httpproxy.FromEnvironment().ProxyFunc()(target)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5" && u.Scheme != "socks5h") {
+		return nil, errors.New("invalid ETHER_OPERATOR_PROXY")
+	}
+	if envNoProxyMatches(target) {
+		return nil, nil
+	}
+	return u, nil
+}
+
 func (p Policy) selectProxy(req *http.Request, cap Capability) (*url.URL, error) {
+	if req != nil && req.Context().Value(operatorRouteKey{}) == true {
+		return operatorProxy(req.URL)
+	}
 	if !p.Enabled {
-		if req == nil {
+		if req == nil || req.URL == nil || bypassListed(req.URL.Hostname(), p.Bypass) {
 			return nil, nil
 		}
-		return http.ProxyFromEnvironment(req)
+		return httpproxy.FromEnvironment().ProxyFunc()(req.URL)
 	}
 	if !p.routes(cap) {
 		return nil, nil
 	}
-	if req != nil && bypass(requestHost(req), p.Bypass) {
+	if req != nil && (bypass(requestHost(req), p.Bypass) || envNoProxyMatches(req.URL)) {
 		return nil, nil
 	}
 	if p.Proxy == nil || p.Proxy.Hostname() == "" {
 		return nil, ErrNotConfigured
 	}
 	return p.Proxy, nil
+}
+
+func envNoProxyMatches(u *url.URL) bool {
+	if u == nil {
+		return false
+	}
+	noProxy := os.Getenv("NO_PROXY")
+	if noProxy == "" {
+		noProxy = os.Getenv("no_proxy")
+	}
+	if strings.TrimSpace(noProxy) == "" {
+		return false
+	}
+	cfg := httpproxy.Config{
+		HTTPProxy:  "http://proxy.invalid:3128",
+		HTTPSProxy: "http://proxy.invalid:3128",
+		NoProxy:    noProxy,
+	}
+	proxyURL, err := cfg.ProxyFunc()(u)
+	return err == nil && proxyURL == nil
 }
 
 func (p Policy) routes(cap Capability) bool {
@@ -260,6 +318,8 @@ func (p Policy) routes(cap Capability) bool {
 		return p.Metadata
 	case CapExtras:
 		return p.Extras
+	case CapPlexTV:
+		return p.PlexTV
 	case CapProbe:
 		return p.Indexers || p.Stremio || p.LiveTV || p.Debrid || p.Usenet
 	default:
@@ -284,6 +344,11 @@ func bypass(host string, extra []string) bool {
 			return true
 		}
 	}
+	return bypassListed(host, extra)
+}
+
+func bypassListed(host string, extra []string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	for _, b := range extra {
 		b = strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(b)), "."), ".")
 		if b == "" {

@@ -199,8 +199,21 @@ export interface SiteUpdateReport {
   failed: { id: string; error: string }[];
 }
 
-export type DebridKind =
-  "realdebrid" | "torbox" | "alldebrid" | "premiumize" | "debridlink" | "offcloud";
+/** A debrid provider kind. The server's registry owns the list. */
+export type DebridKind = string;
+
+/** One registered debrid service, as GET /status/debrid reports it. */
+export interface DebridKindInfo {
+  kind: string;
+  label: string;
+  tokenUrl?: string;
+  blurb?: string;
+  capabilities?: { bulkCacheCheck?: boolean; torrentList?: boolean; cacheVerdicts?: boolean };
+  /** The service runs against an owner-chosen endpoint (see baseUrl). */
+  needsBaseUrl?: boolean;
+  /** False when operator policy disallows new accounts of this kind. */
+  allowed: boolean;
+}
 
 /** One owner-supplied debrid account. `apiKey` is redacted to "••••" when set. */
 export interface DebridProvider {
@@ -208,6 +221,8 @@ export interface DebridProvider {
   name: string;
   kind: DebridKind;
   apiKey: string;
+  /** Service endpoint for kinds that need one (Debridge). */
+  baseUrl?: string;
   /** Lower is tried first. */
   priority: number;
   enabled: boolean;
@@ -231,6 +246,8 @@ export interface DebridConfig {
 export interface DebridStatus {
   enabled: boolean;
   cachedOnly: boolean;
+  /** The server's registry of debrid services. Absent on older servers. */
+  kinds?: DebridKindInfo[] | null;
   providers: DebridProviderStatus[] | null;
   /** Streaming engine counters; absent until the engine is wired. */
   engine?: DebridEngineStatus;
@@ -406,8 +423,24 @@ export interface EtherConfig {
   };
   usenet: {
     providers: UsenetProvider[] | null;
+    releaseHealth?: {
+      blocklistUrls?: string[];
+      hubUrl?: string;
+      lookup?: boolean;
+      report?: boolean;
+      playEvents?: boolean;
+    };
     /** How primary (non-backfill) providers share requests; "" is inOrder. */
     loadMode?: "" | "inOrder" | "balanced";
+    /** Node-local streaming parallelism; 0 or absent takes the default. */
+    /** Articles each playing stream fetches at once ahead of the viewer (0 = 8, at most 64). */
+    readAheadParallel?: number;
+    /** Articles one read waits on at once: starts, seeks, probes (0 = 16, at most 64). */
+    readParallel?: number;
+    /** Articles each stream fetches at once to fill the playback buffer (0 = 4, at most 32). */
+    prefetchParallel?: number;
+    /** Percent of each provider's connections background downloads may hold (0 = 25, at most 90). */
+    prefetchSharePercent?: number;
     repair?: {
       enabled: boolean;
       wholeSlices?: boolean;
@@ -437,6 +470,7 @@ export interface EtherConfig {
     debrid: boolean;
     usenet: boolean;
     metadata: boolean;
+    plextv?: boolean;
     extras?: boolean;
     bypass?: string[] | null;
   };
@@ -495,6 +529,7 @@ export interface EtherConfig {
     alternativesPerResolution?: boolean;
     alternativesPerSource?: boolean;
     offerHigherVersions?: boolean;
+    preferDirectVersions?: "off" | "prefer" | "strong" | "only";
     blockedGroups: string[] | null;
     blockedTerms: string[] | null;
     hardSubtitles?: "" | "exclude" | "allow";
@@ -530,6 +565,7 @@ export interface EtherConfig {
     migrationNote?: { at: string; dismissed: boolean } | null;
   };
   transcode: {
+    pauseReleaseMinutes?: number;
     videoTranscoding?: "on" | "off";
     ffmpegPath: string;
     ffprobePath: string;
@@ -604,6 +640,7 @@ export interface EtherConfig {
     baseUrl: string;
     apiKey: string;
     model: string;
+    builtIn?: boolean;
     speechBaseUrl?: string;
     speechApiKey?: string;
     speechModel?: string;
@@ -822,6 +859,11 @@ export interface SetupStatus {
   cacheVolume?: string;
 }
 export interface Bootstrap {
+  capabilities?: Record<string, boolean>;
+  locked?: string[];
+  setupPresets?: string[] | null;
+  debridKinds?: string[] | null;
+  debridDefaultUrls?: Record<string, { url: string; locked?: boolean }> | null;
   ok: boolean;
   version: string;
   setupComplete: boolean;
@@ -830,6 +872,8 @@ export interface Bootstrap {
   viewerSignInMethods?: ("local" | "plex")[];
   authenticated: boolean;
   authRequired: boolean;
+  proxyAuthEnabled?: boolean;
+  setupCodeRequired?: boolean;
   serverName: string;
   startupAnimation?: boolean;
   /** False when the Plex app is off. Omitted means Plex is on. */
@@ -969,6 +1013,8 @@ export interface UpdateStatus {
 export interface FieldError {
   field: string;
   message: string;
+  /** Owner-given record name, or its service type when unnamed. */
+  item?: string;
 }
 
 export const REDACTED = "••••";
@@ -995,6 +1041,7 @@ export interface LLMModel {
 
 /** GET /dashboard: one JSON blob per wired status provider. */
 export interface DashboardData {
+  configWarnings?: FieldError[] | null;
   sections: Record<string, unknown>;
   names: string[];
   setupComplete: boolean;

@@ -393,9 +393,8 @@ func (a *App) adapterKindExpand() func(ctx context.Context, pluginID string, vie
 	}
 }
 
-// adapterKindLiveSearch backs kinds.search: a frontend-adapter viewer's
-// search runs the kind's search the way an Ether app's does, live plugin
-// search included, so what it finds is stored for kinds.browse to read.
+// adapterKindLiveSearch backs kinds.search. Frontend adapters can render
+// stored results immediately while a wider lookup prepares later reads.
 func (a *App) adapterKindLiveSearch() func(ctx context.Context, pluginID string, viewerID int64, kindKey, query string, limit int) (int, error) {
 	return func(ctx context.Context, pluginID string, viewerID int64, kindKey, query string, limit int) (int, error) {
 		viewer, lib, ok, err := a.adapterKindLibrary(ctx, pluginID, viewerID, kindKey)
@@ -405,7 +404,7 @@ func (a *App) adapterKindLiveSearch() func(ctx context.Context, pluginID string,
 		if a.pluginsRT.kindCatalog == nil {
 			return 0, plugins.ErrUnavailable
 		}
-		return a.pluginsRT.kindCatalog.SearchCount(core.WithCatalogViewer(ctx, viewer), lib, query, limit)
+		return a.pluginsRT.kindCatalog.SearchCount(core.WithLocalResponse(core.WithCatalogViewer(ctx, viewer)), lib, query, limit)
 	}
 }
 

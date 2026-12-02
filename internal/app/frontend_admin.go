@@ -107,6 +107,9 @@ func (f *frontendControl) List(ctx context.Context) ([]admin.FrontendInfo, error
 	}
 	out := make([]admin.FrontendInfo, 0)
 	for _, d := range f.registry.Descriptors() {
+		if !f.config.OperatorPolicy().Allows("frontend:" + string(d.ID)) {
+			continue
+		}
 		enabled := frontendDesired(cfg, d.ID)
 		status := f.listeners.status(ctx, d.ID)
 		if f.sharedStatus != nil {
@@ -119,7 +122,7 @@ func (f *frontendControl) List(ctx context.Context) ([]admin.FrontendInfo, error
 			status.LiveStreams, status.LiveStreamsKnown = counts[d.ID], true
 		}
 		if frontendHostPolicy(d.ID).MainListener {
-			status.PublishedAddresses = validPlexCustomURLs(cfg.Plex.CustomURLs)
+			status.PublishedAddresses = validPlexCustomURLs(cfg.Plex.EffectiveCustomURLs())
 		} else if frontendHostPolicy(d.ID).PublicURL {
 			status.PublishedAddresses = validPublishedAddresses(cfg.Frontends[string(d.ID)].EffectivePublishedAddresses())
 		}
@@ -333,6 +336,11 @@ func (f *frontendControl) PutSettings(ctx context.Context, id frontend.Protocol,
 	return err
 }
 func (f *frontendControl) Toggle(_ context.Context, id frontend.Protocol, enabled bool) error {
+	if enabled {
+		if err := f.config.OperatorPolicy().Require("frontend:" + string(id)); err != nil {
+			return err
+		}
+	}
 	if _, ok := f.descriptor(id); !ok {
 		return frontend.ErrNotRegistered
 	}

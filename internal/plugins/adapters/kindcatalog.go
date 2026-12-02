@@ -63,6 +63,7 @@ type KindCatalogDeps struct {
 
 type liveSearchCall struct {
 	done    chan struct{}
+	running chan struct{}
 	items   []core.KindItem
 	ok      bool // the plugin answered (possibly with no items)
 	started time.Time
@@ -415,10 +416,6 @@ func (c *KindCatalog) purgeBlobNamespace(libKey string) {
 		return
 	}
 	c.blobs.Namespace(libKey, blobcache.Quota{}).Purge()
-}
-
-func (c *KindCatalog) resolvePluginText(ctx context.Context, pluginID, val string) string {
-	return c.resolvePluginTextFallback(ctx, pluginID, val, "")
 }
 
 func (c *KindCatalog) resolvePluginTextFallback(ctx context.Context, pluginID, val, fallback string) string {
@@ -1890,6 +1887,18 @@ func (c *KindCatalog) Search(ctx context.Context, lib core.Library, query string
 	var namedKey core.RatingKey
 	var discography map[core.RatingKey]bool
 	if rec.Decl.Browse.LiveSearch && c.mgr != nil && c.IsPluginLibraryActive(ctx, lib) {
+		if core.WantsSearchOffers(ctx) && !core.IsShortSearch(query) {
+			core.CollectSearchOffer(ctx, core.SearchOffer{
+				ID: "plugin:" + string(lib.Key), Kind: "plugin", Label: "More from " + lib.Name,
+				Find: func(work context.Context) ([]core.Title, error) {
+					items := c.runLiveSearch(work, rec, query, frontend.TypeAheadMaxCards)
+					items = slices.DeleteFunc(slices.Clone(items), func(it core.KindItem) bool {
+						return len(searchLevels) > 0 && !slices.Contains(searchLevels, it.Level)
+					})
+					return c.projectSearchHits(work, rec, lib, query, q, items, 0, nil)
+				},
+			})
+		}
 		liveItems := c.runLiveSearch(ctx, rec, query, limit)
 		if len(liveItems) > 0 {
 			if len(facets) > 0 || sq.TabPolicy != nil {
@@ -1919,6 +1928,11 @@ func (c *KindCatalog) Search(ctx context.Context, lib core.Library, query string
 		// search itself happened to store: the same expansion its page runs.
 		combined, namedKey, discography = c.expandNamedContainer(ctx, rec, lib, query, combined)
 	}
+	return c.projectSearchHits(ctx, rec, lib, query, q, combined, namedKey, discography)
+}
+
+func (c *KindCatalog) projectSearchHits(ctx context.Context, rec pluginitems.KindRecord, lib core.Library, query string, q frontend.ItemQuery, combined []core.KindItem, namedKey core.RatingKey, discography map[core.RatingKey]bool) ([]core.Title, error) {
+	visCtx := core.WithExplicitSearch(ctx)
 	refs := make([]core.ItemRef, len(combined))
 	for i, it := range combined {
 		refs[i] = it.Ref
@@ -2073,7 +2087,7 @@ func (c *KindCatalog) MemberOf(ctx context.Context, lib core.Library, key core.R
 		return false, nil
 	}
 	if c.titleInLibrary != nil {
-		memoKey := fmt.Sprintf("plugin-library-member:%p:%d:%v:%d:%s:%t:%d", c, lib.ID, lib.UpdatedAt, core.CatalogViewerID(ctx), core.LiveApp(ctx), core.ExplicitSearch(ctx), key)
+		memoKey := fmt.Sprintf("plugin-library-member:%p:%d:%v:%d:%s:%t:%d", c, lib.ID, lib.UpdatedAt, core.CatalogViewerID(ctx), core.LiveApp(ctx), core.DiscoveryRulesWaived(ctx), key)
 		return reqmemo.Do(ctx, memoKey, func() (bool, error) {
 			return c.titleInLibrary(ctx, lib, key)
 		})
@@ -2112,10 +2126,13 @@ func (c *KindCatalog) MembersOf(ctx context.Context, lib core.Library, keys []co
 func (c *KindCatalog) runLiveSearch(ctx context.Context, rec pluginitems.KindRecord, query string, limit int) []core.KindItem {
 	// A one- or two-letter prefix answers from the local index only: a
 	// remote lookup per keystroke is work the next keystroke throws away.
-	if core.IsShortSearch(query) {
+	if core.IsShortSearch(query) || core.SearchLocalOnly(ctx) {
 		return nil
 	}
 	superseded := core.SearchSuperseded(ctx)
+	if superseded == nil && core.SearchOfferWork(ctx) {
+		superseded = ctx.Done()
+	}
 	select {
 	case <-superseded:
 		// The viewer already typed on: start nothing for this query.
@@ -2125,6 +2142,8 @@ func (c *KindCatalog) runLiveSearch(ctx context.Context, rec pluginitems.KindRec
 	sfKey := rec.PluginID + "\x00" + rec.KindKey + "\x00" + strings.ToLower(strings.TrimSpace(query))
 	aiSearch := !c.customLiveTimeout && c.mgr != nil && c.mgr.AISearchGranted(ctx, rec.PluginID)
 	viewerID := core.CatalogViewerID(ctx)
+	pending := core.SearchPendingFrom(ctx)
+	detached := pending != nil || core.LocalResponse(ctx)
 
 	c.liveMu.Lock()
 	if m, ok := c.liveMemo[sfKey]; ok {
@@ -2136,19 +2155,30 @@ func (c *KindCatalog) runLiveSearch(ctx context.Context, rec pluginitems.KindRec
 	}
 	call, inflight := c.liveCalls[sfKey]
 	if !inflight {
-		bgWait := liveSearchBackgroundWait
-		if aiSearch {
-			bgWait = plugins.AISearchRouteDeadline
-		}
-		callCtx, cancel := context.WithTimeout(c.syncCtx, bgWait)
-		call = &liveSearchCall{done: make(chan struct{}), started: time.Now(), ctx: callCtx, cancel: cancel}
-		c.liveCalls[sfKey] = call
 		sem := c.liveSems[rec.PluginID]
 		if sem == nil {
 			sem = make(chan struct{}, maxLiveSearchPerPlugin)
 			c.liveSems[rec.PluginID] = sem
 		}
-		go c.execLiveSearch(sfKey, sem, rec, query, limit, viewerID, call)
+		if detached {
+			select {
+			case sem <- struct{}{}:
+			default:
+				c.liveMu.Unlock()
+				return nil
+			}
+		}
+		bgWait := liveSearchBackgroundWait
+		if aiSearch {
+			bgWait = plugins.AISearchRouteDeadline
+		}
+		callCtx, cancel := context.WithTimeout(c.syncCtx, bgWait)
+		call = &liveSearchCall{done: make(chan struct{}), running: make(chan struct{}), started: time.Now(), ctx: callCtx, cancel: cancel}
+		c.liveCalls[sfKey] = call
+		if detached {
+			close(call.running)
+		}
+		go c.execLiveSearch(sfKey, sem, rec, query, limit, viewerID, call, detached)
 	}
 	if superseded == nil {
 		call.pinned = true
@@ -2163,19 +2193,26 @@ func (c *KindCatalog) runLiveSearch(ctx context.Context, rec pluginitems.KindRec
 	// A search that must not wait (core.WithSearchPending) answers from the
 	// local store; the call finishes in the background, stores what it found
 	// and memoizes it, so asking again returns it at once.
-	if pending := core.SearchPendingFrom(ctx); pending != nil {
+	if detached {
 		select {
 		case <-call.done:
 			return call.items
 		default:
-			if time.Since(call.started) < liveSearchPendingWindow {
-				pending.Mark()
+			select {
+			case <-call.running:
+				if time.Since(call.started) < liveSearchPendingWindow {
+					pending.Mark()
+				}
+			default:
 			}
 			return nil
 		}
 	}
 
 	budget := c.liveSearchTimeout
+	if core.SearchOfferWork(ctx) {
+		budget = liveSearchBackgroundWait
+	}
 	if aiSearch {
 		budget = plugins.MaxAISearchTimeout
 	}
@@ -2223,7 +2260,7 @@ func (c *KindCatalog) releaseLiveSearchWant(sfKey string, call *liveSearchCall, 
 	}
 }
 
-func (c *KindCatalog) execLiveSearch(sfKey string, sem chan struct{}, rec pluginitems.KindRecord, query string, limit int, viewerID int64, call *liveSearchCall) {
+func (c *KindCatalog) execLiveSearch(sfKey string, sem chan struct{}, rec pluginitems.KindRecord, query string, limit int, viewerID int64, call *liveSearchCall, admitted bool) {
 	defer func() {
 		close(call.done)
 		c.liveMu.Lock()
@@ -2248,12 +2285,15 @@ func (c *KindCatalog) execLiveSearch(sfKey string, sem chan struct{}, rec plugin
 		bgCtx = plugins.WithViewer(bgCtx, viewerID)
 	}
 
-	select {
-	case sem <- struct{}{}:
-		defer func() { <-sem }()
-	case <-bgCtx.Done():
-		return
+	if !admitted {
+		select {
+		case sem <- struct{}{}:
+			close(call.running)
+		case <-bgCtx.Done():
+			return
+		}
 	}
+	defer func() { <-sem }()
 
 	body, err := json.Marshal(core.KindBrowseRequest{Query: query, Limit: limit})
 	if err != nil {

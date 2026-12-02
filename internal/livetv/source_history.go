@@ -230,7 +230,7 @@ func historyErrorClass(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
-	case errors.Is(err, ErrProviderBusy), errors.Is(err, ErrProviderPaced), errors.Is(err, core.ErrStreamLimit):
+	case errors.Is(err, ErrProviderBusy), errors.Is(err, ErrProviderPaced), errors.Is(err, ErrProviderAccountInactive), errors.Is(err, core.ErrStreamLimit):
 		return "refused"
 	}
 	return "unavailable"

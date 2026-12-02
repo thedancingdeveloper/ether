@@ -66,8 +66,11 @@ export function GeneralPage() {
 
 /** Server address (main port, local/remote/Tailscale, remote console). */
 function GeneralServerAddress() {
+  const { boot } = useApp();
   const state = useAsync((signal) => apiFetch<HubFrontendInfo[]>("/frontends", { signal }), []);
-  return <ServerAddressPanel frontends={state.data ?? []} />;
+  return (
+    <ServerAddressPanel frontends={state.data ?? []} proxyAuthEnabled={boot.proxyAuthEnabled} />
+  );
 }
 
 function RunSetupWizard() {
@@ -191,13 +194,17 @@ function UpdatesTab() {
 }
 
 export function MaintenancePage() {
-  const tab = useRouteTab(MAINTENANCE_TABS);
+  const { boot } = useApp();
+  const tabs = MAINTENANCE_TABS.filter(
+    (item) => item.key !== "updates" || boot.capabilities?.updates !== false,
+  );
+  const tab = useRouteTab(tabs);
   return (
     <DomainPage
       title={t("Maintenance")}
       actions={<RestartButton />}
       base="/maintenance"
-      tabs={MAINTENANCE_TABS}
+      tabs={tabs}
       active={tab}
     >
       {tab === "backups" ? <BackupsSettings /> : null}

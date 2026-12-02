@@ -1,7 +1,8 @@
+import { useAppOptional } from "../../app-context";
 import { useState } from "react";
 import { MetadataKeyFields } from "../../components/MetadataKeyFields";
 import type { TestState } from "../../components/fields";
-import { builtinMetadataSources } from "../../lib/metadataSources";
+import { builtinMetadataSources, type MetadataEndpointOverride } from "../../lib/metadataSources";
 import { Button, SettingsSection } from "@braedonsaunders/appkit-ui";
 import { MoreOptions } from "../../components/ConfigSection";
 import { Segmented } from "../../components/fields";
@@ -113,6 +114,7 @@ export function TmdbCatalogueSettings({
   errors,
   bundled,
   fromEnvironment = false,
+  customEndpoint,
   disabled,
   active,
   configured,
@@ -123,10 +125,13 @@ export function TmdbCatalogueSettings({
   bundled: boolean;
   /** The key comes from ETHER_TMDB_API_KEY and overrides the saved key. */
   fromEnvironment?: boolean;
+  /** Environment base URL override, when active. */
+  customEndpoint?: MetadataEndpointOverride;
   disabled: boolean;
   active: boolean;
   configured: boolean;
 }) {
+  const keyFixed = useAppOptional()?.boot.locked?.includes("catalog.tmdbKey");
   const jobs = useAsync(
     async (signal) => {
       if (!active) return undefined;
@@ -164,15 +169,25 @@ export function TmdbCatalogueSettings({
               { name: builtinMetadataSources.tmdb.environment },
             )}
           </p>
+        ) : keyFixed ? (
+          <p className="text-sm text-fg-muted">{t("Fixed by operator policy")}</p>
         ) : bundled ? (
           <p className="text-sm text-fg-muted">{t("Built in")}</p>
+        ) : null}
+        {customEndpoint ? (
+          <p className="[overflow-wrap:anywhere] text-xs text-fg-muted">
+            {t("Using custom endpoint ({variable}): {url}", {
+              variable: customEndpoint.variable,
+              url: customEndpoint.url,
+            })}
+          </p>
         ) : null}
         <MetadataKeyFields
           source="tmdb"
           value={key}
           test={test}
           disabled={disabled}
-          readOnly={fromEnvironment}
+          readOnly={fromEnvironment || keyFixed}
           allowEmptyTest={bundled || fromEnvironment}
           onChange={(value) => {
             setTest({ status: "idle" });

@@ -436,7 +436,7 @@ func TestBedrockPlayQueueProbesVersionsConcurrentlyWithAuto(t *testing.T) {
 	var media4K *xmlMedia
 	for i := range mc.Video[0].Media {
 		m := &mc.Video[0].Media[i]
-		if m.ID != int64(fightClub.Key) && strings.Contains(m.Title, "FOURK1") {
+		if m.ID != int64(fightClub.Key) && strings.HasPrefix(m.Title, "4K ") && strings.HasSuffix(m.Title, " · 10.0 GB") {
 			media4K = m
 			break
 		}

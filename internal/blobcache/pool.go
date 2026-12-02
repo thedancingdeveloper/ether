@@ -702,6 +702,9 @@ func (n *Namespace) readOwnerQuota() error {
 
 // SetOwnerQuota persists an owner override independently of the manifest.
 func (n *Namespace) SetOwnerQuota(q Quota) error {
+	if n.cache.options.Disabled {
+		return ErrTooLarge
+	}
 	if q.MaxBytes < 0 || q.TTL < 0 {
 		return errors.New("invalid library quota")
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 	"github.com/braedonsaunders/ether/internal/transcode"
 )
 
@@ -287,7 +288,7 @@ func (s *Service) ensureDASH(ctx context.Context, ss *session, id string) (core.
 	info = &copy
 	info.Duration = 0
 	ss.info.MediaInfo = info
-	dec := s.transcoder().Decide(*info, ss.caps, core.DecideOptions{DirectStream: !ss.info.Channel.Transcode, AudioStream: -1, SubtitleStream: -1})
+	dec := s.transcoder().Decide(*info, ss.caps, core.DecideOptions{DirectStream: !ss.info.Channel.Transcode || !s.o.OperatorPolicy.Allows(operatorpolicy.VideoEncode), AudioStream: -1, SubtitleStream: -1})
 	if dec.Kind == core.DecisionDirectPlay {
 		dec.Kind = core.DecisionRemux
 		dec.VideoCopy = true

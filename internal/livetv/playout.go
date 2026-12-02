@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/streamgrant"
 	"github.com/braedonsaunders/ether/internal/transcode"
 )
@@ -1143,6 +1144,10 @@ func (s *Service) startIPTVSession(ctx context.Context, ss *session) error {
 }
 
 func writeStreamError(w http.ResponseWriter, err error) {
+	if errors.Is(err, core.ErrVideoTranscodingDisabled) {
+		http.Error(w, frontend.MsgVideoTranscodingOff, http.StatusUnprocessableEntity)
+		return
+	}
 	var bedtime *core.ErrBedtime
 	if errors.As(err, &bedtime) {
 		http.Error(w, bedtime.Error(), http.StatusForbidden)

@@ -31,10 +31,11 @@ import { StatusDot } from "../../components/status";
 import { t, tn } from "../../i18n";
 import { ApiError, apiFetch } from "../../lib/api";
 import { invalidateRegistry, setPluginEnabled } from "../../lib/extend";
+import { relativeTime } from "../../lib/format";
 import { confirmLibraryRebuild } from "./rebuildLibrary";
 import { PluginActivity } from "./drawer/PluginActivity";
 import { usePluginCalls } from "./drawer/calls";
-import { healthSummary } from "./drawer/health";
+import { operatorPolicyReason, healthSummary } from "./drawer/health";
 import { contributionTab, primaryContribution } from "./drawer/kinds";
 import { PluginContributions } from "./drawer/PluginContributions";
 import { PluginOverview } from "./drawer/PluginOverview";
@@ -231,9 +232,21 @@ export function InstalledPluginDrawer({
         updateAvailable: boolean;
         version: string;
         addedPermissions?: string[];
+        cachedCatalogueAt?: string | null;
       }>(`/plugins/${encodeURIComponent(detail!.id)}/update/check`, { method: "POST" });
       if (res.addedPermissions) setPendingPerms(res.addedPermissions);
       await loadDetail(detail!.id, true);
+      if (res.cachedCatalogueAt) {
+        const cached = t("Cached results from {when}", {
+          when: relativeTime(res.cachedCatalogueAt),
+        });
+        toast.warning(t("Could not refresh marketplace"), {
+          description: res.updateAvailable
+            ? `${cached} · ${t("Version {version} is available", { version: res.version })}`
+            : cached,
+        });
+        return;
+      }
       toast.success(
         res.updateAvailable
           ? t("Version {version} is available", { version: res.version })
@@ -357,7 +370,7 @@ export function InstalledPluginDrawer({
             <Switch
               id="drawer-plugin-enabled"
               checked={detail.enabled}
-              disabled={busy === "enable"}
+              disabled={busy === "enable" || detail.healthDetail.reason === operatorPolicyReason}
               onChange={(e) => void toggleEnabled(e.currentTarget.checked)}
               aria-label={t("Enable {name}", { name: detail.name })}
             />
@@ -538,7 +551,7 @@ export function InstalledPluginDrawer({
               }
             />
           ) : null}
-          {!detail.enabled ? (
+          {!detail.enabled && detail.healthDetail.reason !== operatorPolicyReason ? (
             <Banner
               icon={<PowerOff size={16} className="text-fg-subtle" />}
               text={t("It's off, so Ether doesn't use it.")}

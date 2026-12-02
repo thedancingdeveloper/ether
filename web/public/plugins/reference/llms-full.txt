@@ -102,6 +102,7 @@ Capabilities describe what a plugin does; permissions describe which host data i
 | stream_source | Stremio `/stream/{type}/{id}.json`; lazy streams open through `/ether/open/{id}` |
 | debrid_provider | `/ether/debrid/check`, `find`, `acquire`, `link`, `remove`, `account` |
 | debrid_cache_hints | `POST /ether/debrid/hints` on a viewer's Play: which listed torrents a debrid service holds |
+| debrid_cache_hints_search | The same route when a title's search results are gathered; valid on its own, never asked at Play |
 | list_source | `contributes.listSources`; matching Stremio catalogue |
 | poster_badges | `contributes.posterBadges`; `ether.badges.set`, `clear`, `usage` |
 | metadata | Stremio `/meta/{type}/{id}.json` |
@@ -800,10 +801,11 @@ checks cannot establish that a paid account works; test it after setup.
 
 A source or integration plugin that knows which torrents a debrid service
 already holds may declare `debrid_cache_hints`. It needs no contribution block
-and no debrid account of its own. Ether calls `POST /ether/debrid/hints` only
-when source preparation checks the shortlist for one of two starts: Vela's
-playback request and Silo's playback start, including one that names a
-version (not a queued next item). Nothing else asks: not Jellyfin or Emby
+and no debrid account of its own. Ether sends Play hints to
+`POST /ether/debrid/hints` only when source preparation checks the shortlist
+for one of two starts: Vela's playback request and Silo's playback start,
+including one that names a version (not a queued next item). No other trigger
+sends Play hints: not Jellyfin or Emby
 clients (some send `IsPlayback` true for queue prefetches, so a `PlaybackInfo`
 does not prove a Play), not Plex clients, a lazy stream fetch or file probe,
 WebDAV, Stremio or Xtream, a detail page, a console search, a warm-up or
@@ -825,7 +827,8 @@ The request lists at most the 12 torrents preparation looks at. For each hash,
 plugin provider) with an account that has no answer of its own for that hash,
 neither a recent check nor an answer the account remembers from an add;
 hashes every service has answered are left out. `private` is true when any
-copy of the torrent comes from a private tracker. A plugin that sends hashes to
+copy of the torrent comes from a private tracker, also one Ether has recorded
+as private (see the search ask below). A plugin that sends hashes to
 an outside service decides what it sends there: leave private hashes out unless
 the owner opted in.
 
@@ -843,6 +846,63 @@ all busy is skipped, and an answer after the deadline is ignored. A timeout, on
 that deadline or on the route's own, does not count against the plugin's health.
 Answer from what the plugin already knows or can learn at once, and never wait
 for a rate limiter on this route.
+
+### At search time
+
+A plugin may declare `debrid_cache_hints_search`, on its own or beside
+`debrid_cache_hints`, to be asked on the same route with the same request and
+answer when Ether gathers a title's torrent search results. Ether selects a
+plugin for Play hints only when its manifest declares `debrid_cache_hints` alone
+among the two hint capabilities. The owner approves `debrid_cache_hints_search`
+when installing the plugin or updating to a version that adds it.
+
+Ether asks once per search for a title, when the search completes: the queries
+for the title's other episode numbering and its season packs belong to the same
+search, and results streaming in while indexers answer are never asked about. A controlled fan-out with `FirstResults`, a
+positive `MinResults` or a positive `WaitTimeout` does not ask, even when every
+indexer answers early. A search a viewer started (Play, a detail page, a
+rescue after nothing played) or the owner started in the console asks; a
+warm-up or background availability search asks only when its background
+allowance enforces a quota and pays for each plugin's ask first; feed polls,
+capability fetches and indexer tests never ask. A search answered from Ether's
+search cache (its results are reused for hours, hints last 30 minutes) asks
+again under the limits below, and reads nothing when every search hint plugin
+was asked about the title too recently. When a search finishes, Ether may ask
+about the eligible hashes it received even if an indexer failed or the
+cache-check window expired. When Play starts on a playable result before every
+indexer answered, that search asks nothing.
+
+The search ask is best effort and runs in the background: no search, Play or
+page waits for it. The search that triggers it is ranked with the hints Ether
+already has, so its own response may not carry this ask's marks; a later read
+of the same results (the search cache, the detail page's next refresh, Play or
+a failover) sees them. Ether runs two such asks at a time and holds at most 16
+more, one per title; when they are all taken, a new ask is skipped and nothing
+is reserved for it, so a later search for that title asks again.
+
+The request lists at most 100 torrents, in the order the search found them.
+Search hints omit hashes with a private copy in the results, including
+fallbacks. After reading the account answers, Ether checks each remaining hash
+once more and omits any recorded as private. The plugins receive the same
+filtered list, with `private` false for every entry. A hash recorded as private
+after its check may still reach a plugin, even if that plugin's call has not
+started. The record is kept in memory and holds at most 200,000 hashes, the
+oldest forgotten first. It starts empty after a restart and fills again as cached
+answers, the library and pins are read; a cached answer not read since the
+restart and a forgotten hash give no protection. `providerKinds` works as
+above, and a lead already known cached does not stop the ask. Reads, plugin
+calls and writes share two seconds from the moment the ask starts. Each plugin's grant further caps its own call.
+The plugin's unit budget for this call follows its deadline (10,000 units per
+second, within the granted budget). For this ask `X-Ether-Deadline` carries
+milliseconds. Positives are kept exactly as above, and an answer after the
+deadline is ignored.
+
+Ether asks a plugin about one title (and episode) at most once in 30 minutes,
+whatever the answer or a timeout, starts at most one such ask per plugin every 5
+seconds and never two at once. A plugin already asking or asked too recently is
+skipped, not queued, and asked about the title on a later search. A busy hosted
+lane or instance pool refuses immediately. A saturated remote tunnel waits for a
+slot until the call deadline.
 
 
 ## Source: docs/plugin-kinds.md
@@ -1525,6 +1585,20 @@ file to your item by name, then return the release with `release.file` or
 to `source.size`, and setting `release.fileHint` to an exact member path from
 `members` or `release.track` when matching by disc/track/title); the choice is
 honoured on Usenet as on debrid.
+
+A Usenet `release_files` call can carry `skipProbe: true` to skip the content
+probe. By default Ether reads the release's PAR2 index and the first article of
+each file to learn exact decoded sizes, which is most of the listing time. With
+`skipProbe` Ether lists straight from the NZB when every file name is readable:
+a file whose size is already known keeps that exact size, and every other file
+gets the NZB segment total less yEnc overhead, marked `sizeApproximate: true`
+(check the flag per file). The answer carries `probeSkipped: true`. If any
+non-PAR2 file name looks obfuscated, Ether still probes (without it the files
+could not be identified), and `probeSkipped` is absent, as it is when an Ether
+that does not know the field ignores it. A listing made without the probe is
+cached separately: a later `release_files` call without `skipProbe` runs the
+full listing rather than reading it. Torrent and plugin-release candidates
+ignore `skipProbe`.
 
 A candidate with `pluginRelease: {plugin, id}` came from a source plugin's
 category search (below). It has no `infoHash` or `nzbUrl`: hand the candidate
@@ -3398,6 +3472,7 @@ type KindMatchResponse struct {
 | `candidate` | `*SourceCandidate` | may be omitted (see validation for conditions) | Candidate carries a candidate previously returned by indexer_search back for release_files or usenet_check, so an NZB or torrent link is resolved through its originating indexer. |
 | `probe` | `bool` | may be omitted (see validation for conditions) | Probe asks usenet_check to read container facts after the article check passes, using the candidate's fileIndex when present. |
 | `fileCount` | `int` | may be omitted (see validation for conditions) | FileCount optionally hints how many files a torrent contains when Ether has not seen its file list yet (e.g. a magnet for a large collection), so zip-only debrid caches are checked via cached-only add. |
+| `skipProbe` | `bool` | may be omitted (see validation for conditions) | SkipProbe (release_files, Usenet releases only) skips the PAR2/yEnc content probe when every file name in the NZB is readable. A file whose size is already known keeps it; any other file gets a size estimated from the NZB and marked SizeApproximate. If any name is obfuscated the probe still runs. The answer's ProbeSkipped says which happened. Older hosts ignore the field and probe as usual. |
 | `stream` | `bool` | may be omitted (see validation for conditions) | Stream, when true on indexer_search, starts the indexer fan-out and returns immediately with a searchId handle to poll via indexer_search_results or stop via indexer_search_cancel. |
 | `searchId` | `string` | may be omitted (see validation for conditions) | SearchID identifies a streaming search started by indexer_search with stream:true; required on indexer_search_results and indexer_search_cancel. |
 | `waitMs` | `int` | may be omitted (see validation for conditions) | WaitMS sets how long indexer_search_results waits (in milliseconds, capped at 10000 ms) for at least one new arrival or search completion before returning. Zero returns immediately with arrivals buffered so far. |
@@ -3450,6 +3525,13 @@ type SourceQuery struct {
 	// has not seen its file list yet (e.g. a magnet for a large collection),
 	// so zip-only debrid caches are checked via cached-only add.
 	FileCount int `json:"fileCount,omitempty"`
+	// SkipProbe (release_files, Usenet releases only) skips the PAR2/yEnc
+	// content probe when every file name in the NZB is readable. A file whose
+	// size is already known keeps it; any other file gets a size estimated
+	// from the NZB and marked SizeApproximate. If any name is obfuscated the
+	// probe still runs. The answer's ProbeSkipped says which happened.
+	// Older hosts ignore the field and probe as usual.
+	SkipProbe bool `json:"skipProbe,omitempty"`
 	// Stream, when true on indexer_search, starts the indexer fan-out and
 	// returns immediately with a searchId handle to poll via
 	// indexer_search_results or stop via indexer_search_cancel.
@@ -3646,6 +3728,7 @@ func (s IndexerSearchStatus) MarshalJSON() ([]byte, error) {
 | `pending` | `[]IndexerRef` | may be omitted (see validation for conditions) |  |
 | `searchId` | `string` | may be omitted (see validation for conditions) |  |
 | `done` | `*bool` | may be omitted (see validation for conditions) |  |
+| `probeSkipped` | `bool` | may be omitted (see validation for conditions) | ProbeSkipped reports that a release_files listing ran without the content probe (SkipProbe was honoured). Absent means the probe ran or the host does not support SkipProbe. |
 
 
 ## Source: internal/core/kinditem.go#SourceResolveResult
@@ -3664,6 +3747,10 @@ type SourceResolveResult struct {
 	Pending    []IndexerRef          `json:"pending,omitempty"`
 	SearchID   string                `json:"searchId,omitempty"`
 	Done       *bool                 `json:"done,omitempty"`
+	// ProbeSkipped reports that a release_files listing ran without the
+	// content probe (SkipProbe was honoured). Absent means the probe ran or
+	// the host does not support SkipProbe.
+	ProbeSkipped bool `json:"probeSkipped,omitempty"`
 }
 ``````
 
@@ -3685,17 +3772,19 @@ func (r SourceResolveResult) MarshalJSON() ([]byte, error) {
 		cands = []SourceCandidate{}
 	}
 	wire := struct {
-		Candidates []SourceCandidate      `json:"candidates"`
-		CachedOnly *bool                  `json:"cachedOnly,omitempty"`
-		Indexers   *[]IndexerSearchStatus `json:"indexers,omitempty"`
-		Pending    *[]IndexerRef          `json:"pending,omitempty"`
-		SearchID   string                 `json:"searchId,omitempty"`
-		Done       *bool                  `json:"done,omitempty"`
+		Candidates   []SourceCandidate      `json:"candidates"`
+		CachedOnly   *bool                  `json:"cachedOnly,omitempty"`
+		Indexers     *[]IndexerSearchStatus `json:"indexers,omitempty"`
+		Pending      *[]IndexerRef          `json:"pending,omitempty"`
+		SearchID     string                 `json:"searchId,omitempty"`
+		Done         *bool                  `json:"done,omitempty"`
+		ProbeSkipped bool                   `json:"probeSkipped,omitempty"`
 	}{
-		Candidates: cands,
-		CachedOnly: r.CachedOnly,
-		SearchID:   r.SearchID,
-		Done:       r.Done,
+		Candidates:   cands,
+		CachedOnly:   r.CachedOnly,
+		SearchID:     r.SearchID,
+		Done:         r.Done,
+		ProbeSkipped: r.ProbeSkipped,
 	}
 	if r.Indexers != nil {
 		s := r.Indexers
@@ -3733,6 +3822,26 @@ type ReleaseMember struct {
 }
 ``````
 
+## Source: internal/core/kinditem.go#UsenetMissingFile.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+| `index` | `int` | emitted (validation may require a value) |  |
+| `path` | `string` | emitted (validation may require a value) |  |
+| `missing` | `int` | emitted (validation may require a value) |  |
+
+
+## Source: internal/core/kinditem.go#UsenetMissingFile
+
+``````
+// UsenetMissingFile identifies a posted file with missing articles.
+type UsenetMissingFile struct {
+	Index   int    `json:"index"`
+	Path    string `json:"path"`
+	Missing int    `json:"missing"`
+}
+``````
+
 ## Source: internal/core/kinditem.go#UsenetCheckResult.fields.md
 
 | Field | Go type | Wire presence | Description |
@@ -3740,7 +3849,8 @@ type ReleaseMember struct {
 | `available` | `bool` | emitted (validation may require a value) |  |
 | `checked` | `int` | emitted (validation may require a value) |  |
 | `missing` | `int` | emitted (validation may require a value) |  |
-| `cached` | `bool` | may be omitted (see validation for conditions) | Cached is true when this verdict came from Ether's bounded per-NZB cache (including a recorded playback failure) rather than a fresh NNTP check on this call. |
+| `missingFiles` | `[]UsenetMissingFile` | may be omitted (see validation for conditions) | MissingFiles attributes confirmed article misses to NZB document indices. |
+| `cached` | `bool` | may be omitted (see validation for conditions) | Cached is true when this verdict came from Ether's bounded Usenet cache (including a recorded playback failure) rather than a fresh NNTP check on this call. |
 | `playbackFailed` | `bool` | may be omitted (see validation for conditions) | PlaybackFailed is true when a previous real playback attempt against this NZB failed with an article or release error (such as missing or corrupt articles), overriding or pre-empting any sampled check. |
 | `reason` | `string` | may be omitted (see validation for conditions) | Reason carries a short diagnostic code when Available is false (e.g. "articles_missing", "playback_article_missing", "playback_article_corrupt", "playback_release_rejected"). |
 | `checkedAt` | `int64` | may be omitted (see validation for conditions) | CheckedAt is the Unix timestamp (seconds) when this verdict or playback failure was recorded. |
@@ -3757,7 +3867,9 @@ type UsenetCheckResult struct {
 	Available bool `json:"available"`
 	Checked   int  `json:"checked"`
 	Missing   int  `json:"missing"`
-	// Cached is true when this verdict came from Ether's bounded per-NZB
+	// MissingFiles attributes confirmed article misses to NZB document indices.
+	MissingFiles []UsenetMissingFile `json:"missingFiles,omitempty"`
+	// Cached is true when this verdict came from Ether's bounded Usenet
 	// cache (including a recorded playback failure) rather than a fresh
 	// NNTP check on this call.
 	Cached bool `json:"cached,omitempty"`
@@ -3777,6 +3889,25 @@ type UsenetCheckResult struct {
 	// ProbeError reports "budget_exhausted", "timeout", or "unavailable"
 	// when a requested probe could not complete after an available verdict.
 	ProbeError string `json:"probeError,omitempty"`
+}
+``````
+
+## Source: internal/core/kinditem.go#ReleaseListStats.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+
+
+## Source: internal/core/kinditem.go#ReleaseListStats
+
+``````
+// ReleaseListStats reports how an NZB file listing ran.
+type ReleaseListStats struct {
+	// ProbeSkipped is true when the caller asked to skip the content probe and
+	// the listing honoured it (every file name was readable).
+	ProbeSkipped bool
+	// ProbeDuration is the time spent in the PAR2/yEnc content probe.
+	ProbeDuration time.Duration
 }
 ``````
 
@@ -3842,7 +3973,8 @@ type DebridServiceRef struct {
 | `torrentRef` | `string` | may be omitted (see validation for conditions) |  |
 | `nzbUrl` | `string` | may be omitted (see validation for conditions) |  |
 | `nzbRef` | `string` | may be omitted (see validation for conditions) |  |
-| `fileIndex` | `*int` | may be omitted (see validation for conditions) | FileIndex selects a zero-based entry in the torrent provider file list; nil uses video selection. |
+| `fileIndex` | `*int` | may be omitted (see validation for conditions) | FileIndex selects a zero-based torrent provider or NZB document entry. |
+| `file` | `string` | may be omitted (see validation for conditions) | File selects a posted Usenet file by name for a check or playback. |
 | `title` | `string` | may be omitted (see validation for conditions) |  |
 | `size` | `int64` | may be omitted (see validation for conditions) |  |
 | `seeders` | `int` | may be omitted (see validation for conditions) |  |
@@ -3878,12 +4010,14 @@ type SourceCandidate struct {
 	TorrentRef string `json:"torrentRef,omitempty"`
 	NZBURL     string `json:"nzbUrl,omitempty"`
 	NZBRef     string `json:"nzbRef,omitempty"`
-	// FileIndex selects a zero-based entry in the torrent provider file list; nil uses video selection.
-	FileIndex *int   `json:"fileIndex,omitempty"`
-	Title     string `json:"title,omitempty"`
-	Size      int64  `json:"size,omitempty"`
-	Seeders   int    `json:"seeders,omitempty"`
-	Cached    bool   `json:"cached,omitempty"`
+	// FileIndex selects a zero-based torrent provider or NZB document entry.
+	FileIndex *int `json:"fileIndex,omitempty"`
+	// File selects a posted Usenet file by name for a check or playback.
+	File    string `json:"file,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	Seeders int    `json:"seeders,omitempty"`
+	Cached  bool   `json:"cached,omitempty"`
 	// CachedBy lists the owner-configured debrid services holding this
 	// torrent in the order Ether would acquire from them (or, on
 	// debrid_acquire, the service that served it). Omitted when uncached.
@@ -6353,6 +6487,11 @@ const (
 	// CapDebridCacheHints lets a plugin say which torrents a debrid service
 	// already holds before a Play spends an add (docs/plugin-debrid.md).
 	CapDebridCacheHints Capability = "debrid_cache_hints"
+	// CapDebridCacheHintsSearch lets a plugin say which torrents a debrid
+	// service holds when a title's search results are gathered, with a
+	// longer deadline than Play's (docs/plugin-debrid.md). It stands on its
+	// own: a plugin with only this capability is never asked at Play.
+	CapDebridCacheHintsSearch Capability = "debrid_cache_hints_search"
 )
 ``````
 
@@ -8763,6 +8902,17 @@ type Request struct {
 	// "complete+search" so hosted runtimes allow Deadline up to the AI search
 	// route bound. Host-side only.
 	AISearch bool `json:"-"`
+	// CacheHintSearch marks a search-time /ether/debrid/hints ask: Deadline
+	// may then exceed Play's route deadline up to CacheHintSearchDeadline
+	// (within the granted deadline), and a hosted call that would wait for
+	// an instance is refused as busy instead. Host-side only.
+	// Its X-Ether-Deadline carries milliseconds (DeadlineLayout).
+	CacheHintSearch bool `json:"-"`
+	// CacheHintPlay marks the hints adapter's Play /ether/debrid/hints ask:
+	// it reaches only a plugin that declares debrid_cache_hints alone among
+	// the two hint capabilities. Other POSTs to that route (setup tests,
+	// schedules, flow actions) are ordinary calls. Host-side only.
+	CacheHintPlay bool `json:"-"`
 	// CheckResponse validates a successful body before recording the call. Host-side only.
 	CheckResponse func(json.RawMessage) error `json:"-"`
 }
@@ -9990,6 +10140,22 @@ type OnAirSegment struct {
 }
 ``````
 
+## Source: internal/plugins/contract.go#DeadlineLayout
+
+``````
+// DeadlineLayout is the time layout X-Ether-Deadline is written in for req:
+// RFC 3339 in UTC with milliseconds for a search-time cache-hint ask, whose
+// two seconds would lose too much to whole seconds, and whole seconds
+// (time.RFC3339) for every other call. Both truncate, so the advertised
+// deadline is never later than the real one.
+func DeadlineLayout(req Request) string {
+	if req.CacheHintSearch && wasm.OptionalCallPath(req.Path) {
+		return "2006-01-02T15:04:05.000Z07:00"
+	}
+	return time.RFC3339
+}
+``````
+
 ## Source: internal/plugins/descriptors.go#textOf
 
 ``````
@@ -10419,6 +10585,9 @@ func PermissionSheet(man Manifest) (lines []string, needsViewers, needsFolders b
 	if man.HasCapability(CapDebridCacheHints) {
 		lines = append(lines, "Gets the torrents you are about to play and says which are cached")
 	}
+	if man.HasCapability(CapDebridCacheHintsSearch) {
+		lines = append(lines, "Gets the torrents your searches find and says which are cached")
+	}
 	if len(lines) == 0 {
 		lines = []string{"Needs no access to your server or the network"}
 	}
@@ -10581,11 +10750,14 @@ func (m *Manager) permissionDiff(cur, next Manifest) []string {
 	if !cur.HasCapability(CapDebridCacheHints) && next.HasCapability(CapDebridCacheHints) {
 		added = append(added, "Gets the torrents you are about to play and says which are cached")
 	}
+	if !cur.HasCapability(CapDebridCacheHintsSearch) && next.HasCapability(CapDebridCacheHintsSearch) {
+		added = append(added, "Gets the torrents your searches find and says which are cached")
+	}
 	// Cover every remaining capability so a silent update or catalogue entry
 	// mismatch cannot add new capabilities without owner approval.
 	handledCaps := map[Capability]bool{
 		CapEvents: true, CapFlowActions: true, CapPosterBadges: true,
-		CapLiveEvents: true, CapScreens: true, CapDebridCacheHints: true,
+		CapLiveEvents: true, CapScreens: true, CapDebridCacheHints: true, CapDebridCacheHintsSearch: true,
 	}
 	for _, cap := range next.EffectiveEther().Capabilities {
 		if handledCaps[cap] || cur.HasCapability(cap) {
@@ -13036,7 +13208,8 @@ type fetchOptions struct {
 	stripCrossOriginHeaders []string
 	stripAllCallerHeaders   bool
 	applyHostLimit          bool
-	dedicatedConnection     bool
+	client                  *http.Client
+	redirectHeaderOrigin    *url.URL
 }
 ``````
 
@@ -13163,7 +13336,6 @@ func (h *host) openFetchWithOptions(ctx context.Context, req FetchRequest, opts 
 	if err != nil {
 		return nil, err
 	}
-	hr.Close = opts.dedicatedConnection
 	for k, v := range req.Headers {
 		hr.Header.Set(k, v)
 	}
@@ -13177,17 +13349,30 @@ func (h *host) openFetchWithOptions(ctx context.Context, req FetchRequest, opts 
 	// When ctx already has a deadline, let Request.Context govern both headers
 	// and body reads so timeouts always surface context.DeadlineExceeded rather
 	// than net/http's non-unwrapping Client.Timeout error.
-	client := *h.m.client
+	base := opts.client
+	if base == nil {
+		base = h.m.client
+	}
+	client := *base
 	if _, ok := ctx.Deadline(); ok {
 		client.Timeout = 0
 	}
 	lastURL := u
-	redirectHeaders := safefetch.NewRedirectHeaderState(u, safefetch.RedirectHeaderOptions{
+	headerOrigin := opts.redirectHeaderOrigin
+	if headerOrigin == nil {
+		headerOrigin = u
+	}
+	redirectHeaders := safefetch.NewRedirectHeaderState(headerOrigin, safefetch.RedirectHeaderOptions{
 		Patterns:              redirectPatterns,
 		InitialHeaders:        hr.Header,
 		StripAllCallerHeaders: opts.stripAllCallerHeaders,
 		StripHeaders:          opts.stripCrossOriginHeaders,
 	})
+	if opts.redirectHeaderOrigin != nil {
+		// A range starting at a previously validated location still confines
+		// headers using the original origin. Keep the wire headers intact.
+		redirectHeaders.Apply(hr.Clone(ctx))
+	}
 	previousRedirect := client.CheckRedirect
 	release := func() {}
 	acquire := func(ctx context.Context, target *url.URL) error {
@@ -13208,7 +13393,6 @@ func (h *host) openFetchWithOptions(ctx context.Context, req FetchRequest, opts 
 			return err
 		}
 		redirectHeaders.Apply(next)
-		next.Close = opts.dedicatedConnection
 		current, grants, err := h.record(next.Context())
 		if err != nil {
 			return err
@@ -16912,8 +17096,15 @@ func (h *host) httpFetchToCacheResumable(
 		baseHeaders["Accept-Encoding"] = "identity"
 	}
 
-	openFetch := func(req FetchRequest) (*http.Response, error) {
-		return h.openFetchWithOptions(fetchCtx, req, fetchOptions{applyHostLimit: connections > 1})
+	openFetch := func(req FetchRequest) (*http.Response, context.CancelFunc, error) {
+		attemptCtx, cancel := context.WithCancel(fetchCtx)
+		resp, err := h.openFetchWithOptions(attemptCtx, req, fetchOptions{applyHostLimit: connections > 1})
+		if err != nil {
+			cancel()
+			return nil, nil, err
+		}
+		resp.Body = &releaseOnCloseReadCloser{ReadCloser: resp.Body, release: cancel}
+		return resp, cancel, nil
 	}
 	useParallel := connections > 1
 	if cached := partial.Size(); cached > 0 {
@@ -16951,7 +17142,7 @@ func (h *host) httpFetchToCacheResumable(
 			sentRange = true
 		}
 
-		resp, err := openFetch(attemptReq)
+		resp, cancelAttempt, err := openFetch(attemptReq)
 		if err != nil {
 			return FetchCacheResult{}, wrapFetchCacheError(fetchCtx, req.URL, err)
 		}
@@ -17097,12 +17288,12 @@ func (h *host) httpFetchToCacheResumable(
 
 		compressed := isCompressedResponse(resp)
 		newMeta := partialMetaFromResponse(resp.Header, expectedTotal, compressed)
-		if (useParallel || len(meta.RangeProgress) != 0) && !sentRange && canFetchCacheRanges(resp, newMeta) {
+		parts := cacheRangeParts(connections, expectedTotal)
+		if ((useParallel && parts > 1) || len(meta.RangeProgress) != 0) && !sentRange && canFetchCacheRanges(resp, newMeta) {
 			newMeta.RangeSource = fetchCacheRangeSource(resp)
 			if matchesFetchCacheRanges(meta, newMeta, resp.Header) {
-				_ = resp.Body.Close()
-				attemptReq.Headers = baseHeaders
-				result, transferred, err := h.fetchCacheRanges(fetchCtx, req, attemptReq, partial, newMeta, connections)
+				result, transferred, err := h.fetchCacheRanges(fetchCtx, req, attemptReq, partial, newMeta,
+					connections, parts, resp, cancelAttempt)
 				totalTransferred += transferred
 				if !errors.Is(err, errFetchCacheRangeFallback) {
 					return result, wrapFetchCacheError(fetchCtx, req.URL, err)
@@ -22257,7 +22448,7 @@ func (r *hostedRuntime) Call(ctx context.Context, req Request) (Response, error)
 		headers = cloneHeaders(headers)
 		headers["X-Ether-Locale"] = req.Locale
 	}
-	resp, err := r.p.Call(ctx, wasm.Request{Op: req.Op, ID: req.ID, Method: req.Method, Path: req.Path, Query: q, Headers: headers, Body: req.Body, BodyBase64: req.BodyBase64, ContentType: req.ContentType, Upload: req.Upload, Foreground: req.Foreground, Deadline: req.Deadline, AISearch: req.AISearch})
+	resp, err := r.p.Call(ctx, wasm.Request{Op: req.Op, ID: req.ID, Method: req.Method, Path: req.Path, Query: q, Headers: headers, Body: req.Body, BodyBase64: req.BodyBase64, ContentType: req.ContentType, Upload: req.Upload, Foreground: req.Foreground, Deadline: req.Deadline, AISearch: req.AISearch, CacheHintSearch: req.CacheHintSearch})
 	if err != nil {
 		return Response{}, err
 	}
@@ -24098,6 +24289,9 @@ type routeFixture struct {
 	headers  map[string]string
 	body     json.RawMessage
 	validate func(resp wasm.Response) string
+	// search runs the fixture as a search-time cache-hint ask with this
+	// deadline (wasm.Request.CacheHintSearch).
+	search time.Duration
 }
 ``````
 
@@ -24114,6 +24308,7 @@ func checkRoutes(ctx context.Context, rep *Report, man plugins.Manifest, plug *w
 		man.HasCapability(plugins.CapStreamSource) ||
 		man.HasCapability(plugins.CapDebridProvider) ||
 		man.HasCapability(plugins.CapDebridCacheHints) ||
+		man.HasCapability(plugins.CapDebridCacheHintsSearch) ||
 		man.HasCapability(plugins.CapLiveTV) ||
 		man.HasCapability(plugins.CapSubtitles) ||
 		man.HasCapability(plugins.CapMarkers) ||
@@ -24327,10 +24522,16 @@ func checkRoutes(ctx context.Context, rep *Report, man plugins.Manifest, plug *w
 	}
 
 	// Debrid cache hints.
-	if man.HasCapability(plugins.CapDebridCacheHints) {
+	if man.HasCapability(plugins.CapDebridCacheHints) || man.HasCapability(plugins.CapDebridCacheHintsSearch) {
+		var search time.Duration
+		if man.HasCapability(plugins.CapDebridCacheHintsSearch) {
+			// Asked at search time, with that deadline instead of Play's.
+			search = min(wasm.CacheHintSearchDeadline, plugins.RuntimeLimitsFor(man).Deadline)
+		}
 		fixtures = append(fixtures, routeFixture{
 			method: "POST",
 			path:   "/ether/debrid/hints",
+			search: search,
 			body:   json.RawMessage(`{"candidates":[{"infoHash":"0123456789abcdef0123456789abcdef01234567","private":false,"providerKinds":["realdebrid"]}]}`),
 			validate: func(resp wasm.Response) string {
 				var doc struct {
@@ -24593,12 +24794,22 @@ func runRouteFixture(ctx context.Context, rep *Report, plug *wasm.Plugin, fx rou
 	before := host.deferred
 	host.mu.Unlock()
 	deadline := plugins.DeadlineFor(fx.path)
+	if fx.search > 0 {
+		deadline = fx.search
+	}
 	cctx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
+	advertised := time.Now().Add(deadline).UTC().Format(time.RFC3339)
+	if fx.search > 0 {
+		// As in production: the search-time ask is told its context
+		// deadline in the search layout, with milliseconds.
+		dl, _ := cctx.Deadline()
+		advertised = dl.UTC().Format(plugins.DeadlineLayout(plugins.Request{Path: fx.path, CacheHintSearch: true}))
+	}
 	headers := map[string]string{
 		"X-Ether-Request-Id": "kit-check",
 		"X-Ether-Locale":     "en",
-		"X-Ether-Deadline":   time.Now().Add(deadline).UTC().Format(time.RFC3339),
+		"X-Ether-Deadline":   advertised,
 	}
 	for k, v := range fx.headers {
 		headers[k] = v
@@ -24610,6 +24821,9 @@ func runRouteFixture(ctx context.Context, rep *Report, plug *wasm.Plugin, fx rou
 		Query:   fx.query,
 		Headers: headers,
 		Body:    fx.body,
+		// Zero outside the search mode: the route's own deadline.
+		Deadline:        fx.search,
+		CacheHintSearch: fx.search > 0,
 	})
 	dur := time.Since(t0)
 	rt := RouteTiming{
@@ -27441,7 +27655,8 @@ var capabilityKinds = map[Capability]map[Kind]bool{
 	CapEvents:          nil, CapFlowActions: nil, CapTools: nil, CapUI: nil, CapLiveEvents: nil, CapScreens: nil,
 
 	// Says which torrents a debrid service holds (docs/plugin-debrid.md).
-	CapDebridCacheHints: {KindSource: true, KindIntegration: true},
+	CapDebridCacheHints:       {KindSource: true, KindIntegration: true},
+	CapDebridCacheHintsSearch: {KindSource: true, KindIntegration: true},
 }
 ``````
 
@@ -27459,6 +27674,15 @@ var knownKinds = map[Kind]bool{
 ``````
 // IsStremioOnly reports whether m is a plain Stremio add-on (no ether block).
 func (m Manifest) IsStremioOnly() bool { return m.Ether == nil }
+``````
+
+## Source: internal/plugins/manifest.go#Manifest.RunsCode
+
+``````
+// RunsCode identifies plugins with an Ether execution runtime.
+func (m Manifest) RunsCode() bool {
+	return m.Ether != nil && m.RuntimeKind() != "data"
+}
 ``````
 
 ## Source: internal/plugins/manifest.go#Manifest.SpeaksStremio
@@ -35898,6 +36122,14 @@ func OptionalCallPath(path string) bool {
 }
 ``````
 
+## Source: internal/plugins/wasm/background.go#CacheHintSearchDeadline
+
+``````
+// CacheHintSearchDeadline bounds a search-time /ether/debrid/hints ask, within
+// the plugin's granted deadline and the caller's remaining time.
+const CacheHintSearchDeadline = 2 * time.Second
+``````
+
 ## Source: internal/plugins/wasm/background.go#IsSourceSearchPath
 
 ``````
@@ -36048,7 +36280,8 @@ func DeadlineFor(path string) time.Duration {
 	case p == "/ether/debrid/hints":
 		// Asked while a viewer waits on Play. Ether's own 500 ms deadline
 		// starts before the call, so it ends first; a timeout here has no
-		// health effect (OptionalCallPath).
+		// health effect (OptionalCallPath). A search-time ask may take up
+		// to CacheHintSearchDeadline (Request.CacheHintSearch).
 		return 500 * time.Millisecond
 	case strings.HasPrefix(p, "/ether/open"), strings.HasPrefix(p, "/stream/"):
 		return 3 * time.Second
@@ -37802,6 +38035,11 @@ type Request struct {
 	// deadline up to the AI search bound (still capped by the plugin's
 	// granted deadline). Host-side only.
 	AISearch bool `json:"-"`
+	// CacheHintSearch marks a search-time /ether/debrid/hints ask: Deadline
+	// may extend Play's route deadline up to the plugin's granted deadline,
+	// the unit budget follows it, and the call is refused as busy rather
+	// than wait for a lane or an instance. Host-side only.
+	CacheHintSearch bool `json:"-"`
 }
 ``````
 
@@ -38961,7 +39199,7 @@ func (p *pool) runMakeFn(ctx context.Context) (in instance, err error) {
 
 ``````
 func (p *pool) get(ctx context.Context) (instance, error) {
-	in, _, err := p.getInternal(ctx, "", false, false)
+	in, _, err := p.getInternal(ctx, "", false, false, false)
 	return in, err
 }
 ``````
@@ -38970,7 +39208,7 @@ func (p *pool) get(ctx context.Context) (instance, error) {
 
 ``````
 func (p *pool) getForRoute(ctx context.Context, route string) (instance, uint64, error) {
-	return p.getInternal(ctx, route, true, false)
+	return p.getInternal(ctx, route, true, false, false)
 }
 ``````
 
@@ -38978,7 +39216,17 @@ func (p *pool) getForRoute(ctx context.Context, route string) (instance, uint64,
 
 ``````
 func (p *pool) getForRoutePriority(ctx context.Context, route string, priority bool) (instance, uint64, error) {
-	return p.getInternal(ctx, route, true, priority)
+	return p.getInternal(ctx, route, true, priority, false)
+}
+``````
+
+## Source: internal/plugins/wasm/wasm.go#*pool.getForRouteNow
+
+``````
+// getForRouteNow lends an idle instance or builds one, and is refused as
+// busy instead of joining the queue.
+func (p *pool) getForRouteNow(ctx context.Context, route string) (instance, uint64, error) {
+	return p.getInternal(ctx, route, true, false, true)
 }
 ``````
 
@@ -39035,7 +39283,7 @@ func (p *pool) hasWaitersLocked() bool {
 ## Source: internal/plugins/wasm/wasm.go#*pool.getInternal
 
 ``````
-func (p *pool) getInternal(ctx context.Context, route string, track, priority bool) (instance, uint64, error) {
+func (p *pool) getInternal(ctx context.Context, route string, track, priority, noWait bool) (instance, uint64, error) {
 	p.mu.Lock()
 	if p.done {
 		p.mu.Unlock()
@@ -39078,6 +39326,10 @@ func (p *pool) getInternal(ctx context.Context, route string, track, priority bo
 		leaseID := p.acquireLeaseLocked(route, track)
 		p.mu.Unlock()
 		return in, leaseID, nil
+	}
+	if noWait {
+		p.mu.Unlock()
+		return nil, 0, &Error{Status: StatusTimeout, Message: ErrPoolBusy.Error(), Err: ErrPoolBusy}
 	}
 	w := &poolWaiter{ch: make(chan instance, 1), priority: priority}
 	if priority {
@@ -39517,9 +39769,18 @@ func (p *Plugin) Call(ctx context.Context, req Request) (Response, error) {
 ## Source: internal/plugins/wasm/wasm.go#*Plugin.acquireLane
 
 ``````
-func (p *Plugin) acquireLane(ctx context.Context, lane chan struct{}, route string) *Error {
+func (p *Plugin) acquireLane(ctx context.Context, lane chan struct{}, route string, noWait bool) *Error {
 	if lane == nil {
 		return nil
+	}
+	if noWait {
+		select {
+		case lane <- struct{}{}:
+			return nil
+		default:
+			p.recordPoolExhaustion(route)
+			return &Error{Status: StatusTimeout, Message: ErrPoolBusy.Error(), Err: ErrPoolBusy}
+		}
 	}
 	select {
 	case lane <- struct{}{}:
@@ -39558,8 +39819,9 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 		return Response{}, out, &Error{Status: StatusError, Message: err.Error(), Err: ErrRequestEncode}
 	}
 	lim := limitsForRequest(p.lim, req.Path)
+	hintSearch := req.CacheHintSearch && OptionalCallPath(req.Path)
 	if req.Deadline > 0 {
-		if req.Deadline < lim.Deadline || (req.AISearch && req.Deadline <= p.lim.Deadline) {
+		if req.Deadline < lim.Deadline || ((req.AISearch || hintSearch) && req.Deadline <= p.lim.Deadline) {
 			lim.Deadline = req.Deadline
 			if ViewerRequestPath(req.Path) {
 				lim.UnitBudget = min(p.lim.UnitBudget, UnitsForDeadline(lim.Deadline))
@@ -39638,21 +39900,21 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 		// with LIFO defer release guarantees putLease returns the instance before
 		// freeing lane slots and prevents deadlocks.
 		if BackgroundPoolPath(req.Path) && p.jobSlots != nil {
-			if laneErr := p.acquireLane(callCtx, p.jobSlots, req.Path); laneErr != nil {
+			if laneErr := p.acquireLane(callCtx, p.jobSlots, req.Path, hintSearch); laneErr != nil {
 				out.Status = laneErr.Status
 				return Response{}, out, laneErr
 			}
 			defer func() { <-p.jobSlots }()
 		}
 		if p.nonResolveSlots != nil {
-			if laneErr := p.acquireLane(callCtx, p.nonResolveSlots, req.Path); laneErr != nil {
+			if laneErr := p.acquireLane(callCtx, p.nonResolveSlots, req.Path, hintSearch); laneErr != nil {
 				out.Status = laneErr.Status
 				return Response{}, out, laneErr
 			}
 			defer func() { <-p.nonResolveSlots }()
 		}
 		if p.sharedWorkSlots != nil && (BackgroundPoolPath(req.Path) || FrontendAdapterPath(req.Path)) {
-			if laneErr := p.acquireLane(callCtx, p.sharedWorkSlots, req.Path); laneErr != nil {
+			if laneErr := p.acquireLane(callCtx, p.sharedWorkSlots, req.Path, hintSearch); laneErr != nil {
 				out.Status = laneErr.Status
 				return Response{}, out, laneErr
 			}
@@ -39671,7 +39933,11 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 			logger:         p.eng.logger,
 			pluginID:       p.id,
 		}
-		in, leaseID, err = p.svc.getForRoutePriority(callCtx, req.Path, false)
+		if hintSearch {
+			in, leaseID, err = p.svc.getForRouteNow(callCtx, req.Path)
+		} else {
+			in, leaseID, err = p.svc.getForRoutePriority(callCtx, req.Path, false)
+		}
 		if err != nil {
 			if errors.Is(err, ErrPoolBusy) {
 				p.recordPoolExhaustion(req.Path)
@@ -40178,7 +40444,8 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
               "matcher",
               "live_events",
               "screens",
-              "debrid_cache_hints"
+              "debrid_cache_hints",
+              "debrid_cache_hints_search"
             ]
           },
           "type": "array",
@@ -42602,6 +42869,10 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
           "minimum": 0,
           "description": "Optional torrent file count hint for release_files or debrid_acquire when passing a magnet or infoHash without a file list, so zip-only debrid caches (e.g. TorBox at 100+ files) are checked via cached-only add."
         },
+        "skipProbe": {
+          "type": "boolean",
+          "description": "release_files, Usenet releases only. Skip the PAR2/yEnc content probe when every non-PAR2 file name in the NZB is readable. A file whose size is already known keeps that exact size; every other file gets a size estimated from the NZB segment totals and marked sizeApproximate (check the flag per file, never treat an approximate size as exact). If any non-PAR2 name is obfuscated the probe still runs. The answer's probeSkipped says which happened; hosts without this field ignore it and probe as usual."
+        },
         "nzbRef": {
           "type": "string",
           "description": "Opaque Ether NZB search or vault reference."
@@ -42742,6 +43013,10 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
             "$ref": "#/$defs/indexerRef"
           },
           "description": "Indexers still running in the background (present on early-returning indexer_search responses and on streaming indexer_search / indexer_search_results / indexer_search_cancel responses)."
+        },
+        "probeSkipped": {
+          "type": "boolean",
+          "description": "release_files only. True when the listing ran without the content probe because the query set skipProbe; files without an already known size are then approximate (sizeApproximate). Absent when the probe ran or the host does not support skipProbe."
         },
         "searchId": {
           "type": "string",
@@ -43385,6 +43660,7 @@ be overwritten or deleted by a plugin.
 | kind_resolver / matcher | kind resolve/match handlers | ResolveSources, CachePut/Open/Delete; sources permission |
 | stream_source / debrid_provider | Stremio stream; lazy open (`GET /ether/open/{id}`) / debrid routes; opt-in category search (`source.search` → `GET /ether/search`, `GET /ether/files/{id}`) | HTTPFetch, SecretGet |
 | debrid_cache_hints | `POST /ether/debrid/hints` on a viewer's Play: which listed torrents a debrid service holds ([plugin-debrid.md](../docs/plugin-debrid.md)) | HTTPFetch, SecretGet, KV |
+| debrid_cache_hints_search | the same route when a title's search results are gathered (up to 100 public torrents, deadline in `X-Ether-Deadline`); valid on its own, never asked at Play, also beside debrid_cache_hints | HTTPFetch, SecretGet, KV |
 | metadata | `/meta/{type}/{id}.json`, contributes.metadata | HTTPFetch, CatalogGet |
 | notify / events | notify send/test; event subscribe (`POST /ether/event`) + custom `events.publish` | HTTPFetch, SecretGet, KV, PublishEvent (`ether.events.publish`) |
 | flow_actions | `contributes.flowActions` + `POST /ether/v1/flow-actions/{key}` (with `X-Ether-Idempotency-Key`) | KV (idempotency deduplication), HTTPFetch, PublishEvent |
@@ -43642,7 +43918,7 @@ than billed as guest wall time):
 | `/ether/v1/kinds/*/resolve` | 12 s | 120,000 units |
 | `/ether/v1/kinds/*/live/resolve`, `/ether/v1/kinds/*/match` | 5 s | 50,000 units |
 | `/catalog/*`, `/meta/*`, `/ether/metadata/*`, `/ether/markers*`, `/ether/v1/kinds/*/search`, `/ether/v1/kinds/*/items/*` | 10 s (20 s for Stremio `/catalog/*`) | 100,000 units (200,000 for Stremio `/catalog/*`) |
-| `/ether/debrid/hints` | 500 ms | 5,000 units |
+| `/ether/debrid/hints` | 500 ms; up to 2 s at search time (debrid_cache_hints_search, within the granted deadline) | 5,000 units; 10,000 units per second of that deadline at search time (within the granted budget) |
 | `/ether/options/*`, `/ether/view/*` | 2 s | Owner-granted ceiling |
 | `/ether/configure`, `/ether/health` | 5 s | Owner-granted ceiling |
 | `/ether/test` | 15 s | Owner-granted ceiling |
@@ -51046,7 +51322,7 @@ Only files under the granted roots are indexed. The scanner recognizes MKV, MP4,
 
 ``````
 {
- "id":"tv.ether.examples.local-folders", "version":"1.3.0", "name":"Local folders", "description":"Match local video files to catalogue titles.", "types":["movie","series"], "idPrefixes":["tmdb"], "resources":["stream"],
+ "id":"tv.ether.examples.local-folders", "version":"1.3.1", "name":"Local folders", "description":"Match local video files to catalogue titles.", "types":["movie","series"], "idPrefixes":["tmdb"], "resources":["stream"],
  "ether":{"protocol":1,"kind":"source","capabilities":["stream_source","ui"],"summary":"$t:summary","icon":"assets/icon.svg", "runtime":{"kind":"hosted","entry":"plugin.ts"}, "permissions":{"folders":"read","catalog":"read"},
  "strings":{"en":"i18n/en.json","fr":"i18n/fr.json"},
  "schedule":[{"every":"1h","call":"/ether/job/scan"}],
@@ -51212,7 +51488,18 @@ function scanRoot(
   }
 }
 
-function scan(ctx: PluginContext, roots = read<string[]>(ctx.ether.folders.roots())) {
+// An unconfigured install has no folder grants. Older conformance hosts did
+// not implement folders.roots at all, so treat that the same as an empty grant
+// set: a scheduled scan is still successful and simply clears stale state.
+function folderRoots(ctx: PluginContext): string[] {
+  try {
+    return read<string[]>(ctx.ether.folders.roots()) || [];
+  } catch {
+    return [];
+  }
+}
+
+function scan(ctx: PluginContext, roots = folderRoots(ctx)) {
   const byId: Record<string, Item[]> = {};
   const unmatched: Unmatched[] = [];
   const matched = new Set<string>();
@@ -51354,7 +51641,7 @@ export function createPlugin(host?: EtherHost) {
           read<string | null>(ctx.ether.kv.get("unmatched")),
           [],
         ) as Unmatched[];
-        const roots = read<string[]>(ctx.ether.folders.roots());
+        const roots = folderRoots(ctx);
         if (
           req.action !== "match" ||
           !input.root ||
@@ -57744,7 +58031,7 @@ Declare `CapEvents` with `Contributes.Events.Publish` to emit schema-validated c
 
 ## Debrid cache hints
 
-Declare `CapDebridCacheHints` and implement `Routes.DebridCacheHints` to answer `POST /ether/debrid/hints` with the listed torrents a debrid service holds (`DebridCacheHintsResponse.Cached`, info hash to provider kinds). Ether calls it only on a viewer's Play, under a 500 ms deadline; see `docs/plugin-debrid.md`.
+Declare `CapDebridCacheHints` and implement `Routes.DebridCacheHints` to answer `POST /ether/debrid/hints` with the listed torrents a debrid service holds (`DebridCacheHintsResponse.Cached`, info hash to provider kinds). Ether sends Play hints to it only on a viewer's Play, under a 500 ms deadline; see `docs/plugin-debrid.md`. Declare `CapDebridCacheHintsSearch` (on its own or as well) to get the same route when a title's search results are gathered, under a deadline of up to 2 s given in `X-Ether-Deadline`.
 
 ## WS8b interoperability test
 
@@ -60868,6 +61155,7 @@ type KindChangesRequest struct {
 | `candidate` | `*SourceCandidate` | may be omitted (see validation for conditions) | Candidate carries an indexer_search candidate back for release_files or usenet_check. |
 | `probe` | `bool` | may be omitted (see validation for conditions) | Probe asks usenet_check to read container facts after the article check passes, using the candidate's fileIndex when present. |
 | `fileCount` | `int` | may be omitted (see validation for conditions) | FileCount optionally hints how many files a torrent contains when passing a magnet or infoHash without a file list (e.g. large collection torrents held as zip-only caches on TorBox). |
+| `skipProbe` | `bool` | may be omitted (see validation for conditions) | SkipProbe (release_files, Usenet releases only) skips the PAR2/yEnc content probe when every file name in the NZB is readable. A file whose size is already known keeps it; any other file gets a size estimated from the NZB and marked SizeApproximate. If any name is obfuscated the probe still runs. The answer's ProbeSkipped says which happened. Older hosts ignore the field and probe as usual. |
 
 
 ## Source: sdk/go/kinds.go#SourceQuery
@@ -60943,6 +61231,13 @@ type SourceQuery struct {
 	// a magnet or infoHash without a file list (e.g. large collection torrents
 	// held as zip-only caches on TorBox).
 	FileCount int `json:"fileCount,omitempty"`
+	// SkipProbe (release_files, Usenet releases only) skips the PAR2/yEnc
+	// content probe when every file name in the NZB is readable. A file whose
+	// size is already known keeps it; any other file gets a size estimated
+	// from the NZB and marked SizeApproximate. If any name is obfuscated the
+	// probe still runs. The answer's ProbeSkipped says which happened.
+	// Older hosts ignore the field and probe as usual.
+	SkipProbe bool `json:"skipProbe,omitempty"`
 }
 ``````
 
@@ -61065,19 +61360,7 @@ func (s IndexerSearchStatus) MarshalJSON() ([]byte, error) {
 		LastMS    *int64 `json:"lastMs,omitempty"`
 		LastError string `json:"lastError,omitempty"`
 	}
-	return json.Marshal(searchStatus{
-		IndexerID: s.IndexerID,
-		Indexer:   s.Indexer,
-		Status:    s.Status,
-		Results:   s.Results,
-		MS:        s.MS,
-		Reason:    s.Reason,
-		Error:     s.Error,
-		Kind:      s.Kind,
-		MedianMS:  s.MedianMS,
-		LastMS:    s.LastMS,
-		LastError: s.LastError,
-	})
+	return json.Marshal(searchStatus(s))
 }
 ``````
 
@@ -61092,6 +61375,7 @@ func (s IndexerSearchStatus) MarshalJSON() ([]byte, error) {
 | `pending` | `[]IndexerRef` | may be omitted (see validation for conditions) |  |
 | `searchId` | `string` | may be omitted (see validation for conditions) |  |
 | `done` | `*bool` | may be omitted (see validation for conditions) |  |
+| `probeSkipped` | `bool` | may be omitted (see validation for conditions) | ProbeSkipped reports that a release_files listing ran without the content probe (SkipProbe was honoured). Absent means the probe ran or the host does not support SkipProbe. |
 
 
 ## Source: sdk/go/kinds.go#SourceResolveResult
@@ -61108,6 +61392,10 @@ type SourceResolveResult struct {
 	Pending    []IndexerRef          `json:"pending,omitempty"`
 	SearchID   string                `json:"searchId,omitempty"`
 	Done       *bool                 `json:"done,omitempty"`
+	// ProbeSkipped reports that a release_files listing ran without the
+	// content probe (SkipProbe was honoured). Absent means the probe ran or
+	// the host does not support SkipProbe.
+	ProbeSkipped bool `json:"probeSkipped,omitempty"`
 }
 ``````
 
@@ -61127,17 +61415,19 @@ func (r SourceResolveResult) MarshalJSON() ([]byte, error) {
 		cands = []SourceCandidate{}
 	}
 	wire := struct {
-		Candidates []SourceCandidate      `json:"candidates"`
-		CachedOnly *bool                  `json:"cachedOnly,omitempty"`
-		Indexers   *[]IndexerSearchStatus `json:"indexers,omitempty"`
-		Pending    *[]IndexerRef          `json:"pending,omitempty"`
-		SearchID   string                 `json:"searchId,omitempty"`
-		Done       *bool                  `json:"done,omitempty"`
+		Candidates   []SourceCandidate      `json:"candidates"`
+		CachedOnly   *bool                  `json:"cachedOnly,omitempty"`
+		Indexers     *[]IndexerSearchStatus `json:"indexers,omitempty"`
+		Pending      *[]IndexerRef          `json:"pending,omitempty"`
+		SearchID     string                 `json:"searchId,omitempty"`
+		Done         *bool                  `json:"done,omitempty"`
+		ProbeSkipped bool                   `json:"probeSkipped,omitempty"`
 	}{
-		Candidates: cands,
-		CachedOnly: r.CachedOnly,
-		SearchID:   r.SearchID,
-		Done:       r.Done,
+		Candidates:   cands,
+		CachedOnly:   r.CachedOnly,
+		SearchID:     r.SearchID,
+		Done:         r.Done,
+		ProbeSkipped: r.ProbeSkipped,
 	}
 	if r.Indexers != nil {
 		s := r.Indexers
@@ -61174,6 +61464,26 @@ type ReleaseMember struct {
 }
 ``````
 
+## Source: sdk/go/kinds.go#UsenetMissingFile.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+| `index` | `int` | emitted (validation may require a value) |  |
+| `path` | `string` | emitted (validation may require a value) |  |
+| `missing` | `int` | emitted (validation may require a value) |  |
+
+
+## Source: sdk/go/kinds.go#UsenetMissingFile
+
+``````
+// UsenetMissingFile identifies a posted file with missing articles.
+type UsenetMissingFile struct {
+	Index   int    `json:"index"`
+	Path    string `json:"path"`
+	Missing int    `json:"missing"`
+}
+``````
+
 ## Source: sdk/go/kinds.go#UsenetCheckResult.fields.md
 
 | Field | Go type | Wire presence | Description |
@@ -61181,7 +61491,8 @@ type ReleaseMember struct {
 | `available` | `bool` | emitted (validation may require a value) |  |
 | `checked` | `int` | emitted (validation may require a value) |  |
 | `missing` | `int` | emitted (validation may require a value) |  |
-| `cached` | `bool` | may be omitted (see validation for conditions) | Cached is true when this verdict came from Ether's bounded per-NZB cache (including a recorded playback failure) rather than a fresh NNTP check on this call. |
+| `missingFiles` | `[]UsenetMissingFile` | may be omitted (see validation for conditions) | MissingFiles attributes confirmed article misses to NZB document indices. |
+| `cached` | `bool` | may be omitted (see validation for conditions) | Cached is true when this verdict came from Ether's bounded Usenet cache (including a recorded playback failure) rather than a fresh NNTP check on this call. |
 | `playbackFailed` | `bool` | may be omitted (see validation for conditions) | PlaybackFailed is true when a prior real playback attempt against this NZB failed with an article or release error. |
 | `reason` | `string` | may be omitted (see validation for conditions) | Reason carries a short diagnostic code when Available is false. |
 | `checkedAt` | `int64` | may be omitted (see validation for conditions) | CheckedAt is the Unix timestamp (seconds) when this verdict or playback failure was recorded. |
@@ -61198,7 +61509,9 @@ type UsenetCheckResult struct {
 	Available bool `json:"available"`
 	Checked   int  `json:"checked"`
 	Missing   int  `json:"missing"`
-	// Cached is true when this verdict came from Ether's bounded per-NZB
+	// MissingFiles attributes confirmed article misses to NZB document indices.
+	MissingFiles []UsenetMissingFile `json:"missingFiles,omitempty"`
+	// Cached is true when this verdict came from Ether's bounded Usenet
 	// cache (including a recorded playback failure) rather than a fresh
 	// NNTP check on this call.
 	Cached bool `json:"cached,omitempty"`
@@ -61292,7 +61605,8 @@ type NZBIdentity struct {
 | `nzbUrl` | `string` | may be omitted (see validation for conditions) | Deprecated: NZBURL carries an opaque ether-nzb: reference. Use NZBRef. |
 | `nzbRef` | `string` | may be omitted (see validation for conditions) |  |
 | `torrentRef` | `string` | may be omitted (see validation for conditions) |  |
-| `fileIndex` | `*int` | may be omitted (see validation for conditions) | FileIndex selects a zero-based entry in the torrent provider file list; nil uses video selection. |
+| `fileIndex` | `*int` | may be omitted (see validation for conditions) | FileIndex selects a zero-based torrent provider or NZB document entry. |
+| `file` | `string` | may be omitted (see validation for conditions) | File selects a posted Usenet file by name for a check or playback. |
 | `title` | `string` | may be omitted (see validation for conditions) |  |
 | `size` | `int64` | may be omitted (see validation for conditions) |  |
 | `seeders` | `int` | may be omitted (see validation for conditions) |  |
@@ -61324,12 +61638,14 @@ type SourceCandidate struct {
 	NZBURL     string `json:"nzbUrl,omitempty"`
 	NZBRef     string `json:"nzbRef,omitempty"`
 	TorrentRef string `json:"torrentRef,omitempty"`
-	// FileIndex selects a zero-based entry in the torrent provider file list; nil uses video selection.
-	FileIndex *int   `json:"fileIndex,omitempty"`
-	Title     string `json:"title,omitempty"`
-	Size      int64  `json:"size,omitempty"`
-	Seeders   int    `json:"seeders,omitempty"`
-	Cached    bool   `json:"cached,omitempty"`
+	// FileIndex selects a zero-based torrent provider or NZB document entry.
+	FileIndex *int `json:"fileIndex,omitempty"`
+	// File selects a posted Usenet file by name for a check or playback.
+	File    string `json:"file,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	Seeders int    `json:"seeders,omitempty"`
+	Cached  bool   `json:"cached,omitempty"`
 	// CachedBy lists the configured debrid services holding this torrent in
 	// acquisition order (or the service that served debrid_acquire); omitted when uncached.
 	CachedBy  []DebridServiceRef `json:"cachedBy,omitempty"`
@@ -67754,6 +68070,9 @@ const (
 	CapLiveEvents      Capability = "live_events"
 	// CapDebridCacheHints answers POST /ether/debrid/hints.
 	CapDebridCacheHints Capability = "debrid_cache_hints"
+	// CapDebridCacheHintsSearch answers POST /ether/debrid/hints when a
+	// title's search results are gathered (never on Play on its own).
+	CapDebridCacheHintsSearch Capability = "debrid_cache_hints_search"
 )
 ``````
 
@@ -71156,7 +71475,7 @@ Single-file, standard-library-only Python 3.9+ SDK for Ether Plugin Protocol v1 
 - Same declarative `plugin(manifest=..., routes=...)` router shape as `@ether/plugin-sdk` and `sdk/go`.
 - Runs as an HTTP sidecar (`serve(p, mode="http")`) or an outbound WebSocket tunnel sidecar (`serve(p, mode="tunnel")`).
 - Supports Ether Flows custom events (`ctx.ether.events.publish(key, payload, correlation)` -> `POST /ether/plugin-host/events/publish`) and Flow actions (`routes={"flow_action": ...}` with `X-Ether-Idempotency-Key` and `dryRun`).
-- Answers debrid cache hints (`routes={"debrid_cache_hints": ...}` for `POST /ether/debrid/hints`, capability `debrid_cache_hints`; see `docs/plugin-debrid.md`).
+- Answers debrid cache hints (`routes={"debrid_cache_hints": ...}` for `POST /ether/debrid/hints`, capability `debrid_cache_hints` on Play or `debrid_cache_hints_search` at search time; see `docs/plugin-debrid.md`).
 - Includes `RemoteHostClient` for `/ether/plugin-host/*` authenticated with `X-Ether-Plugin-Credential`, plus `create_test_harness`, `create_mock_host_client`, `fixtures`, and starter capability templates.
 
 ## Usage
@@ -75581,12 +75900,21 @@ class ScreenMeta(TypedDict, total=False):
     frontends: List[str]
 
 
+class UsenetMissingFile(TypedDict):
+    """Posted file with confirmed missing articles, indexed in NZB document order."""
+
+    index: int
+    path: str
+    missing: int
+
+
 class UsenetCheckResult(TypedDict, total=False):
     """Sampled Usenet article availability verdict for one NZB (usenet_check)."""
 
     available: bool
     checked: int
     missing: int
+    missingFiles: List[UsenetMissingFile]
     cached: bool
     playbackFailed: bool
     reason: str
@@ -75626,6 +75954,7 @@ class SourceCandidate(TypedDict, total=False):
     nzbRef: str
     torrentRef: str
     fileIndex: int
+    file: str
     title: str
     size: int
     seeders: int
@@ -75675,6 +76004,7 @@ class SourceResolveResult(TypedDict, total=False):
     pending: List[IndexerRef]
     searchId: str
     done: bool
+    probeSkipped: bool  # release_files ran without the content probe; files without a known size are approximate (see sizeApproximate)
 
 
 class NZBIdentity(TypedDict):
@@ -75720,6 +76050,7 @@ class SourceQuery(TypedDict, total=False):
     candidate: SourceCandidate
     probe: bool
     fileCount: int
+    skipProbe: bool  # release_files, Usenet only: skip the PAR2/yEnc probe when file names are readable
 
 
 class TrackHint(TypedDict, total=False):
@@ -76555,7 +76886,7 @@ export default hello;
 - `sourceSearch` (`GET /ether/search`, for a `contributes.source.search` declaration) and `releaseFiles` (`GET /ether/files/{id}`)
 - `subtitles` (`GET /subtitles/{type}/{id}[/{extra}].json`, requires `X-Ether-Pick` header)
 - `markers` (`GET /ether/markers/{type}/{id}.json`)
-- `debridCacheHints` (`POST /ether/debrid/hints`, capability `debrid_cache_hints`: which listed torrents a debrid service holds; see `docs/plugin-debrid.md`)
+- `debridCacheHints` (`POST /ether/debrid/hints`, capability `debrid_cache_hints` on Play or `debrid_cache_hints_search` at search time: which listed torrents a debrid service holds; see `docs/plugin-debrid.md`)
 - `channels` (`GET /ether/channels.json`) and `guide` (`GET /ether/guide/{channelId}.json`)
 - `notify` (`POST /ether/notify`)
 - `event` (`POST /ether/event`) and `ctx.ether.events.publish(key, payload, correlation?)` (`contributes.events.publish`)
@@ -81825,6 +82156,7 @@ export type Capability =
   | "stream_source"
   | "debrid_provider"
   | "debrid_cache_hints"
+  | "debrid_cache_hints_search"
   | "list_source"
   | "livetv_channels"
   | "subtitles"
@@ -83021,6 +83353,8 @@ export interface SourceQuery {
   probe?: boolean;
   /** Optional torrent file count hint for release_files or debrid_acquire when passing a magnet or infoHash without a file list. */
   fileCount?: number;
+  /** release_files for a Usenet release: skip the PAR2/yEnc content probe when every file name is readable. A file whose size is already known keeps it; any other file gets a size estimated from the NZB and marked `sizeApproximate`; if any name is obfuscated the probe still runs. The result says which happened in `probeSkipped`. Hosts without this field ignore it and probe as usual. */
+  skipProbe?: boolean;
 }
 
 export type IndexerSearchState = "answered" | "pending" | "timed_out" | "skipped" | "error";
@@ -83071,6 +83405,8 @@ export interface SourceResolveResult {
   searchId?: string;
   /** True once every indexer in a streaming search has answered, failed, timed out, been skipped, or been cancelled. */
   done?: boolean;
+  /** True when a skipProbe:true release_files listing ran without the content probe. Absent means the probe ran or the host does not support skipProbe. */
+  probeSkipped?: boolean;
 }
 
 /** One non-directory file inside an archive (RAR, 7z, ZIP) from a release_files query. */
@@ -83081,12 +83417,20 @@ export interface ReleaseMember {
   stored?: boolean;
 }
 
+/** Posted file with confirmed missing articles. Index follows NZB document order. */
+export interface UsenetMissingFile {
+  index: number;
+  path: string;
+  missing: number;
+}
+
 /** Sampled Usenet article availability verdict for one NZB release (usenet_check). */
 export interface UsenetCheckResult {
   available: boolean;
   checked: number;
   missing: number;
-  /** True when served from Ether's bounded per-NZB cache (including a recorded playback failure). */
+  missingFiles?: UsenetMissingFile[];
+  /** True when served from Ether's bounded Usenet cache (including a recorded playback failure). */
   cached?: boolean;
   /** True when a real playback attempt against this NZB failed with an article or release error. */
   playbackFailed?: boolean;
@@ -83134,8 +83478,10 @@ export interface SourceCandidate {
   nzbUrl?: string;
   nzbRef?: string;
   torrentRef?: string;
-  /** Zero-based index in the provider torrent file list. Omit for normal video selection. */
+  /** Zero-based torrent provider or NZB document index. */
   fileIndex?: number;
+  /** Posted Usenet file name for a check or playback. */
+  file?: string;
   title?: string;
   size?: number;
   seeders?: number;

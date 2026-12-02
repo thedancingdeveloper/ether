@@ -247,6 +247,13 @@ type SourceQuery struct {
 	// a magnet or infoHash without a file list (e.g. large collection torrents
 	// held as zip-only caches on TorBox).
 	FileCount int `json:"fileCount,omitempty"`
+	// SkipProbe (release_files, Usenet releases only) skips the PAR2/yEnc
+	// content probe when every file name in the NZB is readable. A file whose
+	// size is already known keeps it; any other file gets a size estimated
+	// from the NZB and marked SizeApproximate. If any name is obfuscated the
+	// probe still runs. The answer's ProbeSkipped says which happened.
+	// Older hosts ignore the field and probe as usual.
+	SkipProbe bool `json:"skipProbe,omitempty"`
 }
 
 // Per-indexer search outcome status values reported in IndexerSearchStatus.Status.
@@ -324,19 +331,7 @@ func (s IndexerSearchStatus) MarshalJSON() ([]byte, error) {
 		LastMS    *int64 `json:"lastMs,omitempty"`
 		LastError string `json:"lastError,omitempty"`
 	}
-	return json.Marshal(searchStatus{
-		IndexerID: s.IndexerID,
-		Indexer:   s.Indexer,
-		Status:    s.Status,
-		Results:   s.Results,
-		MS:        s.MS,
-		Reason:    s.Reason,
-		Error:     s.Error,
-		Kind:      s.Kind,
-		MedianMS:  s.MedianMS,
-		LastMS:    s.LastMS,
-		LastError: s.LastError,
-	})
+	return json.Marshal(searchStatus(s))
 }
 
 // SourceResolveResult is the full response envelope from sources.resolve (#733).
@@ -350,6 +345,10 @@ type SourceResolveResult struct {
 	Pending    []IndexerRef          `json:"pending,omitempty"`
 	SearchID   string                `json:"searchId,omitempty"`
 	Done       *bool                 `json:"done,omitempty"`
+	// ProbeSkipped reports that a release_files listing ran without the
+	// content probe (SkipProbe was honoured). Absent means the probe ran or
+	// the host does not support SkipProbe.
+	ProbeSkipped bool `json:"probeSkipped,omitempty"`
 }
 
 // MarshalJSON emits the debrid policy or the candidate response envelope.
@@ -365,17 +364,19 @@ func (r SourceResolveResult) MarshalJSON() ([]byte, error) {
 		cands = []SourceCandidate{}
 	}
 	wire := struct {
-		Candidates []SourceCandidate      `json:"candidates"`
-		CachedOnly *bool                  `json:"cachedOnly,omitempty"`
-		Indexers   *[]IndexerSearchStatus `json:"indexers,omitempty"`
-		Pending    *[]IndexerRef          `json:"pending,omitempty"`
-		SearchID   string                 `json:"searchId,omitempty"`
-		Done       *bool                  `json:"done,omitempty"`
+		Candidates   []SourceCandidate      `json:"candidates"`
+		CachedOnly   *bool                  `json:"cachedOnly,omitempty"`
+		Indexers     *[]IndexerSearchStatus `json:"indexers,omitempty"`
+		Pending      *[]IndexerRef          `json:"pending,omitempty"`
+		SearchID     string                 `json:"searchId,omitempty"`
+		Done         *bool                  `json:"done,omitempty"`
+		ProbeSkipped bool                   `json:"probeSkipped,omitempty"`
 	}{
-		Candidates: cands,
-		CachedOnly: r.CachedOnly,
-		SearchID:   r.SearchID,
-		Done:       r.Done,
+		Candidates:   cands,
+		CachedOnly:   r.CachedOnly,
+		SearchID:     r.SearchID,
+		Done:         r.Done,
+		ProbeSkipped: r.ProbeSkipped,
 	}
 	if r.Indexers != nil {
 		s := r.Indexers
@@ -397,13 +398,22 @@ type ReleaseMember struct {
 	Stored bool   `json:"stored,omitempty"`
 }
 
+// UsenetMissingFile identifies a posted file with missing articles.
+type UsenetMissingFile struct {
+	Index   int    `json:"index"`
+	Path    string `json:"path"`
+	Missing int    `json:"missing"`
+}
+
 // UsenetCheckResult reports the sampled article availability verdict for one
 // Usenet NZB release (usenet_check).
 type UsenetCheckResult struct {
 	Available bool `json:"available"`
 	Checked   int  `json:"checked"`
 	Missing   int  `json:"missing"`
-	// Cached is true when this verdict came from Ether's bounded per-NZB
+	// MissingFiles attributes confirmed article misses to NZB document indices.
+	MissingFiles []UsenetMissingFile `json:"missingFiles,omitempty"`
+	// Cached is true when this verdict came from Ether's bounded Usenet
 	// cache (including a recorded playback failure) rather than a fresh
 	// NNTP check on this call.
 	Cached bool `json:"cached,omitempty"`
@@ -458,12 +468,14 @@ type SourceCandidate struct {
 	NZBURL     string `json:"nzbUrl,omitempty"`
 	NZBRef     string `json:"nzbRef,omitempty"`
 	TorrentRef string `json:"torrentRef,omitempty"`
-	// FileIndex selects a zero-based entry in the torrent provider file list; nil uses video selection.
-	FileIndex *int   `json:"fileIndex,omitempty"`
-	Title     string `json:"title,omitempty"`
-	Size      int64  `json:"size,omitempty"`
-	Seeders   int    `json:"seeders,omitempty"`
-	Cached    bool   `json:"cached,omitempty"`
+	// FileIndex selects a zero-based torrent provider or NZB document entry.
+	FileIndex *int `json:"fileIndex,omitempty"`
+	// File selects a posted Usenet file by name for a check or playback.
+	File    string `json:"file,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Size    int64  `json:"size,omitempty"`
+	Seeders int    `json:"seeders,omitempty"`
+	Cached  bool   `json:"cached,omitempty"`
 	// CachedBy lists the configured debrid services holding this torrent in
 	// acquisition order (or the service that served debrid_acquire); omitted when uncached.
 	CachedBy  []DebridServiceRef `json:"cachedBy,omitempty"`

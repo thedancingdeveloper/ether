@@ -950,6 +950,23 @@ export const descriptors: Descriptor<SettingsSchemaMeta>[] = [
                 step: 1,
               },
               {
+                key: "pauseReleaseMinutes",
+                label: {
+                  source: "Release paused transcodes after",
+                },
+                help: {
+                  source:
+                    "Minutes before a paused video stream frees its encoder. The player can resume from the same place when an encoder is available. 0 uses 15 minutes.",
+                },
+                kind: "number",
+                min: 0,
+                max: 1440,
+                step: 1,
+                unit: {
+                  source: "min",
+                },
+              },
+              {
                 key: "throttleSeconds",
                 label: {
                   source: "Throttle buffer (seconds)",

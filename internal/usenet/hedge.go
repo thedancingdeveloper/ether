@@ -326,6 +326,7 @@ func (f *Fetcher) startHedge(ctx context.Context, id string, groups []string, pr
 			if hint != nil {
 				hint.Hit(target.key)
 			}
+			core.ReleaseEvidenceFrom(hctx).NoteHost(target.cfg.Host)
 			target.hedgeWins.Add(1)
 			out <- hedgeResult{part: part}
 			return

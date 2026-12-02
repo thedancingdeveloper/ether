@@ -650,6 +650,12 @@ func (s *Service) LibraryItems(ctx context.Context, viewer *core.Viewer, device 
 			return core.Page{}, core.ErrNotFound
 		}
 		if lib.Source == core.LibraryPlugin {
+			if q.IndexedOnly && q.CatalogueOnly {
+				return core.Page{Items: []core.Title{}, TotalExact: true}, nil
+			}
+			if q.IndexedOnly && q.Filter.Group != nil {
+				return core.Page{}, core.ErrNotAvailable
+			}
 			// A catalogue (TMDB) person is credited on no plugin item: plugin
 			// people carry their own ids. Answer empty instead of the whole
 			// library, which put every audiobook on an actor's page and merged
@@ -814,6 +820,11 @@ func (s *Service) LibraryItems(ctx context.Context, viewer *core.Viewer, device 
 		return core.Page{}, err
 	} else if ok {
 		return page, nil
+	} else if q.IndexedOnly {
+		if !q.Recursive && len(q.Types) != 0 && !containsMediaType(q.Types, library.Type) {
+			return core.Page{Items: []core.Title{}, TotalExact: true}, nil
+		}
+		return core.Page{}, core.ErrNotAvailable
 	} else if stored != nil && stored.Source == core.LibraryCollection && !expand && !indexedBrowseQuery(library, q) {
 		// A sort or request shape SQL cannot page uses the bounded
 		// in-process walk; an indexed page already returned above.
@@ -1571,10 +1582,34 @@ func (s *Service) allowTitlesWithParents(ctx context.Context, v *core.User, titl
 // reads; a title availability judges on its facts is read in full. Nil,
 // nil when the request or the catalogue cannot (read the titles in full).
 func (s *Service) artworkRows(ctx context.Context, v *core.User, keys []core.RatingKey) (map[core.RatingKey]core.Title, error) {
-	if s.d.ArtworkRows == nil || frontend.ArtworkRowsFrom(ctx) == nil {
+	memo := frontend.ArtworkRowsFrom(ctx)
+	if s.d.ArtworkRows == nil || memo == nil {
 		return nil, nil
 	}
-	return s.policyRows(ctx, v, keys, 0, s.d.ArtworkRows)
+	var known map[core.RatingKey]core.Title
+	missing := make([]core.RatingKey, 0, len(keys))
+	for _, key := range keys {
+		title, ok := memo.Get(key)
+		if !ok {
+			missing = append(missing, key)
+			continue
+		}
+		if known == nil {
+			known = make(map[core.RatingKey]core.Title)
+		}
+		known[key] = title
+	}
+	if len(missing) == 0 {
+		return known, nil
+	}
+	rows, err := s.policyRows(ctx, v, missing, 0, s.d.ArtworkRows)
+	if err != nil || rows == nil {
+		return rows, err
+	}
+	for key, title := range known {
+		rows[key] = title
+	}
+	return rows, nil
 }
 
 // visibilityRows keeps synthetic seasons and non-catalogue keys on their
@@ -1689,7 +1724,11 @@ func (s *Service) PageArtworkTitles(ctx context.Context, viewer *core.Viewer, ke
 				loaded = append(loaded, title)
 			}
 		}
-		allowedList, err := s.allowTitles(ctx, v, loaded)
+		readParents := s.d.ParentTitles
+		if frontend.ExportTitlesOnly(ctx) && s.d.CachedGetMany != nil {
+			readParents = s.d.CachedGetMany
+		}
+		allowedList, err := s.allowTitlesWithParents(ctx, v, loaded, readParents)
 		if err != nil {
 			return nil, err
 		}
@@ -2015,17 +2054,33 @@ const maxRootWindow = 4000
 // own requested prefix up to maxRootWindow, from its indexed page. Merging
 // those prefixes gives the first maxRootWindow results in the requested order.
 func (s *Service) rootWindow(ctx context.Context, v *core.User, device core.Device, q frontend.ItemQuery) (core.Page, error) {
+	if q.IndexedOnly && q.Offset >= maxRootWindow {
+		return core.Page{}, core.ErrNotAvailable
+	}
 	inner := q
 	inner.Offset = 0
 	_, inner.Limit = paging.Bounds(maxRootWindow, q.Offset, q.Limit)
 	all := []core.Title{}
-	total := 0
+	total, exact := 0, true
+	types := map[core.MediaType]bool{}
+	add := func(page core.Page, typ core.MediaType) {
+		all = append(all, page.Items...)
+		total += page.Total
+		// The same title can belong to several libraries of the same
+		// media type. Their sum is an estimate unless those sets are disjoint.
+		exact = exact && page.TotalExact && (!types[typ] || page.Total == 0)
+		types[typ] = types[typ] || page.Total > 0
+	}
 	if s.d.PluginLibraries != nil {
 		views, err := s.storedViews(ctx, v)
 		if err != nil {
 			return core.Page{}, err
 		}
 		for _, view := range views {
+			if q.IndexedOnly && ((q.CatalogueOnly && view.PluginID != "") || (len(q.UnservedTypes) != 0 && view.PluginID == "") ||
+				(view.PluginID != "" && q.Filter.Group != nil)) {
+				continue
+			}
 			libQuery := inner
 			if view.KindKey == "" && len(q.Types) > 0 {
 				libQuery.Types = nil
@@ -2042,8 +2097,7 @@ func (s *Service) rootWindow(ctx context.Context, v *core.User, device core.Devi
 			if err != nil {
 				return core.Page{}, err
 			}
-			all = append(all, page.Items...)
-			total += page.Total
+			add(page, view.Type)
 		}
 	} else {
 		for _, lib := range s.libraries() {
@@ -2068,21 +2122,31 @@ func (s *Service) rootWindow(ctx context.Context, v *core.User, device core.Devi
 			if err != nil {
 				return core.Page{}, err
 			}
-			all = append(all, page.Items...)
-			total += page.Total
+			add(page, lib.Type)
 		}
+	}
+	if q.IndexedOnly {
+		keys := make(map[core.RatingKey]bool, len(all))
+		all = slices.DeleteFunc(all, func(title core.Title) bool {
+			seen := keys[title.Key]
+			keys[title.Key] = true
+			return seen
+		})
 	}
 	if err := s.sortTitles(ctx, all, q); err != nil {
 		return core.Page{}, err
 	}
 	start, end := paging.Bounds(min(len(all), inner.Limit), q.Offset, q.Limit)
-	return core.Page{Items: all[start:end], Total: total}, nil
+	return core.Page{Items: all[start:end], Total: total, TotalExact: q.IndexedOnly && exact}, nil
 }
 
 // searchWindowMin is the smallest candidate window a search reads.
 const searchWindowMin = 100
 
 func (s *Service) Search(ctx context.Context, viewer *core.Viewer, device core.Device, query string, q frontend.ItemQuery) (frontend.SearchPage, error) {
+	// The client search endpoint returns local matches and any completed
+	// supplements. Its plugin and description branches share that budget.
+	ctx = core.WithLocalResponse(ctx)
 	page, _, err := s.search(ctx, viewer, device, query, q, false)
 	return page, err
 }
@@ -2092,7 +2156,7 @@ func (s *Service) Search(ctx context.Context, viewer *core.Viewer, device core.D
 // a title, franchise or person the query names, in the catalogue or a
 // plugin library.
 func (s *Service) search(ctx context.Context, viewer *core.Viewer, device core.Device, query string, q frontend.ItemQuery, unified bool) (outPage frontend.SearchPage, outConfident bool, outErr error) {
-	ctx = core.WithCatalogViewer(core.WithExplicitSearch(ctx), viewer)
+	ctx = core.WithCatalogViewer(core.WithExplicitSearch(s.NoProviderWait(ctx)), viewer)
 	if core.SearchClientFrom(ctx) == "" && device.ID != "" {
 		ctx = core.WithSearchClient(ctx, device.ID)
 	}
@@ -2173,6 +2237,11 @@ func (s *Service) search(ctx context.Context, viewer *core.Viewer, device core.D
 	// The candidate window grows with the page asked for, so a first page
 	// of search results does not load and hydrate a thousand titles.
 	window := min(max(2*end, searchWindowMin), 1000)
+	if core.SearchLocalOnly(ctx) && core.IsShortSearch(query) && q.Sort == "" && v.IsOwner {
+		// Type-ahead keeps four pages of rank keys. Reserve one extra
+		// page for gaps before the frontend's final visibility pass.
+		window = min(window, end+frontend.TypeAheadMaxCards)
+	}
 	// The window is ranked and filtered here, so the catalogue returns it
 	// as rows with the facts the filters read; only the page is read in full.
 	ctx, pending := core.WithSearchPending(ctx)
@@ -2180,9 +2249,11 @@ func (s *Service) search(ctx context.Context, viewer *core.Viewer, device core.D
 	if cand != nil {
 		findCtx = core.WithSearchCandidates(ctx, cand)
 	}
-	// Title search answers from the catalogue Ether holds: a provider's
-	// live search (TMDB) still runs, detached, and answers the next search.
-	findCtx = s.NoProviderWait(findCtx)
+	// Silo's catalogue requests carry no submitted-search signal. Give a
+	// longer first-page query a small provider allowance on a cold miss.
+	if s.d.Protocol == "silo" && offset == 0 && !core.IsShortSearch(query) {
+		findCtx = core.WithColdSearch(findCtx)
+	}
 	// Plugin libraries are searched alongside the catalogue, never after
 	// it, and never wait on a plugin's remote catalogue: what a plugin is
 	// still fetching arrives on the next ask (SearchPage.Pending).

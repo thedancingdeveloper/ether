@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/admin"
 	"github.com/braedonsaunders/ether/internal/clusterplayback"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/plextv"
@@ -42,9 +44,14 @@ func (a *App) runPublicRole(ctx context.Context) error {
 			return errors.New("public delivery certificate is not ready")
 		}
 	}
+	if cfg.Server.NodeRoles.Has(config.RoleServer) {
+		if err := a.catalog.PrepareSearch(ctx); err != nil {
+			return fmt.Errorf("prepare search: %w", err)
+		}
+	}
 	front := a.opts.front
 	if front == nil {
-		front = newFrontDoor(a.tracker, a.log.With("component", "frontdoor"))
+		front = newFrontDoorWithProxyAuth(a.tracker, a.log.With("component", "frontdoor"), a.proxyAuth)
 		defer front.close()
 	}
 	a.front.Store(front)
@@ -124,7 +131,6 @@ func (a *App) publicRoleHandler() http.Handler {
 }
 func (a *App) startServerWorkers(ctx context.Context, g *backgroundGroup) {
 	g.start(func() { a.catalog.FinishStartup(ctx) })
-	a.catalog.WarmSearch(ctx)
 	// Every node that serves search keeps its own long-tail index.
 	g.start(func() { a.catalog.RunTail(ctx) })
 	g.start(func() { a.cluster.RunAsLeader(ctx, "catalogue sync", a.catalog.Run) })
@@ -161,6 +167,7 @@ func (a *App) connectServerHooks() {
 	a.closers = append(a.closers, a.cfg.Close)
 }
 func (a *App) applyServerConfig(c config.Config) {
+	c = admin.RuntimeSourceConfig(c)
 	a.tmdb.UpdateConfig(c.Catalog)
 	a.catalog.UpdateConfig(c.Catalog)
 	a.llm.UpdateConfig(c.LLM)

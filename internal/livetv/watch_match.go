@@ -727,7 +727,7 @@ func (s *Service) WatchCandidatesQuery(ctx context.Context, u *core.User, q Watc
 	}
 
 	// Step 2a: Read the guide only for targeted channels over the event window.
-	targetedProgs, err := s.programmesForKeys(ctx, targetedGuide, q.From, q.Until)
+	targetedProgs, err := s.programmesForKeys(ctx, targetedGuide, q.From, q.Until, false)
 	if err != nil {
 		return nil, "", err
 	}

@@ -322,6 +322,27 @@ func TestFrontendLiveTVHonoursPerAppVisibility(t *testing.T) {
 	channelGUID, _ := ids.StringGUID(ids.Channel, c.ID)
 	now := time.Now().UTC()
 	q := frontend.LiveGuideQuery{From: now, Until: now.Add(2 * time.Hour)}
+	requireLineup := func(facade surfaceLiveTV, want int) {
+		t.Helper()
+		lineupCtx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		for {
+			rows, err := facade.Channels(lineupCtx, owner)
+			// Visibility can advertise Live TV while the virtual guide is
+			// preparing. Once ready, the lineup must still match exactly.
+			if want == 0 || !errors.Is(err, core.ErrPreparing) {
+				if err != nil || len(rows) != want {
+					t.Fatalf("%q lineup: got %v, %v, want %d channels", facade.surface, rows, err, want)
+				}
+				return
+			}
+			select {
+			case <-lineupCtx.Done():
+				t.Fatalf("%q lineup still preparing: %v", facade.surface, lineupCtx.Err())
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
 	for _, app := range []string{"", "jellyfin", "emby", "silo", "xtream", "m3u"} {
 		want := 1
 		if app == "jellyfin" || app == "xtream" {
@@ -329,9 +350,7 @@ func TestFrontendLiveTVHonoursPerAppVisibility(t *testing.T) {
 		}
 		facade := surfaceLiveTV{app: a, surface: app}
 		requireLiveTVAvailability(t, facade, owner, want == 1)
-		if rows, err := facade.Channels(ctx, owner); err != nil || len(rows) != want {
-			t.Fatalf("%q lineup: %v %v", app, rows, err)
-		}
+		requireLineup(facade, want)
 		if _, err := facade.ResolveChannelGUID(ctx, owner, channelGUID); (err == nil) != (want == 1) {
 			t.Fatalf("%q resolve: %v", app, err)
 		}
@@ -356,9 +375,11 @@ func TestFrontendLiveTVHonoursPerAppVisibility(t *testing.T) {
 		if got := facade.VisibleTo(ctx, owner); got != offer {
 			t.Fatalf("offer %v: visibility %v", offer, got)
 		}
-		if rows, err := facade.Channels(ctx, owner); err != nil || (len(rows) != 0) != offer {
-			t.Fatalf("offer %v: lineup %v, %v", offer, rows, err)
+		want := 0
+		if offer {
+			want = 1
 		}
+		requireLineup(facade, want)
 	}
 	if err := a.livetv.DeleteChannel(ctx, c.ID); err != nil {
 		t.Fatal(err)

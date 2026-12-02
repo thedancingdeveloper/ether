@@ -25,6 +25,7 @@ func validPlexTranscodeID(id string) bool {
 }
 
 func (b *Broker) planPlexAdmission(ctx context.Context, req frontend.PlanRequest, admit func(context.Context) (PlanAdmission, error)) (frontend.PlayPlan, error) {
+	requested := b.deps.Now()
 	if !validPlexTranscodeID(req.Intent.ClientSessionID) || req.Device.ID == "" || req.Item == 0 || req.Viewer == nil {
 		return frontend.PlayPlan{}, core.ErrNotAvailable
 	}
@@ -45,6 +46,8 @@ func (b *Broker) planPlexAdmission(ctx context.Context, req frontend.PlanRequest
 	}
 	req.Viewer = confirmed
 	if !b.reservePlan(req.Viewer.ID) {
+		req.Caps.Protocol = req.Protocol
+		b.recordPlanLimit(req.Viewer, &core.Title{Key: req.Item}, req.Caps, requested)
 		return frontend.PlayPlan{}, core.ErrStreamLimit
 	}
 	defer b.releasePlanReservation(req.Viewer.ID)

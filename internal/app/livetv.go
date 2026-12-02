@@ -12,11 +12,15 @@ import (
 	"github.com/braedonsaunders/ether/internal/egress"
 	"github.com/braedonsaunders/ether/internal/livetv"
 	"github.com/braedonsaunders/ether/internal/markers"
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 	"github.com/braedonsaunders/ether/internal/playback"
 	"github.com/braedonsaunders/ether/internal/plexguide"
 )
 
 func (a *App) buildLiveTV() error {
+	if !a.cfg.OperatorPolicy().Allows(operatorpolicy.LiveTV) {
+		return nil
+	}
 	if err := a.buildOnAir(); err != nil {
 		return err
 	}
@@ -36,7 +40,7 @@ func (a *App) buildLiveTV() error {
 	if a.tmdb != nil {
 		imageURL = a.tmdb.ImageURL
 	}
-	svc, err := livetv.New(livetv.Options{ActivityChanged: a.onair.SetEnabled, SessionsChanged: a.notifySessionsChanged, SessionExpired: func(playID string) {
+	svc, err := livetv.New(livetv.Options{OperatorPolicy: a.cfg.OperatorPolicy(), ActivityChanged: a.onair.SetEnabled, SessionsChanged: a.notifySessionsChanged, SessionExpired: func(playID string) {
 		if playID == "" || a.frontends == nil || a.frontends.broker == nil {
 			return
 		}
@@ -102,19 +106,21 @@ func (a *App) buildLiveTV() error {
 	svc.SetOnChange(func() {
 		a.frontends.notifyLiveLineup(0)
 	})
+	a.subscribeLiveTVConfig(svc)
+	a.onair.SetEnabled(svc.Enabled())
+	a.closers = append(a.closers, func() { svc.Close() })
+	return nil
+}
+
+func (a *App) subscribeLiveTVConfig(svc *livetv.Service) {
 	var offered atomic.Bool
 	offered.Store(a.cfg.Read().LiveTV.AppsOffered())
 	a.cfg.Subscribe(func(cfg config.Config) {
 		if next := cfg.LiveTV.AppsOffered(); offered.Swap(next) != next {
 			a.frontends.notifyLiveLineup(0)
 		}
-		if err := svc.RefreshGuide(context.Background()); err != nil {
-			a.log.Warn("live guide configuration refresh failed", "error", err)
-		}
+		svc.RequestGuideRefresh()
 	})
-	a.onair.SetEnabled(svc.Enabled())
-	a.closers = append(a.closers, func() { svc.Close() })
-	return nil
 }
 
 // liveTVInputUser supplies source identity only after admin auth has admitted

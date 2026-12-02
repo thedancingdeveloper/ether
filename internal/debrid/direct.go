@@ -136,6 +136,9 @@ func (s *Service) DirectPayload(ctx context.Context, rel core.Release) ([]byte, 
 	}
 	base := Payload{Key: payloadKey(rel), ReleaseID: rel.ID, Kind: KindHTTP, Link: rel.StreamURL, URL: rel.StreamURL,
 		PluginStream: rel.PluginStream, StreamProvider: rel.StreamProvider, Headers: rel.StreamHeaders, Origin: rel.StreamOrigin, Release: rel.Name, Target: rel.Target}
+	if err := s.checkMediaPaused("", base.URL); err != nil {
+		return nil, err
+	}
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(pctx, http.MethodGet, rel.StreamURL, nil)
@@ -145,8 +148,19 @@ func (s *Service) DirectPayload(ctx context.Context, rel core.Release) ([]byte, 
 	req.Header.Set("Range", "bytes=0-0")
 	req.Header.Set("User-Agent", httpclient.UserAgent())
 	s.direct.init()
-	resp, err := s.directRequest(s.direct.primary, prepareDirect(req, base), base)
+	client := *s.direct.primary
+	previous := client.CheckRedirect
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if err := s.checkMediaPaused("", next.URL.String()); err != nil {
+			return err
+		}
+		return previous(next, via)
+	}
+	resp, err := s.directRequest(&client, prepareDirect(req, base), base)
 	if err != nil {
+		if errors.Is(err, ErrRateLimited) {
+			return nil, sanitize(err)
+		}
 		if errors.Is(err, core.ErrStreamLimit) {
 			return nil, err
 		}
@@ -158,6 +172,10 @@ func (s *Service) DirectPayload(ctx context.Context, rel core.Release) ([]byte, 
 			return nil, fmt.Errorf("debrid: stream from %s did not answer in time: %w: %w", link.Host, core.ErrSourceUnavailable, core.ErrPrepareSlow)
 		}
 		return nil, fmt.Errorf("debrid: stream from %s: %w: %v", link.Host, core.ErrSourceUnavailable, sanitize(err))
+	}
+	if err := s.pauseDirectMedia(base.URL, resp); err != nil {
+		resp.Body.Close()
+		return nil, err
 	}
 	defer drain(resp)
 	host := link.Host

@@ -31,7 +31,6 @@ var sectionScopes = map[string]Scope{
 	"posters":        Shared,
 	"sharedCache":    Shared,
 	"availability":   Shared,
-	"usenet":         Shared,
 	"indexers":       Shared,
 	"clientIdentity": Shared, // one wire identity for every node
 	"prowlarr":       Shared, // one connection, and the indexers it syncs, for the cluster
@@ -39,6 +38,7 @@ var sectionScopes = map[string]Scope{
 	"catalog":        Shared,
 	"resolver":       Shared,
 	"quality":        Shared,
+	"discMenus":      Local, // optional runtime and installed files belong to this node
 	"trakt":          Shared,
 	"simkl":          Shared,
 	"mdblist":        Shared,
@@ -156,6 +156,7 @@ var mixedSections = map[string]map[string]Scope{
 		"hwAccel":                Local,
 		"vaapiDevice":            Local,
 		"tempDir":                Local,
+		"pauseReleaseMinutes":    Local,
 		"maxTranscodes":          Local, // sized to this node's hardware
 		"remoteMaxBitrateKbps":   Shared,
 		"remoteUploadBudgetKbps": Shared,
@@ -202,6 +203,21 @@ var mixedSections = map[string]map[string]Scope{
 		"resolverCommand": Local,
 		"resolverArgs":    Local,
 		"resolverTimeout": Local,
+	},
+	"usenet": {
+		// The accounts, their routing and repair are one decision for the
+		// cluster (each node gets its share of the connections).
+		"providers":     Shared,
+		"repair":        Shared,
+		"minIdle":       Shared,
+		"loadMode":      Shared,
+		"releaseHealth": Shared,
+		// How many articles a stream fetches at once follows this node's
+		// network.
+		"readAheadParallel":    Local,
+		"readParallel":         Local,
+		"prefetchParallel":     Local,
+		"prefetchSharePercent": Local,
 	},
 	"debrid": {
 		// The owner's accounts and acceptance policy are one decision for
@@ -319,6 +335,10 @@ func syncDerived(c *Config) {
 	}
 	c.Catalog.ReleaseMode = c.Availability.ModeFor("movie")
 	c.Catalog.HomeReleaseOffsetDays = c.Availability.HomeReleaseOffsetDays
+	c.LLM.BuiltIn = false
+	if c.LLM.HasOwnerChatSettings() {
+		c.LLM.OwnerConfigured = true
+	}
 }
 
 func fromDoc(doc map[string]any) (Config, error) {

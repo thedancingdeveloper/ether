@@ -455,8 +455,22 @@ func (s *Server) applyDeviceProfile(pr *Request, t *frontend.Title, ps *frontend
 			return &profileDecisionError{direct: textDirectPlayDisable, code: 2003, message: "File is unplayable. DoVi (Profile 5) color space is not supported."}
 		}
 		if resolvedPlayerProfile(pr) != "Generic" {
+			// Profile-extra codec directives append to the named player's
+			// built-in target; they are not a complete replacement for it.
+			// Keep that merged output contract for MDE too. In particular,
+			// Plex for Roku advertises AV1 as an appended HLS target while
+			// Roku-7.x supplies the baseline H.264 target. Treating the raw
+			// append as the whole target makes an H.264 source transcode
+			// instead of being copied.
+			if target != nil && target.video != "" {
+				p.caps.TranscodeVideoCodecs = splitList(target.video)
+			}
 			applyExtraTranscodeTargetLimits(pr.ProfileExtra, p.protocol, target, ps.Info, p)
-			if p.protocol == frontend.ProtocolHTTP && strings.EqualFold(pr.Platform, "Roku") {
+			if strings.EqualFold(pr.Platform, "Roku") {
+				// MDE requests carry only profile deltas. The named Roku target is
+				// still the output contract for both progressive and HLS delivery:
+				// Roku-7.x HLS permits AAC/MP3, not E-AC-3. Leaving HLS unrestricted
+				// copied Atmos E-AC-3 into MPEG-TS that Roku fetched and then rejected.
 				applyMDEAudioTarget(extendDeviceProfile(rule, pr.ProfileExtra), target, p)
 			}
 			return nil

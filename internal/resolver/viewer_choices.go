@@ -377,11 +377,8 @@ func (s *Service) ViewerChoiceSummary(_ context.Context, viewer *core.Viewer, ti
 	if vc, ok := s.ViewerChoiceFor(viewer.ID, title.Key); ok && vc.Scope == "title" && vc.Release.ID != "" {
 		active := !s.isBadRelease(vc.Release) && !s.recentlyFailedRelease(vc.Release) && !s.rejectedFor(title.Key, vc.Release)
 		label := VersionProfileLabel(vc.Profile)
-		if label == "" {
-			label = qualityPhrase(vc.Release.Info)
-		}
-		if label == "" {
-			label = strings.TrimSpace(vc.Release.Name)
+		if label == "" || releaseparse.DiscSourceLabel(vc.Release, "") != "" {
+			label = releaseparse.VersionQualityLabel(vc.Release)
 		}
 		return &core.ViewerChoiceSummary{
 			Scope:     "title",

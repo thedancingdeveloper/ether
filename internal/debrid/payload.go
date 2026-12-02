@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/archive"
+	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 )
 
@@ -60,6 +61,7 @@ type Payload struct {
 	Link      string    `json:"link,omitempty"`      // provider-side file link (RD/AllDebrid), unrestricted on demand
 	URL       string    `json:"url,omitempty"`       // last direct download URL
 	Expires   time.Time `json:"expires,omitempty"`   // when URL should be regenerated
+	noCache   bool      // link is only valid for the active source
 	// OnReplayEdge records that URL stands on a CDN edge the engine moved
 	// the link to (resumeOnAnotherEdge), not on the host the provider
 	// signed. Media reads on such a link refuse redirects: a followed hop
@@ -86,6 +88,9 @@ func IsPayload(b []byte) bool { return bytes.HasPrefix(b, []byte(payloadMagic)) 
 
 // Encode serializes p with the payload prefix.
 func (p Payload) Encode() []byte {
+	if p.noCache {
+		p.URL, p.Link = "", ""
+	}
 	body, _ := json.Marshal(p)
 	return append([]byte(payloadMagic), body...)
 }
@@ -98,6 +103,11 @@ func DecodePayload(b []byte) (Payload, error) {
 	var p Payload
 	if err := json.Unmarshal(b[len(payloadMagic):], &p); err != nil {
 		return Payload{}, fmt.Errorf("debrid: corrupt payload: %w", err)
+	}
+	// Earlier Debridge descriptors saved the provider link twice and
+	// used an assumed expiry. Keep the file identity for a fresh resolve.
+	if p.Kind == config.DebridDebridge && p.Link != "" {
+		p.URL, p.Link, p.Expires = "", "", time.Time{}
 	}
 	if p.Size <= 0 || (p.InfoHash == "" && !(p.IsDirect() && p.Link != "")) {
 		return Payload{}, errors.New("debrid: incomplete payload")

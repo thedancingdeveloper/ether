@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/braedonsaunders/ether/internal/frontend"
 )
 
 func TestTimelineProgressDoesNotBlockOnOwnerLock(t *testing.T) {
@@ -79,5 +81,44 @@ func TestPlayRequestSettingsDiff(t *testing.T) {
 	diff := a.settingsDiff(b)
 	if !slices.Contains(diff, "sessionID") || !slices.Contains(diff, "audioSel") || len(diff) != 2 {
 		t.Fatalf("settingsDiff = %v, want [sessionID audioSel]", diff)
+	}
+}
+
+func TestPlayRequestFreshSessionRebindChecksProfile(t *testing.T) {
+	limits := &frontend.ClientCaps{MaxBitrateKbps: 8_000}
+	base := playRequest{
+		client:       requestClient{product: "Plex for Android", platform: "Android"},
+		caps:         frontend.ClientCaps{Product: "Plex for Android", Platform: "Android", MaxBitrateKbps: 8_000},
+		sourceLimits: limits,
+		key:          42,
+		sessionID:    "fresh",
+		protocol:     "hls",
+	}
+	if !base.sameReboundSettings(base) {
+		t.Fatal("identical fresh-session settings did not match")
+	}
+
+	for _, tc := range []struct {
+		name   string
+		change func(*playRequest)
+		want   string
+	}{
+		{"client", func(p *playRequest) { p.client.product = "Plex Web" }, "client"},
+		{"caps", func(p *playRequest) { p.caps.Platform = "Chrome" }, "caps"},
+		{"source limits", func(p *playRequest) { p.sourceLimits = &frontend.ClientCaps{MaxBitrateKbps: 4_000} }, "sourceLimits"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := base
+			tc.change(&changed)
+			if !base.sameSettings(changed) {
+				t.Fatal("ordinary start matching unexpectedly includes profile-only fields")
+			}
+			if base.sameReboundSettings(changed) {
+				t.Fatal("fresh-session rebind accepted changed profile data")
+			}
+			if diff := base.reboundSettingsDiff(changed); !slices.Contains(diff, tc.want) {
+				t.Fatalf("rebound diff = %v, want %q", diff, tc.want)
+			}
+		})
 	}
 }

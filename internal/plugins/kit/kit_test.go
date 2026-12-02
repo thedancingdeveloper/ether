@@ -627,3 +627,58 @@ func TestCheckDebridCacheHintsRoute(t *testing.T) {
 		})
 	}
 }
+
+// A plugin with only debrid_cache_hints_search is held to the same route
+// check as one with debrid_cache_hints, under the search-time deadline: a
+// handler that takes a second, past Play's 500 ms, passes.
+func TestCheckDebridCacheHintsSearchRoute(t *testing.T) {
+	for name, handler := range map[string]string{
+		"answers":    `return { status: 200, body: JSON.stringify({ cached: {} }) };`,
+		"one second": `const end = Date.now() + 1000; while (Date.now() < end) {} return { status: 200, body: JSON.stringify({ cached: {} }) };`,
+		// The search fixture's X-Ether-Deadline carries milliseconds, as in
+		// production; a whole-second header fails the route.
+		"milliseconds": `var dl = ((req && req.headers) || {})["X-Ether-Deadline"] || ""; if (!/\.\d{3}Z$/.test(dl)) { return { status: 500, body: JSON.stringify({ error: { code: "bad_deadline", message: "X-Ether-Deadline without milliseconds: " + dl } }) }; } return { status: 200, body: JSON.stringify({ cached: {} }) };`,
+		"unanswered":   "",
+	} {
+		answers := handler != ""
+		t.Run(name, func(t *testing.T) {
+			manBytes, files := baseGoodFiles()
+			var man map[string]any
+			if err := json.Unmarshal(manBytes, &man); err != nil {
+				t.Fatal(err)
+			}
+			eth := man["ether"].(map[string]any)
+			eth["kind"] = "integration"
+			eth["capabilities"] = []string{"list_source", "subtitles", "markers", "events", "ui", "tools", "debrid_cache_hints_search"}
+			contrib := eth["contributes"].(map[string]any)
+			delete(contrib, "rankingSteps")
+			delete(contrib, "ruleConditions")
+			contrib["integration"] = map[string]any{"category": "Downloads", "adds": []string{"Cache hints"}, "connect": "none"}
+			js := string(files["dist/plugin.js"])
+			js = js[:strings.Index(js, "function rank_key")]
+			if answers {
+				js = strings.Replace(js, `if (p === "/ether/event") {`, `if (p === "/ether/debrid/hints") { `+handler+` }
+  if (p === "/ether/event") {`, 1)
+			}
+			files["dist/plugin.js"] = []byte(js)
+			mutManBytes, _ := json.MarshalIndent(man, "", "  ")
+			pkg, err := FromFiles(mutManBytes, files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rep := Check(context.Background(), pkg)
+			if answers {
+				if !rep.OK {
+					t.Fatalf("expected Check to pass:\n%s", rep.Text())
+				}
+				return
+			}
+			for _, iss := range rep.Errors {
+				if iss.Rule == "routes" && iss.Field == "/ether/debrid/hints" {
+					return
+				}
+			}
+			t.Fatalf("expected a routes error for /ether/debrid/hints, got:\n%s", rep.Text())
+		})
+	}
+}

@@ -34,7 +34,7 @@ func (c *Catalog) readShowOrders(ctx context.Context, keys []core.RatingKey) (ma
 	// Projection, inherited policy and receipt admission can all ask for the
 	// same order. Fetch only misses, in a batch, and keep facts for this read.
 	key := fmt.Sprintf("catalog:show-orders:%p:%d:%d:%t:%t", c, c.writeGen.Load(),
-		core.CatalogViewerID(ctx), core.CatalogViewerRestricted(ctx), core.ExplicitSearch(ctx))
+		core.CatalogViewerID(ctx), core.CatalogViewerRestricted(ctx), core.DiscoveryRulesWaived(ctx))
 	memo, _ := reqmemo.Do(ctx, key, func() (*requestShowOrders, error) {
 		return &requestShowOrders{byKey: make(map[core.RatingKey]showOrder)}, nil
 	})
@@ -386,7 +386,7 @@ func (c *Catalog) orderedEpisodePage(ctx context.Context, show *core.Title, orde
 	if scheduled {
 		dateFilter = scopedAirAfter
 	}
-	q := ` FROM scoped_episodes e JOIN catalog_titles t ON t.key=e.key WHERE t.adult=0` + filter + ` AND ` + dateFilter
+	q := scopedEpisodeTitles + ` WHERE t.key=e.key AND t.adult=0` + filter + ` AND ` + dateFilter
 	args = append(args, now.Unix(), date)
 	if err := c.db.QueryRowContext(ctx, scope+`SELECT count(*)`+q, args...).Scan(&out.Total); err != nil {
 		return out, err

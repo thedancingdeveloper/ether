@@ -179,6 +179,7 @@ func (e *Engine) CheckRelease(ctx context.Context, releaseID string, nzbData []b
 				if res.out.err != nil {
 					return false, res.out.err
 				}
+				core.ReleaseEvidenceFrom(ctx).ConfirmMissing(res.out.absentID)
 				return false, fmt.Errorf("stream: sampled BODY or STAT unavailable: %w", core.ErrArticleMissing)
 			}
 		case ready = <-planCh:
@@ -208,6 +209,7 @@ func (e *Engine) CheckRelease(ctx context.Context, releaseID string, nzbData []b
 		return false, res.out.err
 	}
 	if res.out.missing > 0 {
+		core.ReleaseEvidenceFrom(ctx).ConfirmMissing(res.out.absentID)
 		return false, fmt.Errorf("stream: %d of %d sampled articles of %s missing: %w", res.out.missing, res.out.total, p.name, core.ErrArticleMissing)
 	}
 	return true, nil
@@ -268,16 +270,25 @@ func healthSample(files []*postedFile, n int) []slotRef {
 	return out
 }
 
-// healthHeadSlots are the leading articles every health check confirms on
-// top of the spread sample: playback reads them within its first seconds,
-// so a gap there fails the start (or forces an immediate failover) however
-// healthy the rest of the post is. Eighty articles are about 60 MB at typical
-// 750 KB article sizes, and STAT is pipelined, so they cost one round trip.
+// healthHeadMinSlots is the baseline leading-article window for small
+// releases (matching the original 12-article / ~9 MB head check). Larger
+// releases scale up to healthHeadMaxSlots (~60 MB at typical 750 KB articles).
 const (
-	healthHeadSlots        = 80
-	healthSpreadStep       = 128
+	healthHeadMinSlots     = 12
+	healthHeadMaxSlots     = 80
+	healthHeadStep         = 128
+	healthHeadScaleStart   = 3072
+	healthSpreadStep       = 256
 	healthMaxSpreadSamples = 256
 )
+
+// scaledHeadSlots scales the leading head window with total article count so
+// small releases keep their fast 12-article startup cost while large releases
+// cover up to healthHeadMaxSlots leading articles.
+func scaledHeadSlots(totalSlots int) int {
+	scaled := healthHeadMinSlots + max(0, totalSlots-healthHeadScaleStart)/healthHeadStep
+	return min(scaled, healthHeadMaxSlots)
+}
 
 // scaledSpreadSamples scales the spread sample count with total article count
 // so large 4K remuxes do not leave multi-gigabyte blind spots between samples.
@@ -384,6 +395,8 @@ type statStreamer interface {
 
 // sampleOutcome is the verdict of sampling one candidate's articles.
 type sampleOutcome struct {
+	absentID       string
+	missingFile    *postedFile
 	missing        int
 	checked        int
 	total          int
@@ -441,18 +454,39 @@ func (e *Engine) selectHealthSamples(files []*postedFile, maxSamples int) (refs 
 	for _, pf := range files {
 		totalSlots += pf.numSlots()
 	}
+	headN := scaledHeadSlots(totalSlots)
 	spreadN := scaledSpreadSamples(e.opts.HealthSamples, totalSlots)
-	if maxSamples > 0 && spreadN > maxSamples {
-		spreadN = maxSamples
+	if maxSamples > 0 {
+		// Reserve probes for the baseline head window and multi-volume
+		// endpoints so scaled spread samples cannot exhaust maxSamples and
+		// skip early missing articles or small volumes.
+		headReserve := min(healthHeadMinSlots, totalSlots)
+		volReserve := 0
+		if len(files) > 1 {
+			volReserve = min(2*len(files), maxSamples/4)
+		}
+		spreadBudget := maxSamples - headReserve - volReserve
+		if spreadBudget < 1 {
+			spreadBudget = max(maxSamples/2, 1)
+		}
+		if spreadN > spreadBudget {
+			spreadN = spreadBudget
+		}
 	}
 	refs = healthSample(files, spreadN)
+	if maxSamples > 0 && len(refs) > maxSamples {
+		refs = refs[:maxSamples]
+	}
 	spreadLen = len(refs)
 	if maxSamples > 0 {
-		refs = withHeadBounded(refs, files, healthHeadSlots, maxSamples)
+		refs = withHeadBounded(refs, files, min(headN, healthHeadMinSlots), maxSamples)
 		refs = withVolumeSamplesBounded(refs, files, maxSamples)
+		if headN > healthHeadMinSlots {
+			refs = withHeadBounded(refs, files, headN, maxSamples)
+		}
 	} else {
 		refs = withVolumeSamples(refs, files)
-		refs = withHead(refs, files, healthHeadSlots)
+		refs = withHead(refs, files, headN)
 	}
 	return refs, spreadLen
 }
@@ -488,6 +522,7 @@ func (e *Engine) statSampleBounded(parent context.Context, files []*postedFile, 
 	events := make(chan event, len(refs)+1)
 
 	var statIDs []string
+	statRefs := make(map[string]slotRef, len(refs))
 	for i, ref := range refs {
 		id := ref.pf.msgID(ref.slot)
 		body := probes[i]
@@ -507,10 +542,13 @@ func (e *Engine) statSampleBounded(parent context.Context, files []*postedFile, 
 				} else {
 					err = e.probeSampleBody(ctx, ref, id)
 				}
-				events <- event{body: true, missing: isMissing(err), id: id, err: err, dur: time.Since(started)}
+				events <- event{body: true, ref: ref, missing: isMissing(err), id: id, err: err, dur: time.Since(started)}
 			}(ref, id, full)
 		default:
 			statIDs = append(statIDs, id)
+			if _, exists := statRefs[id]; !exists {
+				statRefs[id] = ref
+			}
 		}
 	}
 	if streamer, ok := e.fetcher.(statStreamer); ok && len(statIDs) > 0 {
@@ -585,12 +623,7 @@ func (e *Engine) statSampleBounded(parent context.Context, files []*postedFile, 
 			}
 			ref := ev.ref
 			if ref.pf == nil && (ev.missing || repairErasure(ev.err)) {
-				for _, r := range refs {
-					if r.pf.msgID(r.slot) == ev.id {
-						ref = r
-						break
-					}
-				}
+				ref = statRefs[ev.id]
 			}
 			// A repost of the part (Segment.Alternates) serves it before
 			// PAR2 repair is needed: the sample is present after all.
@@ -615,6 +648,10 @@ func (e *Engine) statSampleBounded(parent context.Context, files []*postedFile, 
 			if ev.missing {
 				out.err = nil // a confirmed miss takes precedence over another sample's timeout
 				out.missing = 1
+				out.missingFile = ref.pf
+				if ref.pf != nil && len(ref.pf.alternates(ref.slot)) == 0 {
+					out.absentID = ev.id
+				}
 				out.failFast = decided < len(refs)
 				kind := "STAT"
 				if ev.body {

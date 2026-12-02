@@ -27,6 +27,17 @@ func writeStartError(w http.ResponseWriter, err error) {
 		writeSupersededMedia(w)
 		return
 	}
+	if errors.Is(err, errPauseDraining) {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, "The paused stream is still releasing its resources. Try again shortly.", http.StatusServiceUnavailable)
+		return
+	}
+	var capacity *EncoderCapacityError
+	if errors.As(err, &capacity) {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, VideoEncoderCapacityText, http.StatusServiceUnavailable)
+		return
+	}
 	if errors.Is(err, errSessionStopped) {
 		http.Error(w, "session stopped", http.StatusGone)
 		return

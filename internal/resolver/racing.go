@@ -46,6 +46,8 @@ type candidate struct {
 	preDeliveryBandwidth int
 	deliveryDemotion     core.AutoSelectionReason
 	autoReason           core.AutoSelectionReason
+	videoPenalty         int
+	deviceRank           int
 }
 
 type validation struct {

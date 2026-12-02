@@ -243,6 +243,9 @@ func (s *Service) lastResort(ctx context.Context, p *unverifiedPool, key core.Ra
 		if len(nzb) == 0 || s.recentlyFailedRelease(c.rel) || s.isBadRelease(c.rel) {
 			continue
 		}
+		if s.checkReleaseChoice(ctx, c.rel, nzb) != nil {
+			continue
+		}
 		var keep []candidate
 		for _, o := range expanded {
 			if !slices.ContainsFunc(keep, func(k candidate) bool { return k.rel.ID == o.rel.ID }) {

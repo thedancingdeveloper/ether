@@ -38,6 +38,10 @@ func (s *Session) swapInput(ctx context.Context, inputURL string, info core.Medi
 		s.mu.Unlock()
 		return errors.New("transcode: session closed")
 	}
+	if s.pauseReleased {
+		s.mu.Unlock()
+		return errPauseDraining
+	}
 	if s.clientGoneLocked(time.Now()) {
 		s.sessionExhausted = true
 		s.inputFailed = true
@@ -69,7 +73,7 @@ func (s *Session) swapInput(ctx context.Context, inputURL string, info core.Medi
 	}
 	retryAt := time.Time{}
 	if !s.headerLastFailure.IsZero() {
-		retryAt = s.headerLastFailure.Add(headerRecoveryDelay(len(s.headerRestarts)))
+		retryAt = s.headerLastFailure.Add(s.headerRecoveryDelayLocked())
 	}
 	if !s.liveInput && !s.lastFailureAt.IsZero() && s.totalFailures > 0 {
 		if cand := s.lastFailureAt.Add(s.retryBackoffLocked(s.totalFailures)); cand.After(retryAt) {
@@ -118,6 +122,9 @@ func (s *Session) swapInput(ctx context.Context, inputURL string, info core.Medi
 	defer s.mu.Unlock()
 	if s.closed {
 		return errors.New("transcode: session closed")
+	}
+	if s.pauseReleased {
+		return errPauseDraining
 	}
 	if s.clientGoneLocked(time.Now()) {
 		s.sessionExhausted = true
@@ -283,7 +290,7 @@ func (s *Session) ReduceOutputBitrate(ctx context.Context, input string, limitKb
 	if err := ctx.Err(); err != nil {
 		return core.Decision{}, err
 	}
-	if s.closed || s.inputFailed || s.sessionExhausted || s.input != input || s.liveInput ||
+	if s.closed || s.pauseReleased || s.inputFailed || s.sessionExhausted || s.input != input || s.liveInput ||
 		s.videoTranscodingOff() || s.headerRecovering || s.retryRecovering ||
 		(s.container != ContainerFMP4 && s.container != ContainerMPEGTS && s.container != ContainerMatroska) ||
 		(s.sourceLimitKbps > 0 && limitKbps >= s.sourceLimitKbps) {

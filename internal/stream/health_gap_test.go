@@ -23,12 +23,12 @@ import (
 func TestHealthCheckCatchesEarlyGapOverNNTP(t *testing.T) {
 	srv := nntptest.Start(t, nntptest.Options{})
 
-	// 400 segments so slot 14 sits after the old 12-slot head and well before
-	// the first spread sample (slot 36 for 12 spread samples).
+	// 4,096 segments so the scaled head covers slot 14 while the first
+	// spread sample sits much later.
 	const (
-		segSize  = 16_000
-		numSegs  = 400
-		gapSlot  = 14 // 0-based; part 15
+		segSize = 8_000
+		numSegs = 4096
+		gapSlot = 14 // 0-based; part 15
 	)
 	rel, err := srv.Post(
 		map[string][]byte{"Matrix.4K.Remux.mkv": mkvBytes(7, segSize*numSegs)},
@@ -118,4 +118,72 @@ func TestHealthCheckFalsePassRate(t *testing.T) {
 	measure(2700, avgSegBytes, []int{1, 5, 10, 25, 50, 100, 250})
 	// 45 GB 4K remux (~60,000 articles)
 	measure(60000, avgSegBytes, []int{1, 5, 10, 25, 50, 100, 250, 500, 1000})
+}
+
+func TestSelectHealthSamplesSmallReleaseCostAndBoundedReservation(t *testing.T) {
+	e := newTestEngine(t, newFakeFetcher(), nil, Options{})
+	makePosted := func(name string, slots int) *postedFile {
+		f := &nzb.File{Name: name, ExpectedSegments: slots}
+		f.Segments = make([]nzb.Segment, slots)
+		for i := range slots {
+			f.Segments[i] = nzb.Segment{Number: i + 1, Bytes: 750 * 1024, MessageID: "seg"}
+		}
+		return newPostedFile(0, f, 0, nil)
+	}
+
+	// Small 100-article release keeps main's exact 22-sample startup cost.
+	smallRefs, _ := e.selectHealthSamples([]*postedFile{makePosted("small.mkv", 100)}, 0)
+	if len(smallRefs) != 22 {
+		t.Fatalf("100-article release samples = %d, want 22", len(smallRefs))
+	}
+
+	// Mid-size 2,700-article (~2 GB) release keeps main's probe count.
+	midRefs, _ := e.selectHealthSamples([]*postedFile{makePosted("mid.mkv", 2700)}, 0)
+	if len(midRefs) != 23 {
+		t.Fatalf("2700-article release samples = %d, want 23", len(midRefs))
+	}
+
+	// Bounded 32-probe preflight on a 4,096-article release must stay within
+	// 32 probes AND still cover early head slots (including slot 7).
+	largePF := makePosted("large.mkv", 4096)
+	boundedRefs, _ := e.selectHealthSamples([]*postedFile{largePF}, 32)
+	if len(boundedRefs) > 32 {
+		t.Fatalf("bounded preflight samples = %d, want <= 32", len(boundedRefs))
+	}
+	covered := make(map[int]bool, len(boundedRefs))
+	for _, r := range boundedRefs {
+		covered[r.slot] = true
+	}
+	for slot := range 12 {
+		if !covered[slot] {
+			t.Fatalf("bounded 32-probe preflight missed early head slot %d on 4096-article release", slot)
+		}
+	}
+
+	// Bounded 32-probe preflight on a multi-volume release must cover both the
+	// baseline head and every volume's first and last slots within the cap.
+	vols := []*postedFile{
+		makePosted("vol1.rar", 10000),
+		makePosted("vol2.rar", 10000),
+		makePosted("vol3.rar", 10000),
+		makePosted("vol4.rar", 10000),
+	}
+	volRefs, _ := e.selectHealthSamples(vols, 32)
+	if len(volRefs) > 32 {
+		t.Fatalf("multi-volume bounded preflight samples = %d, want <= 32", len(volRefs))
+	}
+	seenRef := make(map[slotRef]bool, len(volRefs))
+	for _, r := range volRefs {
+		seenRef[r] = true
+	}
+	for slot := range 12 {
+		if !seenRef[slotRef{vols[0], slot}] {
+			t.Fatalf("multi-volume bounded preflight missed head slot %d", slot)
+		}
+	}
+	for i, pf := range vols {
+		if !seenRef[slotRef{pf, 0}] || !seenRef[slotRef{pf, pf.numSlots() - 1}] {
+			t.Fatalf("multi-volume bounded preflight missed endpoint of volume %d", i)
+		}
+	}
 }

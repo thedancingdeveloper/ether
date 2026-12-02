@@ -5,10 +5,25 @@ export interface MetadataSource {
   id: string;
   name: string;
   configured: boolean;
+  hasDefault?: boolean;
   enabled: boolean;
   keySource: "environment" | "owner" | "built-in" | "none";
   movies: boolean;
   shows: boolean;
+}
+
+export interface MetadataEndpointOverride {
+  variable: string;
+  url: string;
+}
+
+export type MetadataEndpoints = Partial<
+  Record<"tmdb" | "tvdb" | "mdblist" | "cinemeta", MetadataEndpointOverride>
+>;
+
+export interface MetadataSourcesResponse {
+  sources: MetadataSource[];
+  endpoints?: MetadataEndpoints;
 }
 
 export interface EpisodeOrder {
@@ -52,8 +67,11 @@ export const builtinMetadataSources = {
 
 export type BuiltinMetadataSource = keyof typeof builtinMetadataSources;
 
+export const metadataSourcesOverview = (signal?: AbortSignal) =>
+  apiFetch<MetadataSourcesResponse>("/metadata/sources", { signal });
+
 export const metadataSources = (signal?: AbortSignal) =>
-  apiFetch<{ sources: MetadataSource[] }>("/metadata/sources", { signal }).then((r) => r.sources);
+  metadataSourcesOverview(signal).then((r) => r.sources);
 
 export function supportsMetadata(source: MetadataSource, mediaType?: string) {
   if (mediaType === "movie") return source.movies;

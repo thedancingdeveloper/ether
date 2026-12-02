@@ -1,3 +1,4 @@
+import { useAppOptional } from "../../app-context";
 import { Button, EmptyState, cn } from "@braedonsaunders/appkit-ui";
 import { ChevronRight, Library as LibraryIcon, Radio, Search } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -40,9 +41,13 @@ export function PluginBrowse({
   const params = controlledParams ?? urlParams;
   const setParams = onParams ?? setUrlParams;
   const kind = library.kind;
+  const liveTV = useAppOptional()?.boot.capabilities?.livetv !== false;
   const liveTabs = useMemo(
-    () => (library.effectiveTabs ?? []).filter((tab) => tab.kind === "live" && !tab.hidden),
-    [library.effectiveTabs],
+    () =>
+      liveTV
+        ? (library.effectiveTabs ?? []).filter((tab) => tab.kind === "live" && !tab.hidden)
+        : [],
+    [library.effectiveTabs, liveTV],
   );
   const activeLiveKey = params.get("liveTab") ?? "";
   const activeLiveTab = liveTabs.find((tab) => tab.key === activeLiveKey) ?? null;

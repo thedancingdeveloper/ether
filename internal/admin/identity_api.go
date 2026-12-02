@@ -136,7 +136,7 @@ func (h *Handler) handleLocalViewerLogin(w http.ResponseWriter, r *http.Request)
 	h.localLogin(w, r, "viewer-portal")
 }
 func (h *Handler) handleLocalSetup(w http.ResponseWriter, r *http.Request) {
-	if !csrfOK(r) || !setupOpen(h.setupClosed(r), r, h.proxyPrefixes()...) {
+	if !csrfOK(r) || !h.setupAccess(r, h.setupClosed(r)) {
 		writeError(w, 403, "forbidden", "setup is local only")
 		return
 	}

@@ -3,7 +3,12 @@ import {
   recommendationPerformance,
   recommendationPerformanceDetail,
 } from "./recommendation-performance";
-import type { EpisodeOrder, EpisodeOrderDetails, MetadataSource } from "../lib/metadataSources";
+import type {
+  EpisodeOrder,
+  EpisodeOrderDetails,
+  MetadataEndpoints,
+  MetadataSource,
+} from "../lib/metadataSources";
 import { interpretDemo } from "./catalogInterpret";
 import { indexerUsage, infrastructure, saveCost, sourceHistory } from "./source-stats";
 import type { SeasonInput, EpisodeInput } from "../pages/libraries/browser/ManualEpisodes";
@@ -168,8 +173,13 @@ export interface FakeOptions {
   restore?: string;
   /** Household audio and subtitle choices, for the Playback screen in the browser mock. */
   householdAudio?: boolean;
+  /** Preview the optional Blu-ray Java runtime row. */
+  bdjState?: "off" | "downloading" | "installed" | "failed" | "host" | "unavailable";
+  /** Preview the global disc-menu switch. */
+  discMenus?: "on" | "off" | "locked";
   /** Include a remote stream capped by the shared upload budget (browser mock preview). */
   remoteBudgetDemo?: boolean;
+  pausedSessionDemo?: boolean;
   liveProviderDemo?: boolean;
   /** Seed pre-rolls, their recent plays and a video still converting. */
   prerolls?: boolean;
@@ -179,7 +189,15 @@ export interface FakeOptions {
   untrustedProxy?: boolean;
   /** Simulates ETHER_TRUSTED_PROXIES with these entries. */
   envTrustedProxies?: string[];
+  /** Simulates ETHER_PUBLIC_URL with this URL (or an invalid value when "invalid"). */
+  envPublicUrl?: string;
   envMetadataKeys?: ("tmdb" | "tvdb")[];
+  envMetadataEndpoints?: MetadataEndpoints;
+  /** Simulates a read-only ETHER_CLIENTS_DIR ("ro" = pre-seeded, "ro-missing" = missing clients). */
+  clientsDir?: "ro" | "ro-missing";
+  /** Simulates ETHER_AI_BASE_URL + ETHER_AI_MODEL applied once on an untouched instance. */
+  envBuiltInAI?: boolean;
+  hostedHealth?: boolean;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -392,6 +410,7 @@ function defaultConfig(remoteBudgetDemo = false): EtherConfig {
       maxCandidates: 3,
       sameQualityAlternatives: 1,
       offerHigherVersions: false,
+      preferDirectVersions: "prefer",
       blockedGroups: null,
       blockedTerms: null,
     },
@@ -479,6 +498,7 @@ function defaultConfig(remoteBudgetDemo = false): EtherConfig {
       vaapiDevice: "",
       tempDir: "/tmp/ether-transcode",
       maxTranscodes: 2,
+      pauseReleaseMinutes: 15,
       throttleSeconds: 0,
       remoteMaxBitrateKbps: 8000,
       remoteUploadBudgetKbps: remoteBudgetDemo ? 40_000 : 0,
@@ -684,16 +704,62 @@ function durationMs(w: string): number {
 }
 
 export function createFakeServer(opts: FakeOptions = {}) {
+  const discMenusScenario =
+    opts.discMenus ??
+    (new URL(window.location.href).searchParams.get("discMenus") as
+      "on" | "off" | "locked" | null) ??
+    "on";
+  let discMenusEnabled = discMenusScenario === "on";
+  let bdjOverride: Record<string, unknown> | null = null;
+  let bdjFilesInstalled = opts.bdjState === "installed";
+  const readOnlyClients = opts.clientsDir === "ro" || opts.clientsDir === "ro-missing";
+  const preseededClients = opts.clientsDir === "ro";
   const velaStatus = {
-    installed: opts.velaInstalled === true,
-    installedVersion: opts.velaInstalled ? "0.1.41" : "",
-    availableVersion: "0.1.42",
-    rollbackAvailable: opts.velaDistribution === "rollback",
-    busy: opts.velaDistribution === "installing",
-    phase: opts.velaDistribution === "installing" ? "downloading" : "",
-    downloaded: opts.velaDistribution === "installing" ? 82_000_000 : 0,
-    total: opts.velaDistribution === "installing" ? 193_700_293 : 0,
+    installed: readOnlyClients ? preseededClients : opts.velaInstalled === true,
+    installedVersion: readOnlyClients
+      ? preseededClients
+        ? "0.1.42"
+        : ""
+      : opts.velaInstalled
+        ? "0.1.41"
+        : "",
+    availableVersion: readOnlyClients ? "" : "0.1.42",
+    rollbackAvailable: readOnlyClients ? false : opts.velaDistribution === "rollback",
+    ...(readOnlyClients
+      ? { managedByEnvironment: true, environmentVariable: "ETHER_CLIENTS_DIR" }
+      : {}),
+    busy: readOnlyClients ? false : opts.velaDistribution === "installing",
+    phase: readOnlyClients ? "" : opts.velaDistribution === "installing" ? "downloading" : "",
+    downloaded: readOnlyClients ? 0 : opts.velaDistribution === "installing" ? 82_000_000 : 0,
+    total: readOnlyClients ? 0 : opts.velaDistribution === "installing" ? 193_700_293 : 0,
   };
+  function clientsStatus() {
+    const velaEnabled = state.config.frontends?.vela?.enabled !== false;
+    const jellyfinEnabled = state.config.frontends?.jellyfin?.enabled !== false;
+    const velaReady = velaStatus.installed;
+    const jfReady = readOnlyClients ? preseededClients : true;
+    return {
+      fromEnvironment: readOnlyClients,
+      readOnly: readOnlyClients,
+      ...(readOnlyClients ? { variable: "ETHER_CLIENTS_DIR" } : {}),
+      vela: {
+        enabled: velaEnabled,
+        ready: velaReady,
+        missing: readOnlyClients && velaEnabled && !velaReady,
+        ...(velaReady && velaStatus.installedVersion
+          ? { version: velaStatus.installedVersion }
+          : {}),
+        expected: "vela/index.html",
+      },
+      jellyfinWeb: {
+        enabled: jellyfinEnabled,
+        ready: jfReady,
+        missing: readOnlyClients && jellyfinEnabled && !jfReady,
+        ...(jfReady ? { version: "10.10.7" } : {}),
+        expected: "jellyfin-web/10.10.7",
+      },
+    };
+  }
   const velaSkins = createVelaSkinsMock((removedId) => {
     const velaSettings = state.config.frontends?.vela?.settings as
       Record<string, unknown> | undefined;
@@ -717,7 +783,8 @@ export function createFakeServer(opts: FakeOptions = {}) {
           ? "built-in"
           : "none";
     const tmdbEnabled = !state.config.catalog.tmdbDisabled;
-    const tvdbConfigured = Boolean(envTVDB || state.config.catalog.tvdbKey);
+    const tvdbDefault = previewParams.get("tvdbDefault") === "1";
+    const tvdbConfigured = Boolean(envTVDB || state.config.catalog.tvdbKey || tvdbDefault);
     return [
       {
         id: "tmdb",
@@ -733,7 +800,14 @@ export function createFakeServer(opts: FakeOptions = {}) {
         name: "TheTVDB",
         configured: tvdbConfigured,
         enabled: tvdbConfigured,
-        keySource: envTVDB ? "environment" : tvdbConfigured ? "owner" : "none",
+        hasDefault: tvdbDefault,
+        keySource: envTVDB
+          ? "environment"
+          : state.config.catalog.tvdbKey
+            ? "owner"
+            : tvdbDefault
+              ? "built-in"
+              : "none",
         movies: true,
         shows: true,
       },
@@ -922,7 +996,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
     watchlistChanges.get(`${viewerId}:${key}`) ?? Number(key.slice(-2)) % 4 === 0;
   const releaseConsole = createReleaseConsoleMock(catalog);
   const trash = createTrashMock();
-  const maintenance = createMaintenance();
+  const maintenance = createMaintenance(opts.hostedHealth);
   const experience = createExperienceMock();
   const sites = createSitesMock();
   const cacheMock = createCacheMock(opts.cacheRestart, (key) => byKey.get(String(key))?.title);
@@ -930,7 +1004,8 @@ export function createFakeServer(opts: FakeOptions = {}) {
   const onAir = createOnAirMock(liveTV, opts.onAirLayout);
   const calendar = createCalendarMock();
   const flowsMock = createFlowsMock({
-    llmEnabled: () => Boolean(state.config.llm.enabled && state.config.llm.model),
+    llmEnabled: () =>
+      Boolean(state.config.llm.enabled && (state.config.llm.model || state.config.llm.builtIn)),
     channels: maintenance.channels,
   });
   const qualityMock = createQualityMock();
@@ -958,6 +1033,21 @@ export function createFakeServer(opts: FakeOptions = {}) {
     } as Bootstrap,
     config: {
       ...defaultConfig(opts.remoteBudgetDemo),
+      ...(opts.envBuiltInAI
+        ? {
+            llm: {
+              enabled: true,
+              builtIn: true,
+              provider: "",
+              baseUrl: "",
+              apiKey: "",
+              model: "",
+              speechBaseUrl: "",
+              speechApiKey: "",
+              speechModel: "",
+            },
+          }
+        : {}),
       ...(opts.capabilityOverrides
         ? {
             clients: {
@@ -1544,6 +1634,64 @@ export function createFakeServer(opts: FakeOptions = {}) {
     return {
       enabled: providers.some((p) => p.enabled && p.apiKey),
       cachedOnly: debrid?.cachedOnly ?? true,
+      kinds: [
+        {
+          kind: "realdebrid",
+          label: "Real-Debrid",
+          tokenUrl: "https://real-debrid.com/apitoken",
+          blurb: "Stream torrents Real-Debrid already has.",
+          capabilities: { bulkCacheCheck: false, torrentList: true },
+          allowed: true,
+        },
+        {
+          kind: "torbox",
+          label: "TorBox",
+          tokenUrl: "https://torbox.app/settings",
+          blurb: "Stream torrents TorBox already has.",
+          capabilities: { bulkCacheCheck: true, torrentList: true },
+          allowed: true,
+        },
+        {
+          kind: "alldebrid",
+          label: "AllDebrid",
+          tokenUrl: "https://alldebrid.com/apikeys",
+          blurb: "Stream torrents AllDebrid already has.",
+          capabilities: { bulkCacheCheck: false, torrentList: true },
+          allowed: true,
+        },
+        {
+          kind: "premiumize",
+          label: "Premiumize",
+          tokenUrl: "https://www.premiumize.me/account",
+          blurb: "Stream torrents Premiumize already has.",
+          capabilities: { bulkCacheCheck: true, torrentList: false },
+          allowed: true,
+        },
+        {
+          kind: "debridlink",
+          label: "Debrid-Link",
+          tokenUrl: "https://debrid-link.com/webapp/apikey",
+          blurb: "Stream torrents Debrid-Link already has.",
+          capabilities: { bulkCacheCheck: false, torrentList: true },
+          allowed: true,
+        },
+        {
+          kind: "offcloud",
+          label: "Offcloud",
+          tokenUrl: "https://offcloud.com/#/account",
+          blurb: "Stream torrents Offcloud already has.",
+          capabilities: { bulkCacheCheck: true, torrentList: true },
+          allowed: true,
+        },
+        {
+          kind: "debridge",
+          label: "Debridge",
+          blurb: "Stream torrents Debridge already has.",
+          capabilities: { bulkCacheCheck: true, torrentList: false, cacheVerdicts: true },
+          needsBaseUrl: true,
+          allowed: true,
+        },
+      ],
       engine: {
         openFiles: 1,
         blockBytes: 524288,
@@ -1721,6 +1869,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
       names: [
         "cache",
         "catalog",
+        "clients",
         "database",
         "debrid",
         "hwaccel",
@@ -1734,6 +1883,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
       setupComplete: state.config.setupComplete,
       version: state.boot.version,
       sections: {
+        clients: clientsStatus(),
         updates: updateStatus(),
         "upload-budget": uploadBudget,
         cache: { used: 87 * 1024 ** 3, budget: state.config.cache.budgetBytes },
@@ -1833,10 +1983,12 @@ export function createFakeServer(opts: FakeOptions = {}) {
           listed: true,
           presence: { connected: true },
           upnp: { active: true },
+          plexDirectCertNotNeeded: opts.hostedHealth,
           cert: {
             present: true,
             verified: true,
             subject: "*.abc.plex.direct",
+            reissueRequired: opts.hostedHealth,
             notBefore: new Date(Date.now() - 30 * 86400000).toISOString(),
             notAfter: new Date(Date.now() + 80 * 86400000).toISOString(),
           },
@@ -1893,8 +2045,11 @@ export function createFakeServer(opts: FakeOptions = {}) {
                   remote: false,
                 },
                 ip: "192.168.1.42",
-                Decision: "directplay",
-                decisionVideoCopy: true,
+                Decision: opts.pausedSessionDemo ? "transcode" : "directplay",
+                decisionVideoCopy: !opts.pausedSessionDemo,
+                ...(opts.pausedSessionDemo
+                  ? { liveness: "paused", encoder: { phase: "released" } }
+                  : {}),
                 decisionAudioCopy: true,
                 bitrateKbps: 6540,
                 sourceVideo: "H.264 1080p SDR",
@@ -3390,6 +3545,17 @@ export function createFakeServer(opts: FakeOptions = {}) {
       });
     }
     if (p === "/vela/status" && method === "GET") return json(velaStatus);
+    if (
+      readOnlyClients &&
+      method === "POST" &&
+      (p === "/vela/check" || p === "/vela/install" || p === "/vela/rollback")
+    ) {
+      return err(
+        403,
+        "managed_by_environment",
+        "Vela is provided by the read-only ETHER_CLIENTS_DIR directory.",
+      );
+    }
     if (p === "/vela/check" && method === "POST") return json(velaStatus);
     if (p === "/vela/install" && method === "POST") {
       velaStatus.busy = true;
@@ -4277,8 +4443,10 @@ export function createFakeServer(opts: FakeOptions = {}) {
             status: {
               webPlayerReady:
                 descriptor.id === "vela"
-                  ? opts.velaInstalled === true
-                  : descriptor.id === "jellyfin",
+                  ? velaStatus.installed
+                  : descriptor.id === "jellyfin"
+                    ? clientsStatus().jellyfinWeb.ready
+                    : false,
               addresses: enabled && port ? [`127.0.0.1:${port}`] : [],
               connectUrls: enabled ? mockConnectUrls(descriptor.id, port) : [],
               ...(observed.length ? { observedAddresses: observed } : {}),
@@ -4327,7 +4495,12 @@ export function createFakeServer(opts: FakeOptions = {}) {
         const observed = mockObservedAddresses(id ?? "", enabled);
         const published = mockPublishedAddresses(id ?? "");
         return json({
-          webPlayerReady: id === "vela" ? opts.velaInstalled === true : id === "jellyfin",
+          webPlayerReady:
+            id === "vela"
+              ? velaStatus.installed
+              : id === "jellyfin"
+                ? clientsStatus().jellyfinWeb.ready
+                : false,
           addresses: enabled && port ? [`127.0.0.1:${port}`] : [],
           connectUrls: enabled ? mockConnectUrls(id ?? "", port) : [],
           ...(observed.length ? { observedAddresses: observed } : {}),
@@ -4606,6 +4779,14 @@ export function createFakeServer(opts: FakeOptions = {}) {
             : [];
         return json({
           proxies,
+          ...(opts.envPublicUrl
+            ? {
+                publicUrl:
+                  opts.envPublicUrl === "invalid"
+                    ? { variable: "ETHER_PUBLIC_URL", invalid: true }
+                    : { variable: "ETHER_PUBLIC_URL", url: opts.envPublicUrl },
+              }
+            : {}),
           ...(opts.envTrustedProxies
             ? {
                 environment: {
@@ -4648,7 +4829,14 @@ export function createFakeServer(opts: FakeOptions = {}) {
         }
         return json({ config: state.config });
       case "GET /metadata/sources":
-        return json({ sources: metadataSources() });
+        return json({
+          sources: metadataSources(),
+          ...(opts.envMetadataEndpoints && Object.keys(opts.envMetadataEndpoints).length > 0
+            ? { endpoints: opts.envMetadataEndpoints }
+            : {}),
+        });
+      case "GET /setup/presets/torrentio":
+        return json({ name: "Torrentio", url: "https://torrentio.strem.fun/manifest.json" });
       case "GET /setup/status": {
         const steps = setupSteps();
         return json({
@@ -4728,7 +4916,16 @@ export function createFakeServer(opts: FakeOptions = {}) {
       case "GET /system/load":
         return json(mockSystemLoad(Date.now()));
       case "POST /outbound/check": {
-        const posted = body as { enabled?: boolean; url?: string };
+        const posted = body as {
+          enabled?: boolean;
+          url?: string;
+          indexers?: boolean;
+          stremio?: boolean;
+          liveTV?: boolean;
+          debrid?: boolean;
+          usenet?: boolean;
+          plextv?: boolean;
+        };
         if (posted?.enabled && posted.url === "http://down") {
           return json({
             sourceError: "proxy did not answer",
@@ -4738,8 +4935,16 @@ export function createFakeServer(opts: FakeOptions = {}) {
           });
         }
         if (posted?.enabled) {
+          const sourcesRouted = [
+            posted.indexers,
+            posted.stremio,
+            posted.liveTV,
+            posted.debrid,
+            posted.usenet,
+          ].some((v) => v !== false);
           return json({
-            sourceIp: "198.51.100.20",
+            sourceIp: sourcesRouted ? "198.51.100.20" : "203.0.113.7",
+            ...(posted.plextv ? { plexTvIp: "198.51.100.20" } : {}),
             publishedIp: "203.0.113.7",
             remoteAccess: true,
             proxyEnabled: true,
@@ -5632,6 +5837,118 @@ export function createFakeServer(opts: FakeOptions = {}) {
           ],
         });
       }
+      case "GET /playback/disc-menus":
+        return json(
+          discMenusScenario === "locked"
+            ? { enabled: false, locked: true, lockReason: "operator-policy" }
+            : { enabled: discMenusEnabled, locked: false },
+        );
+      case "POST /playback/disc-menus":
+        if (discMenusScenario === "locked") return json({ error: "disabled" }, 403);
+        discMenusEnabled = (body as { enabled?: boolean } | null)?.enabled === true;
+        return json({ enabled: discMenusEnabled, locked: false });
+      case "GET /playback/disc-menus/java": {
+        if (bdjOverride) return json(bdjOverride);
+        const scenario =
+          opts.bdjState ?? new URL(window.location.href).searchParams.get("bdj") ?? "off";
+        const base = { platform: "darwin-arm64", downloadSize: 43_143_168 };
+        if (scenario === "downloading")
+          return json({
+            ...base,
+            state: "downloading",
+            enabled: true,
+            locked: false,
+            downloaded: 18_481_152,
+          });
+        if (scenario === "installed") {
+          bdjFilesInstalled = true;
+          return json({
+            ...base,
+            state: "installed",
+            enabled: true,
+            locked: false,
+            version: "1.3.4-ether.1",
+            size: 65_011_712,
+            canRemove: true,
+          });
+        }
+        if (scenario === "failed")
+          return json({
+            ...base,
+            state: "failed",
+            enabled: true,
+            locked: false,
+            error: "The download did not match its SHA-256 checksum.",
+          });
+        if (scenario === "host")
+          return json({
+            ...base,
+            state: "installed",
+            enabled: true,
+            locked: true,
+            lockReason: "host",
+            size: 65_011_712,
+          });
+        if (scenario === "unavailable")
+          return json({
+            ...base,
+            state: "unavailable",
+            enabled: false,
+            locked: true,
+            lockReason: "platform",
+          });
+        return json({ ...base, state: "off", enabled: false, locked: false });
+      }
+      case "POST /playback/disc-menus/java": {
+        const enabled = (body as { enabled?: boolean } | null)?.enabled === true;
+        bdjOverride = enabled
+          ? {
+              state: "downloading",
+              enabled: true,
+              locked: false,
+              platform: "darwin-arm64",
+              downloaded: 0,
+              downloadSize: 43_143_168,
+            }
+          : bdjFilesInstalled
+            ? {
+                state: "installed",
+                enabled: false,
+                locked: false,
+                platform: "darwin-arm64",
+                version: "1.3.4-ether.1",
+                size: 65_011_712,
+                canRemove: true,
+              }
+            : {
+                state: "off",
+                enabled: false,
+                locked: false,
+                platform: "darwin-arm64",
+                downloadSize: 43_143_168,
+              };
+        return json(bdjOverride);
+      }
+      case "POST /playback/disc-menus/java/retry":
+        bdjOverride = {
+          state: "downloading",
+          enabled: true,
+          locked: false,
+          platform: "darwin-arm64",
+          downloaded: 0,
+          downloadSize: 43_143_168,
+        };
+        return json(bdjOverride);
+      case "DELETE /playback/disc-menus/java":
+        bdjFilesInstalled = false;
+        bdjOverride = {
+          state: "off",
+          enabled: false,
+          locked: false,
+          platform: "darwin-arm64",
+          downloadSize: 43_143_168,
+        };
+        return json(bdjOverride);
       case "GET /playback/prowlarr":
         return json({ config: {}, status: "" });
       case "POST /playback/prowlarr/tags":
@@ -6303,7 +6620,11 @@ export function createFakeServer(opts: FakeOptions = {}) {
         });
       }
       case "GET /catalog/interpret":
-        return json({ enabled: Boolean(state.config.llm.enabled && state.config.llm.model) });
+        return json({
+          enabled: Boolean(
+            state.config.llm.enabled && (state.config.llm.model || state.config.llm.builtIn),
+          ),
+        });
       case "POST /catalog/interpret":
         return state.config.llm.enabled
           ? json({ chips: interpretDemo((body as { text: string }).text || "") })
@@ -7468,6 +7789,13 @@ export function createFakeServer(opts: FakeOptions = {}) {
       return json({
         section: key,
         value: (state.config as unknown as Record<string, unknown>)[key],
+        ...(key === "usenet" && opts.hostedHealth
+          ? {
+              environment: {
+                operatorReleaseHealthDefaults: { lookup: true, report: true, playEvents: false },
+              },
+            }
+          : {}),
         ...(key === "clientIdentity" ? { defaultUserAgent: DEFAULT_USER_AGENT } : {}),
       });
     }
@@ -7500,6 +7828,15 @@ export function createFakeServer(opts: FakeOptions = {}) {
       ) {
         value = { ...(value as Record<string, unknown>), token: "" };
       }
+      if (key === "usenet") {
+        const releaseHealth = (body as EtherConfig["usenet"] | null)?.releaseHealth;
+        if (releaseHealth) {
+          (value as EtherConfig["usenet"]).releaseHealth = {
+            ...state.config.usenet.releaseHealth,
+            ...releaseHealth,
+          };
+        }
+      }
       if (key === "catalog" && value && typeof value === "object") {
         const catalog = value as Record<string, unknown>;
         const before = (prev ?? {}) as Record<string, unknown>;
@@ -7511,6 +7848,18 @@ export function createFakeServer(opts: FakeOptions = {}) {
         }
         for (const field of ["tmdbKey", "tvdbKey"]) {
           if (catalog[field] && (body as Record<string, unknown>)?.[field]) catalog[field] = "••••";
+        }
+      }
+      if (key === "llm" && value && typeof value === "object" && !Array.isArray(value)) {
+        const llm = value as Record<string, unknown>;
+        const wasBuiltIn = Boolean((prev as { builtIn?: boolean } | undefined)?.builtIn);
+        const hasOwnerChat = [llm.provider, llm.baseUrl, llm.apiKey, llm.model].some(
+          (v) => typeof v === "string" && v.trim() !== "",
+        );
+        if (wasBuiltIn && llm.enabled === true && !hasOwnerChat) {
+          llm.builtIn = true;
+        } else {
+          delete llm.builtIn;
         }
       }
       if (key === "quality" && value && typeof value === "object" && !Array.isArray(value)) {

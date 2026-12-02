@@ -13,8 +13,9 @@ import (
 const searchRefreshGUID = "plex://movie/5d7768265af944001f1f6976"
 
 type lateSearchGUID struct {
-	verifiedAfterWait bool
-	verified          bool
+	verifyOnSchedule bool
+	verified         bool
+	waited           bool
 }
 
 func (g *lateSearchGUID) Cached(_ context.Context, key frontend.RatingKey) string {
@@ -33,16 +34,18 @@ func (g *lateSearchGUID) CachedMany(ctx context.Context, keys []frontend.RatingK
 	return nil
 }
 
-func (g *lateSearchGUID) ResolveBounded(_ context.Context, key frontend.RatingKey, _ time.Duration) string {
-	// Simulate a lookup that was still pending when the wait expired, then
-	// committed its verified identity before the response was sent.
-	if key == fightClub.Key {
-		g.verified = g.verifiedAfterWait
-	}
+func (g *lateSearchGUID) ResolveBounded(context.Context, frontend.RatingKey, time.Duration) string {
+	g.waited = true
 	return ""
 }
 
-func (*lateSearchGUID) Schedule(...frontend.RatingKey) {}
+func (g *lateSearchGUID) Schedule(keys ...frontend.RatingKey) {
+	for _, key := range keys {
+		if key == fightClub.Key {
+			g.verified = g.verifyOnSchedule
+		}
+	}
+}
 
 func (*lateSearchGUID) ExactKey(context.Context, string) (frontend.RatingKey, error) {
 	return 0, frontend.ErrNotFound
@@ -52,7 +55,7 @@ func (*lateSearchGUID) Lookup(context.Context, string) (frontend.RatingKey, erro
 	return 0, frontend.ErrNotFound
 }
 
-func TestLibrarySearchUsesGUIDVerifiedAfterWait(t *testing.T) {
+func TestLibrarySearchUsesAvailableGUIDWithoutWaiting(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		verified bool
@@ -64,13 +67,17 @@ func TestLibrarySearchUsesGUIDVerifiedAfterWait(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture()
 			defer f.srv.Close()
-			f.srv.setPlexGUID(&lateSearchGUID{verifiedAfterWait: tc.verified})
+			source := &lateSearchGUID{verifyOnSchedule: tc.verified}
+			f.srv.setPlexGUID(source)
 
 			rec := f.get(t, "/library/search?query=Fjord+Harbor&limit=100",
 				"X-Plex-Product", "Plex for Amazon FireTV", "X-Plex-Platform", "Android",
 				"X-Plex-Device", "AFTKA", "X-Plex-Version", "2026.23.1")
 			if rec.Code != http.StatusOK {
 				t.Fatalf("search status %d: %s", rec.Code, rec.Body)
+			}
+			if source.waited {
+				t.Fatal("search waited for remote identity verification")
 			}
 			body := rec.Body.String()
 			if !strings.Contains(body, `ratingKey="`+fightClub.Key.String()+`"`) ||

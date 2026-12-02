@@ -36,14 +36,20 @@ func (i *instance) liveTVInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	enabled := i.liveTVEnabled(r.Context(), viewer)
+	enabledUsers := []string{}
 	tuners := []any{}
 	if enabled {
 		tuners = []any{"Ether"}
+		// Clients can match the signed-in user against this list. Keep the
+		// response scoped to that viewer's permissions and identity.
+		if id, err := ids.GUID(ids.User, viewer.ID); err == nil {
+			enabledUsers = append(enabledUsers, id)
+		}
 	}
 	// Jellyfin always returns a service list. Emby's disabled server omits it;
 	// an enabled tuner still uses the same service object so both clients can
 	// see that live TV is on.
-	body := map[string]any{"IsEnabled": enabled, "EnabledUsers": []any{}}
+	body := map[string]any{"IsEnabled": enabled, "EnabledUsers": enabledUsers}
 	if i.protocol == "jellyfin" || enabled {
 		body["Services"] = []any{map[string]any{"Name": "Ether", "Status": "Ok", "HasUpdateAvailable": false, "IsVisible": enabled, "Tuners": tuners}}
 	}

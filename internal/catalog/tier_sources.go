@@ -176,6 +176,7 @@ var tierTouchSources = []touchSource{
 // listed, which is the whole mirror.
 var tierUntouchedTables = []string{
 	"transcode_decode_caps", // Device capabilities hold no title references.
+	"state_watch_listing",   // Per-viewer Home revision clock: timestamps only, no titles.
 	"loudness_",             // Measured loudness, rebuilt on the next play-through.
 	"personalize_meta",      // One-time migration markers, no titles.
 	// Release identity memory (blocklist links, failed grabs) names releases, not titles.

@@ -65,6 +65,10 @@ func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems
 			budget = kindResolveFlightBudget
 		}
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+		var queryLog *core.SearchLog
+		if r.recordsKindTrace(ctx) {
+			rctx, queryLog = core.WithSearchLog(rctx)
+		}
 		rctx, state := withResolveSearchState(rctx)
 		if play {
 			state.playbackCtx = rctx
@@ -90,6 +94,9 @@ func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems
 				close(fl.done)
 				r.flightMu.Unlock()
 			}()
+			if queryLog != nil {
+				defer func() { r.recordKindSearch(rctx, rec.PluginID, item, queryLog, time.Since(now)) }()
+			}
 			for {
 				fl.result, fl.err = r.callPluginResolve(rctx, rec, lib, item, partIdx, source, accept, exclude)
 				var decision *kindDecisionError
@@ -143,6 +150,9 @@ func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems
 		return r.takeResolveResult(key, fl)
 	case <-wait:
 		if r.keepResolveForRetry(key, fl) {
+			if fl.search.hasPending() {
+				return kindResolveResult{}, core.PreparingFromPending(250)
+			}
 			return kindResolveResult{}, fl.search.searchError(core.ErrPrepareSlow, "timed out")
 		}
 		return r.takeResolveResult(key, fl)

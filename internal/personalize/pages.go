@@ -154,6 +154,14 @@ func (e *Engine) Page(ctx context.Context, key core.PageKey) (core.RowPage, bool
 	return d, false
 }
 
+// HasSavedHomePage reports whether the Home layout has been configured.
+func (e *Engine) HasSavedHomePage() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, saved := e.pages[core.PageHome]
+	return saved
+}
+
 // SavePage validates and stores a page. Rows without an id get one. The
 // page's Revision must match the saved one (0 for a page never saved);
 // otherwise ErrPageConflict.
@@ -169,6 +177,9 @@ func (e *Engine) SavePage(ctx context.Context, p core.RowPage) (core.RowPage, er
 	e.mu.Unlock()
 	if had && cur.Revision != p.Revision || !had && p.Revision != 0 {
 		return p, ErrPageConflict
+	}
+	if had && cur.Picks && !p.Picks {
+		e.carryAutomaticRowHides(ctx, cur, &p)
 	}
 	p.Revision++
 	p.UpdatedAt = e.now()

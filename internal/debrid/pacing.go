@@ -207,7 +207,7 @@ func (p *accountPacer) cooldownFor(ctx context.Context) error {
 }
 
 func (p *accountPacer) throttleError() error {
-	label := kindLabels[p.kind]
+	label, _ := kindLabel(p.kind)
 	if label == "" {
 		label = "The debrid provider"
 	}

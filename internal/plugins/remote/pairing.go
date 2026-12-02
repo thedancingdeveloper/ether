@@ -57,13 +57,23 @@ func pairError(w http.ResponseWriter, status int) {
 	pairJSON(w, status, map[string]string{"error": http.StatusText(status)})
 }
 
+// OwnerPath reports whether WrapOwner serves path itself, and for which
+// plugin id, so a gate in front of it decides on the same path.
+func OwnerPath(path string) (id string, ok bool) {
+	parts := pairingParts(path)
+	return parts[0], len(parts) >= 2 && (parts[1] == "pair" || parts[1] == "pairings")
+}
+
+func pairingParts(path string) []string {
+	path = strings.TrimPrefix(path, "/api/plugins/")
+	return strings.Split(strings.TrimPrefix(path, "/"), "/")
+}
+
 // WrapOwner is mounted under the already authenticated owner API.
 func (p *Pairing) WrapOwner(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/api/plugins/")
-		path = strings.TrimPrefix(path, "/")
-		parts := strings.Split(path, "/")
-		if len(parts) < 2 || (parts[1] != "pair" && parts[1] != "pairings") {
+		parts := pairingParts(r.URL.Path)
+		if _, ok := OwnerPath(r.URL.Path); !ok {
 			next.ServeHTTP(w, r)
 			return
 		}

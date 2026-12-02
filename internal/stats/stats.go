@@ -255,7 +255,13 @@ func (s *Service) ObservePlayback(ev playback.Event) {
 			ended = true
 		}
 	}
-	if err := s.Record(ctx, ev.Session, ended, ev.Error); err != nil {
+	var err error
+	if ev.Kind == "refusal" {
+		err = s.writeAttempt(ctx, ev.Session, ev.Error, true)
+	} else {
+		err = s.Record(ctx, ev.Session, ended, ev.Error)
+	}
+	if err != nil {
 		s.opts.Logger.Warn("record playback stats", "err", err)
 	}
 }
@@ -276,10 +282,7 @@ func (s *Service) Record(ctx context.Context, p *core.PlaySession, ended bool, p
 	}
 	problem = clampTimelineText(problem)
 	if p.Experience != nil && p.Experience.AttemptMS != nil {
-		now := s.opts.Now().UTC()
-		attempt := *p
-		attempt.ID = attemptRowID(p, now)
-		return s.writePlayRecord(ctx, playRecord{p: attempt, at: now, ended: true, problem: problem})
+		return s.writeAttempt(ctx, p, problem, false)
 	}
 	release := ""
 	if p.Resolution != nil {
@@ -628,7 +631,7 @@ func (s *Service) History(ctx context.Context, since, until time.Time, user int6
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	where := `attempt_ms IS NULL AND started>=? AND started<?`
+	where := `(attempt_ms IS NULL OR (attempt_ms IS NOT NULL AND id LIKE '` + refusalRowPrefix + `%')) AND started>=? AND started<?`
 	args := []any{since.Unix(), until.Unix()}
 	if user != 0 {
 		where += ` AND user_id=?`

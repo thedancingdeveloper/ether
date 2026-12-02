@@ -74,7 +74,7 @@ export default function Activity() {
   }, []);
   const transcoder = useAsync(async () => {
     const body = await apiFetch<{
-      value: { notice?: string; playbackError?: string } | null;
+      value: { notice?: string; playbackError?: string; noticeInformational?: boolean } | null;
     }>("/status/hwaccel");
     return body.value ?? {};
   }, []);
@@ -130,9 +130,13 @@ export default function Activity() {
       {tab === "now" ? (
         <>
           {transcoder.data?.playbackError || transcoder.data?.notice ? (
-            <p role="alert" className="text-sm text-danger">
-              {transcoder.data.playbackError || transcoder.data.notice}
-            </p>
+            transcoder.data.noticeInformational && !transcoder.data.playbackError ? (
+              <p className="text-sm text-fg-muted">{transcoder.data.notice}</p>
+            ) : (
+              <p role="alert" className="text-sm text-danger">
+                {transcoder.data.playbackError || transcoder.data.notice}
+              </p>
+            )
           ) : null}
           {sessions.error && sessions.data && (
             <p role="alert" className="text-sm text-danger">

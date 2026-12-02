@@ -1,3 +1,4 @@
+import { useAppOptional } from "../../app-context";
 import {
   Alert,
   AlertDescription,
@@ -36,6 +37,43 @@ interface ProxyEnvironment {
   entries: string[];
 }
 
+/** ETHER_PUBLIC_URL, when set, replaces the saved Plex address settings. */
+export interface PublicUrlEnvironment {
+  variable: string;
+  url?: string;
+  invalid?: boolean;
+}
+
+/** Read-only explanation shown in place of address settings ETHER_PUBLIC_URL replaces. */
+export function PublicUrlEnvironmentNote({ env }: { env: PublicUrlEnvironment }) {
+  return (
+    <p className="px-5 py-4 text-sm text-fg-muted">
+      {env.invalid || !env.url
+        ? t(
+            "The {name} environment variable is set but is not a valid address, so Ether publishes no address. Fix or unset it to change these settings here.",
+            { name: env.variable },
+          )
+        : t(
+            "Set by the {name} environment variable: {url}. Ether publishes only this address. Unset the variable to change these settings here.",
+            { name: env.variable, url: env.url },
+          )}
+    </p>
+  );
+}
+
+/** Fetches the ETHER_PUBLIC_URL state the server reports, when enabled. */
+export function usePublicUrlEnvironment(enabled: boolean) {
+  return useAsync(
+    (signal) =>
+      enabled
+        ? apiFetch<{ publicUrl?: PublicUrlEnvironment }>("/server/proxy-hint", { signal }).then(
+            (body) => body.publicUrl,
+          )
+        : Promise.resolve(undefined),
+    [enabled],
+  );
+}
+
 function group(id: string) {
   const found = schema.AWAY.find((item) => item.id === id);
   if (!found) throw new Error(`missing away settings group ${id}`);
@@ -47,6 +85,7 @@ function group(id: string) {
  * every app uses to reach this server from outside.
  */
 export function AwayFromHome() {
+  const proxyLocked = useAppOptional()?.boot.locked?.includes("server.trustedProxyCIDRs");
   const config = useAsync(() => api.getConfig(), []);
   const address = group("address");
   const proxy = group("proxy");
@@ -72,17 +111,18 @@ export function AwayFromHome() {
   const hint = useAsync(
     (signal) =>
       config.data
-        ? apiFetch<{ proxies: UntrustedProxy[]; environment?: ProxyEnvironment }>(
-            "/server/proxy-hint",
-            { signal },
-          )
+        ? apiFetch<{
+            proxies: UntrustedProxy[];
+            environment?: ProxyEnvironment;
+            publicUrl?: PublicUrlEnvironment;
+          }>("/server/proxy-hint", { signal })
         : Promise.resolve({ proxies: [] }),
     [config.data],
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<unknown>();
   const [saving, setSaving] = useState(false);
-  const urlError = validateCustomUrls(draft?.plex.customUrls);
+  const urlError = hint.data?.publicUrl != null ? null : validateCustomUrls(draft?.plex.customUrls);
   const shown = urlError ? { ...errors, "plex.customUrls": urlError } : errors;
 
   async function save() {
@@ -125,9 +165,16 @@ export function AwayFromHome() {
       </div>
     );
   const proxyEnvironment = hint.data?.environment;
+  const publicUrl = hint.data?.publicUrl;
   const fields = (list: FieldDef[] | undefined, section: "plex" | "server") =>
     (list ?? []).map((field) =>
-      section === "server" && field.key === "trustedProxyCIDRs" && proxyEnvironment ? (
+      section === "plex" &&
+      publicUrl &&
+      (field.key === "publicHost" ||
+        field.key === "publicPort" ||
+        field.key === "customUrls") ? null : section === "server" &&
+        field.key === "trustedProxyCIDRs" &&
+        proxyEnvironment ? (
         <p key="server.trustedProxyCIDRs" className="text-sm text-fg-muted">
           {t(
             "Set by the {name} environment variable, which replaces the list saved here: {entries}",
@@ -163,8 +210,9 @@ export function AwayFromHome() {
         setting={address.id}
         label={t("More options: {title}", { title: address.title ?? "" })}
         text={t("Address and port")}
-        hasError={hasError(address.more, "plex")}
+        hasError={!publicUrl && hasError(address.more, "plex")}
       >
+        {publicUrl ? <PublicUrlEnvironmentNote env={publicUrl} /> : null}
         {fields(address.more, "plex")}
       </MoreOptions>
       {untrusted.map((p) => {
@@ -184,7 +232,7 @@ export function AwayFromHome() {
                       { address: p.address },
                     )}
               </p>
-              {proxyEnvironment ? null : (
+              {proxyEnvironment || proxyLocked ? null : (
                 <Button
                   type="button"
                   size="sm"

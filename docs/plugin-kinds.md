@@ -677,6 +677,20 @@ to `source.size`, and setting `release.fileHint` to an exact member path from
 `members` or `release.track` when matching by disc/track/title); the choice is
 honoured on Usenet as on debrid.
 
+A Usenet `release_files` call can carry `skipProbe: true` to skip the content
+probe. By default Ether reads the release's PAR2 index and the first article of
+each file to learn exact decoded sizes, which is most of the listing time. With
+`skipProbe` Ether lists straight from the NZB when every file name is readable:
+a file whose size is already known keeps that exact size, and every other file
+gets the NZB segment total less yEnc overhead, marked `sizeApproximate: true`
+(check the flag per file). The answer carries `probeSkipped: true`. If any
+non-PAR2 file name looks obfuscated, Ether still probes (without it the files
+could not be identified), and `probeSkipped` is absent, as it is when an Ether
+that does not know the field ignores it. A listing made without the probe is
+cached separately: a later `release_files` call without `skipProbe` runs the
+full listing rather than reading it. Torrent and plugin-release candidates
+ignore `skipProbe`.
+
 A candidate with `pluginRelease: {plugin, id}` came from a source plugin's
 category search (below). It has no `infoHash` or `nzbUrl`: hand the candidate
 back to `release_files` (Ether asks the plugin for its files) and return it in

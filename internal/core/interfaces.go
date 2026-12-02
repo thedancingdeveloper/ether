@@ -435,6 +435,7 @@ type Hub struct {
 }
 
 type Collection struct {
+	Folder         string    `json:"-"` // Existing collection folder used for client grouping.
 	RankedTop10    bool      `json:"rankedTop10,omitempty"`
 	PreviewOnFocus bool      `json:"previewOnFocus,omitempty"`
 	Key            RatingKey `json:"key"`
@@ -454,7 +455,8 @@ type Collection struct {
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 	// MembershipRevision identifies ordered source membership, including changes
 	// within one timestamp tick. Internal only; wire protocols choose their token.
-	MembershipRevision string `json:"-"`
+	MembershipRevision string    `json:"-"`
+	CreatedAt          time.Time `json:"-"`
 }
 
 // OwnedCollectionLister lists the collections the owner made or enabled,

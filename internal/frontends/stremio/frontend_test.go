@@ -474,7 +474,7 @@ func TestStreamNamesTheAutoVersion(t *testing.T) {
 		versions []frontend.Version
 		want     string
 	}{
-		{[]frontend.Version{{ID: "r1", Name: "Auto · 1080p WEB-DL · DD+ 5.1 · FLUX"}, {ID: "r2", Name: "4K Dolby Vision Remux · FraMeSToR"}}, `"description":"Auto · 1080p WEB-DL · DD+ 5.1 · FLUX"`},
+		{[]frontend.Version{{ID: "r1", Name: "Auto · 1080p WEB-DL · DD+ 5.1"}, {ID: "r2", Name: "4K Dolby Vision Remux"}}, `"description":"Auto · 1080p WEB-DL · DD+ 5.1"`},
 		{nil, ""},
 	} {
 		host := frontend.Host{

@@ -131,6 +131,8 @@ type ConsoleListenerStatus struct {
 // tuning knobs, Logger/Logs, the dashboard status providers, Extensions,
 // ValidateExtra, DiskUsage and UI have defaults or may be left empty.
 type Deps struct {
+	ProxyAuth          *ProxyAuth
+	SetupCode          *SetupCode
 	ViewerCatalogRules ViewerCatalogRules
 	Vela               *veladist.Manager
 	VelaSkins          VelaSkinAdmin
@@ -172,7 +174,9 @@ type Deps struct {
 	// PublicExtensions are API subtrees that authorise each request
 	// themselves (the add-on settings relay takes a short-lived token).
 	PublicExtensions map[string]http.Handler
-	ValidateExtra    func(config.Config) []FieldError
+	ValidateExtra    func(config.Config, []string) []FieldError
+	// ValidateSaved reports supplemental persisted problems without external I/O.
+	ValidateSaved func(config.Config, []string) []FieldError
 	// Config is the owner settings store. Required.
 	Config *config.Store
 	// Logger defaults to slog.Default().
@@ -469,8 +473,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		r = r2
 	}
+	var admitted bool
+	r, admitted = h.admitProxyConsole(w, r)
+	if !admitted {
+		return
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
+	if r.URL.Query().Has("setup") {
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	h.frameHeaders(w.Header())
 	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 	if strings.HasPrefix(r.URL.Path, "/api/") {
@@ -538,6 +551,7 @@ func (h *Handler) routes() *route.Mux {
 	mux.HandleFunc("GET /api/bootstrap", h.handleBootstrap)
 	mux.HandleFunc("GET /api/health", h.handleBootstrap)
 	mux.HandleFunc("POST /api/auth/local", h.handleLocalOwnerLogin)
+	mux.HandleFunc("POST "+setupCodePath, h.handleSetupCode)
 	mux.HandleFunc("POST /api/setup/local", h.handleLocalSetup)
 	mux.HandleFunc("POST /api/me/login", h.handleLocalViewerLogin)
 	mux.HandleFunc("GET /api/me", h.handleMe)
@@ -608,6 +622,7 @@ func (h *Handler) routes() *route.Mux {
 	api("GET /api/server/proxy-hint", h.handleProxyHint)
 
 	api("GET /api/setup/status", h.handleSetupStatus)
+	api("GET /api/setup/presets/{id}", h.handleSetupPreset)
 	api("POST /api/setup/complete", h.handleSetupComplete)
 	api("POST /api/setup/reopen", h.handleSetupReopen)
 

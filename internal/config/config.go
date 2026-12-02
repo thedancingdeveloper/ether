@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 )
 
 type Vela struct {
@@ -26,7 +27,8 @@ type Vela struct {
 }
 
 type Config struct {
-	Vela Vela `json:"vela,omitempty"`
+	operatorPolicy operatorpolicy.Policy
+	Vela           Vela `json:"vela,omitempty"`
 	// Frontends selects protocol listeners by their registered ID.
 	Frontends map[string]Frontend `json:"frontends,omitempty"`
 	// FrontendPorts are node-local listener port overrides.
@@ -52,6 +54,7 @@ type Config struct {
 	Resolver      Resolver      `json:"resolver"`
 	Quality       Quality       `json:"quality"`
 	Transcode     Transcode     `json:"transcode"`
+	DiscMenus     DiscMenus     `json:"discMenus,omitempty"`
 	Trakt         Trakt         `json:"trakt"`
 	Simkl         Simkl         `json:"simkl"`
 	MDBList       MDBList       `json:"mdblist"`
@@ -82,6 +85,16 @@ type Config struct {
 	Outbound      Outbound `json:"outbound"`
 	SetupComplete bool     `json:"setupComplete"`
 }
+
+// DiscMenus contains the global disc-menu preference and optional runtimes.
+// Enabled is a pointer so existing configurations keep the default-on
+// behaviour when the field is absent.
+type DiscMenus struct {
+	Enabled *bool `json:"enabled,omitempty"`
+	Java    bool  `json:"java,omitempty"`
+}
+
+func (d DiscMenus) On() bool { return d.Enabled == nil || *d.Enabled }
 
 // Frontend holds the enabled state of a protocol front end.
 type Frontend struct {
@@ -279,8 +292,9 @@ type Plex struct {
 }
 
 type Usenet struct {
-	Repair    Repair           `json:"repair"`
-	Providers []UsenetProvider `json:"providers"`
+	ReleaseHealth ReleaseHealth    `json:"releaseHealth"`
+	Repair        Repair           `json:"repair"`
+	Providers     []UsenetProvider `json:"providers"`
 	// MinIdle is how many connections per primary (non-backfill) provider
 	// are kept warm (dialled, authenticated, DATE-pinged) at all times so
 	// Play never pays a cold handshake. 0 = default (2); negative = off
@@ -293,6 +307,82 @@ type Usenet struct {
 	// every primary is one tier, so each request goes to the least busy one
 	// and every account carries load. Backfill accounts are never balanced.
 	LoadMode string `json:"loadMode,omitempty"`
+
+	// Streaming download parallelism. These follow this node's network, not
+	// the accounts, so they are node-local (see scope.go). Each fetch holds
+	// one provider connection while it downloads one article, so a stream's
+	// download speed is roughly fetches in flight times the speed of one
+	// connection (typically 1-3 MB/s). Zero takes the built-in default;
+	// changes apply live. See docs/user-guide.md, "Usenet streaming speed".
+
+	// ReadAheadParallel is the least number of articles each playing stream
+	// fetches at once just ahead of the viewer (0 = 8). Ether raises it on
+	// its own when a high-bitrate title needs more, up to 64, and shares the
+	// providers' connections fairly between streams. The buffer fill below
+	// uses at most half of a stream's current read-ahead.
+	ReadAheadParallel int `json:"readAheadParallel,omitempty"`
+	// ReadParallel is how many articles one read waits on at once: the first
+	// bytes of a play, a seek into a part not downloaded yet, and probing a
+	// release (0 = 16).
+	ReadParallel int `json:"readParallel,omitempty"`
+	// PrefetchParallel is how many articles each stream fetches at once to
+	// fill the playback buffer (cache.playbackReadAheadMinutes) and to warm
+	// the opening of the next episode (0 = 4). Filling the buffer uses at
+	// most half of the stream's current read-ahead (ReadAheadParallel, more
+	// for a high bitrate, less when streams share few connections); warming
+	// the next episode uses this value as is. Both yield to viewers' reads.
+	PrefetchParallel int `json:"prefetchParallel,omitempty"`
+	// PrefetchSharePercent is the share of each provider's connections that
+	// buffer filling and other background downloads may hold at once
+	// (0 = 25, otherwise 5 to 90). The rest stays free for viewers' reads.
+	PrefetchSharePercent int `json:"prefetchSharePercent,omitempty"`
+}
+
+// Streaming parallelism defaults and bounds (Usenet.ReadAheadParallel,
+// ReadParallel, PrefetchParallel, PrefetchSharePercent).
+const (
+	DefaultUsenetReadAheadParallel    = 8
+	DefaultUsenetReadParallel         = 16
+	DefaultUsenetPrefetchParallel     = 4
+	DefaultUsenetPrefetchSharePercent = 25
+	MaxUsenetReadAheadParallel        = 64
+	MaxUsenetReadParallel             = 64
+	MaxUsenetPrefetchParallel         = 32
+	MinUsenetPrefetchSharePercent     = 5
+	MaxUsenetPrefetchSharePercent     = 90
+)
+
+// StreamParallelism is the effective streaming parallelism: each zero (or
+// negative) setting replaced by its default, each value clamped to its bound.
+func (u Usenet) StreamParallelism() (readAhead, read, prefetch int) {
+	pick := func(v, def, hi int) int {
+		if v <= 0 {
+			return def
+		}
+		return min(v, hi)
+	}
+	return pick(u.ReadAheadParallel, DefaultUsenetReadAheadParallel, MaxUsenetReadAheadParallel),
+		pick(u.ReadParallel, DefaultUsenetReadParallel, MaxUsenetReadParallel),
+		pick(u.PrefetchParallel, DefaultUsenetPrefetchParallel, MaxUsenetPrefetchParallel)
+}
+
+// WithoutStreamParallelism is u without the node-local streaming
+// parallelism (ReadAheadParallel, ReadParallel, PrefetchParallel,
+// PrefetchSharePercent). How fast a node downloads changes neither which
+// sources suit a title nor the policy cluster nodes share, so policy stamps
+// and comparisons use this view.
+func (u Usenet) WithoutStreamParallelism() Usenet {
+	u.ReadAheadParallel, u.ReadParallel, u.PrefetchParallel, u.PrefetchSharePercent = 0, 0, 0, 0
+	return u
+}
+
+// PrefetchFraction is PrefetchSharePercent as a fraction of 1 (default 0.25).
+func (u Usenet) PrefetchFraction() float64 {
+	p := u.PrefetchSharePercent
+	if p <= 0 {
+		p = DefaultUsenetPrefetchSharePercent
+	}
+	return float64(min(max(p, MinUsenetPrefetchSharePercent), MaxUsenetPrefetchSharePercent)) / 100
 }
 
 // Usenet.LoadMode values.
@@ -580,6 +670,8 @@ type Resolver struct {
 	// Nil falls back to AlternativesPerSource (SourceVersionPlan). Auto is
 	// unchanged either way.
 	SourceVersions *SourceVersions `json:"sourceVersions,omitempty"`
+	// PreferDirectVersions controls how Auto weighs a device's ability to copy video.
+	PreferDirectVersions string `json:"preferDirectVersions,omitempty"` // off, prefer (default), strong, only
 	// OfferHigherVersions lets Play Version list releases taller than the
 	// profile ceiling (a 4K copy on a 1080p profile). Off, the default,
 	// keeps that ceiling: height, HDR policy and size limits.
@@ -772,6 +864,8 @@ type ClientCompatibility struct {
 }
 
 type Transcode struct {
+	videoEncodeBlocked bool
+
 	RTXVideo RTXVideo `json:"rtxVideo"`
 
 	VideoTranscoding       string `json:"videoTranscoding"` // "on" (default) or "off" (movies and shows only; Live TV is unaffected)
@@ -780,6 +874,7 @@ type Transcode struct {
 	HWAccel                string `json:"hwAccel"` // "auto", "none", "videotoolbox", "nvenc", "qsv", "vaapi"
 	VAAPIDevice            string `json:"vaapiDevice"`
 	TempDir                string `json:"tempDir"`
+	PauseReleaseMinutes    int    `json:"pauseReleaseMinutes"` // 0 uses the 15-minute default
 	MaxTranscodes          int    `json:"maxTranscodes"`
 	RemoteMaxBitrateKbps   int    `json:"remoteMaxBitrateKbps"`
 	RemoteUploadBudgetKbps int    `json:"remoteUploadBudgetKbps"`
@@ -805,6 +900,9 @@ type Transcode struct {
 
 // VideoTranscodingOff reports whether video re-encoding is disabled for movies
 // and shows. Empty or "on" leaves video transcoding enabled.
+// VideoEncodeBlocked reports the operator restriction, including live input.
+func (t Transcode) VideoEncodeBlocked() bool { return t.videoEncodeBlocked }
+
 func (t Transcode) VideoTranscodingOff() bool {
 	return t.VideoTranscoding == "off"
 }
@@ -1005,6 +1103,20 @@ type LLM struct {
 	BaseURL string `json:"baseUrl"`
 	APIKey  string `json:"apiKey"`
 	Model   string `json:"model"`
+	// OwnerConfigured records that the owner explicitly changed, disabled or
+	// cleared the language-model settings. Once true, environment defaults
+	// (ETHER_AI_BASE_URL, ETHER_AI_API_KEY, ETHER_AI_MODEL) are not applied,
+	// including across restarts and backup restores.
+	OwnerConfigured bool `json:"ownerConfigured,omitempty"`
+	// DefaultApplied records that the environment default AI provider was
+	// applied to this untouched instance. No environment URLs or keys are
+	// persisted; this flag lets backup restores distinguish an untouched
+	// instance using the built-in default from an older backup with AI off.
+	DefaultApplied bool `json:"defaultApplied,omitempty"`
+	// BuiltIn is true in admin API responses while the effective language model
+	// comes from the environment default rather than owner-saved settings. It
+	// is derived at response time and never persisted.
+	BuiltIn bool `json:"builtIn,omitempty"`
 	// Speech is an OpenAI-compatible transcription endpoint (Whisper).
 	// It is independent of Enabled: subtitle-from-audio uses it only when
 	// an owner turns that feature on and a viewer asks for the track.
@@ -1102,13 +1214,16 @@ func defaultDataDir(goos string, getenv func(string) string, home func() (string
 
 // Store loads, saves and broadcasts the config.
 type Store struct {
-	policyMu      sync.RWMutex
-	policyBump    func() error
-	policyErr     error
-	path          string
-	credentialKey []byte
-	mu            sync.RWMutex
-	cfg           Config
+	policyMu       sync.RWMutex
+	policyBump     func() error
+	policyErr      error
+	path           string
+	credentialKey  []byte
+	mu             sync.RWMutex
+	cfg            Config
+	rawConfig      Config
+	operatorPolicy operatorpolicy.Policy
+	settingLocks   []settingLock
 	// generation changes whenever the live config is replaced, so readers
 	// can reuse a derived snapshot until the next successful update.
 	generation uint64
@@ -1180,10 +1295,25 @@ func DataDirWarning(dataDir string) string {
 }
 
 func Open(dataDir string) (*Store, error) {
+	return openStore(dataDir, false)
+}
+
+// OpenAfterRestore opens settings just swapped in by a backup restore. Unlike
+// Open, it never applies environment AI defaults onto a restored backup whose
+// AI settings were off and predated DefaultApplied/OwnerConfigured.
+func OpenAfterRestore(dataDir string) (*Store, error) {
+	return openStore(dataDir, true)
+}
+
+func openStore(dataDir string, restored bool) (*Store, error) {
+	policy, locks, err := loadOperatorPolicy(dataDir)
+	if err != nil {
+		return nil, err
+	}
 	if err := EnsureDataDir(dataDir); err != nil {
 		return nil, err
 	}
-	s := &Store{path: filepath.Join(dataDir, "config.json"), cfg: Defaults(dataDir), kick: make(chan struct{}, 1), syncDir: syncDirAfterRename}
+	s := &Store{path: filepath.Join(dataDir, "config.json"), cfg: Defaults(dataDir), kick: make(chan struct{}, 1), syncDir: syncDirAfterRename, operatorPolicy: policy, settingLocks: locks}
 	b, err := os.ReadFile(s.path)
 	readErr := err
 	_, statErr := os.Lstat(filepath.Join(dataDir, CredentialKeyFile))
@@ -1221,11 +1351,19 @@ func Open(dataDir string) (*Store, error) {
 			upgraded = true
 			slog.Info("config: settled quality profiles", "changes", notes)
 		}
+		if restored {
+			if !s.cfg.LLM.OwnerConfigured && !s.cfg.LLM.DefaultApplied && !s.cfg.LLM.HasOwnerChatSettings() {
+				s.cfg.LLM.OwnerConfigured = true
+				upgraded = true
+			}
+		} else if s.cfg.LLM.applyEnvDefaultOnce() {
+			upgraded = true
+		}
 		// Seal secrets written in plaintext (by hand, or by a release that
 		// predates sealing). Also rewrite a file that still names a server
 		// per app.
 		if dropped || upgraded || !stats.strict || stats.plaintext > 0 || stats.legacy > 0 {
-			if err := s.save(); err != nil {
+			if err := s.saveCfg(s.cfg); err != nil {
 				return nil, err
 			}
 			if !stats.strict || stats.legacy > 0 || stats.plaintext > 0 {
@@ -1233,12 +1371,16 @@ func Open(dataDir string) (*Store, error) {
 			}
 		}
 	case os.IsNotExist(err):
-		if err := s.save(); err != nil {
+		if !restored {
+			s.cfg.LLM.applyEnvDefaultOnce()
+		}
+		if err := s.saveCfg(s.cfg); err != nil {
 			return nil, err
 		}
 	default:
 		return nil, err
 	}
+	s.setConfigs(s.cfg)
 	return s, nil
 }
 
@@ -1260,6 +1402,10 @@ func (s *Store) LegacyLibraryNames() (movies, shows string) {
 // server's settings and must not race its writes. Sealed credentials need
 // the existing credential key.
 func Read(dataDir string) (Config, error) {
+	policy, locks, err := loadOperatorPolicy(dataDir)
+	if err != nil {
+		return Config{}, err
+	}
 	path := filepath.Join(dataDir, "config.json")
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -1279,7 +1425,7 @@ func Read(dataDir string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("parse %s: %w", path, err)
 	}
-	return cfg, nil
+	return (&Store{operatorPolicy: policy, settingLocks: locks}).effectiveConfig(cfg), nil
 }
 
 // decodeOverDefaults loads the current stored shape without upgrade rewrites.
@@ -1542,26 +1688,26 @@ func (s *Store) update(fn func(*Config) error) error {
 		return s.updateClustered(fn)
 	}
 	s.mu.RLock()
-	next := clone(s.cfg)
+	raw := s.storedConfig()
 	s.mu.RUnlock()
-	if err := fn(&next); err != nil {
+	next, err := s.prepareUpdate(raw, fn)
+	if err != nil {
 		s.writeMu.Unlock()
 		return err
 	}
-	DropFrontendServerNames(&next)
-	syncDerived(&next)
 	if err := s.saveCfg(next); err != nil {
 		s.writeMu.Unlock()
 		return err
 	}
 	s.mu.Lock()
-	s.cfg = next
+	s.setConfigs(next)
+	effective := s.cfg
 	s.generation++
 	subs := append([]func(Config){}, s.subs...)
 	s.mu.Unlock()
 	s.writeMu.Unlock()
 	for _, f := range subs {
-		f(clone(next))
+		f(clone(effective))
 	}
 	return nil
 }
@@ -1573,7 +1719,7 @@ func (s *Store) Subscribe(fn func(Config)) {
 }
 
 func (s *Store) save() error {
-	return s.saveCfg(s.cfg)
+	return s.saveCfg(s.storedConfig())
 }
 
 func (s *Store) saveCfg(cfg Config) error {

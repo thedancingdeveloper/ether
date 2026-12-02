@@ -1074,6 +1074,42 @@ export function createPagesMock(deps: Deps) {
       }
     }
     if (sub === "sources" && method === "GET") return ok(sourcesFor(key));
+    if (sub === "template" && method === "GET") {
+      // The page's default rows: Continue Watching pinned first, the rest Auto.
+      const everyone = { mode: "everyone" as const };
+      const tpl: RowPage = {
+        key,
+        mode: "personalized",
+        length: {},
+        picks: false,
+        revision: 0,
+        rows: [
+          {
+            id: "rtplcont1",
+            source: { kind: "continue", params: {} },
+            scope: {},
+            look: {},
+            placement: { mode: "pinned", position: 1, audience: everyone },
+          },
+          {
+            id: "rtpltrnd1",
+            source: { kind: "trending", params: { window: "day" } },
+            name: "Trending Now",
+            scope: {},
+            look: {},
+            placement: { mode: "auto", audience: everyone },
+          },
+          {
+            id: "rtplgems1",
+            source: { kind: "hidden-gems", params: {} },
+            scope: {},
+            look: {},
+            placement: { mode: "auto", audience: everyone },
+          },
+        ],
+      };
+      return ok(tpl);
+    }
     if (sub === "preview" && method === "POST") {
       const b = (body ?? {}) as { page?: RowPage };
       if (b.page) {

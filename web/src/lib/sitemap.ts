@@ -192,7 +192,7 @@ const PAGES = localized<PageDef[]>(() => [
         title: t("Debrid"),
         keywords: searchTerms(
           msg(
-            "real-debrid realdebrid torbox alldebrid premiumize debrid-link debridlink offcloud torrent cached",
+            "real-debrid realdebrid torbox alldebrid premiumize debrid-link debridlink offcloud debridge torrent cached",
           ),
         ),
       },

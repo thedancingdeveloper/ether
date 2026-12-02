@@ -17,6 +17,8 @@ const secret = "s3cr3tVALUE42"
 func TestStringRemovesCredentials(t *testing.T) {
 	for _, in := range []string{
 		"GET /library/sections?X-Plex-Token=" + secret + "&type=1",
+		"GET /ether/?setup=" + secret,
+		"GET /ether/?%73etup=" + secret,
 		"GET /library/sections?%58-Plex-Token=" + secret,
 		"GET /library/sections?x%2Dplex%2Dtoken=" + secret,
 		"GET /library/sections?%2558-Plex-Token=" + secret,

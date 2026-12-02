@@ -466,12 +466,6 @@ func syncMergedDonorInput(donor Channel, donorSrc StreamSource, prev map[string]
 	}
 }
 
-func sameChannelJSON(a, b Channel) bool {
-	ja, err1 := json.Marshal(a)
-	jb, err2 := json.Marshal(b)
-	return err1 == nil && err2 == nil && bytes.Equal(ja, jb)
-}
-
 func needsMergeReconcile(cs []Channel) bool {
 	for i := range cs {
 		if hasInputMergeRules(cs[i]) || cs[i].MergedInto != "" || hasMergedStreamSources(cs[i]) {
@@ -772,8 +766,20 @@ func (s *Service) saveChannelWithMerges(ctx context.Context, c *Channel) ([]stri
 				c.SourceID = all[i].SourceID
 				c.Archive = all[i].Archive
 				c.ProviderAdult = all[i].ProviderAdult
+				if all[i].SourceID != "" {
+					if !all[i].CustomLogo && all[i].Logo == all[i].ProviderLogo && !c.CustomLogo && c.ProviderLogo != "" && c.Logo == c.ProviderLogo {
+						c.Logo = all[i].Logo
+						c.LogoMatched = all[i].LogoMatched
+					} else if c.Logo != all[i].Logo {
+						c.LogoMatched = false
+						c.CustomLogo = all[i].ProviderLogo == "" || c.Logo != all[i].ProviderLogo
+					} else if all[i].CustomLogo {
+						c.CustomLogo = true
+					}
+				}
 				c.ProviderNumber = all[i].ProviderNumber
 				c.ProviderGuideID = all[i].ProviderGuideID
+				c.ProviderLogo = all[i].ProviderLogo
 			}
 			all[i] = *c
 			replaced = true

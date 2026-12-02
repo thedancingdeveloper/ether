@@ -332,7 +332,7 @@ func TestVelaVersionsEndpointAndChoiceClearing(t *testing.T) {
 		t.Fatalf("GET versions %d: %s", w.Code, w.Body.String())
 	}
 	rawBody := w.Body.String()
-	for _, forbidden := range []string{"/mnt/media", "example.invalid", "fixture-access-key", "slot:auto", "rel-dv-remux"} {
+	for _, forbidden := range []string{"/mnt/media", "example.invalid", "fixture-access-key", "slot:auto", "rel-dv-remux", "SECRETGRP", "OTHERGRP", "The.Matrix.1999"} {
 		if strings.Contains(rawBody, forbidden) {
 			t.Error("versions response exposed internal source details")
 		}
@@ -396,10 +396,8 @@ func TestVelaVersionsEndpointAndChoiceClearing(t *testing.T) {
 	if v1.ID != hAlt || !v1.Pinned || v1.Remembered || v1.Availability != "cached" {
 		t.Fatalf("v1 = %+v", v1)
 	}
-	if v0.ReleaseName != "The.Matrix.1999.2160p.REMUX.DV.TrueHD.7.1.Atmos-SECRETGRP.mkv" ||
-		v1.ReleaseName != "The.Matrix.1999.1080p.WEB-DL.DDP5.1.Atmos.H.264-OTHERGRP" ||
-		strings.Contains(v0.Label, "SECRETGRP") || strings.Contains(v1.Label, "OTHERGRP") {
-		t.Error("release names and version labels differ from their display contracts")
+	if v0.ReleaseName != strings.TrimPrefix(v0.Label, "Auto · ") || v1.ReleaseName != v1.Label {
+		t.Error("source display names must describe the media")
 	}
 	if editions.searches != 0 {
 		t.Fatalf("GET /versions triggered %d RefillSearchCache calls, want 0", editions.searches)
@@ -655,9 +653,9 @@ func TestPluginVersionsEndpointW152ShapeAndClearChoice(t *testing.T) {
 	if resp.Versions[1].ID != h1080 || resp.Versions[1].Resolution != "1080p" {
 		t.Fatalf("index 1 = %+v, want 1080p", resp.Versions[1])
 	}
-	// A non-release plugin source with a human label keeps its label instead of "Standard".
-	if resp.Versions[2].ID != hFeed || resp.Versions[2].Label != "Backup Mirror" {
-		t.Fatalf("index 2 = %+v, want Backup Mirror label", resp.Versions[2])
+	// A plugin source without media facts keeps its handle and gets a neutral label.
+	if resp.Versions[2].ID != hFeed || resp.Versions[2].Label != "Standard" || strings.Contains(w.Body.String(), "Backup Mirror") {
+		t.Fatalf("index 2 = %+v, want Standard label and no plugin source name", resp.Versions[2])
 	}
 	if resp.RememberedChoice == nil || !resp.RememberedChoice.Active || resp.RememberedChoice.Scope != "title" {
 		t.Fatalf("rememberedChoice = %+v, want active title choice", resp.RememberedChoice)
@@ -760,8 +758,10 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 	if list.Versions[0]["label"] != "Auto (best available)" || list.PlayingVersionID != nil || list.PlayingLabel != "" {
 		t.Fatalf("idle Auto label = %v playing=%v/%q", list.Versions[0]["label"], list.PlayingVersionID, list.PlayingLabel)
 	}
-	if list.Versions[1]["releaseName"] != rel4K.Name || list.Versions[2]["releaseName"] != "Example.1080p.mkv" || list.Versions[3]["releaseName"] != rel720.Name {
-		t.Fatal("version release names differ from the source display names")
+	for _, version := range list.Versions[1:] {
+		if version["releaseName"] != version["label"] {
+			t.Fatalf("source display name differs from version label: %+v", version)
+		}
 	}
 
 	// Auto fell back at open: selected stays Auto, playing names 1080p.
@@ -777,7 +777,7 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 	if label, _ := plan.Versions[0]["label"].(string); label != "Auto · now "+plan.PlayingLabel || plan.Versions[0]["resolution"] != "1080p" {
 		t.Fatalf("playing Auto row = %+v", plan.Versions[0])
 	}
-	if plan.Versions[0]["releaseName"] != "Example.1080p.mkv" || selectedPlaybackPath(object{"selectedPathId": plan.SelectedPathID}, plan.Paths)["releaseName"] != "Example.1080p.mkv" {
+	if plan.Versions[0]["releaseName"] != plan.PlayingLabel || selectedPlaybackPath(object{"selectedPathId": plan.SelectedPathID}, plan.Paths)["releaseName"] != plan.PlayingLabel {
 		t.Fatal("Auto and the selected playback path must name the admitted source")
 	}
 
@@ -797,7 +797,7 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 	if snap.Plan.SelectedVersionID != hAuto || snap.Plan.PlayingVersionID == nil || *snap.Plan.PlayingVersionID != h720 || !strings.HasPrefix(snap.Plan.PlayingLabel, "720p") || snap.Plan.Revision <= plan.Revision {
 		t.Fatalf("after failover selected=%q playing=%v/%q revision %d->%d", snap.Plan.SelectedVersionID, snap.Plan.PlayingVersionID, snap.Plan.PlayingLabel, plan.Revision, snap.Plan.Revision)
 	}
-	if selectedPlaybackPath(object{"selectedPathId": snap.Plan.SelectedPathID}, snap.Plan.Paths)["releaseName"] != rel720.Name {
+	if selectedPlaybackPath(object{"selectedPathId": snap.Plan.SelectedPathID}, snap.Plan.Paths)["releaseName"] != snap.Plan.PlayingLabel {
 		t.Fatal("selected playback path must name the replacement source")
 	}
 }
@@ -825,7 +825,43 @@ func TestVersionItemReleaseNameOmitsSourceLocators(t *testing.T) {
 		ID: "folder-source", Protocol: "direct", Name: "Custom ranking title",
 		GUID: `plugin:folders:file:C:\media\deep\Example.mkv`,
 	}
-	if formatVersionItem("handle", frontend.ReleaseVariant{Release: folder})["releaseName"] != "Example.mkv" {
-		t.Fatal("folder release must show the actual file basename")
+	if formatVersionItem("handle", frontend.ReleaseVariant{Release: folder})["releaseName"] != "Standard" {
+		t.Fatal("folder release must show a neutral name when media facts are unknown")
+	}
+}
+
+func TestVelaDiscVersionsUseDistinctMediaLabels(t *testing.T) {
+	key := frontend.MovieKey(809)
+	size := 9*(1<<30) + 410*(1<<20)
+	disc := frontend.ReleaseVariant{
+		ID: "disc1", DiscFormat: "dvd", Label: "SD · 9.4 GB · AndreMor",
+		Release: frontend.Release{ID: "disc1", Name: "Shrek.2.2004.DVD9.PROPER-AndreMor", Size: int64(size),
+			Indexer: "PrivateIndexer", Info: frontend.ReleaseInfo{Group: "AndreMor", Edition: "PROPER"}},
+	}
+	other := disc
+	other.ID, other.Release.ID = "disc2", "disc2"
+	other.Release.Name = "Shrek.2.2004.DVD9.REPACK-OtherUploader"
+	editions := &versionsEditionsFake{slots: []frontend.ReleaseVariant{disc, other}}
+	handles := &versionsHandlesFake{item: key, toUUID: map[string]string{
+		"disc1": "11111111-1111-4111-8111-111111111111",
+		"disc2": "22222222-2222-4222-8222-222222222222",
+	}}
+	handler := mountVersionsVela(t, key, editions, handles, &versionsSessionsFake{})
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, velaReq("GET", "/vela/v0/titles/"+ids.RatingKeyGUID(key)+"/versions", ""))
+	var reply struct{ Versions []object }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || len(reply.Versions) != 2 {
+		t.Fatalf("versions response %d: %s", w.Code, w.Body)
+	}
+	for _, token := range []string{"AndreMor", "OtherUploader", "Shrek.2", "PROPER", "REPACK", "PrivateIndexer"} {
+		if strings.Contains(w.Body.String(), token) {
+			t.Errorf("response contains %q: %s", token, w.Body)
+		}
+	}
+	if got := reply.Versions[0]["label"]; got != "DVD · SD · 9.4 GB" {
+		t.Errorf("first label = %q", got)
+	}
+	if got := reply.Versions[1]["label"]; got != "DVD · SD · 9.4 GB · Version 2" {
+		t.Errorf("second label = %q", got)
 	}
 }

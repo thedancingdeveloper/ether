@@ -410,7 +410,8 @@ type fetchOptions struct {
 	stripCrossOriginHeaders []string
 	stripAllCallerHeaders   bool
 	applyHostLimit          bool
-	dedicatedConnection     bool
+	client                  *http.Client
+	redirectHeaderOrigin    *url.URL
 }
 
 func validateKeepHeadersOnRedirect(man Manifest, g Grants, raw []string) ([]safefetch.RedirectHeaderPattern, error) {
@@ -517,7 +518,6 @@ func (h *host) openFetchWithOptions(ctx context.Context, req FetchRequest, opts 
 	if err != nil {
 		return nil, err
 	}
-	hr.Close = opts.dedicatedConnection
 	for k, v := range req.Headers {
 		hr.Header.Set(k, v)
 	}
@@ -531,17 +531,30 @@ func (h *host) openFetchWithOptions(ctx context.Context, req FetchRequest, opts 
 	// When ctx already has a deadline, let Request.Context govern both headers
 	// and body reads so timeouts always surface context.DeadlineExceeded rather
 	// than net/http's non-unwrapping Client.Timeout error.
-	client := *h.m.client
+	base := opts.client
+	if base == nil {
+		base = h.m.client
+	}
+	client := *base
 	if _, ok := ctx.Deadline(); ok {
 		client.Timeout = 0
 	}
 	lastURL := u
-	redirectHeaders := safefetch.NewRedirectHeaderState(u, safefetch.RedirectHeaderOptions{
+	headerOrigin := opts.redirectHeaderOrigin
+	if headerOrigin == nil {
+		headerOrigin = u
+	}
+	redirectHeaders := safefetch.NewRedirectHeaderState(headerOrigin, safefetch.RedirectHeaderOptions{
 		Patterns:              redirectPatterns,
 		InitialHeaders:        hr.Header,
 		StripAllCallerHeaders: opts.stripAllCallerHeaders,
 		StripHeaders:          opts.stripCrossOriginHeaders,
 	})
+	if opts.redirectHeaderOrigin != nil {
+		// A range starting at a previously validated location still confines
+		// headers using the original origin. Keep the wire headers intact.
+		redirectHeaders.Apply(hr.Clone(ctx))
+	}
 	previousRedirect := client.CheckRedirect
 	release := func() {}
 	acquire := func(ctx context.Context, target *url.URL) error {
@@ -562,7 +575,6 @@ func (h *host) openFetchWithOptions(ctx context.Context, req FetchRequest, opts 
 			return err
 		}
 		redirectHeaders.Apply(next)
-		next.Close = opts.dedicatedConnection
 		current, grants, err := h.record(next.Context())
 		if err != nil {
 			return err

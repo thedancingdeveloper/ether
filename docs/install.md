@@ -113,6 +113,13 @@ docker run -d --name ether --restart unless-stopped \
   ghcr.io/braedonsaunders/ether:latest
 ```
 
+The official `amd64` and `arm64` images include Ether's pinned BD-J runtime.
+Enabling **Playback → Streams & transcoding → Disc menus → Blu-ray Java menus**
+therefore works without installing Java or Bubblewrap on the host and without
+adding capabilities, disabling seccomp, or running the container privileged.
+Ether uses a fail-closed Landlock + seccomp sandbox when container policy
+prevents Bubblewrap's user namespaces.
+
 **Host networking is recommended on Linux.** Plex apps discover servers on the
 LAN with GDM (UDP 32410–32414) and Ether's remote-access setup talks to
 your router over UPnP; both need the host network namespace. Docker Desktop
@@ -228,7 +235,10 @@ probe found.
 NVENC: use the NVIDIA container toolkit flags shown in
 `docker-compose.example.yml`.
 
-Health check: the image includes a built-in Docker `HEALTHCHECK` (`ether healthcheck`) that probes the local `/ether/api/health` endpoint on the configured console port (falling back to the main port) without authentication.
+The image's built-in Docker `HEALTHCHECK` runs `ether healthcheck` against the
+configured console port and falls back to the main port. The probe uses
+`/ether/api/health`, or `/ether/api/bootstrap` when reverse proxy authentication
+is configured.
 
 ### Environment overrides
 
@@ -245,10 +255,87 @@ from support bundles.
 | --- | --- |
 | `ETHER_TMDB_API_KEY` | TMDB v3 API key or v4 read access token. The TMDB switch still controls whether TMDB is used. |
 | `ETHER_TVDB_API_KEY` | TheTVDB API key. TheTVDB is enabled while a key is available. |
+| `ETHER_TMDB_BASE_URL` | Base URL for TMDB API requests (default `https://api.themoviedb.org/3`). |
+| `ETHER_TVDB_BASE_URL` | Base URL for TheTVDB API requests (default `https://api4.thetvdb.com/v4`). |
+| `ETHER_MDBLIST_BASE_URL` | Base URL for MDBList API requests (default `https://api.mdblist.com`). |
+| `ETHER_CINEMETA_URL` | Base URL for Cinemeta requests (default `https://v3-cinemeta.strem.io`). |
+| `ETHER_CLIENTS_DIR` | Directory holding Vela and Jellyfin Web static assets (default `<data dir>/clients`). Supports read-only pre-seeded mounts. |
 | `ETHER_TRUSTED_PROXIES` | Trusted reverse proxies, supplied as one comma- or whitespace-delimited value. See the reverse proxy setup below. |
+| `ETHER_PROXY_AUTH_HEADER` | Dedicated header your trusted reverse proxy adds after its owner-console sign-in. |
+| `ETHER_PROXY_AUTH_SECRET_FILE` | Path to a file containing the shared header value. Ether reads it at startup and gives it precedence over `ETHER_PROXY_AUTH_SECRET`. |
+| `ETHER_PROXY_AUTH_SECRET` | Shared header value for deployments that supply the secret directly as an environment variable. |
+| `ETHER_SETUP_TOKEN` | Optional pinned first-run setup code. Generate one with `openssl rand -hex 16`. Ether generates a random code when this is unset. |
+| `ETHER_PUBLIC_URL` | The one public address of this instance, for example `https://alice.example.com:443`. Ether publishes only this URL to plex.tv and uses it for its own public links. See below. |
+| `ETHER_OUTBOUND_PROXY` | HTTP, HTTPS, or SOCKS5 proxy address for Ether's selective outbound routes. May include credentials; use the file variable for mounted secrets. |
+| `ETHER_OUTBOUND_PROXY_FILE` | Path to a file containing one proxy URL, including optional credentials. A direct `ETHER_OUTBOUND_PROXY` value takes precedence. |
+| `ETHER_OUTBOUND_PROXY_ROUTES` | Comma-separated routes controlled by the operator: `indexers`, `stremio`, `livetv`, `debrid`, `usenet`, `metadata`, `extras`, and `plextv`. Unlisted routes stay direct. |
+
+| `ETHER_RELEASE_BLOCKLIST_URLS` | Up to eight Usenet release blocklist URLs separated by commas or newlines. Overrides and locks the console's URL field. |
+| `ETHER_RELEASE_HEALTH_HUB_URL` | Base URL for an optional Usenet release health hub. Overrides and locks the URL field. |
+| `ETHER_RELEASE_HEALTH_DEFAULTS` | Comma-separated release-health switches to enable before the owner sets a preference. Accepts `lookup`, `report`, and `playEvents`. |
+
+### Default AI provider
+
+Operators can pre-configure a default OpenAI-compatible language model for new
+instances without locking the owner out of changing or disabling it:
+
+| Variable | Setting |
+| --- | --- |
+| `ETHER_AI_BASE_URL` | Base URL of an OpenAI-compatible endpoint (`http://` or `https://`). Required together with `ETHER_AI_MODEL`. |
+| `ETHER_AI_API_KEY` | Optional API key for the endpoint. Takes precedence over `ETHER_AI_API_KEY_FILE`. Leave unset if the endpoint authenticates via pod or host identity. |
+| `ETHER_AI_API_KEY_FILE` | Path to a file containing the API key (trimmed of surrounding whitespace). |
+| `ETHER_AI_MODEL` | Model name sent to the endpoint. Required together with `ETHER_AI_BASE_URL`. |
+
+When `ETHER_AI_BASE_URL` and `ETHER_AI_MODEL` are valid, Ether enables the
+default once for an instance whose AI settings have never been changed and shows
+it as **Built in** under **Integrations › Language model**. The URL, key and
+model stay out of `config.json`, and any key supplied through `ETHER_AI_API_KEY`
+or `ETHER_AI_API_KEY_FILE` is redacted from support bundles. If the owner later
+switches AI off, chooses another provider or clears the fields, Ether records
+that choice in its configuration so it persists across restarts and backup
+restores.
 
 The existing `ETHER_PORT` startup option saves the chosen listener port in
 `config.json`.
+
+#### Metadata endpoint overrides
+
+Use `ETHER_TMDB_BASE_URL`, `ETHER_TVDB_BASE_URL`, `ETHER_MDBLIST_BASE_URL`, and
+`ETHER_CINEMETA_URL` to route metadata requests through an internal cache or
+proxy (for example `http://metadata-proxy.internal/tmdb/3`). Each URL must use
+`http://` or `https://` with a non-empty host and no embedded credentials, query
+string, or fragment; trailing slashes are trimmed automatically. Invalid values
+are logged at startup and ignored so Ether falls back to the built-in upstream
+URL. Active overrides are displayed in **Integrations** and reported on
+`/ether/api/metadata/sources`.
+
+If Ether also runs with an outbound proxy (`HTTP_PROXY` / `HTTPS_PROXY` or
+**How Ether reaches the internet**), add internal proxy hosts or suffixes to
+`NO_PROXY` or `outbound.bypass` so in-cluster metadata requests connect
+directly.
+
+#### Pre-seeded web clients (`ETHER_CLIENTS_DIR`)
+
+By default Ether downloads and stores Vela and Jellyfin Web under
+`<data dir>/clients`. Set `ETHER_CLIENTS_DIR` to point at a separate directory
+or a read-only pre-seeded volume:
+
+- **Vela:** `<ETHER_CLIENTS_DIR>/vela/index.html` (and optionally
+  `<ETHER_CLIENTS_DIR>/vela/version.json`, e.g. `{"version":"0.1.42"}`).
+- **Jellyfin Web:** `<ETHER_CLIENTS_DIR>/jellyfin-web/<version>/index.html`
+  together with the `<ETHER_CLIENTS_DIR>/jellyfin-web/version-<version>.sha256`
+  marker (matching Ether's pinned Jellyfin Web version).
+
+When `ETHER_CLIENTS_DIR` is writable, Ether serves from it and installs client
+updates there instead of `<data dir>/clients`. When the directory is mounted
+read-only (or not writable by the Ether process), Ether serves the pre-seeded
+assets directly, never writes client files under `/config`, disables Vela update
+checks, installs, and rollbacks (`403 managed_by_environment`), and disables
+automatic Jellyfin Web downloads. If an enabled web client is missing from a
+read-only directory, Ether logs a startup warning, reports it on
+`/ether/api/status/clients` and the Overview health checklist, and marks it in
+**Apps**. Native Jellyfin apps continue to work even when Jellyfin Web is
+absent.
 
 ## From a tarball/zip (any OS)
 
@@ -315,6 +402,24 @@ for remote access outside your LAN:
   resolves the real client IP and treats public hops in the trusted suffix
   as remote by default for sessions, activity, quality profiles, and playback
   restrictions.
+  When the proxy owns the instance's only public address, set
+  `ETHER_PUBLIC_URL` to it instead of filling in the address settings, for
+  example `ETHER_PUBLIC_URL=https://alice.example.com:443`. Ether then
+  publishes only that URL to plex.tv — no LAN or pod addresses, no UPnP
+  port mapping and no public-IP probing — and uses it wherever Ether
+  builds a public link (invites, the viewer portal, app addresses). With
+  an `https://` URL the proxy provides TLS, so Ether requests no
+  `plex.direct` certificate. The saved *Custom server URLs*, *Public host
+  name*, *Public port*, *Allow remote access* and UPnP settings are
+  replaced while the variable is set: **Apps › Overview › Away from home**
+  and **Apps › Plex › Remote access** show the environment value as
+  read-only, and writes to those settings are refused. The MCP endpoint
+  also accepts the public URL's host name (and the hosts of saved custom
+  and published addresses), so MCP works through the proxy; other host
+  names are still rejected. A value that is not a valid `http://` or
+  `https://` server URL publishes nothing rather than falling back to the
+  saved addresses. Unset the variable and restart to go back to the saved
+  settings.
   In a container or Kubernetes deployment you can set the list with the
   `ETHER_TRUSTED_PROXIES` environment variable instead, for example
   `ETHER_TRUSTED_PROXIES=10.42.0.0/16` for Traefik's pod network or
@@ -326,10 +431,70 @@ for remote access outside your LAN:
   the saved list.
   The owner console at `/ether/` answers only your home network and VPN
   (including Tailscale) by default, wherever the proxy runs. To reach it
-  through your domain, turn on **Apps › Overview › Server address ›
-  Open this console from outside your network**; only the Plex account
-  that owns the server can sign in. Complete initial setup before exposing
-  the server.
+  through your domain, turn on **General › Server address ›
+  Open this console from outside your network** and sign in as the owner.
+
+#### Require reverse proxy sign-in for the owner console
+
+Set `ETHER_PROXY_AUTH_HEADER` to a dedicated header such as
+`X-Ether-Console-Key` and set `ETHER_PROXY_AUTH_SECRET_FILE` to the mounted
+file holding a high-entropy secret. `ETHER_PROXY_AUTH_SECRET` also works
+when the file variable is unset. A missing, unreadable, or empty configured
+file blocks owner console access. Ether reports the error at startup. Restart
+Ether after changing the header or secret. Unset all three proxy authentication
+variables to disable this mode.
+
+List the proxy's actual connecting addresses in `ETHER_TRUSTED_PROXIES` or
+`server.trustedProxyCIDRs`. Include loopback explicitly if the proxy connects
+from loopback. Use only addresses from which you trust requests carrying the
+secret. Configure the proxy to remove the incoming header on every route and
+set it to the secret only after its owner sign-in succeeds. Keep the secret
+server-side and use HTTPS for browsers.
+
+Ether requires both the trusted connecting peer and the secret for the owner
+console and all first-run setup, including direct LAN access. The viewer
+portal at `/ether/me`, its `/ether/api/me` routes, bootstrap, shared assets,
+and favicon remain available for Ether viewer sign-in. After setup, a valid
+owner API credential such as `X-Ether-Admin-Token` can call the API without the
+proxy header. The browser console still requires the proxy and Ether owner
+sign-ins. In this mode the **Open this console from outside your network**
+setting (`server.allowRemoteConsole`) is inapplicable and console writes to
+change it are rejected.
+
+#### Complete first-run setup remotely
+
+Open `https://your-server.example/ether/` and enter the code from
+`setup-code.txt` in Ether's data directory. The startup log reports the file
+path. On Unix, Ether writes the file with permissions `0600`. On Windows,
+restrict access to the data directory using its ACL. You can also open
+`https://your-server.example/ether/?setup=<code>` to submit it automatically.
+Enter the code manually to keep it out of browser history and infrastructure
+logs that record full URLs. Use HTTPS for remote setup.
+The code is regenerated at startup on a fresh server unless you pin it with
+`ETHER_SETUP_TOKEN`. Generate a pin with `openssl rand -hex 16`. A pin must
+have at least 24 characters and use at least two groups among letters, digits,
+and symbols or punctuation. An invalid pin disables code redemption and logs
+an error at startup. Correct or unset the value and restart Ether.
+
+Ether accepts up to 30 attempts per minute per connecting address. Requests
+through the same proxy share that limit. After 100 failed attempts across
+all addresses within an hour, Ether logs a warning and refuses further
+redemption until the window ends. Code-free LAN and proxy-auth setup remain
+available.
+
+Setup on the local network using a local hostname or IP still opens without
+a code. A LAN-side proxy or NAT that hides the client address can make a
+remote request appear local. For public reverse proxies, enable proxy
+authentication or ensure the proxy passes the real client address and
+overwrites client-supplied forwarding headers. Ether requires a forwarded
+client address from explicitly configured proxies for code-free setup.
+Keep direct backend access restricted to trusted networks. With reverse proxy
+authentication configured, the trusted proxy header admits setup and Ether
+does not issue a setup code. Finishing setup closes code access and removes
+the file. The remote-console setting or proxy policy then determines where
+you can open the owner console. For ongoing remote
+access without a proxy, set `server.allowRemoteConsole` in `config.json`
+before starting Ether or enable it from the local console.
 
 If Ether runs off-site, open **Apps › Overview › Away from home › Home
 networks** (`server.homeNetworks` in `config.json`) to apply home playback
@@ -387,9 +552,10 @@ Stremio apps require an **`https://`** addon URL unless you are connecting to
 
 ## How Ether reaches the internet
 
-Ether can send indexers, Stremio addons, plugins, Live TV/IPTV, debrid and
-Usenet through one proxy on this computer, and leave Plex, updates, UPnP
-and remote access on the normal connection. The setting is off until you turn it on, under
+Ether can send indexers, Stremio addons, plugins, Live TV/IPTV, debrid, Usenet,
+metadata, extras, and Plex account services through one proxy on this computer.
+Plex client/media traffic, updates, UPnP, and remote access stay on the normal
+connection. The setting is off until you turn it on, under
 **Server › General › How Ether reaches the internet**. Enter one proxy address,
 or pick a layout from **Common setups**, then choose **Test connection**. A
 username and password, under **More options**, are stored with Ether's other
@@ -420,6 +586,24 @@ names, point this computer's resolver at the VPN. `ALL_PROXY` is ignored.
 `HTTP_PROXY` and `HTTPS_PROXY` apply only while Ether's own proxy setting is
 off. While it is on, a routed call that cannot reach the proxy fails; Ether
 does not dial that call directly.
+
+Hosted deployments can set the same address and routes with
+`ETHER_OUTBOUND_PROXY` (or `ETHER_OUTBOUND_PROXY_FILE` for a URL containing
+credentials) and `ETHER_OUTBOUND_PROXY_ROUTES`. Those fields become read-only
+in the console. For example, a local Cloudflare WARP proxy used only for
+plex.tv account and server-control calls is:
+
+```yaml
+environment:
+  ETHER_OUTBOUND_PROXY: http://127.0.0.1:40000
+  ETHER_OUTBOUND_PROXY_ROUTES: plextv
+```
+
+The `plextv` route includes PIN sign-in, claim, registration and publication,
+resources, presence, friends/shares and access tokens, and plex.direct
+certificate issuance. It never includes debrid or Usenet traffic, stream
+relays, or requests served by Ether's Plex frontend. **Test connection** shows
+the public address plex.tv account calls use when this route is enabled.
 
 ```yaml
 services:
@@ -875,3 +1059,5 @@ existing local username or uses `owner` for a Plex-only owner. Pass
 The command updates the existing owner and preserves setup, libraries, sources
 and viewer data. If the service uses `ETHER_DATABASE_URL`, provide the same
 environment setting to the reset command.
+
+See [Hosted Ether](hosting.md) for operator policy and managed deployments.

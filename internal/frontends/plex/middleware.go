@@ -528,7 +528,9 @@ func (s *Server) encodeResponse(r *http.Request, v any) ([]byte, error) {
 			}
 		}
 		if mc.AllowSync != nil {
-			if mc.HasSyncProjection() {
+			if !s.downloadsAllowedByOperator() {
+				*mc.AllowSync = false
+			} else if mc.HasSyncProjection() {
 				if policy, ok := s.policy().(frontend.DownloadAccessPolicy); ok && !policy.AllowDownloads(pr.User) {
 					*mc.AllowSync = false
 				}

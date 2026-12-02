@@ -49,7 +49,8 @@ var personalHandleDelay = 750 * time.Millisecond
 // Emby. Which rows exist, and in what order, is the Home Recommendations page;
 // this only limits how many of them the app lists. Missing means four.
 type personalHomeConfig struct {
-	count int
+	count  int
+	layout string // saved layout stamp, also used for the on-disk row list
 }
 
 func personalHomeFrom(settings frontend.Settings) personalHomeConfig {
@@ -61,10 +62,15 @@ func personalHomeFrom(settings frontend.Settings) personalHomeConfig {
 }
 
 func (i *instance) personalConfig() personalHomeConfig {
-	if i.host.Config == nil {
-		return personalHomeFrom(nil)
+	var settings frontend.Settings
+	if i.host.Config != nil {
+		settings = i.host.Config()
 	}
-	return personalHomeFrom(i.host.Config())
+	cfg := personalHomeFrom(settings)
+	if i.host.ProfileRowPages != nil {
+		cfg.layout = i.host.ProfileRowPages.ViewerHomeLayoutStamp()
+	}
+	return cfg
 }
 
 func validatePersonalSettings(s frontend.Settings) error {
@@ -184,7 +190,7 @@ func (i *instance) personalShelves(r *http.Request, v *frontend.Viewer) []person
 	i.personal.mu.Unlock()
 	fresh := ok && time.Since(slot.at) < personalIdentityTTL && slot.gen == gen
 	if !fresh {
-		i.warmPersonalIdentities(key, gen, v, dev)
+		i.warmPersonalIdentities(key, gen, cfg, v, dev)
 	}
 	if ok && len(slot.shelves) > 0 {
 		return cloneShelves(slot.shelves)
@@ -195,7 +201,7 @@ func (i *instance) personalShelves(r *http.Request, v *frontend.Viewer) []person
 	return nil
 }
 
-func (i *instance) warmPersonalIdentities(key string, gen int64, v *frontend.Viewer, dev frontend.Device) {
+func (i *instance) warmPersonalIdentities(key string, gen int64, cfg personalHomeConfig, v *frontend.Viewer, dev frontend.Device) {
 	viewer := *v
 	i.personal.mu.Lock()
 	if i.personal.inflight == nil {
@@ -230,7 +236,7 @@ func (i *instance) warmPersonalIdentities(key string, gen int64, v *frontend.Vie
 		if len(identities) == 0 {
 			return
 		}
-		i.storePersonalIdentities(key, gen, &viewer, identities)
+		i.storePersonalIdentities(key, gen, cfg, &viewer, identities)
 	}()
 }
 
@@ -274,7 +280,11 @@ func personalSavedKey(protocol string, viewerID int64, cfg personalHomeConfig) s
 }
 
 func personalConfigKey(cfg personalHomeConfig) string {
-	return "rows\n" + strconv.Itoa(cfg.count)
+	key := "rows\n" + strconv.Itoa(cfg.count)
+	if cfg.layout != "" {
+		key += "\n" + cfg.layout
+	}
+	return key
 }
 
 type storedPersonalShelf struct {
@@ -310,9 +320,12 @@ func decodeShelves(body []byte) ([]personalShelf, error) {
 	return out, nil
 }
 
-func (i *instance) storePersonalIdentities(key string, gen int64, v *frontend.Viewer, identities []personalShelf) {
-	cfg := i.personalConfig()
+func (i *instance) storePersonalIdentities(key string, gen int64, cfg personalHomeConfig, v *frontend.Viewer, identities []personalShelf) {
 	i.personal.mu.Lock()
+	if cfg != i.personalConfig() {
+		i.personal.mu.Unlock()
+		return
+	}
 	if i.personal.items == nil {
 		i.personal.items = map[string]personalIdentitySlot{}
 	}
@@ -323,13 +336,23 @@ func (i *instance) storePersonalIdentities(key string, gen int64, v *frontend.Vi
 	savedKey := personalSavedKey(string(i.protocol), v.ID, cfg)
 	i.personal.saved[savedKey] = cloneShelves(identities)
 	prefix := fmt.Sprintf("%s\n%d\n", i.protocol, v.ID)
+	for existing := range i.personal.saved {
+		if existing != savedKey && strings.HasPrefix(existing, prefix) {
+			delete(i.personal.saved, existing)
+		}
+	}
+	for existing := range i.personal.loaded {
+		if strings.HasPrefix(existing, prefix) && !strings.HasSuffix(existing, "\n"+personalConfigKey(cfg)) {
+			delete(i.personal.loaded, existing)
+		}
+	}
 	for existing := range i.personal.items {
 		if existing != key && strings.HasPrefix(existing, prefix) {
 			delete(i.personal.items, existing)
 		}
 	}
 	i.personal.mu.Unlock()
-	if i.host.PersonalHomes == nil {
+	if i.host.PersonalHomes == nil || cfg != i.personalConfig() {
 		return
 	}
 	body, err := encodeShelves(identities)
@@ -378,7 +401,7 @@ func (i *instance) PreparePersonalHomes(ctx context.Context) {
 	for _, user := range users {
 		viewer := user
 		key := personalCacheKey(string(i.protocol), &viewer, dev, cfg)
-		i.warmPersonalIdentities(key, gen, &viewer, dev)
+		i.warmPersonalIdentities(key, gen, cfg, &viewer, dev)
 	}
 }
 
@@ -401,7 +424,7 @@ func (i *instance) RefreshPersonalHome(userID int64) {
 			continue
 		}
 		viewer := user
-		i.warmPersonalIdentities(personalCacheKey(string(i.protocol), &viewer, dev, cfg), i.policyGeneration(ctx), &viewer, dev)
+		i.warmPersonalIdentities(personalCacheKey(string(i.protocol), &viewer, dev, cfg), i.policyGeneration(ctx), cfg, &viewer, dev)
 		return
 	}
 }
@@ -451,7 +474,6 @@ func shelvesFromRows(cfg personalHomeConfig, v *frontend.Viewer, rows []frontend
 	optionalUsed := 0
 	out := make([]personalShelf, 0, min(len(rows), max(cfg.count, alwaysCount)))
 	seen := map[string]bool{}
-	var pinned []personalShelf
 	for _, row := range rows {
 		if row.ID == "" || seen[row.ID] {
 			continue
@@ -483,16 +505,12 @@ func shelvesFromRows(cfg personalHomeConfig, v *frontend.Viewer, rows []frontend
 				shelf.kind = "mixed"
 			}
 		}
-		if available {
-			pinned = append(pinned, shelf)
-			continue
-		}
-		if !always {
+		if !available && !always {
 			optionalUsed++
 		}
 		out = append(out, shelf)
 	}
-	return append(out, pinned...)
+	return out
 }
 
 // The available half of a split watchlist does not consume the personalized-row count.
@@ -655,7 +673,7 @@ func (i *instance) loadedPersonalShelves(ctx context.Context, v *frontend.Viewer
 
 	loaded := i.loadPersonalShelves(ctx, v, dev)
 	if loaded != nil {
-		i.rememberLoaded(key, gen, v, loaded)
+		i.rememberLoaded(key, gen, cfg, v, loaded)
 	}
 	call.shelves = loaded
 	close(call.done)
@@ -665,7 +683,7 @@ func (i *instance) loadedPersonalShelves(ctx context.Context, v *frontend.Viewer
 	return cloneLoaded(loaded)
 }
 
-func (i *instance) rememberLoaded(key string, gen int64, v *frontend.Viewer, loaded []personalShelf) {
+func (i *instance) rememberLoaded(key string, gen int64, cfg personalHomeConfig, v *frontend.Viewer, loaded []personalShelf) {
 	i.personal.mu.Lock()
 	if i.personal.loaded == nil {
 		i.personal.loaded = map[string]personalIdentitySlot{}
@@ -683,7 +701,7 @@ func (i *instance) rememberLoaded(key string, gen int64, v *frontend.Viewer, loa
 		shelf.row.Handle = ""
 		identities[n] = shelf
 	}
-	i.storePersonalIdentities(key, gen, v, identities)
+	i.storePersonalIdentities(key, gen, cfg, v, identities)
 }
 
 func (i *instance) personalFolder(r *http.Request, v *frontend.Viewer, shelf personalShelf) map[string]any {

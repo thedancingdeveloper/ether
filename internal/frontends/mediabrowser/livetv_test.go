@@ -177,7 +177,14 @@ func TestLiveTVInfoViewChannelAndOnNow(t *testing.T) {
 			return w
 		}
 		info := call("/LiveTv/Info")
-		if info.Code != 200 || !strings.Contains(info.Body.String(), `"IsEnabled":true`) || !strings.Contains(info.Body.String(), `"EnabledUsers":[]`) || !strings.Contains(info.Body.String(), `"Name":"Ether"`) || !strings.Contains(info.Body.String(), `"IsVisible":true`) {
+		var liveInfo struct {
+			IsEnabled    bool
+			EnabledUsers []string
+		}
+		userID, _ := ids.GUID(ids.User, viewer.ID)
+		if info.Code != 200 || json.Unmarshal(info.Body.Bytes(), &liveInfo) != nil ||
+			!liveInfo.IsEnabled || len(liveInfo.EnabledUsers) != 1 || liveInfo.EnabledUsers[0] != userID ||
+			!strings.Contains(info.Body.String(), `"Name":"Ether"`) || !strings.Contains(info.Body.String(), `"IsVisible":true`) {
 			t.Fatal(front.Describe().ID, info.Code, info.Body.String())
 		}
 		views := call("/UserViews")
@@ -499,7 +506,8 @@ func TestLiveTVDiscoveryRequiresViewerVisibility(t *testing.T) {
 			r.Header.Set("X-Emby-Token", "grant")
 			inst.Handler().ServeHTTP(w, r)
 			body := w.Body.String()
-			if w.Code != 200 || strings.Contains(body, `"IsEnabled":true`) || strings.Contains(body, `"CollectionType":"livetv"`) {
+			if w.Code != 200 || strings.Contains(body, `"IsEnabled":true`) || strings.Contains(body, `"CollectionType":"livetv"`) ||
+				(path == "/LiveTv/Info" && !strings.Contains(body, `"EnabledUsers":[]`)) {
 				t.Fatalf("%s %s advertised Live TV to the viewer: %d %s", front.Describe().ID, path, w.Code, body)
 			}
 		}

@@ -52,7 +52,8 @@ export function updateNotice(status: UpdateStatus | null | undefined): UpdateNot
  */
 export function useServerUpdate(): UpdateNotice | null {
   const { boot, dashboard } = useApp();
-  if (!boot.setupComplete || !boot.authenticated) return null;
+  if (boot.capabilities?.updates === false || !boot.setupComplete || !boot.authenticated)
+    return null;
   return updateNotice(parseUpdateStatus(dashboard?.sections.updates));
 }
 

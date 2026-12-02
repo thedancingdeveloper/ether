@@ -306,6 +306,10 @@ func (c *Catalog) hydrateVisibilityFacts(ctx context.Context, items []core.Title
 // hydrateFacts fills facts of items, batched: one statement per 200 titles,
 // none when facts is empty. Facts it reads must not be on items already.
 func (c *Catalog) hydrateFacts(ctx context.Context, items []core.Title, facts core.TitleFacts) error {
+	return c.hydrateFactsSet(ctx, items, facts, 200)
+}
+
+func (c *Catalog) hydrateFactsSet(ctx context.Context, items []core.Title, facts core.TitleFacts, batch int) error {
 	if facts == 0 || len(items) == 0 {
 		return nil
 	}
@@ -322,7 +326,7 @@ func (c *Catalog) hydrateFacts(ctx context.Context, items []core.Title, facts co
 			items[i].HomeReleaseFallbackAdmitted = false
 		}
 	}
-	for chunk := range store.Chunks(keys, 200) {
+	for chunk := range store.Chunks(keys, batch) {
 		if err := c.hydrateFactBatch(ctx, items, idx, chunk, factSet(facts)); err != nil {
 			return err
 		}

@@ -684,11 +684,6 @@ func (s *Service) upsertItemsForSync(ctx context.Context, pluginID, kindKey stri
 	return stats.Accepted, err
 }
 
-func (s *Service) upsertItemsLocked(ctx context.Context, pluginID, kindKey string, items []core.KindItem, seenAt int64, bumpGen bool) (int, error) {
-	stats, err := s.upsertItemsWithStatsLocked(ctx, pluginID, kindKey, items, seenAt, bumpGen, true, true, false)
-	return stats.Accepted, err
-}
-
 type upsertUndoCapture struct {
 	addedIDs   []string
 	updatedIDs []string

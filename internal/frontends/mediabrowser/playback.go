@@ -144,7 +144,13 @@ func offerJellyfinStatic(source map[string]any, opts frontend.DecideOptions) {
 const msgVideoTranscodingOff = "This title needs a video transcode to play on this device, and video transcoding is turned off."
 
 func streamError(protocol frontend.Protocol, w http.ResponseWriter, err error, languages ...string) {
-	if frontend.WritePlaybackSourceProblem(w, err, languages...) {
+	if code, status, msg := frontend.PlaybackSourceProblem(err, languages...); msg != "" {
+		w.Header().Set("X-Ether-Media-Error", code)
+		w.Header().Set("Cache-Control", "no-store")
+		if protocol == "jellyfin" {
+			msg = frontend.PlaybackSourceProblemText(err, languages...)
+		}
+		http.Error(w, msg, status)
 		return
 	}
 	var bedtime *frontend.ErrBedtime
@@ -562,6 +568,9 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 	media := plan.Media
 	media.Estimated = media.Estimated || plan.Estimated
 	source := i.mediaSourceDTO(sourceID, media)
+	if versionRequested || autoSwitchedRelease != "" {
+		source["Name"] = plannedMediaSourceName(plan)
+	}
 	if channel != "" || plan.Decision.Kind == "transcode" {
 		// These streams are produced by Ether, even when their input is remote.
 		source["IsRemote"] = false
@@ -1595,6 +1604,9 @@ func (i *instance) playbackInfoError(w http.ResponseWriter, v *frontend.Viewer, 
 	var bedtime *frontend.ErrBedtime
 	var reqLang *frontend.RequiredAudioLanguageError
 	if _, _, msg := frontend.PlaybackSourceProblem(err, languages...); msg != "" {
+		if i.protocol == "jellyfin" {
+			msg = frontend.PlaybackSourceProblemText(err, languages...)
+		}
 		body["Message"] = msg
 	} else if errors.As(err, &bedtime) {
 		body["Message"] = bedtime.Error()
@@ -1604,10 +1616,6 @@ func (i *instance) playbackInfoError(w http.ResponseWriter, v *frontend.Viewer, 
 		body["Message"] = reqLang.Error()
 	}
 	jsonReply(w, body)
-}
-
-func (i *instance) writeNoCompatibleStream(w http.ResponseWriter) {
-	jsonReply(w, map[string]any{"MediaSources": []any{}, "PlaySessionId": "", "ErrorCode": "NoCompatibleStream"})
 }
 
 func directFilePath(path string) bool {

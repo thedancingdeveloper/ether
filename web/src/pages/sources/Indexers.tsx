@@ -10,7 +10,7 @@ import {
 } from "@braedonsaunders/appkit-ui";
 import { Globe, Link2, Plus, Puzzle, Search, Server } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useApp } from "../../app-context";
 import { localized, t, tn } from "../../i18n";
 import { searchSelectLabels } from "../../i18n/appkit-labels";
@@ -306,6 +306,16 @@ export function IndexerList({
     [version],
   );
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const rulesLinked = params.get("identity") === "1";
+  function closeRules() {
+    setRulesOpen(false);
+    if (rulesLinked) {
+      const next = new URLSearchParams(params);
+      next.delete("identity");
+      setParams(next, { replace: true });
+    }
+  }
   const [sitesVersion, setSitesVersion] = useState(0);
   const sites = useAsync(() => api.sites.definitions(), [sitesVersion]);
   const statuses = useAsync(() => api.sites.status().catch(() => []), [version, sitesVersion]);
@@ -1002,12 +1012,12 @@ export function IndexerList({
       </RecordDrawer>
 
       <IdentityRulesDrawer
-        open={rulesOpen}
+        open={rulesOpen || rulesLinked}
         stacked={editing !== null}
         rules={identityRules}
         indexers={indexers}
         defaultUserAgent={defaultUserAgent}
-        onClose={() => setRulesOpen(false)}
+        onClose={closeRules}
         onSaved={async () => {
           await Promise.all([identitySection.reload(), config.reload()]);
         }}

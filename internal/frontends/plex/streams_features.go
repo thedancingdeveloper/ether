@@ -220,10 +220,6 @@ func (s *Server) rememberStreamRequest(r *http.Request, user *frontend.Viewer, k
 		}
 	}
 }
-func (s *Server) addStreamFeatures(ctx context.Context, pr *Request, t *frontend.Title, m *model.Metadata) {
-	info, _ := s.mediaInfoFor(ctx, pr, t)
-	s.addProbedStreamFeatures(ctx, t.Key, info, m)
-}
 func (s *Server) addProbedStreamFeatures(ctx context.Context, key frontend.RatingKey, info frontend.MediaInfo, m *model.Metadata) {
 	if info.Estimated {
 		return

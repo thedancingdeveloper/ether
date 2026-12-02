@@ -795,6 +795,7 @@ func (a *App) newSurfaceExperience(protocol core.Protocol, artwork ...frontend.A
 			revision, err := experience.ReadHomeRevision(ctx, db, u)
 			if pending != 0 {
 				revision.Viewer += "." + strconv.FormatUint(pending, 36)
+				revision.Listing += "." + strconv.FormatUint(pending, 36)
 			}
 			return revision, err
 		}
@@ -848,6 +849,11 @@ func (a *App) newSurfaceExperience(protocol core.Protocol, artwork ...frontend.A
 		return experience.ReadWatchRevision(ctx, a.db, id, a.state.PendingWatchRevision(id))
 	}, rowWatchlist: func(ctx context.Context, id int64) (experience.WatchlistRevision, error) {
 		return experience.ReadWatchlistRevision(ctx, a.db, id)
+	}, layoutGen: func() uint64 {
+		if a.personalize == nil {
+			return 0
+		}
+		return a.personalize.LayoutVersion()
 	}, rowGen: func() uint64 {
 		if stepAside == nil {
 			return 0
@@ -947,6 +953,7 @@ type surfaceExperience struct {
 	generation            func(context.Context) (int64, error)
 	catalogGen            func() uint64
 	rowGen                func() uint64
+	layoutGen             func() uint64
 	rowWatchlist          func(context.Context, int64) (experience.WatchlistRevision, error)
 	rowWatch              func(context.Context, int64) (experience.WatchRevision, error)
 	posters               func(context.Context, core.MediaType, int) ([]core.Title, error)
@@ -1522,6 +1529,7 @@ func (s *surfaceExperience) Item(ctx context.Context, req frontend.ItemRequest) 
 }
 
 type rowCacheRevision struct {
+	layout    uint64
 	policy    int64
 	stepAside uint64
 	watchlist experience.WatchlistRevision
@@ -1569,6 +1577,9 @@ func (s *surfaceExperience) readRows(ctx context.Context, req frontend.RowReques
 	}
 	key, stepAside := s.rowCacheKey(req)
 	gen := rowCacheRevision{stepAside: stepAside}
+	if s.layoutGen != nil {
+		gen.layout = s.layoutGen()
+	}
 	if s.generation != nil {
 		policy, err := s.generation(ctx)
 		if err != nil {
@@ -1613,14 +1624,17 @@ func (s *surfaceExperience) readRows(ctx context.Context, req frontend.RowReques
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkRowCachePolicy(ctx, gen); err != nil {
+	if err := s.checkRowCacheRevision(ctx, gen); err != nil {
 		return nil, err
 	}
 	s.storeRows(key, gen, rows)
 	return rows, nil
 }
 
-func (s *surfaceExperience) checkRowCachePolicy(ctx context.Context, gen rowCacheRevision) error {
+func (s *surfaceExperience) checkRowCacheRevision(ctx context.Context, gen rowCacheRevision) error {
+	if s.layoutGen != nil && s.layoutGen() != gen.layout {
+		return viewerpolicy.ErrChanged
+	}
 	if s.generation == nil {
 		return nil
 	}
@@ -1645,7 +1659,7 @@ func (s *surfaceExperience) refreshRows(key string, gen rowCacheRevision, req fr
 		s.rowMu.Unlock()
 	}()
 	rows, err := s.loadRows(ctx, req, issue)
-	if err != nil || s.checkRowCachePolicy(ctx, gen) != nil {
+	if err != nil || s.checkRowCacheRevision(ctx, gen) != nil {
 		return
 	}
 	s.storeRows(key, gen, rows)

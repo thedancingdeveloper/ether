@@ -26,7 +26,7 @@ type Fetched struct {
 	// then take the provider's number instead of keeping a generated one.
 	ProviderNumbers bool
 	// cachedLineup marks a fallback lineup loaded from stored channels so
-	// importSource preserves their stored ProviderGuideID baseline.
+	// importSource preserves their stored ProviderGuideID and ProviderLogo baselines.
 	cachedLineup bool
 }
 
@@ -344,7 +344,7 @@ func fetchPlaylistGuide(ctx context.Context, s *Service, src *Source, withChanne
 		src.Playlist, err = s.readURLWith(ctx, src.PlaylistURL, maxPlaylistBytes, src.Auth.header(), "playlist")
 		if err != nil {
 			if len(src.Logins) > 0 && withChannels {
-				src.Account = &ProviderAccount{Status: "Disabled", CheckedAt: s.o.Now()}
+				src.Account = &ProviderAccount{Status: "Disabled", Inferred: true, CheckedAt: s.o.Now()}
 				return s.cachedPrimaryLineup(ctx, src, fmt.Errorf("playlist: %w", err))
 			}
 			return Fetched{}, fmt.Errorf("playlist: %w", err)

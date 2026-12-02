@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/nzb"
+	"github.com/braedonsaunders/ether/internal/retryafter"
 	"github.com/braedonsaunders/ether/internal/safefetch"
 	"github.com/braedonsaunders/ether/internal/store"
 	"github.com/braedonsaunders/ether/internal/vault"
@@ -96,6 +98,11 @@ type Service struct {
 	// hinter holds the plugins answering which torrents a provider holds
 	// (cache_hints.go); read without s.mu, before the hint deadline starts.
 	hinter atomic.Pointer[CacheHinter]
+	// hintJobs runs the search-time asks in the background.
+	hintJobs hintRunner
+	// hintsReadHook, when set by a test, runs once the hint ask's account
+	// reads are done.
+	hintsReadHook func()
 
 	cdnEdges knownCDNEdges
 
@@ -115,6 +122,7 @@ type Service struct {
 
 	mediaPausedMu sync.RWMutex
 	mediaPaused   func(provider, rawURL string) error
+	mediaPause    func(provider, rawURL string, status int, after time.Duration) error
 
 	// Cluster (cluster.go); all nil/zero on a standalone server.
 	clusterMu sync.RWMutex
@@ -156,6 +164,7 @@ type entry struct {
 	until           time.Time
 	outageAt        time.Time
 	state           string // "", "backoff", "auth_failed"
+	accountWarning  string
 	lastError       string
 	lastSpeedSample playbackSpeedSample
 	stats           ProviderStats
@@ -292,10 +301,13 @@ func ewma(cur, x float64, first bool) float64 {
 
 // Status is the admin "debrid" status.
 type Status struct {
-	Enabled    bool            `json:"enabled"`
-	CachedOnly bool            `json:"cachedOnly"`
-	Providers  []ProviderStats `json:"providers"`
-	Engine     *EngineStats    `json:"engine,omitempty"`
+	Enabled    bool `json:"enabled"`
+	CachedOnly bool `json:"cachedOnly"`
+	// Kinds is the server's registry of provider kinds; the console
+	// builds its "add a debrid service" list from it.
+	Kinds     []KindInfo      `json:"kinds"`
+	Providers []ProviderStats `json:"providers"`
+	Engine    *EngineStats    `json:"engine,omitempty"`
 }
 
 // NewService builds a Service from the debrid config section.
@@ -341,16 +353,22 @@ func (s *Service) UpdateConfig(cfg config.Debrid) {
 	defer s.notifyChange()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	old := map[string]*entry{}
+	old := map[[4]string]*entry{}
 	for _, e := range s.entries {
-		old[e.config().ID+"|"+e.config().Kind+"|"+e.config().APIKey] = e
+		pc := e.config()
+		old[[4]string{pc.ID, pc.Kind, pc.APIKey, pc.BaseURL}] = e
 	}
 	next := make([]*entry, 0, len(cfg.Providers))
+	invalid := cfg.InvalidProviderIndexes()
 	for i, pc := range cfg.Providers {
+		if invalid[i] {
+			continue
+		}
+		pc = pc.WithEffectiveBaseURL()
 		if pc.ID == "" {
 			pc.ID = fmt.Sprintf("%s-%d", pc.Kind, i)
 		}
-		if e, ok := old[pc.ID+"|"+pc.Kind+"|"+pc.APIKey]; ok && (!pc.Enabled || e.p != nil) {
+		if e, ok := old[[4]string{pc.ID, pc.Kind, pc.APIKey, pc.BaseURL}]; ok && (!pc.Enabled || e.p != nil) {
 			e.mu.Lock()
 			e.cfg.Store(&pc)
 			e.mu.Unlock()
@@ -359,7 +377,7 @@ func (s *Service) UpdateConfig(cfg config.Debrid) {
 		}
 		e := newEntry(pc, s.slotsFor(providerParallel))
 		s.wireLimiterEvents(e)
-		if pc.Enabled {
+		if pc.Enabled && config.DebridKindAllowed(pc.Kind) {
 			e.p, e.err = s.opts.NewProvider(pc, s.opts.ProviderOptions)
 			switch p := e.p.(type) {
 			case pacedProvider:
@@ -396,7 +414,7 @@ func (s *Service) active() []*entry {
 	defer s.mu.RUnlock()
 	var out []*entry
 	for _, e := range s.entries {
-		if e.config().Enabled && e.p != nil && e.err == nil {
+		if e.config().Enabled && e.p != nil && e.err == nil && (strings.HasPrefix(e.config().Kind, "plugin:") || config.DebridKindAllowed(e.config().Kind)) {
 			out = append(out, e)
 		}
 	}
@@ -507,6 +525,8 @@ func (e *entry) observeTransition(now time.Time, err error) (ev *backoffEvent, p
 	e.lastError = cleanDiagnostic(err.Error(), e.config().APIKey)
 	var rl *rateLimitError
 	switch {
+	case errors.Is(err, errDebridgeQuota), errors.Is(err, errDebridgeNoUpstream):
+		return nil, prevState, 0 // the account adapter holds the request until it can succeed
 	case errors.Is(err, ErrAuth):
 		e.state, e.until = "auth_failed", now.Add(authBackoff)
 	case errors.As(err, &rl) || errors.Is(err, ErrRateLimited):
@@ -548,6 +568,9 @@ func (s *Service) Stats() []ProviderStats {
 		st := e.stats
 		st.ID, st.Name, st.Kind, st.Enabled, st.Priority = e.config().ID, displayName(e.config()), e.config().Kind, e.config().Enabled, e.config().Priority
 		st.LastError = e.lastError
+		if st.LastError == "" || !now.Before(e.until) && e.accountWarning != "" {
+			st.LastError = e.accountWarning
+		}
 		if e.api != nil {
 			api := e.api.apiStats()
 			st.API = &api
@@ -561,7 +584,7 @@ func (s *Service) Stats() []ProviderStats {
 			}).Detail()
 		}
 		switch {
-		case !e.config().Enabled:
+		case !e.config().Enabled || (!strings.HasPrefix(st.Kind, "plugin:") && !config.DebridKindAllowed(st.Kind)):
 			st.State = "disabled"
 		case e.err != nil:
 			st.State, st.LastError = "auth_failed", e.err.Error()
@@ -602,7 +625,7 @@ func (s *Service) Latencies() map[string]Latency {
 // caller when an Engine is wired).
 func (s *Service) Status() Status {
 	cfg := s.Config()
-	return Status{Enabled: s.Enabled(), CachedOnly: cfg.CachedOnly, Providers: s.Stats()}
+	return Status{Enabled: s.Enabled(), CachedOnly: cfg.CachedOnly, Kinds: KindInfos(), Providers: s.Stats()}
 }
 
 func (s *Service) noteLatency(providerID string, fn func(*Latency)) {
@@ -660,6 +683,13 @@ func (s *Service) recordKnown(ctx context.Context, providerID, hash, torrentID s
 }
 
 func (s *Service) recordKnownState(ctx context.Context, providerID, hash, torrentID string, cached, checkUncertain bool) string {
+	return s.recordKnownStateTTL(ctx, providerID, hash, torrentID, cached, checkUncertain, -1)
+}
+
+// recordKnownStateTTL records a verdict whose provider attached a TTL:
+// ttl >= 0 caps how long it is remembered (never beyond the Service
+// defaults); ttl < 0 uses the defaults untouched.
+func (s *Service) recordKnownStateTTL(ctx context.Context, providerID, hash, torrentID string, cached, checkUncertain bool, verdictTTL time.Duration) string {
 	hash = strings.ToLower(hash)
 	if cached {
 		checkUncertain = false
@@ -668,12 +698,18 @@ func (s *Service) recordKnownState(ctx context.Context, providerID, hash, torren
 	if cached {
 		ttl = s.opts.CachedTTL
 	}
+	if verdictTTL >= 0 && verdictTTL < ttl {
+		ttl = verdictTTL
+	}
 	now := s.now()
 	key := knownKey(providerID, hash)
 	s.knownMu.Lock()
 	s.known[key] = knownState{cached: cached, checkUncertain: checkUncertain, until: now.Add(ttl)}
 	s.knownMu.Unlock()
-	if s.db == nil {
+	// A provider-capped TTL is memory-only: the stored row has no TTL
+	// column, and re-reading it later would re-extend the verdict past
+	// the provider's guarantee.
+	if s.db == nil || verdictTTL >= 0 {
 		return key
 	}
 	cachedInt := 0
@@ -1135,7 +1171,24 @@ func (s *Service) checkCachedDetail(ctx context.Context, hashes []string, refres
 			return out, by, false
 		}
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		res, err := e.p.CheckCached(cctx, ask)
+		var verdicts map[string]CacheVerdict
+		var err error
+		if vc, ok := e.p.(verdictCacheChecker); ok {
+			verdicts, err = vc.checkCachedVerdicts(cctx, ask)
+		} else {
+			var res map[string]bool
+			res, err = e.p.CheckCached(cctx, ask)
+			if err == nil {
+				verdicts = make(map[string]CacheVerdict, len(res))
+				for h, c := range res {
+					state := CacheNotCached
+					if c {
+						state = CacheCached
+					}
+					verdicts[h] = CacheVerdict{State: state, TTL: -1}
+				}
+			}
+		}
 		cancel()
 		e.release()
 		if errors.Is(err, ErrUnsupported) {
@@ -1155,12 +1208,24 @@ func (s *Service) checkCachedDetail(ctx context.Context, hashes []string, refres
 		keys := make([]string, 0, len(ask))
 		zipBlind := zipOnlyCheckThreshold(e.p) > 0
 		for _, h := range ask {
-			c := res[strings.ToLower(h)]
+			v, answered := verdicts[strings.ToLower(h)]
+			if !answered || v.State == CacheUnknown {
+				// A non-answer (degraded/transient upstream): the hash
+				// stays undecided on this provider and is never
+				// remembered as not cached.
+				definitive = false
+				continue
+			}
+			c := v.State == CacheCached
 			out[h] = out[h] || c
 			if c {
 				addService(h, ref)
 			}
-			keys = append(keys, s.recordKnownState(ctx, ref.ID, h, "", c, !c && zipBlind))
+			if v.TTL == 0 {
+				// No caching guarantee: usable now, never remembered.
+				continue
+			}
+			keys = append(keys, s.recordKnownStateTTL(ctx, ref.ID, h, "", c, !c && zipBlind, v.TTL))
 		}
 		s.notifyKnown(keys...)
 	}
@@ -1215,6 +1280,10 @@ func (s *Service) storedPayload(ctx context.Context, key string) (Payload, bool)
 		return Payload{}, false
 	}
 	p, err := DecodePayload([]byte(raw))
+	if err == nil && p.Private && p.InfoHash != "" {
+		// A stored private descriptor counts after a restart.
+		core.NotePrivateHashes(ctx, []string{p.InfoHash})
+	}
 	return p, err == nil
 }
 
@@ -1284,7 +1353,19 @@ func (s *Service) Acquire(ctx context.Context, rel core.Release) ([]byte, error)
 		started := s.now()
 		play := &apiPlayCalls{account: e.api}
 		playCtx := context.WithValue(ctx, apiPlayKey{}, play)
-		p, err := s.acquireOn(playCtx, e, base, choose, false)
+		selectFile := choose
+		if e.config().Kind == config.DebridDebridge && rel.Target != nil && rel.Target.FileIndex != nil {
+			target := *rel.Target
+			target.FileIndex = nil
+			selectFile = func(files []File) (File, error) {
+				if target.ExactFile == "" && target.Episode <= 0 {
+					return File{}, fmt.Errorf("debridge: a file path is required for indexed selection: %w", errSelectionMismatch)
+				}
+				s.recordTorrentFiles(ctx, rel, files)
+				return ChooseFile(files, &target)
+			}
+		}
+		p, err := s.acquireOn(playCtx, e, base, selectFile, false)
 		if err == nil {
 			if e.api != nil && !lowPriority(ctx) {
 				e.api.mu.Lock()
@@ -1397,6 +1478,29 @@ func (s *Service) ListReleaseFiles(ctx context.Context, rel core.Release) ([]cor
 		if s.knownUncachedForRelease(ctx, e, rel) {
 			continue
 		}
+		if p, ok := e.p.(*debridge); ok {
+			if err := e.acquire(ctx); err != nil {
+				return nil, err
+			}
+			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			files, err := p.cachedFiles(cctx, hash)
+			cancel()
+			e.release()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			s.observe(e, err)
+			if err != nil {
+				if !errors.Is(err, core.ErrNotCached) {
+					errs = append(errs, err)
+				}
+				continue
+			}
+			if len(files) > 0 {
+				s.recordTorrentFiles(ctx, rel, files)
+				return releaseFiles(files), nil
+			}
+		}
 		var captured []File
 		choose := func(files []File) (File, error) {
 			s.recordTorrentFiles(ctx, rel, files)
@@ -1424,11 +1528,7 @@ func (s *Service) ListReleaseFiles(ctx context.Context, rel core.Release) ([]cor
 		}
 		_, err := s.acquireOn(ctx, e, base, choose, false)
 		if (err == nil || errors.Is(err, errProviderZipped)) && len(captured) > 0 {
-			out := make([]core.ReleaseFile, len(captured))
-			for i, f := range captured {
-				out[i] = core.ReleaseFile{Index: i, Path: f.Path, Size: f.Size}
-			}
-			return out, nil
+			return releaseFiles(captured), nil
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -1441,6 +1541,14 @@ func (s *Service) ListReleaseFiles(ctx context.Context, rel core.Release) ([]cor
 		return nil, fmt.Errorf("%q: %w (%v)", rel.Name, core.ErrNotCached, errors.Join(errs...))
 	}
 	return nil, fmt.Errorf("%q: %w", rel.Name, core.ErrNotCached)
+}
+
+func releaseFiles(files []File) []core.ReleaseFile {
+	out := make([]core.ReleaseFile, len(files))
+	for i, f := range files {
+		out[i] = core.ReleaseFile{Index: i, Path: f.Path, Size: f.Size}
+	}
+	return out
 }
 
 // primaryNonVideoFile picks a file from the dominant non-video pack media
@@ -1728,7 +1836,7 @@ func (s *Service) followQueued(ctx context.Context, rel core.Release, entries []
 			e = x
 		}
 	}
-	if e == nil || e.blocked(s.now()) != nil {
+	if e == nil || e.blocked(s.now()) != nil || s.checkMediaPaused(q.provider, "") != nil {
 		return nil, nil, false
 	}
 	if q.torrent == "" && q.queuedID != "" {
@@ -1959,6 +2067,9 @@ func (s *Service) acquireOn(ctx context.Context, e *entry, base Payload, choose 
 			"queue", queueDuration, "find", findDuration, "ready", readyDuration,
 			"link", linkDuration, "took", time.Since(wallStarted))
 	}()
+	if err := s.checkMediaPaused(e.config().ID, ""); err != nil {
+		return Payload{}, err
+	}
 	if err := e.acquire(ctx); err != nil {
 		return Payload{}, err
 	}
@@ -1973,14 +2084,19 @@ func (s *Service) acquireOn(ctx context.Context, e *entry, base Payload, choose 
 			s.observe(e, err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, providerOpTimeout)
+	timeout := providerOpTimeout
+	isDebridge := e.config().Kind == config.DebridDebridge
+	if isDebridge {
+		timeout = debridgeStreamTimeout + 10*time.Second // leave room for cache and account bookkeeping
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	ctx = context.WithValue(ctx, diagnosticKey{}, providerDiagnostic{s.log, displayName(e.config()), base.Release, base.InfoHash})
 	cfg := s.Config()
 	hash := base.InfoHash
 	_, trialAdd := e.p.(pacedProvider)
 	var remembered learnedAnswer
-	if e.api != nil {
+	if e.api != nil && !isDebridge {
 		remembered = e.api.answer(ctx, answerKey{hash: hash}, e.api.now())
 		if err := remembered.refusal(); err != nil && (remembered.verdict != answerCold || !download) {
 			e.api.noteRemembered()
@@ -2117,12 +2233,15 @@ func (s *Service) acquireOn(ctx context.Context, e *entry, base Payload, choose 
 		}
 		var acq *Acquired
 		var err error
-		if e.api != nil && !trialAdd {
+		if e.api != nil && !trialAdd && !isDebridge {
 			acq, err = e.api.acquireRemembered(ctx, req, e.api.now, e.p.Acquire)
 		} else {
 			acq, err = e.p.Acquire(ctx, req)
 		}
-		err = wrapPrivateNotCached(req.Private, err)
+		var slate *debridgeSlateError
+		if !errors.As(err, &slate) {
+			err = wrapPrivateNotCached(req.Private, err)
+		}
 		switch {
 		case errors.Is(err, ErrAddRefused):
 			if duration := e.addRefused(s.now()); duration > 0 {
@@ -2172,7 +2291,10 @@ func (s *Service) acquireOn(ctx context.Context, e *entry, base Payload, choose 
 			// remember errProviderZipped as uncached for 30 minutes: the
 			// torrent is cached as a zip and another target may be streamable.
 			e.count(func(st *ProviderStats) { st.NotCached++ })
-			s.setKnown(ctx, e.config().ID, hash, pendingTorrent(err), false)
+			var slate *debridgeSlateError
+			if !errors.As(err, &slate) {
+				s.setKnown(ctx, e.config().ID, hash, pendingTorrent(err), false)
+			}
 		}
 		if errors.Is(err, ErrBlocked) && !errors.Is(err, ErrBlockedFile) {
 			s.rememberBlocked(e, hash)
@@ -2195,7 +2317,12 @@ func (s *Service) acquireOn(ctx context.Context, e *entry, base Payload, choose 
 	s.reusePlayTrial(ctx, p)
 	linkStart := s.now()
 	linkWallStarted := time.Now()
-	dl, err := e.link(ctx, p.handle())
+	var dl DirectLink
+	if acq.direct != nil {
+		dl = *acq.direct
+	} else {
+		dl, err = e.link(ctx, p.handle())
+	}
 	linkDuration = time.Since(linkWallStarted)
 	observe(err)
 	if err != nil {
@@ -2213,7 +2340,7 @@ func (s *Service) acquireOn(ctx context.Context, e *entry, base Payload, choose 
 		l.LinkMs = ewma(l.LinkMs, ms(linked), first)
 		l.Samples++
 	})
-	p.URL, p.Expires = dl.URL, dl.Expires
+	p.URL, p.Expires, p.noCache = dl.URL, dl.Expires, dl.noCache
 	if dl.Size > 0 && p.Size <= 0 {
 		p.Size = dl.Size
 	}
@@ -2221,13 +2348,16 @@ func (s *Service) acquireOn(ctx context.Context, e *entry, base Payload, choose 
 		return Payload{}, fmt.Errorf("debrid: %s reported no size for %s: %w", displayName(e.config()), p.Name(), errNoVideo)
 	}
 	e.count(func(st *ProviderStats) { st.Cached++ })
-	s.setKnown(ctx, e.config().ID, hash, acq.TorrentID, true)
+	if !dl.noCache {
+		s.setKnown(ctx, e.config().ID, hash, acq.TorrentID, true)
+	}
 	return p, nil
 }
 
-func (s *Service) setMediaPauseChecker(fn func(provider, rawURL string) error) {
+func (s *Service) setMediaPauseHooks(check func(string, string) error, pause func(string, string, int, time.Duration) error) {
 	s.mediaPausedMu.Lock()
-	s.mediaPaused = fn
+	s.mediaPaused = check
+	s.mediaPause = pause
 	s.mediaPausedMu.Unlock()
 }
 
@@ -2239,6 +2369,23 @@ func (s *Service) checkMediaPaused(provider, rawURL string) error {
 		return nil
 	}
 	return fn(provider, rawURL)
+}
+
+func (s *Service) pauseDirectMedia(raw string, resp *http.Response) error {
+	after, hasDelay := retryafter.Parse(resp.Header.Get("Retry-After"), s.now(), 0)
+	if resp.StatusCode != http.StatusTooManyRequests && !(resp.StatusCode >= 500 && hasDelay && after > 0) {
+		return nil
+	}
+	s.mediaPausedMu.RLock()
+	pause := s.mediaPause
+	s.mediaPausedMu.RUnlock()
+	if pause == nil {
+		return nil
+	}
+	if resp.Request != nil {
+		raw = resp.Request.URL.String()
+	}
+	return pause("", raw, resp.StatusCode, after)
 }
 
 // fresh reports whether a payload's direct link is usable now.
@@ -2261,11 +2408,11 @@ func (s *Service) Refresh(ctx context.Context, p Payload, force bool) (Payload, 
 		}
 		return p, nil
 	}
-	if !force {
-		if stored, ok := s.storedPayload(ctx, p.Key); ok && s.fresh(stored) && stored.Path == p.Path && stored.sameStreamEncoding(p) {
+	if !force && (p.IsPluginProvider() || config.DebridKindAllowed(p.Kind)) {
+		if stored, ok := s.storedPayload(ctx, p.Key); ok && (stored.IsPluginProvider() || config.DebridKindAllowed(stored.Kind)) && s.fresh(stored) && s.checkMediaPaused(stored.Provider, stored.URL) == nil && stored.Path == p.Path && stored.sameStreamEncoding(p) {
 			return stored, nil
 		}
-		if s.fresh(p) {
+		if s.fresh(p) && s.checkMediaPaused(p.Provider, p.URL) == nil {
 			return p, nil
 		}
 	}
@@ -2374,7 +2521,11 @@ func (s *Service) relink(ctx context.Context, e *entry, p Payload) (Payload, err
 	if err := e.acquire(ctx); err != nil {
 		return p, err
 	}
-	lctx, cancel := context.WithTimeout(ctx, providerOpTimeout)
+	timeout := providerOpTimeout
+	if e.config().Kind == config.DebridDebridge {
+		timeout = debridgeStreamTimeout
+	}
+	lctx, cancel := context.WithTimeout(ctx, timeout)
 	lctx = context.WithValue(lctx, diagnosticKey{}, providerDiagnostic{s.log, displayName(e.config()), p.Release, p.InfoHash})
 	start := s.now()
 	dl, err := e.link(lctx, p.handle())
@@ -2389,7 +2540,7 @@ func (s *Service) relink(ctx context.Context, e *entry, p Payload) (Payload, err
 		// provider names, so any replay provenance the payload carried ends
 		// right here — and ends before the save, because a stored link is
 		// reused verbatim and must not come back wearing the old marker.
-		p.URL, p.Expires, p.OnReplayEdge = dl.URL, dl.Expires, false
+		p.URL, p.Expires, p.noCache, p.OnReplayEdge = dl.URL, dl.Expires, dl.noCache, false
 		e.count(func(st *ProviderStats) { st.LinksRefreshed++ })
 		s.savePayload(ctx, p)
 		return p, nil
@@ -2502,16 +2653,43 @@ func (s *Service) forgetTorrent(ctx context.Context, providerID, hash string) {
 // Test checks one provider config for the admin "test" button: the key
 // works and the account can use the API.
 func (s *Service) Test(ctx context.Context, cfg config.DebridProvider) error {
-	p, err := s.opts.NewProvider(cfg, s.opts.ProviderOptions)
-	if err != nil {
-		return err
+	cfg = cfg.WithEffectiveBaseURL()
+	if !config.DebridKindAllowed(cfg.Kind) {
+		return fmt.Errorf("debrid: provider kind %q is not allowed by operator policy", cfg.Kind)
+	}
+	var p Provider
+	var saved *entry
+	if cfg.Kind == config.DebridDebridge {
+		if e := s.entryByID(cfg.ID); e != nil {
+			current := e.config()
+			if current.Kind == cfg.Kind && current.APIKey == cfg.APIKey && current.BaseURL == cfg.BaseURL {
+				p, saved = e.p, e
+			}
+		}
+	}
+	if p == nil {
+		var err error
+		p, err = s.opts.NewProvider(cfg, s.opts.ProviderOptions)
+		if err != nil {
+			return err
+		}
 	}
 	a, err := p.Account(ctx)
+	if saved != nil {
+		s.observe(saved, err)
+		saved.mu.Lock()
+		saved.accountWarning = a.Warning
+		saved.mu.Unlock()
+		s.notifyChange()
+	}
 	if err != nil {
-		if errors.Is(err, ErrAuth) {
+		if cfg.Kind != config.DebridDebridge && errors.Is(err, ErrAuth) {
 			return fmt.Errorf("%s rejected the API key", displayName(cfg))
 		}
 		return err
+	}
+	if a.Warning != "" {
+		s.log.Warn("debrid upstreams in cooldown", "provider", displayName(cfg), "detail", a.Warning)
 	}
 	s.emitAccountQuotaEvents(cfg, a)
 	if !a.Premium {

@@ -110,11 +110,12 @@ func newSource(e *Engine, rel *release, p *plan, releaseID string) *source {
 	return s
 }
 
-func (s *source) Size() int64                 { return s.plan.size }
-func (s *source) Name() string                { return s.plan.name }
-func (s *source) ReleaseID() string           { return s.releaseID }
-func (s *source) ResolvedArchiveMember() bool { return s.plan.resolvedMember }
-func (s *source) HeadTailCached() bool        { return s.headTail != nil }
+func (s *source) Size() int64                     { return s.plan.size }
+func (s *source) Name() string                    { return s.plan.name }
+func (s *source) ReleaseID() string               { return s.releaseID }
+func (s *source) AuthoredDuration() time.Duration { return s.plan.authoredDuration }
+func (s *source) ResolvedArchiveMember() bool     { return s.plan.resolvedMember }
+func (s *source) HeadTailCached() bool            { return s.headTail != nil }
 
 // archiveVolumesSource wraps one or more raw archive volume *source streams
 // (e.g. a compressed or solid RAR/7z/ZIP set for a non-video release) so
@@ -403,6 +404,9 @@ func readPlan(ctx context.Context, e *Engine, rel *release, p *plan, buf []byte,
 			m, err := e.readFile(ctx, rel, p.vols[pc.vol], buf[pc.bufOff:pc.bufOff+pc.n], pc.off, prio, fo)
 			n += m
 			if err != nil {
+				if p.invalidateLayout != nil {
+					p.invalidateLayout()
+				}
 				if err == io.EOF {
 					err = fmt.Errorf("stream: volume %d of %s ended early: %w", pc.vol+1, p.name, ErrCorrupt)
 				}
@@ -785,12 +789,26 @@ func (s *source) startRA(fn func() bool) bool {
 
 // prefetchRange warms a byte range of the video into the segment cache.
 func (e *Engine) prefetchRange(ctx context.Context, rel *release, p *plan, releaseID string, offset, length int64) error {
-	return e.prefetchRangeN(ctx, rel, p, releaseID, offset, length, e.opts.PrefetchParallel, nil)
+	return e.prefetchRangeN(ctx, rel, p, releaseID, offset, length, rangeOpts{parallel: e.prefetchParallel()})
 }
 
-// prefetchRangeN is prefetchRange with up to parallel concurrent fetches;
-// meter, when set, accounts them to a playing source.
-func (e *Engine) prefetchRangeN(ctx context.Context, rel *release, p *plan, releaseID string, offset, length int64, parallel int, meter *deliveryMeter) error {
+// rangeOpts are how prefetchRangeN fetches a range.
+type rangeOpts struct {
+	parallel int            // concurrent fetches
+	meter    *deliveryMeter // when set, accounts the fetches to a playing source
+	// drain: a fetch canceled while it runs is waited out, its cache write
+	// included, before prefetchRangeN returns, so canceled work stays inside
+	// the caller's own limit (the playback read-ahead's slots).
+	drain bool
+	// failFast: the first failure other than a missing article cancels the
+	// rest of the range and is returned at once, instead of after the other
+	// articles finish (a stalled one could hold it indefinitely). The caller
+	// retries the range after backing off.
+	failFast bool
+}
+
+// prefetchRangeN is prefetchRange as o says.
+func (e *Engine) prefetchRangeN(ctx context.Context, rel *release, p *plan, releaseID string, offset, length int64, o rangeOpts) error {
 	if offset < 0 {
 		offset = 0
 	}
@@ -800,7 +818,7 @@ func (e *Engine) prefetchRangeN(ctx context.Context, rel *release, p *plan, rele
 	if length > p.size-offset {
 		length = p.size - offset
 	}
-	fo := fetchOpts{cacheID: releaseID, noHot: e.cache != nil && releaseID != "", meter: meter}
+	fo := fetchOpts{cacheID: releaseID, noHot: e.cache != nil && releaseID != "", meter: o.meter, drain: o.drain}
 	if err := p.ensure(ctx, verifier{e: e, prio: core.PriorityPrefetch, fo: fo}, volsOf(p.fetchPieces(offset, length))); err != nil {
 		return err
 	}
@@ -822,26 +840,38 @@ func (e *Engine) prefetchRangeN(ctx context.Context, rel *release, p *plan, rele
 			jobs = append(jobs, job{pf, i})
 		}
 	}
-	sem := make(chan struct{}, max(parallel, 1))
+	rctx, stop := ctx, context.CancelFunc(func() {})
+	if o.failFast {
+		rctx, stop = context.WithCancel(ctx)
+	}
+	defer stop()
+	sem := make(chan struct{}, max(o.parallel, 1))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	var first error
+	var first, failed error
 	for _, j := range jobs {
 		select {
 		case sem <- struct{}{}:
-		case <-ctx.Done():
+		case <-rctx.Done():
 		}
-		if ctx.Err() != nil {
+		if rctx.Err() != nil {
 			break
 		}
 		wg.Add(1)
 		go func(j job) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			seg, err := e.segment(ctx, rel, j.pf, j.i, core.PriorityPrefetch, fo)
+			seg, err := e.segment(rctx, rel, j.pf, j.i, core.PriorityPrefetch, fo)
 			if err != nil {
 				mu.Lock()
-				if first == nil {
+				switch {
+				case o.failFast && !isMissing(err):
+					// The articles canceled by stop report only that.
+					if failed == nil && rctx.Err() == nil {
+						failed = err
+						stop()
+					}
+				case first == nil:
 					first = err
 				}
 				mu.Unlock()
@@ -859,6 +889,9 @@ func (e *Engine) prefetchRangeN(ctx context.Context, rel *release, p *plan, rele
 		}(j)
 	}
 	wg.Wait()
+	if failed != nil {
+		return failed
+	}
 	if first != nil {
 		return first
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/nzb"
+	"github.com/braedonsaunders/ether/internal/releasehealth"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 	"github.com/braedonsaunders/ether/internal/releasepolicy"
 	"github.com/braedonsaunders/ether/internal/vault"
@@ -82,8 +83,9 @@ type LibraryProfiles interface {
 
 // Options tunes a Service. Zero values get sensible defaults.
 type Options struct {
-	Vault    vault.Store
-	Verifier vault.Verifier
+	ReleaseHealth *releasehealth.Service
+	Vault         vault.Store
+	Verifier      vault.Verifier
 	// EpisodeNumbering reads independent release numbering. cachedOnly forbids upstream work.
 	EpisodeNumbering func(context.Context, core.SearchRequest, bool) (core.ReleaseNumbering, error)
 	// EpisodeIdentity must read only bounded local catalogue data; no upstream calls.
@@ -154,17 +156,18 @@ type CandidateTrace struct {
 	CompatibilityReason string `json:"compatibilityReason,omitempty"`
 	// Route explains a move by source routing (routing.go), e.g. "faster
 	// source: cached on debrid".
-	Route          string        `json:"route,omitempty"`
-	Rejected       bool          `json:"rejected"`
-	Reason         string        `json:"reason,omitempty"`
-	Size           int64         `json:"size,omitempty"`
-	Height         int           `json:"height,omitempty"`    // parsed resolution, 0 unknown
-	Pinned         bool          `json:"pinned,omitempty"`    // the owner's pin for the title
-	Attempted      bool          `json:"attempted,omitempty"` // fetch or health validation actually ran
-	HealthChecked  bool          `json:"healthChecked"`
-	Healthy        bool          `json:"healthy"`
-	FetchDuration  time.Duration `json:"fetchDuration"`
-	HealthDuration time.Duration `json:"healthDuration"`
+	DevicePreference string        `json:"devicePreference,omitempty"`
+	Route            string        `json:"route,omitempty"`
+	Rejected         bool          `json:"rejected"`
+	Reason           string        `json:"reason,omitempty"`
+	Size             int64         `json:"size,omitempty"`
+	Height           int           `json:"height,omitempty"`    // parsed resolution, 0 unknown
+	Pinned           bool          `json:"pinned,omitempty"`    // the owner's pin for the title
+	Attempted        bool          `json:"attempted,omitempty"` // fetch or health validation actually ran
+	HealthChecked    bool          `json:"healthChecked"`
+	Healthy          bool          `json:"healthy"`
+	FetchDuration    time.Duration `json:"fetchDuration"`
+	HealthDuration   time.Duration `json:"healthDuration"`
 	// err is the validation error behind Reason (uncached.go).
 	err error
 }
@@ -253,7 +256,11 @@ type searchCacheEntry struct {
 	forgotten bool
 	refreshed time.Time
 	results   []core.Release
-	expires   time.Time
+	// private holds the private copies the search saw
+	// (core.PrivateHashes), some of which a de-duplication may have
+	// dropped from results.
+	private []string
+	expires time.Time
 	// req is the request the results answer, with the enrichment its
 	// writer applied.
 	req core.SearchRequest
@@ -317,6 +324,7 @@ type Service struct {
 	usenetServing  func() bool
 	indexer        core.Indexer
 	health         core.HealthChecker
+	releaseHealth  *releasehealth.Service
 	db             *sql.DB
 	log            *slog.Logger
 	now            func() time.Time
@@ -327,6 +335,7 @@ type Service struct {
 	catalogLang          string // catalogue metadata language ("en-US"): the server's language
 	debridCachedOnly     bool
 	videoTranscodingOff  bool
+	videoUnavailable     func() bool
 	remoteMaxBitrateKbps int
 	probedMedia          func(core.Release) (core.MediaInfo, bool)
 	validated            ValidatedLibrary // AIO library fast-path; nil = off
@@ -426,7 +435,7 @@ var _ core.Resolver = (*Service)(nil)
 // then skipped); db may be nil (state then lives in memory).
 func New(indexer core.Indexer, health core.HealthChecker, db *sql.DB, cfg config.Config, opts Options) *Service {
 	s := &Service{vault: opts.Vault, verifier: opts.Verifier, releaseTitleIDs: opts.ReleaseTitleIDs, verifyTitleIDs: opts.VerifyTitleIDs, episodeNumbering: opts.EpisodeNumbering, episodeIdentity: opts.EpisodeIdentity, specialTitles: opts.SpecialTitles, seriesNamesake: opts.SeriesNamesake, seriesYearConflict: opts.SeriesYearConflict, animeCour: opts.AnimeCour, libProfiles: opts.LibraryProfiles, searchObserved: opts.SearchObserved, discovered: opts.Discovered, observed: opts.Observed, invalidated: opts.Invalidated, usenetServing: opts.UsenetServing, probedMedia: opts.ProbedMedia,
-		indexer: indexer, health: health, db: db,
+		indexer: indexer, health: health, db: db, releaseHealth: opts.ReleaseHealth,
 		bad: map[string]badMark{}, badContent: map[string]badMark{},
 		contentByRelease: map[string]contentLink{}, failedGrabs: map[string]failedGrabMark{},
 		reps:  map[string]reputation{},
@@ -541,7 +550,7 @@ func (s *Service) UpdateConfig(cfg config.Config) {
 	s.quality = cfg.Quality
 	s.catalogLang = cfg.Catalog.Language
 	s.debridCachedOnly = cfg.Debrid.CachedOnly
-	s.videoTranscodingOff = cfg.Transcode.VideoTranscodingOff()
+	s.videoTranscodingOff = cfg.Transcode.VideoTranscodingOff() || cfg.Transcode.VideoEncodeBlocked()
 	s.remoteMaxBitrateKbps = cfg.Transcode.RemoteMaxBitrateKbps
 	s.scorer, s.scorerErr = NewFormatScorer(cfg.Resolver.CustomFormats)
 	s.indexerPriority = make(map[string]int, len(cfg.Indexers))
@@ -980,7 +989,7 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 		return s.resolve(context.WithValue(ctx, observationTitleKey{}, req.Title), req, profile, q, dec)
 	}
 	videoOff, _ := s.transcodeSettingsFor(req.Client)
-	key := fmt.Sprintf("%s|pin:%s|vc:%s|vt:%t|link:%d", flightKey(req, profile), s.PinnedReleaseID(req), s.viewerChoiceFlightKey(req), videoOff, req.ClientDeliveryBudgetKbps)
+	key := fmt.Sprintf("%s|pin:%s|vc:%s|vt:%t|link:%d", flightKey(req, profile), s.pinFlightKey(req), s.viewerChoiceFlightKey(req), videoOff, req.ClientDeliveryBudgetKbps)
 	if channelAvailabilityCheck(ctx) {
 		key += "/channel-availability"
 	}
@@ -1040,6 +1049,10 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 }
 
 func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile core.QualityProfile, q config.Quality, dec profileDecision) (resolved *core.Resolution, resolveErr error) {
+	if s.releaseHealth != nil {
+		ctx = releasehealth.WithLookupBudget(ctx)
+	}
+	ctx = withAlternateTVDBLookupBudget(ctx)
 	var fp string
 	if s.vault != nil {
 		fp = ProfileFingerprint(profile, wantedAudio(profile, req.User, s.catalogLanguage()))
@@ -1061,6 +1074,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	var selector, slotRelease string
 	var slotAutoFulfilled bool
 	var failedReleases []string
+	var failedPreference string
 	defer func() {
 		if resolved != nil {
 			copy := *resolved
@@ -1071,6 +1085,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			if len(failedReleases) > 0 {
 				copy.FailedReleases = failedReleases
 			}
+			copy.PreferenceFailed = failedPreference
 			resolved = &copy
 		}
 	}()
@@ -1081,6 +1096,9 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	// incomplete; nothing found then does not prove the title unavailable.
 	ctx, coverage := core.WithSearchCoverage(ctx)
 	ctx, queryLog := core.WithSearchLog(ctx)
+	// The private copies every search of this resolve saw, so a rescue's
+	// cache-hint ask also leaves out those of the primary search.
+	ctx, _ = core.WithPrivateHashes(ctx)
 	t := req.Title
 	hasExclude := len(req.Exclude) > 0 || len(req.ExcludeReleases) > 0
 	warmKey, shareWarmPick := recentWarmKey(req)
@@ -1164,8 +1182,27 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	// The owner's pin for this title, when it applies to this request
 	// (pins.go). It is authoritative, including when it cannot be played,
 	// unless a viewer's show-level episode choice matches a healthy candidate.
+	// A preferred pin (Fallback) is tried the same way, but when it cannot be
+	// used this request continues as ordinary Auto without it.
 	pin, pinNote := s.pinForResolve(req)
+	if pin != nil {
+		core.NotePrivate(ctx, []core.Release{pin.Release}) // a stored pin's privacy counts after a restart
+	}
 	trace.PinStatus = pinNote
+	if pin != nil && pin.Fallback && exclude[pin.Release.ID] {
+		// This playback already tried the preference; do not record a
+		// second outcome for it.
+		trace.PinStatus = "skipped: preferred release already tried"
+		failedPreference = pin.Release.ID
+		pin = nil
+	} else if pin != nil && pin.Fallback && !s.preferenceEligible(t.Key, pin.Release) {
+		// Inside its failure memory: neither validate it again nor record a
+		// new failure, so the original window is not extended.
+		trace.PinStatus = "skipped: preferred release failed recently"
+		failedPreference = pin.Release.ID
+		ctx = context.WithValue(ctx, skipPreferenceKey{}, pin.Release.ID)
+		pin = nil
+	}
 	pinID := ""
 	resolveOwnerPin := func() (*core.Resolution, error) {
 		pinID = pin.Release.ID
@@ -1196,8 +1233,37 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		}
 		return out.resolution, nil
 	}
+	// preferOwnerPin tries a preferred release exactly as resolveOwnerPin
+	// tries a strict one. done reports an answer: the preference played,
+	// the request was cancelled, or a warm-up stopped at a source only a
+	// Play may open. Otherwise the outcome is on the pin and the request
+	// continues, unchanged, as ordinary Auto that skips the preference.
+	preferOwnerPin := func() (res *core.Resolution, err error, done bool) {
+		origReq, origSelector, origSlot := req, selector, slotRelease
+		res, err = resolveOwnerPin()
+		if err == nil || ctx.Err() != nil || errors.Is(err, core.ErrForegroundOnly) {
+			return res, err, true
+		}
+		id := pin.Release.ID
+		reason := candidateReason(&trace, id)
+		if trace.PinStatus != "" {
+			reason = trace.PinStatus
+		}
+		req, selector, slotRelease = origReq, origSelector, origSlot
+		trace.Err, trace.Pinned = "", ""
+		trace.PinStatus = "fell back: " + reason
+		failedPreference = id
+		pin, pinID = nil, ""
+		ctx = context.WithValue(ctx, skipPreferenceKey{}, id)
+		return nil, nil, false
+	}
 	if pin != nil && (showVC == nil || s.profileMatchesRelease(showVC.Profile, pin.Release)) {
-		return resolveOwnerPin()
+		if !pin.Fallback {
+			return resolveOwnerPin()
+		}
+		if res, err, done := preferOwnerPin(); done {
+			return res, err
+		}
 	}
 
 	ctx, inconclusive := withUnverifiedPool(ctx)
@@ -1231,6 +1297,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	var discovered []core.Release
 	if !retry && !forgotten && s.discovered != nil && pin == nil && showVC == nil && req.Prefer == "" && !hasExclude {
 		discovered = filterOutPlaceholders(s.discovered(ctx, t))
+		core.NotePrivate(ctx, discovered)
 		if len(discovered) > 0 {
 			trace.Discovery = append(trace.Discovery, DiscoveryTrace{Path: "feed", Count: len(discovered)})
 		}
@@ -1246,7 +1313,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			for {
 				if ready := early.readyResultsAfter(0); len(ready) > 0 {
 					candidates, _, rankErr := s.rankCandidatesLocal(ctx, req, sreq, profile, ready, &trace, "", false)
-					if rankErr == nil && len(candidates) > 0 && !candidates[0].fallback && !candidates[0].belowScore {
+					if rankErr == nil && len(candidates) > 0 && !candidates[0].fallback && !candidates[0].belowScore && candidates[0].videoPenalty == 0 {
 						early.attach(candidates)
 						candidates = groupRepostCandidates(candidates)
 						idx, payload, checkErr := s.validateCandidates(ctx, candidates, &trace, 0)
@@ -1324,7 +1391,20 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 
 	searchStart := time.Now()
 	sreq.Fresh = forceFresh
-	results, cached, searchErr := s.searchWithNumbering(ctx, &sreq, forceFresh)
+	var results []core.Release
+	var cached bool
+	var searchErr error
+	// Disc admission already resolved a concrete, title-scoped offer. Reuse
+	// that release as ranking input instead of waiting for the fleet again.
+	if core.DiscNavigation(ctx) && req.PreferredOnly && req.Prefer != "" {
+		if rel, key, ok := s.LookupReleaseMeta(req.Prefer); ok && key == t.Key && releaseparse.DiscBackupFormat(rel.Name) != "" {
+			results = []core.Release{rel}
+			cached = true
+		}
+	}
+	if !cached {
+		results, cached, searchErr = s.searchWithNumbering(ctx, &sreq, forceFresh)
+	}
 	if os.Getenv("ETHER_TRACE_PLAYBACK") != "" {
 		s.log.Info("playback trace: resolver.searchCached",
 			"key", t.Key,
@@ -1409,7 +1489,13 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			}
 		}
 		if pin != nil {
-			return resolveOwnerPin()
+			if !pin.Fallback {
+				return resolveOwnerPin()
+			}
+			if res, err, done := preferOwnerPin(); done {
+				return res, err
+			}
+			cands = slices.DeleteFunc(cands, func(c candidate) bool { return c.rel.ID == failedPreference })
 		}
 	}
 	// Logical version selectors are resolved only after normal discovery and
@@ -1776,7 +1862,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	// unavailable title. Other providers and rescue candidates can still win.
 	all := concat(lead, primary, rescuePrimary, downgrades)
 	for _, c := range all {
-		if err := trace.Candidates[c.trace].err; errors.Is(err, core.ErrDebridThrottled) {
+		if err := trace.Candidates[c.trace].err; errors.Is(err, core.ErrDebridThrottled) || errors.Is(err, releasehealth.ErrBlocked) {
 			trace.Err = err.Error()
 			return nil, err
 		}
@@ -1944,13 +2030,29 @@ func (s *Service) searchRescue(ctx context.Context, req core.SearchRequest) ([]c
 		return nil, ""
 	}
 	key := searchCacheKey(req) + "|rescue"
+	primaryKey := searchCacheKey(req)
 	s.mu.RLock()
 	e, ok := s.searchCache[key]
+	pe, primaryOK := s.searchCache[primaryKey]
 	s.mu.RUnlock()
+	// prior holds the private copies of the primary search: this resolve's
+	// and the cached primary answer's.
+	prior := core.PrivateHashesFrom(ctx).Hashes()
+	if primaryOK {
+		prior = append(prior, pe.private...)
+	}
 	if !req.Fresh && ok && s.now().Before(e.expires) && e.serves(req) {
-		return append([]core.Release(nil), e.results...), "cache"
+		results := append([]core.Release(nil), e.results...)
+		if rctx, gather, owner := core.WithSearchGather(ctx); owner {
+			core.NotePrivateHashes(rctx, prior)
+			core.NotePrivateHashes(rctx, e.private)
+			s.finishSearch(rctx, req, results, gather)
+		}
+		return results, "cache"
 	}
 	rctx, coverage := core.WithSearchCoverage(ctx)
+	rctx, gather, owner := core.WithSearchGather(rctx)
+	core.NotePrivateHashes(rctx, prior)
 	results, err := rs.SearchRescue(rctx, req)
 	if coverage.Incomplete() {
 		// An indexer was paused or did not answer: whatever came back
@@ -1961,24 +2063,29 @@ func (s *Service) searchRescue(ctx context.Context, req core.SearchRequest) ([]c
 		return nil, ""
 	}
 	results = s.normalizeSearchResults(req, results)
+	if owner {
+		s.finishSearch(rctx, req, results, gather)
+	}
 	if coverage.Incomplete() {
 		return results, "live-complete"
 	}
 	s.mu.Lock()
 	now := s.now()
 	boundMap(s.searchCache, maxSearchCache, func(e searchCacheEntry) bool { return !now.Before(e.expires) })
-	s.searchCache[key] = searchCacheEntry{results: append([]core.Release(nil), results...), expires: s.now().Add(s.searchTTL()), refreshed: s.now(), req: req}
+	private := gather.PrivateHashes()
+	s.searchCache[key] = searchCacheEntry{results: append([]core.Release(nil), results...), private: private, expires: s.now().Add(s.searchTTL()), refreshed: s.now(), req: req}
 	s.mu.Unlock()
 	// Merge rescued results into the primary search cache entry so Play
-	// Version (Variants) and subsequent resolves see the full candidate set.
-	primaryKey := searchCacheKey(req)
+	// Version (Variants) and subsequent resolves see the full candidate set,
+	// and the rescue's private copies even when it adds no row.
 	s.mu.Lock()
 	if pe, ok := s.searchCache[primaryKey]; ok {
 		extra := novelReleases(pe.results, results)
 		if len(extra) > 0 {
 			pe.results = append(append([]core.Release(nil), pe.results...), extra...)
-			s.searchCache[primaryKey] = pe
 		}
+		pe.private = unionHashes(pe.private, private)
+		s.searchCache[primaryKey] = pe
 	}
 	s.mu.Unlock()
 	s.InvalidateDetailVariants()
@@ -1996,10 +2103,12 @@ func (s *Service) searchSeasonPacks(ctx context.Context, req core.SearchRequest,
 		e, ok := s.searchCache[key]
 		s.mu.RUnlock()
 		if ok && s.now().Before(e.expires) && e.serves(req) {
+			core.NotePrivateHashes(ctx, e.private)
 			return append([]core.Release(nil), e.results...)
 		}
 	}
 	rctx, coverage := core.WithSearchCoverage(ctx)
+	rctx, private := core.WithPrivateHashes(rctx)
 	req.Fresh = fresh
 	results, err := rs.SearchRescue(rctx, req)
 	if err != nil {
@@ -2016,7 +2125,7 @@ func (s *Service) searchSeasonPacks(ctx context.Context, req core.SearchRequest,
 		s.mu.Lock()
 		now := s.now()
 		boundMap(s.searchCache, maxSearchCache, func(e searchCacheEntry) bool { return !now.Before(e.expires) })
-		s.searchCache[key] = searchCacheEntry{results: append([]core.Release(nil), results...), expires: s.now().Add(s.searchTTL()), refreshed: s.now(), req: req}
+		s.searchCache[key] = searchCacheEntry{results: append([]core.Release(nil), results...), private: private.Hashes(), expires: s.now().Add(s.searchTTL()), refreshed: s.now(), req: req}
 		s.mu.Unlock()
 		s.InvalidateDetailVariants()
 	}
@@ -2051,9 +2160,32 @@ func novelReleases(existing, incoming []core.Release) []core.Release {
 	return out
 }
 
+// finishSearch asks the search-time cache-hint plugins about a logical
+// title search its owner completed, before ranking. A candidate set reused
+// from the search cache asks again: the plugin side skips, before any
+// read, a title it was asked about within 30 minutes.
+func (s *Service) finishSearch(ctx context.Context, req core.SearchRequest, results []core.Release, gather *core.SearchGather) {
+	if f, ok := s.indexer.(interface {
+		FinishSearch(context.Context, core.SearchRequest, []core.Release, *core.SearchGather)
+	}); ok {
+		f.FinishSearch(ctx, req, results, gather)
+	}
+}
+
 // searchCached answers from the search cache unless fresh is set; cached
-// reports whether the answer came from the cache.
+// reports whether the answer came from the cache. Unless an enclosing
+// search owns the gather, it is one logical search and finishes as one.
 func (s *Service) searchCached(ctx context.Context, req core.SearchRequest, fresh bool) (results []core.Release, cached bool, err error) {
+	ctx, gather, owner := core.WithSearchGather(ctx)
+	if owner {
+		defer func() {
+			if err == nil {
+				s.finishSearch(ctx, req, results, gather)
+			}
+		}()
+	}
+	// The private copies this query saw, kept with its cached results.
+	ctx, private := core.WithPrivateHashes(ctx)
 	key := searchCacheKey(req)
 	ls, _ := ctx.Value(liveSearchContextKey{}).(*liveSearch)
 	speculative := core.SpeculativeIndexerWork(ctx)
@@ -2078,6 +2210,7 @@ func (s *Service) searchCached(ctx context.Context, req core.SearchRequest, fres
 			}
 			results, complete, err := refill.wait(ctx, req, early, bound)
 			if err != nil || len(results) > 0 {
+				gather.MarkIncomplete()
 				return results, false, err
 			}
 			if complete && speculative {
@@ -2092,6 +2225,7 @@ func (s *Service) searchCached(ctx context.Context, req core.SearchRequest, fres
 	s.mu.RUnlock()
 	if ok && !fresh && s.now().Before(e.expires) && e.serves(req) {
 		cachedRes := append([]core.Release(nil), e.results...)
+		core.NotePrivateHashes(ctx, e.private)
 		if ls != nil {
 			s.finishLiveSearch(ls, cachedRes)
 		}
@@ -2148,17 +2282,33 @@ func (s *Service) searchCached(ctx context.Context, req core.SearchRequest, fres
 	results = s.normalizeSearchResults(req, results)
 	if partial || coverage.Incomplete() {
 		// Never cache an incomplete fleet answer: an early Play start,
-		// or an indexer that was paused or did not answer.
+		// or an indexer that was paused or did not answer. Only an early
+		// Play start skips the search-time ask: playback does not wait.
+		if partial {
+			gather.MarkIncomplete()
+		}
 		if !liveOwnedByBg {
 			s.finishLiveSearch(ls, results)
 		}
 		return results, false, nil
 	}
-	s.storeSearchCache(req, results)
+	s.storeSearchCachePrivate(req, results, private.Hashes())
 	if !liveOwnedByBg {
 		s.finishLiveSearch(ls, results)
 	}
 	return results, false, nil
+}
+
+// unionHashes returns a with b's hashes it lacks, sorted.
+func unionHashes(a, b []string) []string {
+	out := slices.Clone(a)
+	for _, h := range b {
+		if !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // rememberSearchResults normalizes a completed fleet answer and writes the
@@ -2204,6 +2354,12 @@ func (s *Service) normalizeSearchResults(req core.SearchRequest, results []core.
 }
 
 func (s *Service) storeSearchCache(req core.SearchRequest, results []core.Release) {
+	s.storeSearchCachePrivate(req, results, nil)
+}
+
+// storeSearchCachePrivate is storeSearchCache with the private copies the
+// search saw (searchCacheEntry.private).
+func (s *Service) storeSearchCachePrivate(req core.SearchRequest, results []core.Release, private []string) {
 	key := searchCacheKey(req)
 	s.mu.Lock()
 	now := s.now()
@@ -2212,7 +2368,7 @@ func (s *Service) storeSearchCache(req core.SearchRequest, results []core.Releas
 	if len(results) == 0 && ttl > freshReleaseCooloff {
 		ttl = freshReleaseCooloff
 	}
-	s.searchCache[key] = searchCacheEntry{results: append([]core.Release(nil), results...), expires: now.Add(ttl), refreshed: now, req: req}
+	s.searchCache[key] = searchCacheEntry{results: append([]core.Release(nil), results...), private: private, expires: now.Add(ttl), refreshed: now, req: req}
 	s.mu.Unlock()
 	s.notifyLiveWaiters(key)
 	s.InvalidateDetailVariants()
@@ -2252,6 +2408,7 @@ func (s *Service) rankCandidatesWith(ctx context.Context, req core.ResolveReques
 		env.exclude[id] = true
 	}
 	env.excludeReleases = req.ExcludeReleases
+	env.skipPreference, _ = ctx.Value(skipPreferenceKey{}).(string)
 	env.rcfg = s.resolverCfg()
 	env.lang = s.catalogLanguage()
 	env.audio(profile, req)
@@ -2268,6 +2425,7 @@ type rankEnv struct {
 	seaDex                *seaDexEntry
 	exclude               map[string]bool
 	excludeReleases       []core.Release
+	skipPreference        string // a preferred release this resolve already tried
 	feedRejections        map[core.RatingKey][]core.Release
 	rcfg                  config.Resolver
 	lang                  string
@@ -2351,7 +2509,10 @@ func (s *Service) rankRejected(env rankEnv, key core.RatingKey, rel core.Release
 func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveRequest, sreq core.SearchRequest, profile core.QualityProfile, results []core.Release, trace *Trace, pinID string) ([]candidate, bool, releaseTitleRejections, error) {
 	var titleRej releaseTitleRejections
 	t := req.Title
+	videoOff, remoteCap := s.transcodeSettingsFor(req.Client)
+	menu, _ := ctx.Value(versionMenuKey{}).(bool)
 	policy, hot, exclude, rcfg, wanted, accepted := env.policy, env.hot, env.exclude, env.rcfg, env.wanted, env.accepted
+	deviceCaps, deviceRemoteCap := devicePlaybackCaps(req.Client, remoteCap, videoOff || rcfg.PreferDirectVersions == "only")
 	upscales := presumedUpscales(results, t.IsAnime())
 	ids := make([]string, len(results))
 	targeted := make([]core.Release, len(results))
@@ -2421,6 +2582,10 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		movieLangs, movieOrig = movieTargetLanguages(profile, wanted, t)
 	}
 	for ri, rel := range results {
+		if env.skipPreference != "" && rel.ID == env.skipPreference {
+			// The preference attempt already traced this release.
+			continue
+		}
 		rel = s.applyVerifiedTitleIDs(rel, t, sreq)
 		rel = withTarget(rel, sreq)
 		if sreq.Type == core.TypeMovie && rel.Target != nil {
@@ -2486,11 +2651,6 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 			reason = identityAmbiguousReason("shared series title (name only)", sreq, identity.animeIdentifiesTarget(t, sreq), true)
 		} else if pinned {
 			reason = s.pinRejectReason(rel, sreq, req.Client, exclude)
-			if reason == "" {
-				if videoOff, remoteCap := s.transcodeSettingsFor(req.Client); videoOff && releaseNeedsVideoTranscode(rel, t, req.Client, remoteCap) {
-					reason = ReasonNeedsVideoTranscode
-				}
-			}
 		} else if rel.Info.Height <= 0 && aboveCeiling && !withinCeiling {
 			clientRejected = true
 			reason = "unknown source resolution under a resolution limit"
@@ -2501,6 +2661,13 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 			if strings.HasPrefix(reason, "audio is not in the profile's language (") {
 				clientRejected = true
 				reason = audioAbsentProfileReason(reason, profile)
+			}
+		}
+		videoPenalty := 0
+		if (reason == "" || (videoOff && reason == ReasonAboveProfileMaxResolution)) && (videoOff || rcfg.PreferDirectVersions != "off" || menu) {
+			videoPenalty = releaseVideoPenalty(rel, t, deviceCaps, deviceRemoteCap, probe, probed)
+			if videoOff && videoPenalty > 0 && !menu {
+				reason = ReasonNeedsVideoTranscode
 			}
 		}
 		if reason != "" {
@@ -2706,7 +2873,7 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		if addonOrdered {
 			cf = 0
 		}
-		cands = append(cands, candidate{localFirst: localFirst(rc, rel, policyResult.Fallback, langOK), identityWeak: !pinned && identity.ambiguous(rel, t, sreq), identityConflict: namesake && identityEv == "" && episodeRegionConflict(rel, t), audioUnverified: audioUnverified, unverifiedLangs: unverifiedLangs, fallback: belowQuality, belowScore: belowScore, counted: sc.counted, policy: policyResult, rel: rel, trace: tr, verified: verified, langOK: langOK, preferredSubtitles: preferredSubtitles, trackPreference: trackPreference, langRank: langRank, starved: starved, bandwidth: bandwidth, preDeliveryBandwidth: baseBandwidth, deliveryDemotion: deliveryDemotion, delivery: delivery, yearGuessed: yearGuessed, cf: cf, keys: keys})
+		cands = append(cands, candidate{videoPenalty: videoPenalty, localFirst: localFirst(rc, rel, policyResult.Fallback, langOK), identityWeak: !pinned && identity.ambiguous(rel, t, sreq), identityConflict: namesake && identityEv == "" && episodeRegionConflict(rel, t), audioUnverified: audioUnverified, unverifiedLangs: unverifiedLangs, fallback: belowQuality, belowScore: belowScore, counted: sc.counted, policy: policyResult, rel: rel, trace: tr, verified: verified, langOK: langOK, preferredSubtitles: preferredSubtitles, trackPreference: trackPreference, langRank: langRank, starved: starved, bandwidth: bandwidth, preDeliveryBandwidth: baseBandwidth, deliveryDemotion: deliveryDemotion, delivery: delivery, yearGuessed: yearGuessed, cf: cf, keys: keys})
 	}
 	if env.seaDex != nil && len(cands) > 0 {
 		s.addSeaDexScores(env.seaDex, cands, trace)
@@ -2719,6 +2886,17 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		markAutoDeliveryReasons(cands, t)
 	}
 	ordered := s.orderCandidates(cands, req.Title, trace)
+	if len(ordered) > 0 && core.IsAutoVersionSelector(req.Prefer) {
+		mode := rcfg.PreferDirectVersions
+		if videoOff {
+			mode = "only"
+		}
+		previous := ordered[0]
+		ordered = rankDevicePlayback(ordered, mode, pinID, menu, trace)
+		if trace != nil && ordered[0].rel.ID != previous.rel.ID && ordered[0].videoPenalty == 0 {
+			trace.Candidates[ordered[0].trace].DevicePreference = "device can play this version without a video encode"
+		}
+	}
 	capCtx := releasepolicy.Context{OriginalLanguage: titleOriginalLanguage(t)}
 	if hot != nil {
 		capCtx.ExternalMatch = func(r core.Release, c core.ReleaseCondition) (bool, bool) {
@@ -2998,8 +3176,7 @@ func (s *Service) rejectReasonFor(rel core.Release, t *core.Title, sreq core.Sea
 	if reason := rejectIdentityMetadata(rel, t, sreq, s.catalogLanguage(), acceptYear, s.metadataTitleMatches(rel, sreq)); reason != "" {
 		return reason
 	}
-	videoOff, remoteCap := s.transcodeSettingsFor(caps)
-	return rejectPolicyWithTranscode(rel, t, profile, caps, preferred, preferred && s.resolverCfg().OfferHigherVersions, videoOff, remoteCap)
+	return rejectPolicy(rel, t, profile, caps, preferred, preferred && rcfg.OfferHigherVersions)
 }
 
 // rejectIdentity checks the result's reported identity without client policy.
@@ -3140,11 +3317,18 @@ func rejectIdentityMetadata(rel core.Release, t *core.Title, sreq core.SearchReq
 			return "season/episode mismatch"
 		}
 	} else {
-		if len(rel.Info.Episodes) > 0 || rel.Info.FullSeason {
+		discBackup := len(rel.Info.Seasons) == 0 && len(rel.Info.AbsoluteEpisodes) == 0 && releaseparse.DiscBackupFormat(rel.Name) != ""
+		if len(rel.Info.Episodes) > 0 || (rel.Info.FullSeason && !discBackup) {
 			return "episode release for a movie request"
 		}
 		if !movieYearMatches(rel.Info.Year, sreq.Year, idMatch && titleOK) {
-			return "year mismatch"
+			// An ID-addressed movie stream can have a different release year.
+			// The lookup only relaxes the year gate; it cannot establish a
+			// match for an unrelated title returned by the add-on.
+			lookupMatch, _ := releaseparse.CompareTitleIDs(rel.StremioMovieLookup, sreq.IDs)
+			if !lookupMatch || !titleOK || sreq.ManualQuery != "" {
+				return "year mismatch"
+			}
 		}
 	}
 	return ""
@@ -3281,14 +3465,18 @@ func preferenceReason(result releasepolicy.Result) string {
 // transcodeSettingsFor is transcodeSettings for one client: video transcoding
 // is also off when the owner switched it off for this viewer.
 func (s *Service) transcodeSettingsFor(caps core.ClientCaps) (videoOff bool, remoteCap int) {
-	videoOff, remoteCap = s.transcodeSettings()
-	return videoOff || caps.NoVideoTranscode, remoteCap
+	s.cfgMu.RLock()
+	videoOff, remoteCap = s.videoTranscodingOff, s.remoteMaxBitrateKbps
+	unavailable := s.videoUnavailable
+	s.cfgMu.RUnlock()
+	return videoOff || caps.NoVideoTranscode || (unavailable != nil && unavailable()), remoteCap
 }
 
-func (s *Service) transcodeSettings() (videoOff bool, remoteCap int) {
-	s.cfgMu.RLock()
-	defer s.cfgMu.RUnlock()
-	return s.videoTranscodingOff, s.remoteMaxBitrateKbps
+// SetVideoUnavailable supplies node-local encoder availability to source selection.
+func (s *Service) SetVideoUnavailable(fn func() bool) {
+	s.cfgMu.Lock()
+	defer s.cfgMu.Unlock()
+	s.videoUnavailable = fn
 }
 
 func traceHasRejectionReason(trace *Trace, reason string) bool {

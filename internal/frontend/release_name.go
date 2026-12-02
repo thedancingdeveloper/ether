@@ -8,8 +8,8 @@ import (
 
 var escapedReleaseNameByte = regexp.MustCompile(`(?i)%[0-9a-f]{2}`)
 
-// ReleaseDisplayName projects source metadata to a viewer-facing name. Access
-// URLs, headers and opaque source references are never display-name fallbacks.
+// ReleaseDisplayName extracts the source-supplied name for internal playback
+// metadata. Version pickers format their own descriptions from media facts.
 func ReleaseDisplayName(release Release) string {
 	name := release.Name
 	if release.DisplayName != nil {

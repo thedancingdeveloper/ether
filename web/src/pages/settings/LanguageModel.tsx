@@ -44,7 +44,10 @@ export function LanguageModelSettings({
 }) {
   const { providers, error } = useLLMProviders();
   if (error) return <ErrorPanel error={error} />;
-  const provider = findProvider(providers, value.provider);
+  const usingBuiltIn = Boolean(
+    value.builtIn && !value.provider && !value.baseUrl && !value.apiKey && !value.model,
+  );
+  const provider = usingBuiltIn ? undefined : findProvider(providers, value.provider);
   const set = (patch: Partial<LLMConfig>) => onChange({ ...value, ...patch });
   return (
     <>
@@ -58,15 +61,34 @@ export function LanguageModelSettings({
         >
           <SettingsRow
             title={t("Provider")}
-            description={<FieldError error={errors["llm.provider"]} />}
+            description={
+              <>
+                {usingBuiltIn ? (
+                  <span>
+                    {t("Using the built-in language model. Choose a provider to use your own.")}
+                  </span>
+                ) : null}
+                <FieldError error={errors["llm.provider"]} />
+              </>
+            }
             control={
               <div className="sm:w-72">
                 <SearchSelect
                   value={value.provider}
-                  onChange={(id) => onChange(withProvider(value, saved, id))}
+                  onChange={(id) => {
+                    const next = withProvider(value, saved, id);
+                    delete next.builtIn;
+                    onChange(next);
+                  }}
                   options={providerOptions(providers)}
                   ariaLabel={t("Provider")}
-                  placeholder={providers ? t("Choose a provider") : t("Loading…")}
+                  placeholder={
+                    usingBuiltIn
+                      ? t("Built in")
+                      : providers
+                        ? t("Choose a provider")
+                        : t("Loading…")
+                  }
                   searchable
                   searchPlaceholder={t("Search…")}
                   noMatchesLabel={t("No matches")}

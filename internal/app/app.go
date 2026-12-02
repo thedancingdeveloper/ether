@@ -26,6 +26,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debrid"
 	"github.com/braedonsaunders/ether/internal/diagnostics"
+	"github.com/braedonsaunders/ether/internal/disc/bdj"
 	"github.com/braedonsaunders/ether/internal/discovery"
 	"github.com/braedonsaunders/ether/internal/episodeorder"
 	"github.com/braedonsaunders/ether/internal/events"
@@ -55,6 +56,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/notify"
 	"github.com/braedonsaunders/ether/internal/notinterested"
 	"github.com/braedonsaunders/ether/internal/onair"
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 	"github.com/braedonsaunders/ether/internal/overlays"
 	"github.com/braedonsaunders/ether/internal/personalize"
 	"github.com/braedonsaunders/ether/internal/playback"
@@ -66,6 +68,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/prerolls"
 	"github.com/braedonsaunders/ether/internal/ratings"
 	"github.com/braedonsaunders/ether/internal/recommend"
+	"github.com/braedonsaunders/ether/internal/releasehealth"
 	"github.com/braedonsaunders/ether/internal/remote"
 	"github.com/braedonsaunders/ether/internal/resolver"
 	"github.com/braedonsaunders/ether/internal/safefetch"
@@ -164,9 +167,11 @@ type Options struct {
 
 // App is a running Ether server.
 type App struct {
-	adminRoutes      frontend.RouteSource
+	proxyAuth        *admin.ProxyAuth
+	adminRoutes      *admin.Handler
 	deployment       *deploymentRuntime
 	brokerPlayback   core.Playback
+	bdjRuntime       *bdj.BundleManager
 	brokerTranscoder core.Transcoder
 	perf             *perfObserver // per-request database cost, budgets and trace
 	availability     *availability.Service
@@ -226,6 +231,7 @@ type App struct {
 	draining atomic.Bool
 
 	tmdb              *tmdb.Client
+	tvmaze            tvmazeVerification
 	libraries         *libraries.Service
 	manualFileBrowser manualFileBrowser
 	libProfiles       *libraryProfiles
@@ -271,6 +277,7 @@ type App struct {
 	media               *debrid.Engine  // core.Engine + core.HealthChecker over engine
 	sources             *debrid.Indexer // core.Indexer over indexers
 	resolver            *resolver.Service
+	releaseHealth       *releasehealth.Service
 	guides              *resolver.TrashGuides
 	dictionarry         *resolver.Dictionarry
 	qualitySync         *resolver.QualitySyncer
@@ -327,6 +334,8 @@ type App struct {
 	safety            *safety.Service
 	updates           *updateState
 	frontends         *frontendRuntime
+	clientsDirOnce    sync.Once
+	clientsDir        config.ClientsDirInfo
 	velaOnce          sync.Once
 	velaDist          *veladist.Manager
 	velaSkinsOnce     sync.Once
@@ -352,6 +361,8 @@ type App struct {
 	// start; boundNow is set when this start bound the front door.
 	restored *backup.Report
 	boundNow bool
+	// dumpImported is set when this start imported a restored dump.
+	dumpImported bool
 	// readPending reads the restore record (backup.ReadPending when nil).
 	readPending func(dataDir string) (*backup.Pending, error)
 	// integrity is the database's last integrity check (SQLite).
@@ -409,6 +420,11 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	// Unwrap any outer redaction handler on base so we scrub once before teeing.
 	a.log = slog.New(logredact.Handler(a.playLogs.Wrap(admin.TeeHandler(logredact.Unwrap(base.Handler()), a.logs))))
 	slog.SetDefault(a.log)
+	if opts.front != nil {
+		a.proxyAuth = opts.front.proxyAuth
+	} else {
+		a.proxyAuth = admin.LoadProxyAuth(a.log)
+	}
 	// Serve holds the data directory's lock across starts, so a retried
 	// start never lets another instance in; an App run on its own takes it.
 	if opts.lock == nil {
@@ -430,6 +446,9 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 			}
 		}
 	}()
+	if err := config.ValidateOperatorPolicy(); err != nil {
+		return nil, startFail(startup.FailConfig, err)
+	}
 	if err := a.confirmUpdateStartup(); err != nil {
 		return nil, err
 	}
@@ -460,9 +479,14 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	if snapshotErr != nil {
 		a.log.Warn("pre-upgrade companion files incomplete; database snapshot alone may not restore settings and credentials", "err", snapshotErr)
 	}
-	if a.cfg, err = config.Open(opts.DataDir); err != nil {
+	openConfig := config.Open
+	if a.restoreApplied() {
+		openConfig = config.OpenAfterRestore
+	}
+	if a.cfg, err = openConfig(opts.DataDir); err != nil {
 		return nil, startFail(startup.FailConfig, fmt.Errorf("config: %w", err))
 	}
+	config.SetDebridKindAllowedFunc(a.cfg.OperatorPolicy().AllowsDebridKind)
 	// Subscribe independently of playback/source wiring: specialist roles also
 	// serve the console. Keep a startup --log-level override until an edit.
 	if a.opts.LogLevel != nil {
@@ -482,6 +506,9 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 		a.log.Warn(warning)
 	}
 	warnInvalidEnvTrustedProxies(a.log)
+	warnInvalidEnvMetadataEndpoints(a.log)
+	a.logClientsDirStatus()
+	warnInvalidEnvAIDefault(a.log)
 	// ETHER_PORT sets the HTTP port before the UI is reachable, e.g. to run
 	// next to a Plex Media Server already using 32400 with host networking.
 	// It is saved, so plex.tv, LAN discovery and port mapping all agree.
@@ -597,6 +624,10 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 		a.Close()
 		return nil, err
 	}
+	if err := a.revokeRestoredOwnerAPI(ctx); err != nil {
+		a.Close()
+		return nil, err
+	}
 	// Libraries (v0.3.8 §1): seed Movies/TV Shows and move the retired
 	// config library names onto libraries 1/2 exactly once.
 	if a.libraries, err = libraries.New(ctx, a.db, libraries.Options{Logger: a.log.With("component", "libraries"), CompileCataloguePolicy: func(specs []core.LibraryExclusion, fallback string) (*libraryfilter.Filter, error) {
@@ -651,6 +682,9 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	}
 	phase("database setup and credential blobs")
 	a.tracker.Set(startup.PhaseStartingServices)
+	for _, problem := range append(admin.ValidateConfig(cfg), validatePlaybackConfig(cfg)...) {
+		a.log.Warn("saved configuration needs attention", "field", problem.Field, "reason", problem.Message)
+	}
 	if a.deployment != nil && !cfg.Server.NodeRoles.FullServer() {
 		if cfg.Server.NodeRoles.Has(config.RoleServer) {
 			if err := a.buildServerRole(ctx, cfg); err != nil {
@@ -739,6 +773,7 @@ func (a *App) build(ctx context.Context, cfg config.Config) error {
 	}
 	cfg = a.cfg.Get()
 	cfg.Cache = cfg.EffectiveCache()
+	a.applyOutbound(cfg)
 	// Identity precedes model construction: background builders receive a fully
 	// initialized auth service. Scorer consumers are built inside the model's
 	// dependency phase before its workers start.
@@ -761,6 +796,7 @@ func (a *App) build(ctx context.Context, cfg config.Config) error {
 
 // applyConfig pushes an edited config into the running components.
 func (a *App) applyConfig(c config.Config) {
+	c = admin.RuntimeSourceConfig(c)
 	c.Cache = c.EffectiveCache()
 	a.applyOutbound(c)
 	a.tmdb.UpdateConfig(c.Catalog)
@@ -776,6 +812,7 @@ func (a *App) applyConfig(c config.Config) {
 		}
 	}
 	a.engine.UpdateRepair(c.Usenet.Repair)
+	a.engine.UpdateParallelism(c.Usenet.StreamParallelism())
 	a.debrid.UpdateConfig(c.Debrid)
 	a.resolver.UpdateConfig(c)
 	a.catalog.UpdateConfig(c.Catalog)
@@ -947,6 +984,10 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	endHold()
 	a.log.Info("startup phase", "phase", "stored credentials", "duration", time.Since(runStart))
+	if err := a.catalog.PrepareSearch(ctx); err != nil {
+		return fmt.Errorf("prepare search: %w", err)
+	}
+	a.log.Info("startup phase", "phase", "search snapshots", "duration", time.Since(runStart))
 	runStart = time.Now()
 	var background backgroundGroup
 	defer background.Wait()
@@ -958,7 +999,7 @@ func (a *App) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		front = newFrontDoor(a.tracker, a.log.With("component", "frontdoor"))
+		front = newFrontDoorWithProxyAuth(a.tracker, a.log.With("component", "frontdoor"), a.proxyAuth)
 		front.serve(ln)
 		defer front.close()
 	}
@@ -1008,6 +1049,7 @@ func (a *App) Run(ctx context.Context) error {
 	background.start(func() { a.warmPlaybackPolicy(ctx) })
 	background.start(func() { a.catalog.FinishStartup(ctx) })
 	background.start(func() { a.playback.FinishStartup(ctx) })
+	background.start(func() { a.importLegacyMediaFiles(ctx) })
 
 	background.start(func() { a.runNodeControl(ctx) })
 	background.start(func() { a.refreshHomeNetworks(ctx) })
@@ -1022,9 +1064,6 @@ func (a *App) Run(ctx context.Context) error {
 	// scrobbles, and its import queue is claimed per row.
 	// Tracked like every other background loop, so Run returns (and the
 	// caller closes the database) only after they have stopped.
-	// Every node serves search: build its title index now, in the
-	// background, so the first search does not fall back to SQL.
-	a.catalog.WarmSearch(ctx)
 	// Every node that serves search keeps its own long-tail index.
 	background.start(func() { a.catalog.RunTail(ctx) })
 	if parityRunCatalogueWorkers() {
@@ -1052,7 +1091,9 @@ func (a *App) Run(ctx context.Context) error {
 	})
 	background.start(func() { a.load.Run(ctx) })
 	background.start(func() { a.cache.Run(ctx) })
-	background.start(func() { a.cachefill.Run(ctx) })
+	if a.cfg.OperatorPolicy().Allows(operatorpolicy.PersistentCache) {
+		background.start(func() { a.cachefill.Run(ctx) })
+	}
 	if a.aiolibQueue != nil {
 		background.start(func() {
 			a.cluster.RunAsLeader(ctx, "aio library validation queue", func(ctx context.Context) {

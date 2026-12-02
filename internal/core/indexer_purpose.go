@@ -70,6 +70,22 @@ func SpeculativeIndexerWork(ctx context.Context) bool {
 	return false
 }
 
+// CacheHintSearchPurpose reports whether a completed search for ctx's
+// purpose asks the search-time cache-hint plugins: playback, detail,
+// console and rescue searches do; warm-up and availability searches only
+// with a quota-bearing background budget (HasQuotaBudget), charged per
+// plugin first (charged); feed polls, caps, tests and untagged callers
+// never do.
+func CacheHintSearchPurpose(ctx context.Context) (ask, charged bool) {
+	switch IndexerPurpose(ctx) {
+	case IndexerPurposePlayback, IndexerPurposeDetail, IndexerPurposeConsole, IndexerPurposeRescue:
+		return true, false
+	case IndexerPurposeWarmup, IndexerPurposeAvailability:
+		return HasQuotaBudget(ctx), true
+	}
+	return false, false
+}
+
 type cachedIndexerSearchKey struct{}
 
 // WithCachedIndexerSearch marks detached preparation that only needs already

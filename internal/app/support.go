@@ -52,6 +52,7 @@ func (a *App) supportDeps() diagnostics.Deps {
 						"ownerCredentialAvailable": d.OwnerCredentialAvailable,
 						"matchingDevices":          d.MatchingDevices, "sameNameServers": d.SameNameServers,
 						"tokenMatchesDevice": d.TokenMatchesDevice, "owned": d.Owned,
+						"deviceTokenPresent": d.DeviceTokenPresent, "claimIdentityMatchesConfig": d.ClaimIdentityMatchesConfig,
 						"provides": d.Provides, "product": d.Product, "sourceTitlePresent": d.SourceTitlePresent,
 						"claimResponseShapes": d.ClaimResponseShapes,
 					}
@@ -72,10 +73,12 @@ func supportSecrets(cfg config.Config) []string {
 	if v := strings.TrimSpace(os.Getenv("ETHER_DATABASE_URL")); v != "" {
 		out = append(out, v)
 	}
-	if v := tmdb.EnvKey(); v != "" {
-		out = append(out, v)
+	for _, key := range []string{tmdb.EnvKey(), tvdb.EnvKey(), tmdb.EnvDefaultKey(), tvdb.EnvDefaultKey()} {
+		if key != "" {
+			out = append(out, key)
+		}
 	}
-	if v := tvdb.EnvKey(); v != "" {
+	if v, err := config.EnvAIAPIKey(); err == nil && v != "" {
 		out = append(out, v)
 	}
 	return out

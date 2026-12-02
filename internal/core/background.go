@@ -19,9 +19,24 @@ var ErrForegroundOnly = errors.New("background check cannot decide this source")
 type BackgroundBudget func(ctx context.Context, resource, source string, amount int64) error
 
 type backgroundBudgetKey struct{}
+type quotaBudgetKey struct{}
 
 func WithBackgroundBudget(ctx context.Context, budget BackgroundBudget) context.Context {
-	return context.WithValue(ctx, backgroundBudgetKey{}, budget)
+	return context.WithValue(context.WithValue(ctx, backgroundBudgetKey{}, budget), quotaBudgetKey{}, false)
+}
+
+// WithQuotaBudget is WithBackgroundBudget for a budget that enforces a
+// quota and can deny work (the availability allowances), unlike a hook
+// that approves everything and only marks work as background.
+func WithQuotaBudget(ctx context.Context, budget BackgroundBudget) context.Context {
+	return context.WithValue(WithBackgroundBudget(ctx, budget), quotaBudgetKey{}, budget != nil)
+}
+
+// HasQuotaBudget reports whether ctx's background budget came from
+// WithQuotaBudget and is not nil.
+func HasQuotaBudget(ctx context.Context) bool {
+	q, _ := ctx.Value(quotaBudgetKey{}).(bool)
+	return q
 }
 func IsBackgroundCheck(ctx context.Context) bool { return ctx.Value(backgroundBudgetKey{}) != nil }
 func SpendBackground(ctx context.Context, resource, source string, amount int64) error {
@@ -87,9 +102,14 @@ func MeteredUsenetBody(ctx context.Context) bool { return ctx.Value(meteredUsene
 
 // InheritBackground carries admission policy into a shared worker whose lifetime
 // belongs to the engine, without tying that worker to one waiter's cancellation.
+// A quota-bearing budget (WithQuotaBudget) stays one.
 func InheritBackground(dst, src context.Context) context.Context {
 	if b, ok := src.Value(backgroundBudgetKey{}).(BackgroundBudget); ok {
-		dst = WithBackgroundBudget(dst, b)
+		if HasQuotaBudget(src) {
+			dst = WithQuotaBudget(dst, b)
+		} else {
+			dst = WithBackgroundBudget(dst, b)
+		}
 		dst = WithForegroundReserve(dst, ForegroundReserve(src))
 		if MeteredUsenetBody(src) {
 			dst = WithMeteredUsenetBody(dst)

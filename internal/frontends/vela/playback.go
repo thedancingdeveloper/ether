@@ -135,35 +135,39 @@ func seconds(n float64) (time.Duration, bool) {
 func (i *instance) access(r *http.Request, v *frontend.Viewer) frontend.SessionAccess {
 	return frontend.SessionAccess{Viewer: v, Device: requestDevice(r), Protocol: "vela"}
 }
+
+type playbackRequest struct {
+	TitleID, ChannelID, ExtraID string
+	catchUpTarget
+	Kind            string
+	VersionID       string
+	IdempotencyKey  string
+	LiveMode        string
+	Client          client
+	PositionSeconds *float64
+	AllowTranscode  *bool
+	AudioTrackID    string
+	SubtitleTrackID json.RawMessage
+	Multiview       *multiviewPlaybackRequest `json:"multiview,omitempty"`
+	// Context: what this play started from (features.playContexts).
+	Context *playContextRequest `json:"context,omitempty"`
+	// Queued: the next item of the device's play queue, opened ahead of
+	// time for gapless audio (features.queuedPlayback).
+	Queued bool `json:"queued,omitempty"`
+}
+
 func (i *instance) playback(w http.ResponseWriter, r *http.Request) {
 	v, token, e := i.viewer(r)
 	if e != nil {
 		fail(w, e, r)
 		return
 	}
-	var b struct {
-		TitleID, ChannelID, ExtraID string
-		catchUpTarget
-		Kind            string
-		VersionID       string
-		IdempotencyKey  string
-		LiveMode        string
-		Client          client
-		PositionSeconds *float64
-		AllowTranscode  *bool
-		AudioTrackID    string
-		SubtitleTrackID json.RawMessage
-		Multiview       *multiviewPlaybackRequest `json:"multiview,omitempty"`
-		// Context: what this play started from (features.playContexts).
-		Context *playContextRequest `json:"context,omitempty"`
-		// Queued: the next item of the device's play queue, opened ahead of
-		// time for gapless audio (features.queuedPlayback).
-		Queued bool `json:"queued,omitempty"`
-	}
+	var b playbackRequest
 	if body(r, &b) != nil || b.Client.Device.ID != requestDevice(r).ID {
 		problem(w, 400, "request", "invalid_target")
 		return
 	}
+	i.rememberNegotiatedClient(r, b.Client)
 	if b.Context != nil && b.TitleID != "" {
 		i.recordPlayContext(r, v, *b.Context)
 	}
@@ -320,6 +324,10 @@ func (i *instance) playback(w http.ResponseWriter, r *http.Request) {
 		i.failFor(w, v, e, r)
 		return
 	}
+	i.finishPlayback(w, r, v, scope, item, b, declared.Client, plan, options, subtitleSet, pos, mvTarget)
+}
+
+func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, scope string, item frontend.RatingKey, b playbackRequest, clientCaps frontend.ClientCaps, plan frontend.PlayPlan, options frontend.DecideOptions, subtitleSet bool, pos time.Duration, mvTarget *frontend.MultiviewTarget) {
 	if plan.Estimated {
 		problem(w, 502, "source", "source_unresolved")
 		return
@@ -474,7 +482,7 @@ func (i *instance) playback(w http.ResponseWriter, r *http.Request) {
 		mvGroup = s.Multiview.GroupID
 		mvTile = s.Multiview.Tile
 	}
-	ps := &playSession{id: s.ID, item: item, titleID: b.TitleID, channelID: b.ChannelID, client: b.Client, declaredCaps: declared.Client, active: planActiveVersion(plan), scope: scope, canBurn: canBurn, canHandoff: plan.Transcoding && !plan.VideoTranscodingOff, media: plan.Media, subtitleFormats: append([]string(nil), b.Client.SubtitleFormats...), mse: b.Client.MSE, viewer: v.ID, device: dev.ID, accessViewer: v, accessDevice: dev, plan: p, source: 1, seek: 1, revision: 1, cursor: 1, signal: make(chan struct{}), position: pos, multiviewGroup: mvGroup, multiviewTile: mvTile}
+	ps := &playSession{id: s.ID, item: item, titleID: b.TitleID, channelID: b.ChannelID, client: b.Client, declaredCaps: clientCaps, active: planActiveVersion(plan), scope: scope, canBurn: canBurn, canHandoff: plan.Transcoding && !plan.VideoTranscodingOff, media: plan.Media, subtitleFormats: append([]string(nil), b.Client.SubtitleFormats...), mse: b.Client.MSE, viewer: v.ID, device: dev.ID, accessViewer: v, accessDevice: dev, plan: p, source: 1, seek: 1, revision: 1, cursor: 1, signal: make(chan struct{}), position: pos, multiviewGroup: mvGroup, multiviewTile: mvTile}
 	if b.ChannelID != "" && i.host.LiveEventLink != nil {
 		if progKey, ref, err := i.host.LiveEventLink.LiveEventForChannel(r.Context(), v, b.ChannelID); err == nil {
 			ps.liveProgrammeKey = progKey
@@ -503,7 +511,7 @@ func (i *instance) playback(w http.ResponseWriter, r *http.Request) {
 		alignUnobservedLivePosition(ps)
 	}
 	if b.TitleID != "" {
-		ps.versionsCold = i.attachPlaybackVersions(r.Context(), v, dev, item, declared.Client, ps.active, p)
+		ps.versionsCold = i.attachPlaybackVersions(r.Context(), v, dev, item, clientCaps, ps.active, p)
 	}
 	i.refreshInitialTrickplay(r.Context(), i.access(r, v), s.ID, ps)
 	ps.updatePlaybackReleaseName()
@@ -597,7 +605,11 @@ func (s *playSession) updatePlaybackReleaseName() {
 	paths, _ := s.plan["paths"].([]object)
 	for _, path := range paths {
 		if path["id"] == s.plan["selectedPathId"] && s.active.releaseName != "" {
-			path["releaseName"] = s.active.releaseName
+			label, _ := s.plan["playingLabel"].(string)
+			if label == "" {
+				label, _ = formatVersionItem("", s.active.variant())["label"].(string)
+			}
+			path["releaseName"] = label
 		} else {
 			delete(path, "releaseName")
 		}

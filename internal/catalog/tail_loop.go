@@ -56,7 +56,7 @@ func (c *Catalog) RunTail(ctx context.Context) {
 		c.setTailError(err)
 		return
 	}
-	c.loadNewestTail()
+	c.tail.loadOnce.Do(c.loadNewestTail)
 	for ctx.Err() == nil {
 		if err := c.refreshTail(ctx); err != nil && ctx.Err() == nil {
 			c.log.Warn("catalog: long-tail index", "err", err)

@@ -327,6 +327,34 @@ describe("Libraries workspace", () => {
     });
   });
 
+  it("keeps app switches editable and explains when required setup blocks publication", async () => {
+    renderApp("/libraries/3/settings", {}, (server) => {
+      const base = server.fetch;
+      server.fetch = async (input, init) => {
+        const res = await base(input, init);
+        if (
+          new URL(String(input), "http://localhost").pathname !== "/ether/api/libraries/3/setup"
+        ) {
+          return res;
+        }
+        return Response.json({ ...(await res.json()), blockers: ["account"] });
+      };
+    });
+
+    expect(
+      await screen.findByText("This library stays hidden in apps until you finish plugin setup."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Waiting for plugin setup")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open plugin settings" })).toHaveAttribute(
+      "href",
+      "/plugins/installed?plugin=demo&tab=setup",
+    );
+    const vela = screen.getByRole("switch", { name: "Show in Vela" });
+    fireEvent.click(vela);
+    expect(vela).not.toBeChecked();
+    expect(screen.getByText("Waiting for plugin setup")).toBeInTheDocument();
+  });
+
   it("derives Show in apps hints from the library kind without per-app pickers", async () => {
     const { fake } = renderApp("/libraries/7/settings");
     await screen.findByText("Show in apps", {}, { timeout: 15000 });

@@ -1,0 +1,135 @@
+package resolver
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/braedonsaunders/ether/internal/core"
+)
+
+func TestAutoDevicePlaybackPreference(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, want string
+		uhd, unavailable bool
+		pin              string
+	}{
+		{name: "default", want: "hd"},
+		{name: "4K client", uhd: true, want: "uhd"},
+		{name: "off", mode: "off", want: "uhd"},
+		{name: "strong", mode: "strong", want: "hd"},
+		{name: "only", mode: "only", want: "hd"},
+		{name: "strict pin", mode: "only", pin: "strict", want: "uhd"},
+		{name: "preferred pin", mode: "only", pin: "preferred", want: "uhd"},
+		{name: "no encoder overrides off", mode: "off", unavailable: true, want: "hd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testCfg()
+			cfg.Quality.Default = "test"
+			cfg.Quality.DefaultAway = ""
+			cfg.Quality.Rules = nil
+			cfg.Quality.Profiles = []core.QualityProfile{{Name: "test", MaxHeight: 2160, AllowHDR: true}}
+			cfg.Resolver.PreferDirectVersions = tc.mode
+			cfg.Resolver.AlternativesPerResolution = true
+			releases := []core.Release{
+				rel("uhd", "The.Signal.1999.2160p.UHD.BluRay.HDR10.x265-GRP", 20000),
+				rel("hd", "The.Signal.1999.1080p.WEB-DL.H264.AAC-GRP", 4000),
+			}
+			s := New(&fakeIndexer{releases: releases}, fakeHealth{}, nil, cfg, Options{})
+			defer s.Close()
+			s.SetVideoUnavailable(func() bool { return tc.unavailable })
+			if tc.pin != "" {
+				preferRelease(t, s, "uhd", tc.pin == "preferred")
+			}
+			caps := core.ClientCaps{MaxHeight: 1080, VideoCodecs: []string{"h264"}}
+			if tc.uhd {
+				caps.MaxHeight, caps.VideoCodecs, caps.HDR10 = 2160, []string{"hevc", "h264"}, true
+			}
+			req := core.ResolveRequest{Title: matrixTitle(), Client: caps}
+			res, err := s.Resolve(t.Context(), req)
+			if err != nil || res.Release.ID != tc.want {
+				t.Fatalf("Resolve = %+v, %v; want %s", res, err, tc.want)
+			}
+			if tc.unavailable {
+				for _, list := range []func() ([]core.ReleaseVariant, error){
+					func() ([]core.ReleaseVariant, error) { return s.VersionSlots(t.Context(), req, core.MaxVariants, true) },
+					func() ([]core.ReleaseVariant, error) { return s.Variants(t.Context(), req, core.MaxVariants) },
+				} {
+					versions, err := list()
+					if err != nil || len(versions) < 2 || versions[0].Release.ID != "hd" || versions[1].Release.ID != "uhd" || versions[1].Availability != core.VersionUnavailable {
+						t.Fatalf("version menu = %+v, %v", versions, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestAutoVideoPlaybackUsesProbedFacts(t *testing.T) {
+	cfg := testCfg()
+	cfg.Transcode.VideoTranscoding = "off"
+	s := New(&fakeIndexer{releases: []core.Release{
+		rel("mislabeled", "The.Signal.1999.1080p.WEB-DL.H264.AAC-GRP", 4000),
+	}}, fakeHealth{}, nil, cfg, Options{})
+	defer s.Close()
+	s.SetProbedMedia(func(core.Release) (core.MediaInfo, bool) {
+		return core.MediaInfo{Container: "mkv", Streams: []core.StreamInfo{
+			{Type: "video", Codec: "hevc", Width: 3840, Height: 2160, ColorTransfer: "smpte2084"},
+		}}, true
+	})
+	_, err := s.Resolve(t.Context(), core.ResolveRequest{Title: matrixTitle(), Client: core.ClientCaps{MaxHeight: 1080, VideoCodecs: []string{"h264"}}})
+	if !errors.Is(err, core.ErrVideoTranscodingDisabled) {
+		t.Fatalf("Resolve = %v; want video transcoding disabled", err)
+	}
+}
+
+func TestDevicePlaybackPreferenceSeparatesDeviceLimitsFromQualityRules(t *testing.T) {
+	// The owner limits this device to 720p/4 Mbps, but the device itself can
+	// decode 1080p H.264. Compatibility ranking must reject the genuinely
+	// incompatible 4K HEVC HDR source without demoting the 1080p source merely
+	// because delivery will encode it to satisfy the owner's rule.
+	effective := core.ClientCaps{
+		MaxHeight:                 720,
+		DeviceMaxHeight:           1080,
+		DeviceMaxHeightCaptured:   true,
+		QualityRuleMaxHeight:      720,
+		MaxBitrateKbps:            4000,
+		QualityRuleMaxBitrateKbps: 4000,
+		VideoCodecs:               []string{"h264"},
+		Containers:                []string{"mkv"},
+	}
+	device, remoteCap := devicePlaybackCaps(effective, 4000, false)
+	info := func(codec string, height, bitrate int, hdr bool) core.MediaInfo {
+		transfer := ""
+		if hdr {
+			transfer = "smpte2084"
+		}
+		return core.MediaInfo{Container: "mkv", BitrateKbps: bitrate, Streams: []core.StreamInfo{
+			{Type: "video", Codec: codec, Width: height * 16 / 9, Height: height, ColorTransfer: transfer},
+		}}
+	}
+	releases := []core.Release{{ID: "4k"}, {ID: "1080p"}, {ID: "720p"}}
+	penalties := []int{
+		releaseVideoPenalty(releases[0], matrixTitle(), device, remoteCap, info("hevc", 2160, 22000, true), true),
+		releaseVideoPenalty(releases[1], matrixTitle(), device, remoteCap, info("h264", 1080, 9000, false), true),
+		releaseVideoPenalty(releases[2], matrixTitle(), device, remoteCap, info("h264", 720, 3500, false), true),
+	}
+	if penalties[0] == 0 || penalties[1] != 0 || penalties[2] != 0 {
+		t.Fatalf("device compatibility penalties = %v; want 4K penalized and 1080p/720p unchanged", penalties)
+	}
+
+	ordered := rankDevicePlayback([]candidate{
+		{rel: releases[0], videoPenalty: penalties[0]},
+		{rel: releases[1], videoPenalty: penalties[1]},
+		{rel: releases[2], videoPenalty: penalties[2]},
+	}, "prefer", "", false, nil)
+	if got := []string{ordered[0].rel.ID, ordered[1].rel.ID, ordered[2].rel.ID}; got[0] != "1080p" || got[1] != "720p" || got[2] != "4k" {
+		t.Fatalf("device-ranked releases = %v; want [1080p 720p 4k]", got)
+	}
+
+	// With encoding unavailable, the same 1080p source is correctly
+	// ineligible because all effective quality-rule limits must then apply.
+	requireCopy, copyRemoteCap := devicePlaybackCaps(effective, 4000, true)
+	if penalty := releaseVideoPenalty(releases[1], matrixTitle(), requireCopy, copyRemoteCap, info("h264", 1080, 9000, false), true); penalty == 0 {
+		t.Fatal("1080p source was eligible with encoding unavailable despite the 720p/4 Mbps rule")
+	}
+}

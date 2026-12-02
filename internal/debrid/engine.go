@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/braedonsaunders/ether/internal/httpclient"
+	"github.com/braedonsaunders/ether/internal/retryafter"
 	"io"
 	"log/slog"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/egress"
 	"github.com/braedonsaunders/ether/internal/lru"
@@ -258,7 +260,7 @@ func NewEngine(svc *Service, opts EngineOptions) *Engine {
 		e.block = defaultBlockSize
 	}
 	if svc != nil {
-		svc.setMediaPauseChecker(e.checkMediaPause)
+		svc.setMediaPauseHooks(e.checkMediaPause, e.pauseMedia)
 	}
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	return e
@@ -339,6 +341,10 @@ func (e *Engine) Open(ctx context.Context, releaseID string, payload []byte) (co
 	}
 	s := &httpSource{f: f, last: -2, priority: func() bool { return callerUrgent(ctx) }}
 	p, _ := f.payload()
+	if err := e.checkMediaPause(p.Provider, p.URL); err != nil {
+		e.releaseFile(f)
+		return nil, err
+	}
 	if !p.IsDirect() && !p.IsPluginProvider() {
 		s.speedAccount = e.svc.entryByID(p.Provider)
 	}
@@ -405,6 +411,17 @@ func (e *Engine) ListFiles(ctx context.Context, releaseID string, nzbData []byte
 	return nil, core.ErrNotAvailable
 }
 
+// ListFilesWith forwards NZB release file listing with an opt-in to skip the
+// content probe to the wrapped streaming engine.
+func (e *Engine) ListFilesWith(ctx context.Context, releaseID string, nzbData []byte, skipProbe bool) ([]core.ReleaseFile, core.ReleaseListStats, error) {
+	if lister, ok := e.inner.(interface {
+		ListFilesWith(context.Context, string, []byte, bool) ([]core.ReleaseFile, core.ReleaseListStats, error)
+	}); ok {
+		return lister.ListFilesWith(ctx, releaseID, nzbData, skipProbe)
+	}
+	return nil, core.ReleaseListStats{}, core.ErrNotAvailable
+}
+
 // ListArchiveMembers forwards bounded NZB archive member listing (RAR, 7z, ZIP)
 // to the wrapped streaming engine.
 func (e *Engine) ListArchiveMembers(ctx context.Context, nzbData []byte) (map[int][]core.ReleaseMember, error) {
@@ -435,6 +452,16 @@ func (e *Engine) CheckArticles(ctx context.Context, releaseID string, nzbData []
 		CheckArticles(context.Context, string, []byte) (core.UsenetCheckResult, error)
 	}); ok {
 		return checker.CheckArticles(ctx, releaseID, nzbData)
+	}
+	return core.UsenetCheckResult{}, core.ErrNotAvailable
+}
+
+// CheckFileArticles forwards a targeted article check to the streaming engine.
+func (e *Engine) CheckFileArticles(ctx context.Context, releaseID string, nzbData []byte, target *core.ReleaseTarget) (core.UsenetCheckResult, error) {
+	if checker, ok := e.inner.(interface {
+		CheckFileArticles(context.Context, string, []byte, *core.ReleaseTarget) (core.UsenetCheckResult, error)
+	}); ok {
+		return checker.CheckFileArticles(ctx, releaseID, nzbData, target)
 	}
 	return core.UsenetCheckResult{}, core.ErrNotAvailable
 }
@@ -513,7 +540,7 @@ func (e *Engine) CheckRelease(ctx context.Context, releaseID string, payload []b
 	// right after, and on a fresh link each new request costs a CDN first
 	// byte (0.3–0.7 s on TorBox, measured on the lab). The rest of the run
 	// arrives on the same connection while the resolver finishes.
-	if _, err := f.block(ctx, 0, fetchDurable, max(1, pinnedHeadBytes/f.e.block), nil); err != nil {
+	if _, err := f.block(ctx, 0, fetchDurable, max(1, pinnedHeadBytes/f.e.block), nil, nil); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -533,6 +560,9 @@ func (e *Engine) acquireFile(ctx context.Context, releaseID string, payload []by
 	p, err := DecodePayload(payload)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", core.ErrReleaseRejected, err)
+	}
+	if !p.IsDirect() && !p.IsPluginProvider() && !config.DebridKindAllowed(p.Kind) {
+		return nil, fmt.Errorf("debrid: provider kind %q is disabled by operator policy: %w", p.Kind, core.ErrSourceUnavailable)
 	}
 	if p.Target != nil && p.Path != "" && (!fileIdentityMatches(File{Path: p.Path}, p.Target) || !chosenFileMatchesTarget(p.Path, p.Target)) {
 		return nil, fmt.Errorf("debrid: payload file %q does not match target episode: %w", p.Path, core.ErrReleaseRejected)
@@ -585,6 +615,9 @@ func (e *Engine) releaseFile(f *remoteFile) {
 		// closed stamp onto the revived file nor dodge it.
 		f.mu.Lock()
 		f.closed = true // stream close ends background hunts before trim cancels f.ctx
+		if f.pl.noCache {
+			f.pl.URL = ""
+		}
 		hunt = f.huntCancel
 		f.huntCancel = nil
 		f.mu.Unlock()
@@ -798,7 +831,7 @@ func (f *remoteFile) adopt(p Payload) {
 		// The newer link may come from another provider or a re-added
 		// torrent: take its identity with it, so refreshes and timings go
 		// to the right place.
-		f.pl.URL, f.pl.Expires = p.URL, p.Expires
+		f.pl.URL, f.pl.Expires, f.pl.noCache = p.URL, p.Expires, p.noCache
 		f.pl.Provider, f.pl.Kind, f.pl.TorrentID, f.pl.FileID, f.pl.Link, f.pl.Zip = p.Provider, p.Kind, p.TorrentID, p.FileID, p.Link, p.Zip
 		f.pl.OnReplayEdge = p.OnReplayEdge // a provider link arrives unmarked; a resumed replay stays marked
 		f.routeDegraded = false            // the provider's new route answers for itself; any old hunt is moot
@@ -1221,7 +1254,7 @@ func (f *remoteFile) diskPut(idx int64, data []byte) {
 // block returns one block, fetching a run of up to runBlocks starting at
 // it when it is neither in memory, on disk nor in flight. runCtx scopes a
 // read-ahead run (nil = the file's lifetime).
-func (f *remoteFile) block(ctx context.Context, idx int64, mode fetchMode, runBlocks int64, runCtx context.Context) ([]byte, error) {
+func (f *remoteFile) block(ctx context.Context, idx int64, mode fetchMode, runBlocks int64, runCtx context.Context, initial *blockFlight) ([]byte, error) {
 	if idx < 0 || idx >= f.nblocks {
 		return nil, io.EOF
 	}
@@ -1232,8 +1265,14 @@ func (f *remoteFile) block(ctx context.Context, idx int64, mode fetchMode, runBl
 			f.e.stats.memHits.Add(1)
 			return d, nil
 		}
-		fl := f.flights[idx]
-		if fl != nil && mode == fetchUrgent && fl.mode == fetchPrefetch && fl.first < idx {
+		current := f.flights[idx]
+		fl := current
+		if initial != nil {
+			// A foreground flight can finish and retire before read-ahead
+			// returns. Observe its result instead of starting a second run.
+			fl, initial = initial, nil
+		}
+		if fl != nil && fl == current && mode == fetchUrgent && fl.mode == fetchPrefetch && fl.first < idx {
 			// Playback read-ahead is joined even at a later block: stealing
 			// its tail duplicates bytes and strands its warm connection.
 			// A prefetch run started earlier in the file has
@@ -1743,7 +1782,7 @@ func (f *remoteFile) prefetch(ctx context.Context, ranges [][2]int64) error {
 							continue
 						}
 					}
-					if _, err := f.block(ctx, i, fetchPrefetch, idx+n-i, ctx); err != nil {
+					if _, err := f.block(ctx, i, fetchPrefetch, idx+n-i, ctx, nil); err != nil {
 						select {
 						case errc <- err:
 						default:
@@ -1959,7 +1998,7 @@ func (f *remoteFile) rangeGet(ctx context.Context, start, end int64, urgent bool
 			drain(resp)
 			return nil, tm, servedBy{}, fmt.Errorf("debrid: %s is shorter than expected: %w", f.name(), core.ErrArticleCorrupt)
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-			ra := retryAfter(resp.Header.Get("Retry-After"))
+			ra, _ := retryafter.Parse(resp.Header.Get("Retry-After"), f.e.now(), 0)
 			lastErr = fmt.Errorf("HTTP %d", resp.StatusCode)
 			if resp.StatusCode == http.StatusTooManyRequests || ra > 0 {
 				// Error bodies can stall too. Headers establish the pause;
@@ -1976,6 +2015,7 @@ func (f *remoteFile) rangeGet(ctx context.Context, start, end int64, urgent bool
 						}
 					}
 					if attempt == 0 && urgent && ra > 0 && ra <= 3*time.Second {
+						f.pauseMedia(payload.Provider, u, resp.StatusCode, ra)
 						jitter := time.Duration(uint64(start)%250) * time.Millisecond
 						if err := sleep(ctx, ra+jitter); err != nil {
 							return nil, tm, servedBy{}, err
@@ -1988,6 +2028,9 @@ func (f *remoteFile) rangeGet(ctx context.Context, start, end int64, urgent bool
 				// Share its pause across this account's files, return promptly
 				// to source selection, and preserve transient classification.
 				pauseErr := f.pauseMedia(payload.Provider, u, resp.StatusCode, ra)
+				if resp.Request != nil && urlHost(resp.Request.URL.String()) != urlHost(u) {
+					f.e.pauseMedia(payload.Provider, resp.Request.URL.String(), resp.StatusCode, ra)
+				}
 				if resp.StatusCode == http.StatusTooManyRequests && attempt == 0 && urgent && !payload.IsDirect() && f.e != nil && f.e.svc != nil && len(f.e.svc.active()) > 1 {
 					if _, _, rerr := f.link(ctx, true, gen); rerr == nil {
 						if np, _ := f.payload(); np.Provider != "" && np.Provider != payload.Provider {
@@ -2633,7 +2676,7 @@ func payloadOrigin(p Payload) string {
 	if p.IsDirect() {
 		return "HTTP"
 	}
-	if label, ok := kindLabels[p.Kind]; ok {
+	if label, ok := kindLabel(p.Kind); ok {
 		return label
 	}
 	if p.Kind != "" {
@@ -2849,7 +2892,11 @@ func (s *httpSource) read(ctx context.Context, p []byte, off int64, mode fetchMo
 		s.readAhead(ctx, lastBlock)
 	}
 	for idx := first; idx <= lastBlock; idx++ {
-		data, err := f.block(ctx, idx, mode, min(maxRun, max(runLen, lastBlock-idx+1)), liveRun)
+		var initial *blockFlight
+		if idx == first {
+			initial = firstFlight
+		}
+		data, err := f.block(ctx, idx, mode, min(maxRun, max(runLen, lastBlock-idx+1)), liveRun, initial)
 		if err != nil {
 			return n, err
 		}

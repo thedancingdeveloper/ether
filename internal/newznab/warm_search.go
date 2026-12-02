@@ -37,7 +37,7 @@ func (m *Manager) reuseWarmSearch(ctx context.Context, req core.SearchRequest, c
 		c.capsMu.Unlock()
 		if (animeOnly(cfg, caps) && !isAnimeSearch(req)) ||
 			(!cfg.UsesBackend() && len(routedCategories(cfg, caps, req)) == 0) ||
-			!c.supportsSearchCategory(ctx, cfg, req.Category, cats) {
+			c.checkSearchCategory(ctx, cfg, req.Category, cats) != nil {
 			continue
 		}
 		if !req.Fresh {

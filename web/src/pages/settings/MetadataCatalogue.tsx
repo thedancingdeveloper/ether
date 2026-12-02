@@ -1,3 +1,4 @@
+import { useAppOptional } from "../../app-context";
 import { Badge } from "@braedonsaunders/appkit-ui";
 import { Tv } from "lucide-react";
 import { useState } from "react";
@@ -9,14 +10,20 @@ import { TmdbMark } from "../../components/integration-brands";
 import { MetadataKeyFields } from "../../components/MetadataKeyFields";
 import type { TestState } from "../../components/fields";
 import { t } from "../../i18n";
-import { builtinMetadataSources, type BuiltinMetadataSource } from "../../lib/metadataSources";
+import {
+  builtinMetadataSources,
+  type BuiltinMetadataSource,
+  type MetadataEndpointOverride,
+} from "../../lib/metadataSources";
 
 export function MetadataCatalogue({
   source,
   identity,
   storedKey,
   bundled,
+  hasDefault = false,
   fromEnvironment = false,
+  customEndpoint,
   enabled,
   onSetEnabled,
   locked,
@@ -26,8 +33,11 @@ export function MetadataCatalogue({
   identity: { id: string; name: string };
   storedKey: string;
   bundled: boolean;
+  hasDefault?: boolean;
   /** The environment supplies and locks the key. */
   fromEnvironment?: boolean;
+  /** Environment base URL override, when active. */
+  customEndpoint?: MetadataEndpointOverride;
   enabled: boolean;
   onSetEnabled: (enabled: boolean) => Promise<void>;
   locked: boolean;
@@ -38,6 +48,9 @@ export function MetadataCatalogue({
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const provider = builtinMetadataSources[source];
+  const policyLocks = useAppOptional()?.boot.locked;
+  const keyFixed = policyLocks?.includes(`catalog.${provider.key}`);
+  const switchFixed = source === "tvdb" ? keyFixed : policyLocks?.includes("catalog.tmdbDisabled");
   const ready = bundled || fromEnvironment || secretConfigured(storedKey);
   const allowEmptyTest = (bundled && enabled) || fromEnvironment;
   const busy = saving || test.status === "running";
@@ -95,6 +108,15 @@ export function MetadataCatalogue({
     }
   }
 
+  const endpointNote = customEndpoint ? (
+    <p className="[overflow-wrap:anywhere] text-xs text-fg-muted">
+      {t("Using custom endpoint ({variable}): {url}", {
+        variable: customEndpoint.variable,
+        url: customEndpoint.url,
+      })}
+    </p>
+  ) : null;
+
   return (
     <>
       <IntegrationAppCard
@@ -103,21 +125,32 @@ export function MetadataCatalogue({
         description={provider.description()}
         enabled={enabled}
         onToggle={(next) => void toggle(next)}
-        disabled={locked || (source === "tvdb" && fromEnvironment)}
+        disabled={locked || switchFixed || (source === "tvdb" && (fromEnvironment || hasDefault))}
         busy={busy}
         status={
           <Badge variant={enabled ? (ready ? "success" : "warning") : "secondary"}>
-            {enabled ? (ready ? t("On") : t("Needs an API key")) : t("Off")}
+            {enabled
+              ? source === "tvdb" && bundled
+                ? t("Built in")
+                : ready
+                  ? t("On")
+                  : t("Needs an API key")
+              : t("Off")}
           </Badge>
         }
         configureLabel={actionLabel}
         configureHref={linkToTMDB ? "/services/tmdb" : undefined}
         onConfigure={openDrawer}
         details={
-          saveFailed && key === null ? (
-            <p role="alert" className="text-danger">
-              {t("Couldn't save the change")}
-            </p>
+          (saveFailed && key === null) || endpointNote ? (
+            <div className="space-y-1">
+              {endpointNote}
+              {saveFailed && key === null ? (
+                <p role="alert" className="text-danger">
+                  {t("Couldn't save the change")}
+                </p>
+              ) : null}
+            </div>
           ) : null
         }
       />
@@ -136,6 +169,8 @@ export function MetadataCatalogue({
               disabled={busy}
               saveDisabled={
                 locked ||
+                keyFixed ||
+                (!enabled && switchFixed) ||
                 fromEnvironment ||
                 (enabled ? key.trim() === storedKey : !bundled && !key.trim())
               }
@@ -152,18 +187,21 @@ export function MetadataCatalogue({
                 { name: provider.environment },
               )}
             </p>
+          ) : keyFixed ? (
+            <p className="mb-3 text-sm text-fg-muted">{t("Fixed by operator policy")}</p>
           ) : bundled ? (
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <Badge variant="secondary">{t("Built in")}</Badge>
               <p className="text-sm text-fg-muted">{t("Use your own key")}</p>
             </div>
           ) : null}
+          {customEndpoint ? <div className="mb-3">{endpointNote}</div> : null}
           <MetadataKeyFields
             source={source}
             value={key}
             test={test}
             disabled={locked || saving}
-            readOnly={fromEnvironment}
+            readOnly={fromEnvironment || keyFixed}
             allowEmptyTest={allowEmptyTest}
             onChange={(value) => {
               setKey(value);
@@ -171,7 +209,7 @@ export function MetadataCatalogue({
             }}
             onTest={() => void runTest()}
           />
-          {source === "tvdb" && enabled && !fromEnvironment && !key.trim() ? (
+          {source === "tvdb" && enabled && !fromEnvironment && !hasDefault && !key.trim() ? (
             <p className="mt-3 text-sm text-fg-muted">
               {t("Saving an empty key disconnects this source.")}
             </p>

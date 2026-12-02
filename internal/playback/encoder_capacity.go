@@ -8,10 +8,20 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 )
 
-// copySourceAtCapacity keeps the known-good primary available while checking
-// ranked alternates for video copy. Only the normal source open verifies an
-// estimate, and the primary remains usable if every alternate fails.
-func (m *Manager) copySourceAtCapacity(ctx context.Context, s *session, profile core.QualityProfile, primary *generation, tried []string) *generation {
+// preferVideoCopy holds the primary while verifying compatible alternatives
+// within the existing alternate preparation budget.
+func (m *Manager) preferVideoCopy(ctx context.Context, s *session, profile core.QualityProfile, primary *generation, tried []string) *generation {
+	if m.config().Resolver.PreferDirectVersions == "off" && !m.videoOff(s.caps) {
+		return nil
+	}
+	// A disc open keeps the authored disc it resolved. A video file that copies
+	// video has no menus: swapping one in fails the disc session as
+	// feature_unavailable. Phone and tablet viewports cap the height below the
+	// disc's 1080p (an iPad sends 1366x1024), so the disc always "needs" a video
+	// encode there; the BD-J and menu paths scale their own output instead.
+	if core.DiscNavigation(ctx) {
+		return nil
+	}
 	selection, explicit := core.PlaybackSourceDecision(ctx)
 	opts := selection.Options
 	if !explicit || (!opts.DirectPlay && !opts.DirectStream) {
@@ -21,12 +31,9 @@ func (m *Manager) copySourceAtCapacity(ctx context.Context, s *session, profile 
 	if opts.SubtitleStream >= 0 || opts.AudioStream >= 0 {
 		return nil
 	}
-	budget, ok := m.deps.Transcoder.(interface {
-		VideoEncoderBusy(group string) bool
-	})
-	if !ok || m.deps.FetchNZB == nil || s.exact || (s.prefer != "" && !isAutoVersionSelector(s.prefer)) ||
-		s.caps.Download || s.caps.BroadcastBitrateKbps > 0 || core.IsBackgroundAnalysis(ctx) ||
-		len(primary.res.Alternates) == 0 || !budget.VideoEncoderBusy(s.caps.MultiviewGroup) {
+	if m.deps.Transcoder == nil || m.deps.FetchNZB == nil || primary.res == nil ||
+		s.exact || !isAutoVersionSelector(s.prefer) ||
+		s.caps.Download || s.caps.BroadcastBitrateKbps > 0 || core.IsBackgroundAnalysis(ctx) {
 		return nil
 	}
 
@@ -40,15 +47,18 @@ func (m *Manager) copySourceAtCapacity(ctx context.Context, s *session, profile 
 	d := decide(info, primary.res)
 	// Subtitle burn-in is part of the requested output. Keep the selected
 	// source when the encoder is needed to render its subtitle track.
-	if d.Kind == "" || d.Kind == core.DecisionDirectPlay || d.BurnSubtitles || !d.EncodesVideo(info) || !m.ownerPinAllows(s, "") {
+	// A strict pin, or a preferred release that is playing, is not replaced.
+	if d.Kind == "" || d.Kind == core.DecisionDirectPlay || d.BurnSubtitles || !d.EncodesVideo(info) || m.ownerChoiceCovers(s, primary.releaseID()) {
 		return nil
 	}
 	canCopy := func(info core.MediaInfo, res *core.Resolution) bool {
-		if v := info.Video(); v == nil || v.Codec == "" {
+		if v := info.Video(); v == nil || v.Codec == "" ||
+			profile.MinHeight > 0 && warmResolutionHeight(v.Width, v.Height) < profile.MinHeight {
 			return false
 		}
 		d := decide(info, res)
-		return d.Kind == core.DecisionDirectPlay || (d.Kind != "" && d.VideoCopy)
+		return (opts.DirectPlay && d.Kind == core.DecisionDirectPlay) ||
+			(opts.DirectStream && d.Kind != "" && d.Kind != core.DecisionDirectPlay && d.VideoCopy)
 	}
 
 	ctx, cancel := context.WithTimeout(withDeferredGenerationFills(ctx), 3*time.Second)
@@ -57,12 +67,21 @@ func (m *Manager) copySourceAtCapacity(ctx context.Context, s *session, profile 
 	estimator, _ := m.deps.Resolver.(interface {
 		EstimateReleaseMedia(*core.Title, core.Release, []string) core.MediaInfo
 	})
+	alternates := primary.res.Alternates
+	if ranked, ok := m.deps.Resolver.(interface {
+		PlaybackAlternates(context.Context, core.ResolveRequest, core.QualityProfile, *core.Resolution) []core.Release
+	}); ok {
+		user := m.effectiveResolveUser(ctx, s.user)
+		req := core.ResolveRequest{Title: s.title, Client: s.caps, User: &user, Exclude: tried}
+		alternates = ranked.PlaybackAlternates(ctx, req, profile, primary.res)
+	}
 	attempts := 0
-	for _, alt := range primary.res.Alternates {
+	for _, alt := range alternates {
 		if ctx.Err() != nil || attempts >= 3 {
 			break
 		}
-		if alt.ID == "" || alt.ID == primary.releaseID() || slices.Contains(tried, alt.ID) {
+		if alt.ID == "" || alt.ID == primary.releaseID() || slices.Contains(tried, alt.ID) ||
+			alt.Info.Edition != primary.res.Release.Info.Edition {
 			continue
 		}
 		m.mu.Lock()
@@ -71,7 +90,7 @@ func (m *Manager) copySourceAtCapacity(ctx context.Context, s *session, profile 
 		if failed {
 			continue
 		}
-		facts, probed := m.CachedReleaseProbe(alt)
+		facts, probed := m.cachedReleaseProbe(ctx, alt)
 		if !probed {
 			if estimator == nil {
 				continue
@@ -111,7 +130,7 @@ func (m *Manager) copySourceAtCapacity(ctx context.Context, s *session, profile 
 		if ctx.Err() == nil && !verified.Estimated && canCopy(verified, g.res) && !m.knownHardSubbed(ctx, g) &&
 			probedRequiredAudioRejection(profile, s.title, alt, verified, false) == "" &&
 			m.probedAudioAcceptable(s, profile, verified) {
-			m.log.Info("selected video-copy alternate because the encoder budget is busy", "session", s.id, "release", alt.ID)
+			m.log.Info("selected alternate that copies video", "session", s.id, "release", alt.ID)
 			return g
 		}
 		m.dropGeneration(g)

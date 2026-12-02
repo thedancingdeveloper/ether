@@ -83,7 +83,8 @@ func (a *App) buildAdmin() http.Handler {
 		VelaSkins:        a.velaSkinsAdmin(),
 		Extensions:       a.extensionHandlers(),
 		PublicExtensions: a.publicExtensionHandlers(),
-		ValidateExtra:    a.validateExtra,
+		ValidateExtra:    a.validateExtraScoped,
+		ValidateSaved:    playbackConfigProblems,
 		Logger:           a.log.With("component", "admin"),
 		Logs:             a.logs,
 		Support:          a.support,
@@ -214,6 +215,7 @@ func (a *App) buildAdmin() http.Handler {
 			cap := a.transcoder.Capability()
 			if cap.Notice != "" {
 				hw["notice"] = cap.Notice
+				hw["noticeInformational"] = cap.NoticeInformational
 			}
 			if cap.PlaybackError != "" {
 				hw["playbackError"] = cap.PlaybackError
@@ -247,6 +249,7 @@ func (a *App) buildAdmin() http.Handler {
 			"upload-budget": a.uploadBudgetStatus,
 			"updates":       a.updateStatus,
 			"storage":       a.storageStatus,
+			"clients":       a.clientsStatus,
 		},
 		ResolverTraces:  func(context.Context) (any, error) { return a.resolver.Traces(), nil },
 		Users:           a.users,
@@ -354,6 +357,10 @@ func (a *App) buildAdmin() http.Handler {
 		deps.SystemLoad = nil
 	}
 	a.remoteSourceAdminDeps(&deps)
+	deps.ProxyAuth = a.proxyAuth
+	cfg := a.cfg.Read()
+	deps.SetupCode = admin.NewSetupCode(a.opts.DataDir, a.log,
+		a.proxyAuth == nil && !cfg.SetupComplete && !cfg.Plex.Claimed && !deps.OwnerConfigured(context.Background()))
 	h := admin.NewHandler(deps)
 	a.adminRoutes = h
 	if a.streamRT != nil {
@@ -365,7 +372,11 @@ func (a *App) buildAdmin() http.Handler {
 		}
 	}
 	a.startCatalogStatus()
-	return catalogueDeadline("console", sourceOwnerContext(h))
+	console := catalogueDeadline("console", sourceOwnerContext(h))
+	if a.proxyAuth != nil {
+		return console
+	}
+	return lanOnly(console, a.cfg.TrustedProxyCIDRs, a.cfg.AllowRemoteConsole, h.RemoteSetupAccess)
 }
 
 func (a *App) plexWatchAPI() admin.PlexWatch {

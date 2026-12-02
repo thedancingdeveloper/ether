@@ -83,6 +83,9 @@ type fetchOpts struct {
 	cacheID        string         // release ID for the disk cache; "" = don't use it
 	noHot          bool           // don't fill the hot buffer (background prefetch)
 	meter          *deliveryMeter // the source this fetch delivers for; nil = none
+	// drain keeps a slot charged through persistence if the waiter started
+	// the flight or is its last waiter. Other waiters may still use the data.
+	drain bool
 }
 
 // segmentRaw returns slot i of pf: from the hot buffer, the disk cache, or
@@ -238,6 +241,9 @@ func (e *Engine) segmentOnce(ctx context.Context, rel *release, pf *postedFile, 
 			fl.cancel()
 		}
 		e.mu.Unlock()
+		if fo.drain && (!joined || last) {
+			<-fl.stored
+		}
 		return last
 	}
 
@@ -925,7 +931,7 @@ func (e *Engine) readFile(ctx context.Context, rel *release, pf *postedFile, p [
 	}
 	results := make(map[int]chan res, len(slots))
 	if len(slots) > 1 {
-		parallel := e.opts.ReadParallel
+		parallel := e.readParallel()
 		if fo.parallel > 0 {
 			parallel = fo.parallel
 		}

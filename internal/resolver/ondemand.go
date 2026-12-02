@@ -42,14 +42,7 @@ const finalCandidateBudget = 16 * time.Second
 
 var errOnDemandForeground = fmt.Errorf("add-on streams open only for Play: %w", core.ErrForegroundOnly)
 
-// checkBudget is one candidate check's deadline.
-func checkBudget(rel core.Release) time.Duration {
-	if rel.OpensOnDemand() {
-		return onDemandBudget
-	}
-	return candidateBudget
-}
-
+// checkBudgetFor is one candidate check's deadline.
 func checkBudgetFor(ctx context.Context, rel core.Release, final bool) time.Duration {
 	if rel.OpensOnDemand() {
 		return onDemandBudget

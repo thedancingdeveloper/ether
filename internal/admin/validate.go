@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ import (
 type FieldError struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`
+	Item    string `json:"item,omitempty"`
 }
 
 func (e FieldError) Error() string { return e.Field + ": " + e.Message }
@@ -93,7 +95,146 @@ func sortedFrontendIDs(cfg config.Config) []string {
 }
 
 func ValidateConfig(cfg config.Config) []FieldError {
+	return ValidateConfigSections(cfg, nil)
+}
+
+// ValidateConfigSections checks only the named sections. A nil scope checks
+// the whole document. An empty, non-nil scope represents an unchanged write.
+func ValidateConfigSections(cfg config.Config, sections []string) []FieldError {
 	v := &validator{}
+	for _, rule := range configChecks {
+		if sections == nil || slices.Contains(sections, rule.section) {
+			rule.check(v, cfg)
+		}
+	}
+	return labelConfigItems(cfg, v.errs)
+}
+
+// labelConfigItems gives list validation errors the owner's record name. If a
+// row is unnamed, its service kind is still more useful than only its position.
+func labelConfigItems(cfg config.Config, errs []FieldError) []FieldError {
+	for i := range errs {
+		var item string
+		var position int
+		switch {
+		case scanListPosition(errs[i].Field, "debrid.providers", &position) && position < len(cfg.Debrid.Providers):
+			row := cfg.Debrid.Providers[position]
+			item = firstNonempty(row.Name, displayServiceType(row.Kind))
+		case scanListPosition(errs[i].Field, "usenet.providers", &position) && position < len(cfg.Usenet.Providers):
+			row := cfg.Usenet.Providers[position]
+			item = firstNonempty(row.Name, "Usenet")
+		case scanListPosition(errs[i].Field, "indexers", &position) && position < len(cfg.Indexers):
+			row := cfg.Indexers[position]
+			item = firstNonempty(row.Name, displayServiceType(row.Kind), displayServiceType(row.Protocol), "Newznab")
+		case scanListPosition(errs[i].Field, "subtitles.providers", &position) && position < len(cfg.Subtitles.Providers):
+			row := cfg.Subtitles.Providers[position]
+			item = firstNonempty(row.Name, displayServiceType(row.Kind))
+		case scanListPosition(errs[i].Field, "quality.profiles", &position) && position < len(cfg.Quality.Profiles):
+			item = cfg.Quality.Profiles[position].Name
+		case scanListPosition(errs[i].Field, "quality.rules", &position) && position < len(cfg.Quality.Rules):
+			row := cfg.Quality.Rules[position]
+			item = firstNonempty(row.Name, row.Profile)
+		case scanListPosition(errs[i].Field, "quality.databases", &position) && position < len(cfg.Quality.Databases):
+			row := cfg.Quality.Databases[position]
+			item = firstNonempty(row.Name, row.ID)
+		case scanListPosition(errs[i].Field, "clients.overrides", &position) && position < len(cfg.Clients.Overrides):
+			row := cfg.Clients.Overrides[position]
+			item = firstNonempty(row.Product, row.Platform, row.Device, row.ID)
+		}
+		errs[i].Item = strings.TrimSpace(item)
+	}
+	return errs
+}
+
+func scanListPosition(field, list string, position *int) bool {
+	_, err := fmt.Sscanf(field, list+"[%d]", position)
+	return err == nil
+}
+
+func firstNonempty(values ...string) string {
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func displayServiceType(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	return strings.ToUpper(value[:1]) + value[1:]
+}
+
+// A shared-mode cache edit replaces both policies and uses the node mount path.
+func configValidationScope(cfg config.Config, sections []string) []string {
+	if cfg.Cache.Storage == "shared" && slices.Contains(sections, "cache") && !slices.Contains(sections, "sharedCache") {
+		return append(slices.Clone(sections), "sharedCache")
+	}
+	return sections
+}
+
+func (h *Handler) savedConfigWarnings(cfg config.Config, sections []string) []FieldError {
+	warnings := ValidateConfigSections(cfg, sections)
+	if h.deps.ValidateSaved != nil {
+		warnings = append(warnings, h.deps.ValidateSaved(cfg, sections)...)
+	}
+	return labelConfigItems(cfg, warnings)
+}
+
+var configChecks = []struct {
+	section string
+	check   func(*validator, config.Config)
+}{
+	{"usenet", (*validator).checkReleaseHealth},
+	{"subtitles", (*validator).checkSubtitles},
+	{"liveTV", (*validator).checkLiveTV},
+	{"posters", (*validator).checkPosters},
+	{"availability", (*validator).checkAvailability},
+	{"sharedCache", (*validator).checkSharedCache},
+	{"server", (*validator).checkServer},
+	{"outbound", (*validator).checkOutbound},
+	{"plex", (*validator).checkPlex},
+	{"frontends", (*validator).checkFrontends},
+	{"usenet", (*validator).checkUsenet},
+	{"clientIdentity", (*validator).checkClientIdentity},
+	{"indexers", (*validator).checkIndexers},
+	{"indexerSites", (*validator).checkIndexerSites},
+	{"debrid", (*validator).checkDebrid},
+	{"cache", (*validator).checkCache},
+	{"catalog", (*validator).checkCatalog},
+	{"resolver", (*validator).checkResolver},
+	{"quality", (*validator).checkQuality},
+	{"transcode", (*validator).checkTranscode},
+	{"downloads", (*validator).checkDownloads},
+	{"server", (*validator).checkStreamRetention},
+	{"transcode", (*validator).checkTranscodeLimits},
+	{"llm", (*validator).checkLLM},
+	{"simkl", (*validator).checkSimkl},
+	{"trakt", (*validator).checkTrakt},
+	{"updates", (*validator).checkUpdates},
+	{"clients", (*validator).checkClients},
+}
+
+func (v *validator) checkReleaseHealth(cfg config.Config) {
+	rh := cfg.Usenet.ReleaseHealth
+	if len(rh.BlocklistURLs) > config.MaxReleaseBlocklistURLs {
+		v.add("usenet.releaseHealth.blocklistUrls", "at most eight URLs are allowed")
+	}
+	for _, raw := range rh.BlocklistURLs {
+		if !config.ReleaseHealthURL(raw) {
+			v.add("usenet.releaseHealth.blocklistUrls", "must contain HTTP or HTTPS URLs")
+			break
+		}
+	}
+	if rh.HubURL != "" && !config.ReleaseHealthURL(rh.HubURL) {
+		v.add("usenet.releaseHealth.hubUrl", "must be an HTTP or HTTPS URL")
+	}
+}
+
+func (v *validator) checkSubtitles(cfg config.Config) {
 	ids := map[string]bool{}
 	openSubtitles := false
 	subdl := false
@@ -126,6 +267,9 @@ func ValidateConfig(cfg config.Config) []FieldError {
 			}
 		}
 	}
+}
+
+func (v *validator) checkLiveTV(cfg config.Config) {
 	if cfg.LiveTV.HealthSweepMinutes < -1 || cfg.LiveTV.HealthSweepMinutes > 1440 {
 		v.add("liveTV.healthSweepMinutes", "must be between -1 and 1440")
 	}
@@ -136,9 +280,15 @@ func ValidateConfig(cfg config.Config) []FieldError {
 	if !config.ValidLiveTVStability(cfg.LiveTV.Stability) {
 		v.add("liveTV.stability", "must be fastest, balanced or rocksolid")
 	}
+}
+
+func (v *validator) checkPosters(cfg config.Config) {
 	if err := cfg.Posters.Validate(); err != nil {
 		v.add("posters", "%s", err.Error())
 	}
+}
+
+func (v *validator) checkAvailability(cfg config.Config) {
 	a := cfg.Availability
 	if a.MovieEvidenceDays < 0 || a.MovieEvidenceDays > 366 {
 		v.add("availability.movieEvidenceDays", "must be between 1 and 366 days (0 uses the default)")
@@ -179,25 +329,17 @@ func ValidateConfig(cfg config.Config) []FieldError {
 			v.add(m.field, "must be playable, digital, or immediate")
 		}
 	}
+}
 
+func (v *validator) checkSharedCache(cfg config.Config) {
 	if cfg.SharedCache != nil {
-		shared := cfg
-		shared.Cache, shared.SharedCache = *cfg.SharedCache, nil
-		shared.Cache.Dir = cfg.Cache.Dir
-		shared.Cache.Storage = ""
-		for _, e := range ValidateConfig(shared) {
-			if strings.HasPrefix(e.Field, "cache.") {
-				v.add("sharedCache."+strings.TrimPrefix(e.Field, "cache."), "%s", e.Message)
-			}
-		}
+		shared := *cfg.SharedCache
+		shared.Dir, shared.Storage = cfg.Cache.Dir, ""
+		v.cache("sharedCache", shared)
 	}
-	if cfg.Cache.Storage != "" && cfg.Cache.Storage != "local" && cfg.Cache.Storage != "shared" {
-		v.add("cache.storage", "must be local or shared")
-	}
-	if cfg.Cache.Storage == "shared" && (!filepath.IsAbs(cfg.Cache.Dir) || strings.Contains(cfg.Cache.Dir, "://")) {
-		v.add("cache.dir", "use an absolute path to an already mounted NAS directory")
-	}
+}
 
+func (v *validator) checkServer(cfg config.Config) {
 	v.port("server.port", cfg.Server.Port, false)
 	v.port("server.consolePort", cfg.Server.ConsolePort, true)
 	if cfg.Server.ConsolePort > 0 && cfg.Server.ConsolePort == cfg.Server.Port {
@@ -242,10 +384,15 @@ func ValidateConfig(cfg config.Config) []FieldError {
 	if cfg.Server.ClusterWeight < 0 || cfg.Server.ClusterWeight > 100 {
 		v.add("server.clusterWeight", "must be between 0 and 100")
 	}
+}
+
+func (v *validator) checkOutbound(cfg config.Config) {
 	for _, p := range cfg.Outbound.Problems() {
 		v.add(p.Field, "%s", p.Message)
 	}
+}
 
+func (v *validator) checkPlex(cfg config.Config) {
 	v.port("plex.publicPort", cfg.Plex.PublicPort, true)
 	if cfg.Plex.SecureConnections != "" {
 		v.oneOf("plex.secureConnections", cfg.Plex.SecureConnections, "required", "preferred", "disabled")
@@ -259,6 +406,9 @@ func ValidateConfig(cfg config.Config) []FieldError {
 			break
 		}
 	}
+}
+
+func (v *validator) checkFrontends(cfg config.Config) {
 	for _, id := range sortedFrontendIDs(cfg) {
 		fe := cfg.Frontends[id]
 		if len(fe.PublishedAddresses) > 16 {
@@ -281,9 +431,25 @@ func ValidateConfig(cfg config.Config) []FieldError {
 			v.add("frontends."+id+".publicUrl", "Enter a full http:// or https:// address, or leave it blank.")
 		}
 	}
+}
 
+func (v *validator) checkUsenet(cfg config.Config) {
 	if mode := cfg.Usenet.LoadMode; mode != "" {
 		v.oneOf("usenet.loadMode", mode, config.UsenetLoadInOrder, config.UsenetLoadBalanced)
+	}
+	for _, b := range []struct {
+		key           string
+		val, low, max int
+	}{
+		{"usenet.readAheadParallel", cfg.Usenet.ReadAheadParallel, 1, config.MaxUsenetReadAheadParallel},
+		{"usenet.readParallel", cfg.Usenet.ReadParallel, 1, config.MaxUsenetReadParallel},
+		{"usenet.prefetchParallel", cfg.Usenet.PrefetchParallel, 1, config.MaxUsenetPrefetchParallel},
+		{"usenet.prefetchSharePercent", cfg.Usenet.PrefetchSharePercent, config.MinUsenetPrefetchSharePercent, config.MaxUsenetPrefetchSharePercent},
+	} {
+		// 0 keeps the default.
+		if b.val < 0 || b.val > b.max || (b.val > 0 && b.val < b.low) {
+			v.add(b.key, "must be 0 (the default) or between %d and %d", b.low, b.max)
+		}
 	}
 	seenProv := map[string]bool{}
 	for i, p := range cfg.Usenet.Providers {
@@ -302,12 +468,16 @@ func ValidateConfig(cfg config.Config) []FieldError {
 			seenProv[p.ID] = true
 		}
 	}
+}
 
-	seenIx := map[string]bool{}
+func (v *validator) checkClientIdentity(cfg config.Config) {
 	for _, e := range cfg.ClientIdentity.Validate() {
 		v.add("clientIdentity."+e.Field, "%s", e.Message)
 	}
+}
 
+func (v *validator) checkIndexers(cfg config.Config) {
+	seenIx := map[string]bool{}
 	for i, ix := range cfg.Indexers {
 		f := fmt.Sprintf("indexers[%d]", i)
 		v.httpURL(f+".url", ix.URL, true)
@@ -342,23 +512,16 @@ func ValidateConfig(cfg config.Config) []FieldError {
 			seenIx[ix.ID] = true
 		}
 	}
+}
 
+func (v *validator) checkIndexerSites(cfg config.Config) {
 	v.httpURL("indexerSites.definitionsUrl", cfg.IndexerSites.DefinitionsURL, false)
 	v.httpURL("indexerSites.flareSolverrUrl", cfg.IndexerSites.FlareSolverrURL, false)
+}
 
-	seenDebrid := map[string]bool{}
-	for i, p := range cfg.Debrid.Providers {
-		f := fmt.Sprintf("debrid.providers[%d]", i)
-		v.oneOf(f+".kind", p.Kind, config.DebridKinds...)
-		if p.Enabled && strings.TrimSpace(p.APIKey) == "" {
-			v.add(f+".apiKey", "is required when the provider is enabled")
-		}
-		if p.ID != "" {
-			if seenDebrid[p.ID] {
-				v.add(f+".id", "duplicate provider id %q", p.ID)
-			}
-			seenDebrid[p.ID] = true
-		}
+func (v *validator) checkDebrid(cfg config.Config) {
+	for _, problem := range cfg.Debrid.ProviderProblems() {
+		v.add(problem.Field, "%s", problem.Message)
 	}
 	if cfg.Debrid.ChunkBytes != 0 && (cfg.Debrid.ChunkBytes < 256<<10 || cfg.Debrid.ChunkBytes > 64<<20) {
 		v.add("debrid.chunkBytes", "must be between 256 KiB and 64 MiB")
@@ -369,98 +532,22 @@ func ValidateConfig(cfg config.Config) []FieldError {
 	if cfg.Debrid.ReadAheadChunks > 32 {
 		v.add("debrid.readAheadChunks", "must be at most 32")
 	}
+}
 
-	if cfg.Cache.PreloadBudgetBytes < 0 || (cfg.Cache.BudgetBytes > 0 && cfg.Cache.PreloadBudgetBytes > cfg.Cache.BudgetBytes) {
-		v.add("cache.preloadBudgetBytes", "must fit inside the total cache budget")
-	}
-	if cfg.Cache.PreloadEnabled && (cfg.Cache.Mode == "off" || cfg.Cache.PreloadBudgetBytes <= 0) {
-		v.add("cache.preloadEnabled", "requires persistent storage and a positive preload allocation")
-	}
-	if cfg.Cache.PreloadMaxTitles < 0 || cfg.Cache.PreloadMaxTitles > 5000 {
-		v.add("cache.preloadMaxTitles", "must be between 0 and 5000")
-	}
-	if cfg.Cache.PreloadRateMiB < 0 || cfg.Cache.PreloadRateMiB > 10000 {
-		v.add("cache.preloadRateMiB", "must be between 0 and 10000")
-	}
-	if cfg.Cache.PreloadMinFreeBytes < 0 {
-		v.add("cache.preloadMinFreeBytes", "must not be negative")
-	}
-	if c := cfg.Cache.PreloadContent; c != "" && c != "mixed" && c != "movies" && c != "tv" {
-		v.add("cache.preloadContent", "must be mixed, movies or tv")
-	}
-	if w := cfg.Cache.PreloadHouseholdWeight; w != nil && (*w < 0 || *w > 100) {
-		v.add("cache.preloadHouseholdWeight", "must be between 0 and 100")
-	}
-	if m := cfg.Cache.PlaybackReadAheadMinutes; m != nil && (*m < 0 || *m > config.MaxPlaybackReadAheadMinutes) {
-		v.add("cache.playbackReadAheadMinutes", "must be between 0 and %d minutes", config.MaxPlaybackReadAheadMinutes)
-	}
-	if s := cfg.Cache.PreloadHouseholdScope; s != "" && s != "home" && s != "all" {
-		v.add("cache.preloadHouseholdScope", "must be home or all")
-	}
-	if n := cfg.Cache.PreloadEpisodesAhead; n < 0 || n > 24 {
-		v.add("cache.preloadEpisodesAhead", "must be between 0 and 24 (0 uses 3)")
-	}
-	if n := cfg.Cache.PreloadHistoryDays; n < 0 || n > 730 {
-		v.add("cache.preloadHistoryDays", "must be between 0 and 730 (0 uses 90)")
-	}
-	if cfg.Cache.PreloadSource != "" && cfg.Cache.PreloadSource != "popular" && cfg.Cache.PreloadSource != "recent" && cfg.Cache.PreloadSource != "smart" {
-		v.add("cache.preloadSource", "must be smart, popular or recent")
-	}
-	switch cfg.Cache.Mode {
-	case "", "demand", "adaptive", "off":
-	default:
-		v.add("cache.mode", "must be demand, adaptive or off")
-	}
-	if cfg.Cache.RetentionDays < 0 || cfg.Cache.RetentionDays > 3650 {
-		v.add("cache.retentionDays", "must be between 0 and 3650")
-	}
-	if cfg.Cache.ReplayBoostHours < 0 || cfg.Cache.ReplayBoostHours > 720 {
-		v.add("cache.replayBoostHours", "must be between 0 and 720")
-	}
-	if cfg.Cache.SpeculativeWarming != "" && cfg.Cache.SpeculativeWarming != "on" && cfg.Cache.SpeculativeWarming != "off" {
-		v.add("cache.speculativeWarming", "must be on or off")
-	}
-	if len(cfg.Cache.KeepWarmTitles) > 200 {
-		v.add("cache.keepWarmTitles", "must contain at most 200 titles")
-	}
-	for _, key := range cfg.Cache.KeepWarmTitles {
-		if key.Kind() != core.KindMovie && key.Kind() != core.KindShow {
-			v.add("cache.keepWarmTitles", "must contain movie or show keys")
-			break
-		}
-	}
-	if cfg.Cache.DetailWarmup != "" && cfg.Cache.DetailWarmup != "on" && cfg.Cache.DetailWarmup != "off" {
-		v.add("cache.detailWarmup", "must be on or off")
-	}
-	if cfg.Cache.DetailBytes < 0 || cfg.Cache.DetailBytes > 64<<20 {
-		v.add("cache.detailBytes", "must be between 0 and 64 MiB")
-	}
-	if cfg.Cache.InProgressPinPercent < 0 || cfg.Cache.InProgressPinPercent > 100 {
-		v.add("cache.inProgressPinPercent", "must be between 0 and 100")
-	}
-	if cfg.Cache.InProgressPinMaxAge.D() < 0 {
-		v.add("cache.inProgressPinMaxAge", "must not be negative")
-	}
-	if strings.TrimSpace(cfg.Cache.Dir) == "" {
-		v.add("cache.dir", "is required")
-	}
-	if cfg.Cache.BudgetBytes < 0 {
-		v.add("cache.budgetBytes", "must be >= 0")
-	}
-	if cfg.Cache.PrefetchBytes < 0 {
-		v.add("cache.prefetchBytes", "must be >= 0")
-	}
-	if cfg.Cache.NextEpisodeAt < 0 || cfg.Cache.NextEpisodeAt > 1 {
-		v.add("cache.nextEpisodeAt", "must be between 0 and 1")
-	}
+func (v *validator) checkCache(cfg config.Config) {
+	v.cache("cache", cfg.Cache)
+}
 
+func (v *validator) checkCatalog(cfg config.Config) {
 	if cfg.Catalog.MinPopularity < 0 {
 		v.add("catalog.minPopularity", "must be >= 0")
 	}
 	if cfg.Catalog.MinVotes < 0 {
 		v.add("catalog.minVotes", "must be >= 0")
 	}
+}
 
+func (v *validator) checkResolver(cfg config.Config) {
 	if cfg.Resolver.HealthSamples < 0 {
 		v.add("resolver.healthSamples", "must be >= 0")
 	}
@@ -481,7 +568,9 @@ func ValidateConfig(cfg config.Config) []FieldError {
 	if n := cfg.Resolver.SameQualityAlternatives; n < 0 || n > 3 {
 		v.add("resolver.sameQualityAlternatives", "must be between 0 and 3")
 	}
+}
 
+func (v *validator) checkQuality(cfg config.Config) {
 	profiles := map[string]bool{}
 	for i, p := range cfg.Quality.Profiles {
 		f := fmt.Sprintf("quality.profiles[%d]", i)
@@ -608,16 +697,24 @@ func ValidateConfig(cfg config.Config) []FieldError {
 	if cfg.Quality.Sync.Enabled && time.Duration(cfg.Quality.Sync.Interval) <= 0 {
 		v.add("quality.sync.interval", "must be positive when sync is enabled")
 	}
+}
 
+func (v *validator) checkTranscode(cfg config.Config) {
 	if cfg.Transcode.VideoTranscoding != "" {
 		v.oneOf("transcode.videoTranscoding", cfg.Transcode.VideoTranscoding, "on", "off")
 	}
 	if cfg.Transcode.HWAccel != "" {
 		v.oneOf("transcode.hwAccel", cfg.Transcode.HWAccel, "auto", "none", "videotoolbox", "nvenc", "qsv", "vaapi")
 	}
+	if n := cfg.Transcode.PauseReleaseMinutes; n < 0 || n > 1440 {
+		v.add("transcode.pauseReleaseMinutes", "must be between 0 and 1440")
+	}
 	if cfg.Transcode.MaxTranscodes < 0 {
 		v.add("transcode.maxTranscodes", "must be >= 0")
 	}
+}
+
+func (v *validator) checkDownloads(cfg config.Config) {
 	if cfg.Downloads.LimitUnit != "" {
 		v.oneOf("downloads.limitUnit", cfg.Downloads.LimitUnit, "titles", "gb")
 	}
@@ -627,12 +724,18 @@ func ValidateConfig(cfg config.Config) []FieldError {
 	if cfg.Downloads.LimitAmount < 0 || cfg.Downloads.LimitAmount > 100000 {
 		v.add("downloads.limitAmount", "must be between 0 and 100000")
 	}
+}
+
+func (v *validator) checkStreamRetention(cfg config.Config) {
 	if n := cfg.Server.PausedStreamMinutes; n != 0 && (n < 2 || n > 1440) {
 		v.add("server.pausedStreamMinutes", "must be 0 (default) or between 2 and 1440")
 	}
 	if n := cfg.Server.ResumeAfterSeconds; n < 0 || n > 3600 {
 		v.add("server.resumeAfterSeconds", "must be between 0 and 3600")
 	}
+}
+
+func (v *validator) checkTranscodeLimits(cfg config.Config) {
 	if cfg.Transcode.RemoteMaxBitrateKbps < 0 {
 		v.add("transcode.remoteMaxBitrateKbps", "must be >= 0")
 	}
@@ -663,7 +766,9 @@ func ValidateConfig(cfg config.Config) []FieldError {
 	default:
 		v.add("transcode.rtxVideo.quality", "must be 1, 2, 3, 4, 21 or 23 (0 uses the default)")
 	}
+}
 
+func (v *validator) checkLLM(cfg config.Config) {
 	if p, ok := config.LookupLLMProvider(cfg.LLM.Provider); !ok {
 		v.add("llm.provider", "is not a supported provider")
 	} else {
@@ -679,12 +784,21 @@ func ValidateConfig(cfg config.Config) []FieldError {
 			}
 		}
 	}
+}
+
+func (v *validator) checkSimkl(cfg config.Config) {
 	if cfg.Simkl.Enabled && strings.TrimSpace(cfg.Simkl.ClientID) == "" {
 		v.add("simkl.clientId", "is required when Simkl is enabled")
 	}
+}
+
+func (v *validator) checkTrakt(cfg config.Config) {
 	if cfg.Trakt.Enabled && strings.TrimSpace(cfg.Trakt.ClientID) == "" {
 		v.add("trakt.clientId", "is required when Trakt is enabled")
 	}
+}
+
+func (v *validator) checkUpdates(cfg config.Config) {
 	if cfg.Updates.Channel != "" {
 		v.oneOf("updates.channel", cfg.Updates.Channel, "stable", "beta")
 	}
@@ -698,6 +812,9 @@ func ValidateConfig(cfg config.Config) []FieldError {
 	}
 	// Migrated shared settings and their copies must not consume the owner's
 	// existing allowance. Bound the total separately for resource safety.
+}
+
+func (v *validator) checkClients(cfg config.Config) {
 	ordinary := 0
 	for _, o := range cfg.Clients.Overrides {
 		if o.ProductMatch != "contains" && o.CopiedFrom == "" {
@@ -719,7 +836,100 @@ func ValidateConfig(cfg config.Config) []FieldError {
 			v.add(f, "lists too many values")
 		}
 	}
-	return v.errs
+}
+
+func (v *validator) cache(section string, c config.Cache) {
+	if c.Storage != "" && c.Storage != "local" && c.Storage != "shared" {
+		v.add(section+".storage", "must be local or shared")
+	}
+	if c.Storage == "shared" && (!filepath.IsAbs(c.Dir) || strings.Contains(c.Dir, "://")) {
+		v.add(section+".dir", "use an absolute path to an already mounted NAS directory")
+	}
+
+	if c.PreloadBudgetBytes < 0 || (c.BudgetBytes > 0 && c.PreloadBudgetBytes > c.BudgetBytes) {
+		v.add(section+".preloadBudgetBytes", "must fit inside the total cache budget")
+	}
+	if c.PreloadEnabled && (c.Mode == "off" || c.PreloadBudgetBytes <= 0) {
+		v.add(section+".preloadEnabled", "requires persistent storage and a positive preload allocation")
+	}
+	if c.PreloadMaxTitles < 0 || c.PreloadMaxTitles > 5000 {
+		v.add(section+".preloadMaxTitles", "must be between 0 and 5000")
+	}
+	if c.PreloadRateMiB < 0 || c.PreloadRateMiB > 10000 {
+		v.add(section+".preloadRateMiB", "must be between 0 and 10000")
+	}
+	if c.PreloadMinFreeBytes < 0 {
+		v.add(section+".preloadMinFreeBytes", "must not be negative")
+	}
+	if c := c.PreloadContent; c != "" && c != "mixed" && c != "movies" && c != "tv" {
+		v.add(section+".preloadContent", "must be mixed, movies or tv")
+	}
+	if w := c.PreloadHouseholdWeight; w != nil && (*w < 0 || *w > 100) {
+		v.add(section+".preloadHouseholdWeight", "must be between 0 and 100")
+	}
+	if m := c.PlaybackReadAheadMinutes; m != nil && (*m < 0 || *m > config.MaxPlaybackReadAheadMinutes) {
+		v.add(section+".playbackReadAheadMinutes", "must be between 0 and %d minutes", config.MaxPlaybackReadAheadMinutes)
+	}
+	if s := c.PreloadHouseholdScope; s != "" && s != "home" && s != "all" {
+		v.add(section+".preloadHouseholdScope", "must be home or all")
+	}
+	if n := c.PreloadEpisodesAhead; n < 0 || n > 24 {
+		v.add(section+".preloadEpisodesAhead", "must be between 0 and 24 (0 uses 3)")
+	}
+	if n := c.PreloadHistoryDays; n < 0 || n > 730 {
+		v.add(section+".preloadHistoryDays", "must be between 0 and 730 (0 uses 90)")
+	}
+	if c.PreloadSource != "" && c.PreloadSource != "popular" && c.PreloadSource != "recent" && c.PreloadSource != "smart" {
+		v.add(section+".preloadSource", "must be smart, popular or recent")
+	}
+	switch c.Mode {
+	case "", "demand", "adaptive", "off":
+	default:
+		v.add(section+".mode", "must be demand, adaptive or off")
+	}
+	if c.RetentionDays < 0 || c.RetentionDays > 3650 {
+		v.add(section+".retentionDays", "must be between 0 and 3650")
+	}
+	if c.ReplayBoostHours < 0 || c.ReplayBoostHours > 720 {
+		v.add(section+".replayBoostHours", "must be between 0 and 720")
+	}
+	if c.SpeculativeWarming != "" && c.SpeculativeWarming != "on" && c.SpeculativeWarming != "off" {
+		v.add(section+".speculativeWarming", "must be on or off")
+	}
+	if len(c.KeepWarmTitles) > 200 {
+		v.add(section+".keepWarmTitles", "must contain at most 200 titles")
+	}
+	for _, key := range c.KeepWarmTitles {
+		if key.Kind() != core.KindMovie && key.Kind() != core.KindShow {
+			v.add(section+".keepWarmTitles", "must contain movie or show keys")
+			break
+		}
+	}
+	if c.DetailWarmup != "" && c.DetailWarmup != "on" && c.DetailWarmup != "off" {
+		v.add(section+".detailWarmup", "must be on or off")
+	}
+	if c.DetailBytes < 0 || c.DetailBytes > 64<<20 {
+		v.add(section+".detailBytes", "must be between 0 and 64 MiB")
+	}
+	if c.InProgressPinPercent < 0 || c.InProgressPinPercent > 100 {
+		v.add(section+".inProgressPinPercent", "must be between 0 and 100")
+	}
+	if c.InProgressPinMaxAge.D() < 0 {
+		v.add(section+".inProgressPinMaxAge", "must not be negative")
+	}
+	if strings.TrimSpace(c.Dir) == "" {
+		v.add(section+".dir", "is required")
+	}
+	if c.BudgetBytes < 0 {
+		v.add(section+".budgetBytes", "must be >= 0")
+	}
+	if c.PrefetchBytes < 0 {
+		v.add(section+".prefetchBytes", "must be >= 0")
+	}
+	if c.NextEpisodeAt < 0 || c.NextEpisodeAt > 1 {
+		v.add(section+".nextEpisodeAt", "must be between 0 and 1")
+	}
+
 }
 
 // validProfileDatabaseRepo accepts a GitHub repository URL

@@ -128,7 +128,7 @@ func parseFilters(out []byte) map[string]bool {
 	return m
 }
 
-func probeFeatures(ctx context.Context, r Runner, ffmpeg string) (features, error) {
+func probeFeatures(ctx context.Context, r Runner, ffmpeg string, probeHardware bool) (features, error) {
 	run := func(args ...string) ([]byte, error) {
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
@@ -149,10 +149,12 @@ func probeFeatures(ctx context.Context, r Runner, ffmpeg string) (features, erro
 		return f, fmt.Errorf("transcode: ffmpeg encoders: %w", err)
 	}
 	f.encoders = enc
-	if hw, hwErr := probeList(run, "-hwaccels", parseHWAccels); hwErr != nil {
-		f.probeDetail = hwErr.Error()
-	} else {
-		f.hwaccels = hw
+	if probeHardware {
+		if hw, hwErr := probeList(run, "-hwaccels", parseHWAccels); hwErr != nil {
+			f.probeDetail = hwErr.Error()
+		} else {
+			f.hwaccels = hw
+		}
 	}
 	filters, filtersErr := probeList(run, "-filters", parseFilters)
 	if filtersErr != nil {
@@ -165,13 +167,13 @@ func probeFeatures(ctx context.Context, r Runner, ffmpeg string) (features, erro
 		f.filters = filters
 		f.filtersProbed = true
 	}
-	if f.hasFilter("scale_vt") {
+	if probeHardware && f.hasFilter("scale_vt") {
 		// Optional probing cannot make a formerly usable build fail startup.
 		if help, helpErr := run("-h", "filter=scale_vt"); helpErr == nil {
 			f.scaleVTFormat = filterHasOption(help, "format")
 		}
 	}
-	if f.hasFilter("vpp_qsv") {
+	if probeHardware && f.hasFilter("vpp_qsv") {
 		if help, helpErr := run("-h", "filter=vpp_qsv"); helpErr == nil {
 			f.vppQSVTonemap = filterHasOption(help, "tonemap")
 		}

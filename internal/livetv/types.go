@@ -14,6 +14,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/livetv/guideprovider"
 	"github.com/braedonsaunders/ether/internal/markers"
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 )
 
 const Provider = "tv.plex.providers.epg.xmltv:1"
@@ -181,6 +182,7 @@ type Channel struct {
 	Favorite              bool               `json:"favorite"`
 	Logo                  string             `json:"logo,omitempty"`
 	LogoMatched           bool               `json:"logoMatched,omitempty"`
+	CustomLogo            bool               `json:"customLogo,omitempty"` // preserve owner logo across provider refresh
 	ProviderAdult         bool               `json:"providerAdult,omitempty"`
 	Rating                string             `json:"rating,omitempty"`
 	SourceID              string             `json:"sourceId,omitempty"`
@@ -235,6 +237,12 @@ type Channel struct {
 	// the provider's guide id changes; an owner mapping (or explicit clear)
 	// makes them differ and sticks.
 	ProviderGuideID string `json:"providerGuideId,omitempty"`
+
+	// ProviderLogo is the logo the source (or logo index / guide fallback) gave
+	// this channel at the last import. While CustomLogo is false the channel
+	// follows provider logo updates; an owner edit sets CustomLogo and sticks
+	// across refreshes.
+	ProviderLogo string `json:"providerLogo,omitempty"`
 
 	archiveTimezone string // provider timezone for archive URL construction
 
@@ -342,6 +350,10 @@ type ProviderAccount struct {
 	ActiveConnections int        `json:"activeConnections"`
 	Formats           []string   `json:"formats,omitempty"`
 	CheckedAt         time.Time  `json:"checkedAt"`
+	// Inferred is true when Ether synthesized Status locally (unreachable
+	// panel, failed playlist fetch, or stream-level auth refusal) rather than
+	// reading it from the provider's account info.
+	Inferred bool `json:"inferred,omitempty"`
 }
 
 // SourceGroup is one provider channel group.
@@ -414,6 +426,7 @@ type Policy struct {
 	channelSet map[string]struct{} // Channels as a set for long lists; see indexChannels
 }
 type Options struct {
+	OperatorPolicy  operatorpolicy.Policy
 	ActivityChanged func(bool) // worker lifetime transition after channels appear or disappear
 	NewTimer        func(time.Duration) *time.Timer
 	NewTicker       func(time.Duration) *time.Ticker

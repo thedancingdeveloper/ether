@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/braedonsaunders/ether/internal/admin"
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/plugins"
@@ -72,5 +73,5 @@ func (a *App) reapplyAddonIndexers() {
 	if a.indexers == nil || a.cfg == nil {
 		return
 	}
-	a.indexers.ApplyConfig(a.withAddonIndexers(a.cfg.Get()))
+	a.indexers.ApplyConfig(a.withAddonIndexers(admin.RuntimeSourceConfig(a.cfg.Get())))
 }

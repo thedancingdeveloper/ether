@@ -263,6 +263,9 @@ func toRequest(req plugins.Request) Request {
 		Headers: headers,
 		Body:    body,
 		Locale:  req.Locale,
+		// Milliseconds for a search-time cache-hint ask, as the manager
+		// advertises it.
+		DeadlineLayout: plugins.DeadlineLayout(req),
 	}
 }
 

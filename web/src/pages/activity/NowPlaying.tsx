@@ -130,7 +130,11 @@ function StreamCard({
           />
           <div className="min-w-0 space-y-2 pb-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              {isPausedSession(s) ? <Badge variant="warning">{t("Paused")}</Badge> : null}
+              {isPausedSession(s) ? (
+                <Badge variant="warning">
+                  {s.resourcesReleased ? t("Paused (resources released)") : t("Paused")}
+                </Badge>
+              ) : null}
               <Badge variant={converting ? "warning" : "success"}>{decisionLabel(s)}</Badge>
               {s.bitrateCapSource === "upload_budget" ? (
                 <Badge variant="info">{t("Upload budget")}</Badge>
@@ -329,7 +333,7 @@ function StreamRow({
             </p>
             {isPausedSession(s) ? (
               <Badge variant="warning" className="shrink-0">
-                {t("Paused")}
+                {s.resourcesReleased ? t("Paused (resources released)") : t("Paused")}
               </Badge>
             ) : null}
             <Badge variant={converting ? "warning" : "success"} className="shrink-0">

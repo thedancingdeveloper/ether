@@ -50,3 +50,56 @@ func TestDebridDefaultsAndSealedKeys(t *testing.T) {
 		t.Fatalf("legacy config defaults %+v", c)
 	}
 }
+
+func TestDebridProblemsUseEffectiveManagedAddress(t *testing.T) {
+	t.Setenv(DebridDefaultURLsEnv, "debridge=https://operator.example")
+	t.Setenv(DebridDefaultURLsLockedEnv, "true")
+	d := Debrid{Providers: []DebridProvider{
+		{Kind: DebridDebridge, APIKey: "token", Enabled: true},
+		{Kind: DebridDebridge, APIKey: "token", BaseURL: "stale address", Enabled: true},
+		{Kind: DebridDebridge, Enabled: true},
+	}}
+	problems := d.ProviderProblems()
+	if len(problems) != 1 || problems[0].Field != "debrid.providers[2].apiKey" {
+		t.Fatalf("provider problems = %+v, want only the missing owner token", problems)
+	}
+}
+
+func TestLockedDebridDefaultProtectsStoredAddress(t *testing.T) {
+	const saved = "https://original.example"
+	dir := t.TempDir()
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.Update(func(c *Config) error {
+		c.Debrid.Providers = []DebridProvider{{ID: "debrid", Kind: DebridDebridge, BaseURL: saved}}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(DebridDefaultURLsEnv, "debridge=https://operator.example")
+	t.Setenv(DebridDefaultURLsLockedEnv, "true")
+	store, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setAddress := func(address string) error {
+		return store.Update(func(c *Config) error {
+			c.Debrid.Providers[0].BaseURL = address
+			c.Debrid.Providers[0].APIKey = "owner-token"
+			return nil
+		})
+	}
+	if err := setAddress("https://forged.example"); err == nil {
+		t.Fatal("forged locked address accepted")
+	}
+	if err := setAddress("https://operator.example"); err != nil {
+		t.Fatal(err)
+	}
+	got := store.Get().Debrid.Providers[0]
+	if got.BaseURL != saved || got.APIKey != "owner-token" || got.WithEffectiveBaseURL().BaseURL != "https://operator.example" {
+		t.Fatalf("saved address %q, effective address %q, token saved: %v", got.BaseURL, got.WithEffectiveBaseURL().BaseURL, got.APIKey != "")
+	}
+}

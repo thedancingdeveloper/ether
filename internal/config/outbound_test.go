@@ -1,6 +1,9 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -41,6 +44,79 @@ func TestOutboundProblems(t *testing.T) {
 	off := Outbound{}
 	if p := off.Problems(); len(p) != 0 {
 		t.Fatalf("disabled blank proxy: %+v", p)
+	}
+}
+
+func TestEnvOutboundLocks(t *testing.T) {
+	for _, name := range []string{OutboundProxyEnv, OutboundProxyFileEnv, OutboundProxyRoutesEnv} {
+		t.Setenv(name, "")
+	}
+	if got, err := EnvOutboundLocks(); err != nil || got != nil {
+		t.Fatalf("unset = %#v, %v", got, err)
+	}
+
+	t.Setenv(OutboundProxyEnv, "socks5://warp:secret@127.0.0.1:1080")
+	t.Setenv(OutboundProxyRoutesEnv, "plextv, metadata,")
+	got, err := EnvOutboundLocks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"outbound.enabled": true, "outbound.preset": "custom", "outbound.url": "socks5://127.0.0.1:1080",
+		"outbound.username": "warp", "outbound.password": "secret", "outbound.plextv": true,
+		"outbound.metadata": true, "outbound.indexers": false, "outbound.stremio": false,
+		"outbound.liveTV": false, "outbound.debrid": false, "outbound.usenet": false, "outbound.extras": false,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("locks = %#v, want %#v", got, want)
+	}
+
+	t.Setenv(OutboundProxyEnv, "")
+	secretFile := filepath.Join(t.TempDir(), "proxy")
+	if err := os.WriteFile(secretFile, []byte("http://file-user:file-pass@proxy.example:3128\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(OutboundProxyFileEnv, secretFile)
+	got, err = EnvOutboundLocks()
+	if err != nil || got["outbound.url"] != "http://proxy.example:3128" || got["outbound.username"] != "file-user" || got["outbound.password"] != "file-pass" {
+		t.Fatalf("file locks = %#v, %v", got, err)
+	}
+	t.Setenv(OutboundProxyEnv, "http://direct.example:8080")
+	got, err = EnvOutboundLocks()
+	if err != nil || got["outbound.url"] != "http://direct.example:8080" || got["outbound.username"] != "" {
+		t.Fatalf("direct precedence = %#v, %v", got, err)
+	}
+}
+
+func TestEnvOutboundLocksNamesInvalidFile(t *testing.T) {
+	t.Setenv(OutboundProxyEnv, "")
+	t.Setenv(OutboundProxyRoutesEnv, "")
+	secretFile := filepath.Join(t.TempDir(), "proxy")
+	if err := os.WriteFile(secretFile, []byte("not a proxy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(OutboundProxyFileEnv, secretFile)
+	_, err := EnvOutboundLocks()
+	if err == nil || !strings.Contains(err.Error(), OutboundProxyFileEnv) {
+		t.Fatalf("error = %v, want %s", err, OutboundProxyFileEnv)
+	}
+}
+
+func TestEnvOutboundLocksRejectInvalid(t *testing.T) {
+	for _, tc := range []struct{ proxy, routes string }{
+		{proxy: "https://proxy.example"},
+		{proxy: "ftp://proxy.example:21"},
+		{proxy: "http://proxy.example:3128/path"},
+		{proxy: "http://proxy.example:3128", routes: "plextv,unknown"},
+	} {
+		t.Run(tc.proxy+tc.routes, func(t *testing.T) {
+			t.Setenv(OutboundProxyEnv, tc.proxy)
+			t.Setenv(OutboundProxyFileEnv, "")
+			t.Setenv(OutboundProxyRoutesEnv, tc.routes)
+			if _, err := EnvOutboundLocks(); err == nil {
+				t.Fatal("invalid environment accepted")
+			}
+		})
 	}
 }
 

@@ -327,6 +327,7 @@ func (c *Client) searchExhausted(ctx context.Context) bool {
 
 type memCacheEntry struct {
 	results []core.Release
+	private []string
 	expires time.Time
 }
 
@@ -336,6 +337,8 @@ func (c *Client) ttl() time.Duration {
 	return c.cacheTTL
 }
 
+// cacheGet answers from the result cache and notes the private hashes
+// stored with the results in ctx (core.NotePrivateHashes).
 func (c *Client) cacheGet(ctx context.Context, key string) ([]core.Release, bool) {
 	if c.ttl() <= 0 {
 		return nil, false
@@ -348,6 +351,7 @@ func (c *Client) cacheGet(ctx context.Context, key string) ([]core.Release, bool
 		if !ok || now.After(e.expires) {
 			return nil, false
 		}
+		core.NotePrivateHashes(ctx, e.private)
 		return c.bindReleases(e.results), true
 	}
 	var raw string
@@ -356,15 +360,22 @@ func (c *Client) cacheGet(ctx context.Context, key string) ([]core.Release, bool
 	if err != nil || now.Unix() > exp {
 		return nil, false
 	}
-	return c.decodeCached(raw)
+	rels, private, ok := c.decodeCachedPrivate(raw)
+	if ok {
+		core.NotePrivateHashes(ctx, private)
+	}
+	return rels, ok
 }
 
 // emptySearchCacheTTL bounds how long a 0-result indexer search is cached, so
 // an episode checked at 8 PM before its upload is re-searched once it drops.
 const emptySearchCacheTTL = 3 * time.Minute
 
+// cachePut stores results with the private hashes ctx's record holds
+// (core.PrivateHashes), which a de-duplication may have dropped from them.
 func (c *Client) cachePut(ctx context.Context, key string, results []core.Release) {
 	results = c.bindReleases(results)
+	private := core.PrivateHashesFrom(ctx).Hashes()
 	// The owner's "Remember searches for" is a hard cap: age may only shorten it.
 	ttl := min(searchCacheTTL(c.ttl(), cacheAge(ctx), c.now(), len(results) == 0), c.ttl())
 	if ttl <= 0 {
@@ -377,10 +388,10 @@ func (c *Client) cachePut(ctx context.Context, key string, results []core.Releas
 		if c.memCache == nil {
 			c.memCache = map[string]memCacheEntry{}
 		}
-		c.memCache[key] = memCacheEntry{results: append([]core.Release(nil), results...), expires: exp}
+		c.memCache[key] = memCacheEntry{results: append([]core.Release(nil), results...), private: private, expires: exp}
 		return
 	}
-	raw, ok := c.encodeCached(results)
+	raw, ok := c.encodeCached(results, private)
 	if !ok {
 		return
 	}

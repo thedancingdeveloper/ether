@@ -54,6 +54,11 @@ type searchFlight struct {
 	done    chan struct{}
 	results []core.Release
 	err     error
+	// incomplete records that the leader's request missed part of its
+	// answer (core.NoteSearchIncomplete), and private the private copies it
+	// saw (core.PrivateHashes); both set before done closes.
+	incomplete bool
+	private    []string
 }
 
 type searchSlot struct {
@@ -645,14 +650,19 @@ func (m *Manager) searchClientCoalescedWith(ctx context.Context, cl *Client, req
 	if req.Fresh {
 		key += "|fresh"
 	}
-	return m.flights.run(ctx, key, arrived, func() ([]core.Release, error) {
+	return m.flights.run(ctx, key, arrived, func(ctx context.Context) ([]core.Release, error) {
 		return cl.SearchWith(ctx, req, arrived)
 	})
 }
 
 // Background may share a running Play request. Play starts independently of
-// work that may be paced or denied by a background allowance.
-func (g *searchFlights) run(ctx context.Context, key string, arrived func([]core.Release), run func() ([]core.Release, error)) ([]core.Release, error) {
+// work that may be paced or denied by a background allowance. A follower
+// gets the leader's releases and its coverage: it counts as incomplete only
+// when the leader's request missed part of its answer. Its gather is marked
+// as missing part of the search either way, so the shared answer is asked
+// about only by the search that made the request. The private copies the
+// leader's request saw are noted for the follower too.
+func (g *searchFlights) run(ctx context.Context, key string, arrived func([]core.Release), run func(context.Context) ([]core.Release, error)) ([]core.Release, error) {
 	fg := key + "|fg"
 	key = fg
 	if backgroundSearch(ctx) {
@@ -671,6 +681,11 @@ func (g *searchFlights) run(ctx context.Context, key string, arrived func([]core
 				if errors.Is(f.err, context.Canceled) || errors.Is(f.err, context.DeadlineExceeded) {
 					continue
 				}
+				if f.incomplete {
+					core.NoteSearchIncomplete(ctx)
+				}
+				core.NotePrivateHashes(ctx, f.private)
+				core.SearchGatherFrom(ctx).MarkIncomplete()
 				out := slices.Clone(f.results)
 				if f.err == nil && arrived != nil && len(out) > 0 {
 					arrived(out)
@@ -687,14 +702,19 @@ func (g *searchFlights) run(ctx context.Context, key string, arrived func([]core
 		g.active[key] = f
 		g.mu.Unlock()
 		return func() (res []core.Release, err error) {
+			rctx, coverage := core.WithSearchCoverage(ctx)
+			rctx, private := core.WithPrivateHashes(rctx)
 			defer func() {
-				f.results, f.err = slices.Clone(res), err
+				f.results, f.err, f.incomplete, f.private = slices.Clone(res), err, coverage.Incomplete(), private.Hashes()
+				if f.incomplete {
+					core.NoteSearchIncomplete(ctx)
+				}
 				g.mu.Lock()
 				delete(g.active, key)
 				close(f.done)
 				g.mu.Unlock()
 			}()
-			return run()
+			return run(rctx)
 		}()
 	}
 	return nil, ctx.Err()
@@ -837,7 +857,7 @@ func classifyIndexerError(err error) string {
 		return "timeout"
 	case errors.Is(err, context.Canceled):
 		return "canceled"
-	case strings.Contains(err.Error(), "does not support category searches"):
+	case errors.Is(err, ErrCategoryUnsupported):
 		return "category_unsupported"
 	}
 	var ae *APIError

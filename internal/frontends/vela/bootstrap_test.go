@@ -33,6 +33,12 @@ type idleBootstrapExperience struct {
 	revisionReads int
 	churn         int
 	revisionErr   error
+	// playhead moves Viewer on every read, as a playing device's progress
+	// writes do; listing (or, with listingChurn, a moving value) is Listing.
+	playhead     bool
+	playheadSeq  int
+	listing      string
+	listingChurn bool
 }
 
 func (f *idleBootstrapExperience) HomeRevision(ctx context.Context, _ *frontend.Viewer) (frontend.HomeRevision, bool, error) {
@@ -45,7 +51,15 @@ func (f *idleBootstrapExperience) HomeRevision(ctx context.Context, _ *frontend.
 		epoch += int64(f.churn)
 		f.churn--
 	}
-	return frontend.HomeRevision{Viewer: "idle", Policy: epoch}, true, err
+	viewer, listing := "idle", f.listing
+	if f.playhead {
+		f.playheadSeq++
+		viewer = fmt.Sprint("idle.", f.playheadSeq)
+	}
+	if f.listingChurn {
+		listing = viewer
+	}
+	return frontend.HomeRevision{Viewer: viewer, Listing: listing, Policy: epoch}, true, err
 }
 func (f *idleBootstrapExperience) ResolveRowView(ctx context.Context, q frontend.RowViewPageRequest) (frontend.RowViewPage, error) {
 	if q.Offset > 0 && f.staleBackfill {
@@ -323,6 +337,36 @@ func TestVelaIdleBootstrap(t *testing.T) {
 		}
 	}
 	source.churn = 0
+
+	// Playback on another device moves the viewer's playhead during every
+	// assembly. With an unchanged Listing the fresh payload is served but not
+	// cached; a moving Listing, or a source without one, is still retried.
+	for _, tc := range []struct {
+		name, listing string
+		churn         bool
+		want          int
+	}{
+		{"playhead only", "listed", false, 200},
+		{"listing moves", "", true, 409},
+		{"no listing", "", false, 409},
+	} {
+		inst.bootstraps = nil
+		source.playhead, source.listing, source.listingChurn = true, tc.listing, tc.churn
+		out := httptest.NewRecorder()
+		mounted.Handler().ServeHTTP(out, req)
+		if out.Code != tc.want {
+			t.Fatalf("%s: %d %s", tc.name, out.Code, out.Body)
+		}
+		inst.bootstrapMu.Lock()
+		for _, entry := range inst.bootstraps {
+			if entry.payload != nil {
+				inst.bootstrapMu.Unlock()
+				t.Fatalf("%s: cached a payload assembled across a revision change", tc.name)
+			}
+		}
+		inst.bootstrapMu.Unlock()
+	}
+	source.playhead, source.listing, source.listingChurn = false, "", false
 
 	// Unexpected failures must give the owner one useful, sanitized WARN.
 	valid = true

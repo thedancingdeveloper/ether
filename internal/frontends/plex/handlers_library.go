@@ -216,7 +216,7 @@ func (s *Server) handleSections(w http.ResponseWriter, r *http.Request) {
 			location = "/ether/catch-up"
 		}
 		mc.Directory = append(mc.Directory, model.Directory{
-			AllowSync:        model.Ptr(s.downloadsAllowed(u) || u != nil && u.IsOwner && (s.cfg().Plex.Claimed || s.cfg().Plex.Token != "")),
+			AllowSync:        model.Ptr(s.downloadsAllowedByOperator() && (s.downloadsAllowed(u) || u != nil && u.IsOwner && (s.cfg().Plex.Claimed || s.cfg().Plex.Token != ""))),
 			Filters:          model.Ptr(sec.ID != catchUpSectionID),
 			Refreshing:       model.Ptr(false),
 			Key:              strconv.Itoa(sec.ID),

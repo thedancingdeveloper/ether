@@ -905,6 +905,22 @@
             },
             {
               "help": {
+                "source": "Minutes before a paused video stream frees its encoder. The player can resume from the same place when an encoder is available. 0 uses 15 minutes."
+              },
+              "key": "pauseReleaseMinutes",
+              "kind": "number",
+              "label": {
+                "source": "Release paused transcodes after"
+              },
+              "max": 1440,
+              "min": 0,
+              "step": 1,
+              "unit": {
+                "source": "min"
+              }
+            },
+            {
+              "help": {
                 "source": "How far ahead of the viewer Ether prepares video before it pauses the work, in every app (16–600 seconds; Live TV is unaffected). 0 uses the built-in distance: 16 seconds when converting, two minutes otherwise. A larger number survives short network drops but uses more processor, disk and download quota for video that may never be watched."
               },
               "key": "throttleSeconds",

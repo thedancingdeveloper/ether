@@ -752,6 +752,13 @@ func (s *Service) sourceEntry(ctx context.Context, id string) (authEntry, error)
 	if id == "" {
 		return authEntry{}, nil
 	}
+	if sources, ok := ctx.Value(exportSourcesKey{}).(map[string]authEntry); ok {
+		entry := sources[id]
+		if entry.disabled {
+			return authEntry{}, core.ErrNotAvailable
+		}
+		return entry, nil
+	}
 	c := &s.authCache
 	c.mu.Lock()
 	e, ok := c.m[id]

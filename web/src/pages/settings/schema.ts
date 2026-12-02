@@ -422,6 +422,29 @@ export const CATALOG: FieldGroup[] = localized(() => [
   },
 ]);
 
+export const DEVICE_PLAYBACK: FieldGroup[] = localized(() => [
+  {
+    title: t("Automatic playback"),
+    fields: [
+      {
+        key: "preferDirectVersions",
+        defaultValue: "prefer",
+        label: t("Prefer versions this device can play directly"),
+        kind: "select",
+        help: t(
+          "Auto favors releases whose video fits the device's codec, HDR, resolution, and container support. Quality rules and app bandwidth presets can still require video conversion. Strongly prefer gives device fit more weight; Only when possible excludes device-incompatible releases when a compatible one exists. When video encoding is unavailable, Auto always requires a version that can copy video.",
+        ),
+        options: [
+          { value: "off", label: t("Off") },
+          { value: "prefer", label: t("Prefer") },
+          { value: "strong", label: t("Strongly prefer") },
+          { value: "only", label: t("Only when possible") },
+        ],
+      },
+    ],
+  },
+]);
+
 /** How many same-quality copies apps list after Auto. Edited on Releases › Profiles. */
 export const PLAY_VERSIONS: FieldGroup[] = localized(() => [
   {
@@ -650,6 +673,18 @@ export const TRANSCODE: FieldGroup[] = localized(() => {
           step: 1,
           help: t(
             "How many videos can be converted at once. Leave the default unless several people watch together and the computer struggles.",
+          ),
+        },
+        {
+          key: "pauseReleaseMinutes",
+          label: t("Release paused transcodes after"),
+          kind: "number",
+          min: 0,
+          max: 1440,
+          step: 1,
+          unit: "min",
+          help: t(
+            "Minutes before a paused video stream frees its encoder. The player can resume from the same place when an encoder is available. 0 uses 15 minutes.",
           ),
         },
         {

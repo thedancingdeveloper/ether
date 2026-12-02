@@ -441,6 +441,10 @@ type ProviderID struct {
 }
 
 type ItemQuery struct {
+	// IndexedOnly refuses catalogue-wide fallback walks.
+	IndexedOnly bool
+	// After continues an indexed listing past its previous page boundary.
+	After core.RatingKey
 	// AdjacentTo selects the anchor and its immediately neighboring visible items.
 	AdjacentTo core.RatingKey
 	// StartAt selects an inclusive starting item after authorization, filtering
@@ -466,6 +470,9 @@ type ItemQuery struct {
 	// separately (Vela's Movies and Shows) asked for films or series, not for
 	// books, music or other plugin items that borrow that card shape.
 	CatalogueOnly bool
+	// SearchView and SearchSupplements apply to the Vela type-ahead read.
+	SearchView        string
+	SearchSupplements bool
 	// Level selects a specific declared hierarchy level key on a plugin library.
 	Level string
 	// Role selects children matching a semantic role (or role-less level key) on a plugin library.
@@ -561,7 +568,9 @@ const (
 )
 
 type Version struct {
-	ID, Name string
+	ID string
+	// Name is a viewer-facing description of the version’s media facts.
+	Name string
 	// Edition is the release's named cut when the catalogue recorded one.
 	Edition string
 	// AddedAt follows date added. Movies and episodes use their own release
@@ -827,6 +836,10 @@ type ExternalRequest struct {
 // CollectionQuery requests viewer-scoped collection pagination. A nonpositive
 // Limit defaults to 50; larger requests are capped at 500.
 type CollectionQuery struct {
+	// ServerOnly omits profile-owned collections before constructing a page.
+	ServerOnly bool
+	// IndexedOnly refuses fallback walks over all collection members.
+	IndexedOnly bool
 	// ExistsOnly stops after the first visible collection; Total is then 0 or 1.
 	ExistsOnly bool
 	// NoTotal skips computing an exact total when the caller pages by cursor

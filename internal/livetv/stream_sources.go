@@ -159,14 +159,21 @@ func mergeImportedStreams(imported, previous Channel) []StreamSource {
 	// Only the import-owned entry follows refreshed playlist URLs. Removing that
 	// entry is an explicit owner override; refresh must not recreate it.
 	for i := range out {
-		if out[i].ID == stableID(imported.ID, "playlist") {
+		playlist := out[i].ID == stableID(imported.ID, "playlist")
+		if playlist {
 			out[i].URL = imported.StreamURL
-			for _, src := range imported.StreamSources {
-				if src.ID == out[i].ID {
-					out[i].Headers = CleanInputHeaders(src.Headers)
-					break
-				}
+		}
+		for _, src := range imported.StreamSources {
+			if src.ID != out[i].ID {
+				continue
 			}
+			if out[i].AuthSourceID == "" && src.AuthSourceID != "" {
+				out[i].AuthSourceID = src.AuthSourceID
+			}
+			if playlist {
+				out[i].Headers = CleanInputHeaders(src.Headers)
+			}
+			break
 		}
 	}
 	return out
@@ -297,7 +304,7 @@ func (s *Service) StreamSourceStatuses(ctx context.Context, channelID string) ([
 
 func (s *Service) recordSourceHealth(channelID string, src StreamSource, err error, played bool) {
 	if src.ID == "" || strings.HasPrefix(channelID, directChannelPrefix) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, core.ErrStreamLimit) || errors.Is(err, ErrProviderPaced) || errors.Is(err, errStreamDestination) {
+		errors.Is(err, core.ErrStreamLimit) || errors.Is(err, ErrProviderPaced) || errors.Is(err, ErrProviderAccountInactive) || errors.Is(err, errStreamDestination) {
 		return
 	}
 	s.sourceMu.Lock()
@@ -817,6 +824,10 @@ func (s *Service) startIPTV(ctx context.Context, ss *session) error {
 func (s *Service) channelSourceEnabled(ctx context.Context, id string) bool {
 	if id == "" {
 		return true
+	}
+	if sources, ok := ctx.Value(exportSourcesKey{}).(map[string]authEntry); ok {
+		entry, exists := sources[id]
+		return exists && !entry.disabled
 	}
 	src, err := s.storedSourceByID(ctx, id)
 	return err == nil && !src.Disabled

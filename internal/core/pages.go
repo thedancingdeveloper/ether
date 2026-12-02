@@ -249,7 +249,9 @@ type PageVariant struct {
 
 // RowOverride replaces a row's Look and/or Placement for one viewer.
 type RowOverride struct {
-	Row       string        `json:"row"`
+	// Hub binds a placement to an automatic row without adding a new producer.
+	Hub       string        `json:"hub,omitempty"`
+	Row       string        `json:"row,omitempty"`
 	Look      *RowLook      `json:"look,omitempty"`
 	Placement *RowPlacement `json:"placement,omitempty"`
 }
@@ -341,8 +343,14 @@ func (p *RowPage) ValidateStructure() error {
 		if v.Mode != "" {
 			mode = v.Mode
 		}
+		hubs := map[string]bool{}
 		for j, o := range v.Rows {
-			if !seen[o.Row] {
+			if o.Hub != "" {
+				if o.Row != "" || len(o.Hub) > 256 || hubs[o.Hub] || o.Look != nil || o.Placement == nil {
+					return fmt.Errorf("variants[%d].rows[%d]: invalid automatic row placement", i, j)
+				}
+				hubs[o.Hub] = true
+			} else if !seen[o.Row] {
 				return fmt.Errorf("variants[%d].rows[%d]: row %q is not on the page", i, j, o.Row)
 			}
 			if o.Look != nil {
@@ -523,4 +531,16 @@ func (p *RowPage) NormalizePins() {
 		}
 		settle(own)
 	}
+}
+
+// RowPlacementHub names the same automatic shelf across protocol producers.
+func RowPlacementHub(id string) string {
+	for _, prefix := range []string{"movie.recentlyadded.", "tv.recentlyadded.", "vela.hero.recently-added."} {
+		if library, ok := strings.CutPrefix(id, prefix); ok {
+			if n, err := strconv.ParseInt(library, 10, 64); err == nil && n > 0 && strconv.FormatInt(n, 10) == library {
+				return "library.recent." + library
+			}
+		}
+	}
+	return id
 }

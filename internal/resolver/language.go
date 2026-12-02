@@ -343,25 +343,10 @@ func viewerLanguageActiveFor(wanted []string, profile core.QualityProfile, t *co
 	return viewerLanguageActive(wanted, t)
 }
 
-// matchViewerLanguage matches a release against the viewer's ordered wanted
-// audio languages. With a single wanted language (such as an owner with []
-// falling back to the catalogue language), it grants a rank-0 match only on a
-// foreign-language title whose release explicitly declares that language,
-// bare MULTI, or a DUAL/MULTI from an indexer declaring that language. With
-// multiple ordered languages (e.g. ["de","en"] on an English title), earlier
-// languages earn a better rank than later fallbacks, untagged releases match
-// at the title's original language's rank when present in wanted, and bare
-// DUAL ("original + one unknown") earns no bonus unless the indexer declares
-// a non-original wanted source language.
-func matchViewerLanguage(info core.ReleaseInfo, sourceLang string, wanted []string, t *core.Title) viewerLanguageMatch {
-	return matchAudioPreference(info, sourceLang, wanted, "", t)
-}
-
 // matchViewerLanguageFor matches a release against the profile's Preferred
 // audio language (if set) composed with the viewer's ordered audio languages
-// (#743). When the profile is not in Preferred mode, it delegates directly to
-// matchViewerLanguage so existing single- and multi-language behaviour is
-// preserved verbatim.
+// (#743). When the profile is not in Preferred mode, it evaluates single- and
+// multi-language viewer preferences directly.
 func matchViewerLanguageFor(info core.ReleaseInfo, sourceLang string, wanted []string, profile core.QualityProfile, t *core.Title) viewerLanguageMatch {
 	return matchAudioPreference(info, sourceLang, wanted, profilePreferredLanguage(profile), t)
 }

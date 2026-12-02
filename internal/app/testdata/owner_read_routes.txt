@@ -37,6 +37,7 @@ admin/admin.go routes GET /api/poster-folders | read
 admin/admin.go routes GET /api/posters/status | read
 admin/admin.go routes GET /api/server/console-listener | read
 admin/admin.go routes GET /api/server/proxy-hint | read
+admin/admin.go routes GET /api/setup/presets/{id} | read
 admin/admin.go routes GET /api/setup/status | read
 admin/admin.go routes GET /api/status | read
 admin/admin.go routes GET /api/status/database/compact | read
@@ -105,6 +106,7 @@ admin/pages_api.go pageRoutes GET /api/collections/{id}/usage | read
 admin/pages_api.go pageRoutes GET /api/pages | read
 admin/pages_api.go pageRoutes GET /api/pages/{key} | read
 admin/pages_api.go pageRoutes GET /api/pages/{key}/sources | read
+admin/pages_api.go pageRoutes GET /api/pages/{key}/template | read
 admin/pages_api.go pageRoutes GET /api/row-sources/facets/{library}/{facet} | derived
 admin/plexservers_api.go plexServerRoutes GET /api/plex-servers | read
 admin/plexservers_api.go plexServerRoutes GET /api/plex-servers/step-aside/explain | read
@@ -216,12 +218,17 @@ app/mcp.go mountMCP * /.well-known/oauth-authorization-server | protocol
 app/mcp.go mountMCP * /.well-known/oauth-protected-resource | protocol
 app/mcp.go mountMCP * /.well-known/oauth-protected-resource/ether/mcp | protocol
 app/mcp.go mountMCP * /ether/mcp | protocol
-app/mcp.go mountMCP * /ether/oauth/ | protocol
+app/mcp.go mountMCP * /ether/oauth/authorize | protocol
+app/mcp.go mountMCP * /ether/oauth/register | protocol
+app/mcp.go mountMCP * /ether/oauth/token | protocol
 app/playback_policy.go playbackPolicyHandler GET /policy | read
 app/playback_policy.go playbackPolicyHandler GET /prowlarr | read
+app/playback_policy.go playbackPolicyHandler GET /disc-menus/java | read
+app/playback_policy.go playbackPolicyHandler GET /disc-menus | read
 app/plugins.go mountPlugins pattern "GET " + remote.TunnelPath | protocol
 app/plugins.go mountPlugins pattern remote.HostPath | protocol
 app/plugins.go mountPlugins pattern remote.PairExchangePath | protocol
+app/plugins.go mountPlugins pattern remote.TunnelPath | protocol
 app/plugins.go pluginHandlers mount "plugin-tests" | mount
 app/plugins.go pluginHandlers mount "plugins" | mount
 app/plugins.go publicExtensionHandlers mount "addon-relay" | mount

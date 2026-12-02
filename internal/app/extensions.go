@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/braedonsaunders/ether/internal/mdblist"
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 	"github.com/braedonsaunders/ether/internal/simkl"
 
 	"github.com/braedonsaunders/ether/internal/admin"
@@ -66,6 +67,10 @@ func (a *App) extensionHandlers() map[string]http.Handler {
 	}
 	if a.livetv != nil {
 		m["livetv"] = a.livetv.Handler()
+	} else if !a.cfg.OperatorPolicy().Allows(operatorpolicy.LiveTV) {
+		m["livetv"] = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			a.cfg.OperatorPolicy().AdmitHTTP(w, operatorpolicy.LiveTV)
+		})
 	}
 	if a.onair != nil {
 		m["onair"] = a.onair.Handler()

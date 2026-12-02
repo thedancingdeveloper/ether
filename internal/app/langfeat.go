@@ -29,7 +29,7 @@ func (a *App) languageGates() langfeat.Gates {
 		}
 	}
 	if a.cfg != nil {
-		c := a.cfg.Get().LLM
+		c := a.cfg.Get().LLM.Effective()
 		_, base := c.Endpoint()
 		g.TextReady = c.Enabled && strings.TrimSpace(c.Model) != "" && base != ""
 		g.SpeechReady = strings.TrimSpace(c.SpeechBaseURL) != "" && strings.TrimSpace(c.SpeechModel) != ""

@@ -1,3 +1,4 @@
+import { useAppOptional } from "../../app-context";
 import { SearchSetting } from "./SearchSetting";
 import { SubtabNav } from "../../components/layout";
 import { parseDuration, formatDuration, type DurationUnit } from "./duration";
@@ -377,10 +378,29 @@ export function SchemaField(props: {
   searchOptions?: SearchOptions;
   disabled?: boolean;
 }) {
-  if (props.def.kind === "hidden") return null;
+  const boot = useAppOptional()?.boot;
+  const locked = boot?.locked?.includes(props.path);
+  const external =
+    props.path === "extras.resolverCommand" ||
+    props.path === "extras.resolverArgs" ||
+    props.path === "transcode.ffmpegPath" ||
+    props.path === "transcode.ffprobePath" ||
+    props.path === "transcode.rtxVideo.executablePath";
+  if (
+    props.def.kind === "hidden" ||
+    (external && boot?.capabilities?.["external-commands"] === false)
+  )
+    return null;
   return (
     <SettingAnchor id={props.def.key}>
-      <SchemaFieldBody {...props} />
+      {locked ? (
+        <fieldset disabled aria-label={t("Fixed by operator policy")}>
+          <SchemaFieldBody {...props} disabled onChange={() => {}} />
+          <p className="px-4 pb-2 text-xs text-fg-muted">{t("Fixed by operator policy")}</p>
+        </fieldset>
+      ) : (
+        <SchemaFieldBody {...props} />
+      )}
     </SettingAnchor>
   );
 }

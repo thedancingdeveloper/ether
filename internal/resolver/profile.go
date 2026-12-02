@@ -433,6 +433,14 @@ func applyRuleLimits(caps core.ClientCaps, eff *ruleEffect) core.ClientCaps {
 }
 
 func applyClientRules(q config.Quality, caps core.ClientCaps, user *core.User, target playTarget) (core.ClientCaps, ruleEffect) {
+	// Compatibility ranking needs the decoder's real resolution ceiling, not
+	// the effective ceiling after an owner quality rule is applied. Rules can
+	// be applied once before the title is known and again with title context,
+	// so retain the first, unmodified value.
+	if !caps.DeviceMaxHeightCaptured {
+		caps.DeviceMaxHeight = caps.MaxHeight
+		caps.DeviceMaxHeightCaptured = true
+	}
 	if len(caps.VideoCodecs) == 0 && !caps.PreserveEmptyVideoCodecs {
 		if defaults := clientreg.Playback(clientreg.Identity{Product: caps.Product, Platform: caps.Platform, Device: clientDevice(caps), Version: caps.Version}, nil); defaults.ID != "" && defaults.ID != "generic" && len(defaults.Video) > 0 {
 			caps.VideoCodecs = append([]string(nil), defaults.Video...)

@@ -20,10 +20,14 @@ type runSpec struct {
 	ArchiveInput      bool
 	ArchiveTrim       time.Duration
 	ArchiveRetuned    bool
+	MeasuredArchive   bool
 	waitDecode        bool // only argv construction may spend the bounded admission budget
 	SoftwareDecode    bool // keep hardware encode after a decoder init failure
 	HealTimestamps    bool
 	CopyOrigin        bool // retain audio from the measured video presentation origin
+	// CopyOriginLead is how long before its presentation the measured origin
+	// keyframe is decoded (PTS minus DTS).
+	CopyOriginLead time.Duration
 	// RampClock keeps every run of a fast-start session on the steady clock.
 	RampClock bool
 	// AuthoredTimeline preserves adaptive sessions with a separate clock.
@@ -196,7 +200,13 @@ func httpMuxArgs(s runSpec) []string {
 	case "aac":
 		return []string{"-flush_packets", "1", "-f", "adts", "pipe:1"}
 	case "mp4":
-		return []string{"-flush_packets", "1", "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "pipe:1"}
+		args := []string{"-flush_packets", "1", "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof"}
+		if s.Info.AudioOnly() {
+			// There are no video keyframes to cut on. Flush an audio fragment
+			// about once a second so playback can begin during the encode.
+			args = append(args, "-frag_duration", "1000000")
+		}
+		return append(args, "pipe:1")
 	case "ogg":
 		return []string{"-flush_packets", "1", "-f", "ogg", "pipe:1"}
 	case "opus":
@@ -460,7 +470,7 @@ func buildCodecArgs(s runSpec) []string {
 	// the input past it leaves the AAC decoder without its channel layout.
 	// Prime the decoder with a short prefix, then seek the same source. When
 	// that is unavailable, only local/short seeks may decode from the start.
-	pceOutputSeek := !s.SilenceAudio && s.Protocol == core.ProtocolHLS && d.Container != ContainerMatroska && s.Start > 0 && s.Info.Container == "mpegts" && a != nil && a.AACProgramConfig && !d.AudioCopy
+	pceOutputSeek := pceOutputSeeks(s)
 	pceInput, pcePrelude, pceBounded := "", time.Duration(0), false
 	if !s.SilenceAudio {
 		pceInput, pcePrelude, pceBounded = pceSeekInput(s)
@@ -477,7 +487,7 @@ func buildCodecArgs(s runSpec) []string {
 	vp := planVideo(s, v)
 
 	args := []string{"-hide_banner", "-nostdin", "-loglevel", "warning", "-nostats", "-y"}
-	if s.Protocol != core.ProtocolHTTP {
+	if s.Protocol != core.ProtocolHTTP && !s.MeasuredArchive {
 		args = append(args, "-progress", "pipe:1")
 	}
 	if transcodeVideo {
@@ -561,8 +571,9 @@ func buildCodecArgs(s runSpec) []string {
 		if s.CopyOrigin && d.VideoCopy {
 			seek = secs(copyOriginSeek(s.Start))
 			if s.Info.Container == "mpegts" || s.Info.Container == "mpeg" {
-				// Unindexed timestamp seeks must land before the keyframe packet.
-				seek = secs(max(0, s.Start.Truncate(time.Millisecond)-time.Millisecond))
+				// Unindexed timestamp seeks compare decode times and must
+				// land before the keyframe packet.
+				seek = secs(copyKeyframeSeek(s.Start, s.CopyOriginLead))
 			}
 			noAccurateSeek = true
 		} else if s.HasSeekFrom {
@@ -578,6 +589,12 @@ func buildCodecArgs(s runSpec) []string {
 			seek = strconv.FormatFloat(start, 'f', 0, 64)
 			noAccurateSeek = true
 		} else if fmp4CopyDelayedMoovAudio(s, d, v, a) {
+			noAccurateSeek = true
+		} else if lead := mpegtsSeekLead(s); lead > 0 {
+			// Land before the keyframe that opens Start's GOP; the video
+			// chain and encoded audio trim at Start, copied audio drops
+			// packets before it.
+			seek = secs(s.Start - lead)
 			noAccurateSeek = true
 		} else if s.Protocol == core.ProtocolHTTP && s.Info.Video() != nil && d.VideoCopy && !s.LiveInput {
 			// A progressive player starts at the first picture it gets:
@@ -856,7 +873,7 @@ func buildCodecArgs(s runSpec) []string {
 				args = append(args, "-b:a", fmt.Sprintf("%dk", kbps))
 			}
 			filters := append([]string(nil), d.AudioFilters...)
-			if s.CopyOrigin && d.VideoCopy {
+			if (s.CopyOrigin && d.VideoCopy) || mpegtsSeekLead(s) > 0 {
 				filters = append(filters, "atrim=start="+strconv.FormatFloat(s.Start.Seconds(), 'f', 9, 64))
 			}
 			if start, ok := hlsAudioPreroll(s); ok {
@@ -1008,6 +1025,50 @@ func hlsCopiedAudioPreroll(s runSpec) (float64, bool) {
 		return 0, false
 	}
 	return math.Max(0, math.Floor(cut)-1), true
+}
+
+// pceOutputSeeks reports a run that seeks on the output side because its
+// ADTS program config may appear only in the source's first audio packet.
+func pceOutputSeeks(s runSpec) bool {
+	d := s.Decision
+	a := findStream(s.Info, d.AudioStream, "audio")
+	return !s.SilenceAudio && s.Protocol == core.ProtocolHLS && d.Container != ContainerMatroska && s.Start > 0 && s.Info.Container == "mpegts" && a != nil && a.AACProgramConfig && !d.AudioCopy
+}
+
+// mpegtsSeekLeadDuration covers a Blu-ray or broadcast GOP plus its
+// reorder delay.
+const mpegtsSeekLeadDuration = 2 * time.Second
+
+// mpegtsSeekLead is how far before Start an encoded MPEG-TS run seeks its
+// input. MPEG-TS has no keyframe index: a timestamp seek lands on the last
+// packet whose DTS is at or before the target, which is usually just after
+// the keyframe opening Start's GOP. It always is for a Blu-ray chapter mark,
+// an I-frame whose DTS precedes its PTS. The decoder then drops everything to
+// the next keyframe, up to a GOP late, and the forced keyframes of the
+// opening segments collapse into one longer segment that no longer matches
+// the published timeline. Runs that already seek early (encoded or copied
+// audio preroll, NVENC) and copies keep their own seeks.
+//
+// Chunked runs need it most: their first chunk then opens up to a GOP after
+// Start and spans the short opening segments, so the session serves it as
+// the first segment and the next ones as empty fragments whose decode time
+// runs backwards. AVPlayer refetches them, switches rungs and gives up (a
+// Blu-ray chapter through the VAAPI tone map). Their forced keyframes are
+// absolute -copyts times, which the earlier seek does not move.
+func mpegtsSeekLead(s runSpec) time.Duration {
+	d := s.Decision
+	if s.Start <= 0 || s.Info.Container != "mpegts" || !d.EncodesVideo(s.Info) || len(inputTimestampArgs(s)) == 0 ||
+		s.LiveInput || s.LoopInput || s.ArchiveInput || s.RTXTimeline ||
+		s.CopyOrigin || s.HasSeekFrom || pceOutputSeeks(s) || hlsNVENCPreroll(s) > 0 {
+		return 0
+	}
+	if _, ok := hlsAudioPreroll(s); ok {
+		return 0
+	}
+	if _, ok := hlsCopiedAudioPreroll(s); ok {
+		return 0
+	}
+	return min(s.Start, mpegtsSeekLeadDuration)
 }
 
 // fmp4CopyDelayedMoovAudio reports whether an HLS fMP4 copy-video restart
@@ -2117,6 +2178,8 @@ func planVideo(s runSpec, v *core.StreamInfo) videoPlan {
 	_, copiedPreroll := hlsCopiedAudioPreroll(s)
 	if encodedPreroll || copiedPreroll || hlsNVENCPreroll(s) > 0 {
 		chain = append([]string{"trim=start=" + secs(s.Start)}, chain...)
+	} else if mpegtsSeekLead(s) > 0 {
+		chain = append([]string{"trim=start=" + strconv.FormatFloat(s.Start.Seconds(), 'f', 9, 64)}, chain...)
 	}
 	p.inputArgs = append(p.inputArgs, chainInput...)
 

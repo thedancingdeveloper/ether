@@ -106,8 +106,11 @@ type Backend interface {
 // and Stremio source refuses a category search, the honest answer for a
 // source that is asked by title id only (#478).
 type CategoryBackend interface {
-	AnswersCategories(ctx context.Context, cats []int) bool
+	AnswersCategories(ctx context.Context, cats []int) (bool, error)
 }
+
+// ErrCategoryUnsupported reports a definitive category capability mismatch.
+var ErrCategoryUnsupported = errors.New("does not support category searches")
 
 // RecentBackend is a Backend that can list a site's latest releases, the
 // release feed of a site with no Newznab API.
@@ -463,10 +466,6 @@ func zileanTorznabBase(base string) string {
 	}
 }
 
-func (c *Client) apiURL(params url.Values) (string, error) {
-	return c.apiURLFor(params, c.clientIdentity())
-}
-
 // explicitEndpoint reports whether the owner's URL already names the API
 // endpoint: it ends in /api, or in /newznab (an /api/newznab/ endpoint, entered
 // the way Radarr's API Path field takes it).
@@ -475,13 +474,9 @@ func explicitEndpoint(path string) bool {
 	return strings.HasSuffix(lower, "/api") || strings.HasSuffix(lower, "/newznab")
 }
 
-// endpointPath turns the owner's URL path into the API endpoint: unchanged
+// endpointPathFor turns the owner's URL path into the API endpoint: unchanged
 // when it already names one, otherwise /api, or /api/newznab once that is
 // what this indexer answered on.
-func (c *Client) endpointPath(path string) string {
-	return endpointPathFor(path, c.newznabPath.Load())
-}
-
 func endpointPathFor(path string, useNewznab bool) string {
 	if explicitEndpoint(path) {
 		return path
@@ -1539,10 +1534,11 @@ func (c *Client) doSearch(ctx context.Context, params url.Values, id config.Iden
 	if fresh {
 		flight += "|fresh"
 	}
-	return c.queryFlights.run(ctx, flight, emit, func() ([]core.Release, error) {
+	return c.queryFlights.run(ctx, flight, emit, func(ctx context.Context) ([]core.Release, error) {
 		if !fresh {
 			if cached, ok := c.cacheGet(ctx, key); ok {
 				c.logger().Debug("newznab query cache hit", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "results", len(cached)}, safeSearchLogAttrs(params)...)...)
+				core.NotePrivate(ctx, cached)
 				if emit != nil && len(cached) > 0 {
 					emit(slices.Clone(cached))
 				}
@@ -1550,6 +1546,9 @@ func (c *Client) doSearch(ctx context.Context, params url.Values, id config.Iden
 			}
 		}
 		rs, err := c.requestSearch(ctx, params, id, media)
+		// Every copy a query returned, before any de-duplication, also
+		// from an answer that then failed.
+		core.NotePrivate(ctx, rs)
 		if err == nil {
 			c.cachePut(context.WithoutCancel(ctx), key, rs)
 		}
@@ -1642,6 +1641,7 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 	if err == nil {
 		stampMissingCategory(results, media)
 	}
+	core.NotePrivate(ctx, results)
 	out := c.feedReleases(results)
 	if admitted && !(err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, ErrIndexerPaused))) {
 		localBudget := !reserved && errors.Is(err, core.ErrBudgetExhausted)
@@ -1696,6 +1696,8 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 const primaryMissKey = "|primary-miss"
 
 func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Release, error) {
+	// Its own record of private copies, stored with its cached results.
+	ctx, _ = core.WithPrivateHashes(ctx)
 	cats, err := core.SearchCategories(req.Category)
 	if err != nil {
 		return nil, err
@@ -1704,9 +1706,9 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 	if namedAnimeSource(cfg) && !isAnimeSearch(req) {
 		return nil, nil
 	}
-	if !c.supportsSearchCategory(ctx, cfg, req.Category, cats) {
+	if err := c.checkSearchCategory(ctx, cfg, req.Category, cats); err != nil {
 		c.logger().Debug("newznab search skipped", "indexer", c.Name(), "reason", "unsupported_category", "category", req.Category)
-		return nil, fmt.Errorf("indexer %q does not support category searches", c.Name())
+		return nil, fmt.Errorf("indexer %q: %w", c.Name(), err)
 	}
 	if !cfg.Enabled {
 		c.logger().Debug("newznab search skipped", "indexer", c.Name(), "reason", "disabled")
@@ -2177,6 +2179,7 @@ func (c *Client) SearchRescue(ctx context.Context, req core.SearchRequest) ([]co
 	if req.ManualQuery != "" {
 		return nil, nil
 	}
+	ctx, _ = core.WithPrivateHashes(ctx)
 	if cfg := c.Config(); !cfg.Enabled {
 		return nil, fmt.Errorf("indexer %q is disabled", c.Name())
 	}
@@ -2735,21 +2738,29 @@ func (c *Client) fetchNZB(ctx context.Context, r core.Release) ([]byte, bool, er
 	return body, true, nil
 }
 
-// supportsSearchCategory checks the category restriction for Stremio and
+// checkSearchCategory checks the category restriction for Stremio and
 // add-on rows. Newznab and built-in sources route their own categories.
-func (c *Client) supportsSearchCategory(ctx context.Context, cfg config.Indexer, category string, cats []int) bool {
+func (c *Client) checkSearchCategory(ctx context.Context, cfg config.Indexer, category string, cats []int) error {
 	if category == "" || (!cfg.IsStremio() && !cfg.IsAddon()) {
-		return true
+		return nil
 	}
 	if !cfg.IsAddon() || len(cats) == 0 {
-		return false
+		return ErrCategoryUnsupported
 	}
 	b, err := c.backend()
 	if err != nil {
-		return false
+		return err
 	}
-	cb, ok := b.(CategoryBackend)
-	return ok && cb.AnswersCategories(ctx, cats)
+	if cb, ok := b.(CategoryBackend); ok {
+		supported, err := cb.AnswersCategories(ctx, cats)
+		if err != nil {
+			return err
+		}
+		if supported {
+			return nil
+		}
+	}
+	return ErrCategoryUnsupported
 }
 
 // backend returns the search backend of a built-in site or addon.
@@ -2774,6 +2785,7 @@ func (c *Client) backendSearch(ctx context.Context, req core.SearchRequest) ([]c
 	rels, err := c.stampBackend(subCtx, "search", func(ctx context.Context, reserve func(context.Context, string) error) ([]core.Release, error) {
 		return b.Search(ctx, req, reserve)
 	})
+	core.NotePrivate(ctx, rels)
 	incomplete := subCov.Incomplete()
 	if incomplete {
 		core.NoteSearchIncomplete(ctx)

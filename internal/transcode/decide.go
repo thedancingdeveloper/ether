@@ -1090,6 +1090,11 @@ func Decide(info core.MediaInfo, caps core.ClientCaps, opts core.DecideOptions, 
 	d.MaxHeight = height
 	d.BitrateKbps = videoKbps + audioKbps
 	d.Container = outputContainer(caps, opts, codec, audioCodec)
+	// An encode must burn the selected bitmap track if its output cannot
+	// carry it. Progressive and segmented Matroska both map embedded tracks.
+	if opts.Protocol == core.ProtocolDASH || d.Container != ContainerMatroska {
+		d.BurnSubtitles = burn || sub != nil && IsImageSubtitle(sub.Codec)
+	}
 
 	parts := []string{"transcode"}
 	if len(why) > 0 {
@@ -1104,7 +1109,7 @@ func Decide(info core.MediaInfo, caps core.ClientCaps, opts core.DecideOptions, 
 	} else if keepHDR {
 		parts = append(parts, "keeping HDR")
 	}
-	if burn {
+	if d.BurnSubtitles {
 		parts = append(parts, fmt.Sprintf("burning in %s subtitles", sub.Codec))
 	}
 	if audioNote != "" {

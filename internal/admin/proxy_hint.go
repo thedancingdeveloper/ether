@@ -65,6 +65,17 @@ func (h *Handler) handleProxyHint(w http.ResponseWriter, r *http.Request) {
 	if env, _ := config.EnvTrustedProxies(); env != nil {
 		body["environment"] = map[string]any{"variable": config.TrustedProxiesEnv, "entries": env}
 	}
+	// ETHER_PUBLIC_URL replaces the saved Plex address settings, so the
+	// console shows it and locks those fields instead of offering edits.
+	if config.EnvPublicURLSet() {
+		public := map[string]any{"variable": config.PublicURLEnv}
+		if raw := config.EnvPublicURL(); raw != "" {
+			public["url"] = raw
+		} else {
+			public["invalid"] = true
+		}
+		body["publicUrl"] = public
+	}
 	writeJSON(w, http.StatusOK, body)
 }
 

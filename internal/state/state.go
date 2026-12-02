@@ -796,11 +796,15 @@ func (s *State) updateTx(ctx context.Context, userID int64, keys []core.RatingKe
 		if err != nil {
 			return nil, err
 		}
+		loaded := cur
 		logHistory, completed, evs := fn(&cur, now)
 		if cur.skipSave {
 			continue
 		}
 		if err := saveTx(ctx, tx, userID, cur); err != nil {
+			return nil, err
+		}
+		if err := s.reviseListingTx(ctx, tx, userID, loaded, cur); err != nil {
 			return nil, err
 		}
 		if events == nil {
@@ -1147,6 +1151,27 @@ func (s *State) PendingKeys(userID int64) []core.RatingKey {
 	return s.pending.userKeys(userID)
 }
 
+// resumableStatus reports whether a merged watch status may appear in
+// Continue Watching under the same eligibility rule InProgress applies to
+// saved rows in SQL: at or past the owner's threshold, or (without one)
+// past a minute or at the started point (5% of a known length). Reading
+// progress is judged by its own fraction. Buffered positions are merged
+// after the SQL filter, so they must pass this check before they can join
+// (or stay in) the list; otherwise a few-seconds buffered update would
+// resurrect a stale saved row the SQL already excluded.
+func resumableStatus(ws core.WatchStatus, resumeAfter time.Duration) bool {
+	if isReadingInProgress(ws.Reading) {
+		return true
+	}
+	if ws.ViewOffset <= 0 {
+		return false
+	}
+	if resumeAfter > 0 {
+		return ws.ViewOffset >= resumeAfter
+	}
+	return ws.ViewOffset > time.Minute || (ws.Duration > 0 && ws.ViewOffset*20 >= ws.Duration)
+}
+
 // InProgress returns items with a resume point, most recently viewed first.
 func (s *State) InProgress(ctx context.Context, userID int64, limit int) ([]core.WatchStatus, error) {
 	if limit <= 0 {
@@ -1158,11 +1183,25 @@ func (s *State) InProgress(ctx context.Context, userID int64, limit int) ([]core
 		pendingKeys = s.pending.userKeys(userID)
 		pending = s.pending.snapshot(userID, pendingKeys)
 	}
+	// resumable keeps a stored video position only when today's save rules
+	// would keep it: at or past the owner's threshold, or (without one) past
+	// a minute or at the started point (5% of a known length). Rows saved
+	// before those rules still hold offsets of a few seconds; they are
+	// filtered here, before LIMIT, so they never push a real resume point
+	// off the page. A row with reading progress is judged by its fraction.
+	resumable := `(view_offset_ns>60000000000 OR (duration_ns>0 AND view_offset_ns*20>=duration_ns))`
+	args := []any{userID}
+	if after := s.ResumeAfter(); after > 0 {
+		resumable = `view_offset_ns>=?`
+		args = append(args, int64(after))
+	}
+	args = append(args, limit+len(pending))
 	rows, err := s.db.QueryContext(ctx, `SELECT rating_key, view_offset_ns, duration_ns, view_count, last_viewed_at, user_rating, updated_at,
 		reading_locator, reading_fraction, reading_label, reading_observed_at, reading_updated_at
 		FROM state_watch
-		WHERE user_id=? AND (view_offset_ns>0 OR (reading_locator<>'' AND reading_fraction>0 AND reading_fraction<0.98))
-		ORDER BY last_viewed_at DESC, updated_at DESC LIMIT ?`, userID, limit+len(pending))
+		WHERE user_id=? AND ((view_offset_ns>0 AND (`+resumable+` OR (reading_locator<>'' AND reading_fraction>0)))
+			OR (reading_locator<>'' AND reading_fraction>0 AND reading_fraction<0.98))
+		ORDER BY last_viewed_at DESC, updated_at DESC LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1207,7 +1246,7 @@ func (s *State) InProgress(ctx context.Context, userID int64, limit int) ([]core
 	}
 	for k, w := range pending {
 		ws := overlayPending(current[k], w, false, current[k].UpdatedAt, s.ResumeAfter())
-		if IsInProgress(ws) {
+		if resumableStatus(ws, s.ResumeAfter()) {
 			byKey[k] = ws
 		} else {
 			delete(byKey, k)

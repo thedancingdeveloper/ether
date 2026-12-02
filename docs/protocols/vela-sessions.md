@@ -8,10 +8,9 @@ entry whose `id` matches `selectedPathId`. Read that entry to display
 the source actually playing, and use the latest plan after a version
 switch or source failover.
 
-The string is the release title, the basename of a local or folder file,
-or the title supplied by the plugin. The field is available to signed-in
-viewers and is omitted when a display name is unavailable. It contains
-display text only.
+The string describes the source and its media characteristics, such as
+`DVD · SD · 9.4 GB`. The field is available to signed-in viewers and is
+omitted when a source display name is unavailable.
 
 ## Observations and events
 

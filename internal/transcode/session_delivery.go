@@ -14,6 +14,10 @@ import (
 func (s *Session) HasBufferedPosition(at time.Duration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.measuredArchive {
+		return !s.closed && !s.inputFailed && at >= 0 &&
+			len(s.archiveEnds) > 0 && at < s.archiveEnds[len(s.archiveEnds)-1]
+	}
 	return !s.closed && s.segmentPublishedLocked(0, s.segForOffsetLocked(at))
 }
 
@@ -22,6 +26,9 @@ func (s *Session) HasBufferedPosition(at time.Duration) bool {
 func (s *Session) ArchiveRangeComplete() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.measuredArchive {
+		return s.archiveEOF
+	}
 	return s.total > 0 && s.segmentPublishedLocked(0, s.total-1)
 }
 
@@ -34,6 +41,15 @@ func (s *Session) ServeSegment(w http.ResponseWriter, r *http.Request, n int) {
 	if n == InitSegment {
 		s.serveInit(w, r, 0)
 		return
+	}
+	if s.measuredArchive {
+		s.mu.Lock()
+		listed := n >= 0 && n < len(s.archiveEnds)
+		s.mu.Unlock()
+		if !listed {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	s.serveSegment(w, r, 0, n)
 }
@@ -146,6 +162,20 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 			s.mu.Unlock()
 			continue
 		}
+		if availability == segmentReady && !s.startupBufferReadyLocked(t, n) {
+			ch := s.changed
+			s.mu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-r.Context().Done():
+				return
+			case <-timeout.C:
+				s.log.Warn("timed out waiting for startup buffer", "segment", n)
+				http.Error(w, "timed out waiting for segment", http.StatusGatewayTimeout)
+				return
+			}
+		}
 		if availability == segmentReady {
 			s.log.Debug("segment ready to send", "segment", n, "track", t, "ready_after", time.Since(waitStart), "restarts", restarts)
 			// The segment is already on disk. A throttle stop still resumes
@@ -204,7 +234,7 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 		// Only the oldest outstanding fetch may move the encoder. A request
 		// for a segment the encoder has already raced to is a buffer fill,
 		// not a seek, and must not abandon the segment the client is on.
-		if !stale && !handoffFetch && !waitTail && s.needsRestartLocked(n) {
+		if !s.measuredArchive && !stale && !handoffFetch && !waitTail && s.needsRestartLocked(n) {
 			if !s.mayMoveEncoderLocked(t, n, tracked) {
 				s.throttleLocked()
 				s.mu.Unlock()
@@ -244,7 +274,7 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 				if s.cur != nil && (n < s.cur.startSeg || n < s.cur.next()) {
 					why = "fetch behind"
 				}
-				if err := s.tryStartRunForLocked(n, s.failures > 0, why); err != nil {
+				if err := s.tryStartRunWithDemandLocked(n, s.failures > 0, why, true); err != nil {
 					s.mu.Unlock()
 					if err == errStartSuperseded {
 						superseded = true
@@ -299,6 +329,30 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 		}
 		stopTimer(dwell)
 	}
+}
+
+// startupBufferReadyLocked holds the first response until a client-specific
+// leading buffer is on disk. Some players accept a slow first segment but give
+// the immediately following request only a few milliseconds; serving segment
+// zero alone guarantees that otherwise-normal wait is canceled by the player.
+func (s *Session) startupBufferReadyLocked(t, n int) bool {
+	if s.startupSegments <= 1 || n != 0 || s.liveInput || s.startupBuffered[t] {
+		return true
+	}
+	want := s.startupSegments
+	if s.total > 0 {
+		want = min(want, s.total)
+	}
+	for i := 0; i < want; i++ {
+		if !s.segmentPublishedLocked(t, i) {
+			return false
+		}
+	}
+	if s.startupBuffered == nil {
+		s.startupBuffered = make(map[int]bool)
+	}
+	s.startupBuffered[t] = true
+	return true
 }
 
 // emptyAliasSize reports whether an in-GOP placeholder segment is written
@@ -665,6 +719,13 @@ func (s *Session) rungDwellLocked(media bool, n int) time.Duration {
 	if r == nil || r.finished || r.stopped || r.err != nil || r.track == s.wantTrack || s.m.opts.rungDwell <= 0 {
 		return 0
 	}
+	// A client with an explicit startup lead has not committed to a rendition
+	// until that rendition's leading segments have been delivered together.
+	// Do not make its first request on a new rendition sit behind the probe
+	// dwell; the startup buffer itself prevents an incomplete handoff.
+	if media && n == 0 && s.startupSegments > 1 && !s.liveInput && !s.startupBuffered[s.wantTrack] {
+		return 0
+	}
 	// The eager base encoder is not yet a player choice. Honor the first
 	// requested rendition immediately, including init-first HLS startup.
 	// A restart increments runSeq, so this cannot excuse repeated probes.
@@ -827,7 +888,7 @@ func (s *Session) serveInit(w http.ResponseWriter, r *http.Request, t int) {
 				if start < 0 {
 					start = 0
 				}
-				if err := s.tryStartRunForLocked(start, s.failures > 0, "rendition init"); err != nil {
+				if err := s.tryStartRunWithDemandLocked(start, s.failures > 0, "rendition init", true); err != nil {
 					s.mu.Unlock()
 					if err == errStartSuperseded {
 						superseded = true

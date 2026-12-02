@@ -512,7 +512,13 @@ func (c *Client) ResolveTorrent(ctx context.Context, r core.Release) (core.Relea
 	return out, err
 }
 
-func (c *Client) resolveTorrentCached(ctx context.Context, r core.Release) (core.Release, bool, error) {
+func (c *Client) resolveTorrentCached(ctx context.Context, r core.Release) (out core.Release, cached bool, err error) {
+	defer func() {
+		if err == nil {
+			// A .torrent can show that a release is private.
+			core.NotePrivate(ctx, []core.Release{out})
+		}
+	}()
 	if known, ok := knownTorrent(r); ok {
 		return known, true, nil
 	}

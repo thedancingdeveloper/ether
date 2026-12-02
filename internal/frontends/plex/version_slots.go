@@ -154,6 +154,7 @@ func (s *Server) slotMedia(ctx context.Context, pr *Request, t *frontend.Title, 
 		}
 	}
 	out := make([]model.Media, 0, len(versions))
+	usedLabels := make(map[string]bool, len(versions))
 	caps := s.clientCapsForKey(pr, t.Key)
 	stored := selection{}
 	if streams {
@@ -228,6 +229,7 @@ func (s *Server) slotMedia(ctx context.Context, pr *Request, t *frontend.Title, 
 				*selectedChapterMedia = v.Info
 			}
 		}
+		reserveMediaTitle(&m, usedLabels)
 		out = append(out, m)
 	}
 	// A settings list is issued only by detail/queue. Hubs and batch lookups

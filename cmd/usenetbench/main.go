@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -122,6 +123,10 @@ func serve(ctx context.Context, args []string, out, errout io.Writer) error {
 	if *files < 1 || *files > 64 {
 		return errors.New("invalid -files (1..64)")
 	}
+	const maxTotalFixtureMiB = 2048
+	if *size**files > maxTotalFixtureMiB {
+		return fmt.Errorf("total fixture size %d MiB exceeds %d MiB limit (-size-mib %d * -files %d)", *size**files, maxTotalFixtureMiB, *size, *files)
+	}
 	if *files > 1 && *scenario != "clean" && *scenario != "delay" {
 		return errors.New("-files > 1 supports only the clean and delay scenarios")
 	}
@@ -209,7 +214,6 @@ func serve(ctx context.Context, args []string, out, errout io.Writer) error {
 	}
 	if *files > 1 {
 		m.Streams = append(m.Streams, streamFile{File: m.File, NZB: m.NZB, Size: m.Size, SHA256: m.SHA256})
-		payload = nil
 		for i := 1; i < *files; i++ {
 			extra := fixtureDataSeed(*size<<20, uint64(i))
 			extraSum := sha256.Sum256(extra)
@@ -282,12 +286,13 @@ func download(ctx context.Context, args []string, out, errout io.Writer) error {
 	streams := fs.Int("streams", 0, "concurrent engine readers sharing one engine and fetcher (0 = off; needs a fixture served with -files >= N)")
 	streamMbit := fs.Float64("stream-mbit", 80, "per-stream playback pace in Mbit/s for -streams (0 = read as fast as possible)")
 	streamBuffer := fs.Duration("stream-buffer", 4*time.Second, "player buffer for -streams: how far a paced reader may run ahead of its playhead")
+	playbackReadAhead := fs.Duration("playback-read-ahead", 5*time.Minute, "engine playback read-ahead window backed by a temporary disk segment cache (0 = off)")
 	readKiB := fs.Int("read-kib", 4096, "ReadAt size in KiB (1..65536)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *streams < 0 || *streams > 64 || *streamMbit < 0 || *streamBuffer < 0 || *readKiB < 1 || *readKiB > 65536 {
-		return errors.New("invalid streams/stream-mbit/stream-buffer/read-kib")
+	if *streams < 0 || *streams > 64 || math.IsNaN(*streamMbit) || math.IsInf(*streamMbit, 0) || *streamMbit < 0 || *streamBuffer < 0 || *playbackReadAhead < 0 || *readKiB < 1 || *readKiB > 65536 {
+		return errors.New("invalid streams/stream-mbit/stream-buffer/playback-read-ahead/read-kib")
 	}
 	if *streams > 0 && *output == "" {
 		*output = os.DevNull
@@ -316,7 +321,7 @@ func download(ctx context.Context, args []string, out, errout io.Writer) error {
 	if *streams > 0 {
 		cfg := streamsConfig{
 			Streams: *streams, PaceBytesPerSecond: *streamMbit * 1e6 / 8, Buffer: *streamBuffer, ReadSize: *readKiB << 10,
-			Options: stream.Options{ReadParallel: *workers, ReadAheadParallel: *readAheadWorkers, HotBufferBytes: *hotMiB << 20, ReadAheadMax: *readAheadMiB << 20, ReadTimeout: *timeout},
+			Options: stream.Options{ReadParallel: *workers, ReadAheadParallel: *readAheadWorkers, HotBufferBytes: *hotMiB << 20, ReadAheadMax: *readAheadMiB << 20, PlaybackReadAhead: *playbackReadAhead, ReadTimeout: *timeout},
 		}
 		ctx, cancel := context.WithTimeout(ctx, *timeout)
 		defer cancel()

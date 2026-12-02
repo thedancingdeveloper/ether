@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 )
 
@@ -13,7 +14,7 @@ import (
 // not hide a complete descriptor already persisted by an earlier play.
 func (s *Service) reusablePayload(ctx context.Context, rel core.Release) (Payload, bool) {
 	p, ok := s.storedPayload(ctx, payloadKey(rel))
-	if !ok || p.ReleaseID != rel.ID {
+	if !ok || p.ReleaseID != rel.ID || (p.Kind == config.DebridDebridge && !s.fresh(p)) {
 		return Payload{}, false
 	}
 	e := s.entryByID(p.Provider)

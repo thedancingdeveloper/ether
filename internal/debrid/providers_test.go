@@ -892,7 +892,8 @@ func TestPremiumizeUncached(t *testing.T) {
 
 func TestNewProviderAndErrorsNeverLeakKeys(t *testing.T) {
 	for _, kind := range config.DebridKinds {
-		p, err := NewProvider(config.DebridProvider{Kind: kind, APIKey: "k"}, ProviderOptions{})
+		// BaseURL is only read by kinds with an operator-chosen endpoint.
+		p, err := NewProvider(config.DebridProvider{Kind: kind, APIKey: "k", BaseURL: "https://example.test"}, ProviderOptions{})
 		if err != nil || p.Kind() != kind {
 			t.Fatalf("%s: %v", kind, err)
 		}

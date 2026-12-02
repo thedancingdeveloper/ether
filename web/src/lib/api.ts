@@ -201,6 +201,8 @@ export const MAX_BULK_COLLECTIONS = 500;
 export type CollectionBulkResult =
   { id: string; ok: true } | { id: string; ok: false; reason: string };
 
+export const CONFIG_SAVE_FAILURE = "ether:config-save-failure";
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -298,6 +300,13 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     const error = new ApiError(res.status, errCode, errMsg, fields);
     error.phase = errObj?.phase;
     error.body = data;
+    if (
+      fields?.length &&
+      /^(PUT|PATCH)$/.test(init.method ?? "") &&
+      /^\/config(?:\/|$)/.test(path)
+    ) {
+      window.dispatchEvent(new CustomEvent(CONFIG_SAVE_FAILURE, { detail: error }));
+    }
     throw error;
   }
   return data as T;
@@ -383,6 +392,7 @@ export type TestFn = () => Promise<TestResult>;
 
 export const api = {
   // ---- Bootstrap, sign-in, setup -----------------------------------------
+  redeemSetupCode: (code: string) => post<{ ok: boolean }>("/setup/code", { code }),
   bootstrap: () => apiFetch<Bootstrap>("/bootstrap"),
   localSignIn: (username: string, password: string) =>
     post<{ token: string }>("/auth/local", { username, password }),
@@ -424,7 +434,23 @@ export const api = {
   putConfig: async (config: EtherConfig) =>
     (await put<{ config: EtherConfig }>("/config", config)).config,
   getSection: <T>(section: string) =>
-    apiFetch<{ section: string; value: T; defaultUserAgent?: string }>(`/config/${section}`),
+    apiFetch<{
+      section: string;
+      value: T;
+      defaultUserAgent?: string;
+      warnings?: FieldError[];
+      environment?: {
+        releaseBlocklistUrls?: boolean;
+        operatorReleaseBlocklistUrls?: string[] | null;
+        releaseHealthHubUrl?: boolean;
+        operatorReleaseHealthHubUrl?: string;
+        operatorReleaseHealthDefaults?: {
+          lookup: boolean;
+          report: boolean;
+          playEvents: boolean;
+        } | null;
+      };
+    }>(`/config/${section}`),
   putSection: (section: string, value: unknown) =>
     put<{ section: string; value: unknown }>(`/config/${section}`, value),
 
@@ -462,6 +488,8 @@ export const api = {
   testProviderSpeed: (kind: "usenet" | "debrid", id: string, signal?: AbortSignal) =>
     post<ProviderSpeedResult>(`/test/${kind}/${encodeURIComponent(id)}/speed`, {}, signal),
   testUsenet: (p: UsenetProvider) => post<TestResult>("/test/usenet", p),
+  setupPreset: (id: string) =>
+    apiFetch<{ name: string; url: string }>(`/setup/presets/${encodeURIComponent(id)}`),
   testIndexer: (ix: Indexer) => post<TestResult>("/test/indexer", ix),
   previewIndexer: (req: IndexerPreviewRequest) => post<RequestPreview>("/indexer/preview", req),
   testIndexerIdentity: (indexerId: string, rules?: IdentityRule[]) =>
@@ -492,6 +520,8 @@ export const api = {
       publishedError?: string;
       remoteAccess?: boolean;
       proxyEnabled?: boolean;
+      plexTvIp?: string;
+      plexTvError?: string;
     }>("/outbound/check", cfg),
 
   // ---- Built-in indexer sites ------------------------------------------------------
@@ -750,6 +780,8 @@ export const api = {
       headers: { "If-Match": String(page.revision) },
     }),
   resetPage: (key: PageKey) => apiFetch<PageDoc>(`${pagePath(key)}`, { method: "DELETE" }),
+  /** The page's default rows (Reset to default); nothing is saved. */
+  pageTemplate: (key: PageKey) => apiFetch<RowPage>(`${pagePath(key)}/template`),
   pageSources: (key: PageKey, signal?: AbortSignal) =>
     apiFetch<SourcesDoc>(`${pagePath(key)}/sources`, { signal }).then((doc) => ({
       ...doc,
@@ -867,6 +899,7 @@ export function newId(prefix: string): string {
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 401) return t("Your session has expired. Sign in again.");
+    if (err.code === "operator_policy") return t("Disabled by operator policy");
     if (err.code === "plex_required")
       return t("Create an owner account, or connect Plex, before finishing.");
     return err.message;

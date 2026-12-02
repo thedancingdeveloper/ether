@@ -192,9 +192,9 @@ func (p *pool) applySize() (int, bool) {
 	p.resizeMu.Lock()
 	defer p.resizeMu.Unlock()
 	p.mu.Lock()
-	n := p.effectiveLocked()
+	n, fraction := p.effectiveLocked(), p.prefetchFraction
 	p.mu.Unlock()
-	return n, p.sem.setSize(n, p.o.PrefetchFraction)
+	return n, p.sem.setSize(n, fraction)
 }
 
 // noteClose records that Ether closed n of this pool's sockets.

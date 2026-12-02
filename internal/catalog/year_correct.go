@@ -12,6 +12,32 @@ import (
 	"github.com/braedonsaunders/ether/internal/tmdb"
 )
 
+func init() {
+	store.Register("catalog", 88, digitalMovieYearMigration(store.SQLite))
+	store.RegisterDialect("catalog", 88, store.Postgres, digitalMovieYearMigration(store.Postgres))
+}
+
+func movieYearSQL(d store.Dialect, column string) string {
+	if d == store.Postgres {
+		return `CAST(EXTRACT(YEAR FROM (to_timestamp(` + column + `) AT TIME ZONE 'UTC')) AS INTEGER)`
+	}
+	return `CAST(strftime('%Y', ` + column + `, 'unixepoch') AS INTEGER)`
+}
+
+// Detailed titles already hold their digital dates. Repair those years on
+// upgrade, including settled titles that would not refetch their details.
+func digitalMovieYearMigration(d store.Dialect) string {
+	return `WITH debut AS (
+ SELECT key, MIN(released_ts) AS ts FROM catalog_home_release_dates WHERE kind=4 GROUP BY key
+)
+UPDATE catalog_titles SET year=` + movieYearSQL(d, "debut.ts") + `, year_source='digital'
+FROM debut
+WHERE catalog_titles.key=debut.key AND type='movie' AND tmdb_id>0 AND detail=1 AND manual_type=''
+ AND (catalog_titles.released_ts=0 OR debut.ts<catalog_titles.released_ts)
+ AND (year=0 OR year>` + movieYearSQL(d, "debut.ts") + `)
+ AND NOT EXISTS (SELECT 1 FROM catalog_title_overrides WHERE key=catalog_titles.key AND field='year');`
+}
+
 const (
 	yearRetryAfter = 6 * time.Hour
 	// yearFetchRate is how many candidate movies the sweep starts per second.
@@ -254,19 +280,14 @@ func (c *Catalog) rederiveStoredMovieYears(ctx context.Context) (int, error) {
 	if perr == nil && pending == 0 {
 		return 0, nil
 	}
-	yearOf := func(column string) string {
-		if store.DialectOf(c.db) == store.Postgres {
-			return `CAST(EXTRACT(YEAR FROM (to_timestamp(` + column + `) AT TIME ZONE 'UTC')) AS INTEGER)`
-		}
-		return `CAST(strftime('%Y', ` + column + `, 'unixepoch') AS INTEGER)`
-	}
+	dialect := store.DialectOf(c.db)
 	total := 0
-	n, err := c.updateMovieYearsChunked(ctx, pending, `UPDATE catalog_titles SET primary_released_ts=released_ts, year=`+yearOf("released_ts")+`, year_source=? WHERE type='movie' AND year_source='' AND detail=0 AND released_ts<>0 AND NOT EXISTS (SELECT 1 FROM catalog_title_overrides WHERE key=catalog_titles.key AND field='year')`, yearSourcePrimary)
+	n, err := c.updateMovieYearsChunked(ctx, pending, `UPDATE catalog_titles SET primary_released_ts=released_ts, year=`+movieYearSQL(dialect, "released_ts")+`, year_source=? WHERE type='movie' AND year_source='' AND detail=0 AND released_ts<>0 AND NOT EXISTS (SELECT 1 FROM catalog_title_overrides WHERE key=catalog_titles.key AND field='year')`, yearSourcePrimary)
 	if err != nil {
 		return 0, err
 	}
 	total += int(n)
-	n, err = c.updateMovieYearsChunked(ctx, pending, `UPDATE catalog_titles SET year=`+yearOf("primary_released_ts")+`, year_source=? WHERE type='movie' AND year_source='' AND primary_released_ts<>0 AND NOT EXISTS (SELECT 1 FROM catalog_title_overrides WHERE key=catalog_titles.key AND field='year')`, yearSourcePrimary)
+	n, err = c.updateMovieYearsChunked(ctx, pending, `UPDATE catalog_titles SET year=`+movieYearSQL(dialect, "primary_released_ts")+`, year_source=? WHERE type='movie' AND year_source='' AND primary_released_ts<>0 AND NOT EXISTS (SELECT 1 FROM catalog_title_overrides WHERE key=catalog_titles.key AND field='year')`, yearSourcePrimary)
 	if err != nil {
 		return total, err
 	}

@@ -660,6 +660,7 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 			return 0, core.ErrNotAvailable, nil
 		}
 		var requestDone, inputDone func()
+		var inputCtx context.Context
 		if tracker != nil {
 			var ok bool
 			requestDone, ok = tracker.Begin()
@@ -670,7 +671,7 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 		}
 		if input != nil {
 			var ok bool
-			inputDone, ok = input.begin(g)
+			inputCtx, inputDone, ok = input.begin(g)
 			if !ok {
 				<-readProducers
 				if requestDone != nil {
@@ -679,7 +680,18 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 				return 0, errRetired, nil
 			}
 		}
+		var stopInputCancel func() bool
+		if inputCtx != nil {
+			readCtx, cancel := context.WithCancel(ctx)
+			stop := context.AfterFunc(inputCtx, cancel)
+			defer cancel()
+			stopInputCancel = stop
+			ctx = readCtx
+		}
 		retired = func() {
+			if stopInputCancel != nil {
+				stopInputCancel()
+			}
 			<-readProducers
 			if requestDone != nil {
 				requestDone()

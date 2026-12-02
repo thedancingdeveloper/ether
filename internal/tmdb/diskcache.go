@@ -19,8 +19,8 @@ import (
 // usage strictly bounded without background sweeping or storing raw URLs (or
 // api_key) on disk. A slot collision simply overwrites the older entry.
 const (
-	defaultDiskCacheSlots    = 16384
-	defaultDiskCacheMaxEntry = 1 << 20 // 1 MiB compressed per entry
+	defaultDiskCacheSlots    = 2048
+	defaultDiskCacheMaxEntry = 256 << 10 // 256 KiB compressed per entry; 512 MiB total
 	maxDiskRecordBytes       = (32 << 20) + 4096
 )
 

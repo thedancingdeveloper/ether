@@ -451,13 +451,19 @@ func TestMediaHandlerRangeReplicas(t *testing.T) {
 					http.ServeContent(w, r, "media.bin", modified, bytes.NewReader(payload[:size]))
 				}
 			}
-			probe := httptest.NewServer(serve(tc.probeETag, len(payload)))
-			defer probe.Close()
 			replica := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				replicaReads.Add(1)
 				serve(tc.replicaETag, tc.replicaSize)(w, r)
 			}))
 			defer replica.Close()
+			probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Range") != "bytes=0-511" {
+					http.Redirect(w, r, replica.URL+"/media.bin", http.StatusFound)
+					return
+				}
+				serve(tc.probeETag, len(payload))(w, r)
+			}))
+			defer probe.Close()
 			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				target := replica.URL
 				if r.Header.Get("Range") == "bytes=0-511" {

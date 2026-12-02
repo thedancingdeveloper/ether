@@ -488,6 +488,8 @@ type Host struct {
 	// Support is an owner-initiated, bounded capture; nil disables recording.
 	Support            *diagnostics.Recorder
 	Experience         Experience
+	ReleaseCalendar    ReleaseCalendar
+	EpisodeAlerts      EpisodeAlerts
 	ViewerCapabilities ViewerCapabilitiesFunc
 	ViewerPolicy       ViewerPolicy
 	ViewerAdmin        ViewerAdmin
@@ -536,7 +538,10 @@ type Host struct {
 	// HomeInvalidation subscribes a mounted frontend to committed state changes
 	// that invalidate a viewer's home screen.
 	HomeInvalidation HomeInvalidationSubscriber
-	Tickets          Tickets
+	// ConnectionKey is the host secret for scoping saved measurements to a
+	// network path without storing the client address.
+	ConnectionKey []byte
+	Tickets       Tickets
 	// WatchParty is the shared Silo and Jellyfin room. Nil leaves both off.
 	WatchParty WatchParty
 	Images     Images
@@ -633,6 +638,7 @@ type Host struct {
 	LineupBoundary     func(context.Context, time.Time) (time.Time, error)
 	ObserveLineupBuild func(context.Context, func(context.Context) error) error
 	PageFreshness      func() PageFreshness
+	ProfileRowPages    ProfileRowPages
 	// CacheDir is a node-local directory this frontend alone may fill with
 	// files it can regenerate. It may be emptied between mounts. Empty
 	// disables on-disk caches.
@@ -642,6 +648,10 @@ type Host struct {
 	// mounts: a completed download must survive restarts. Empty disables
 	// runtime client downloads.
 	ClientsDir string
+	// ClientsDirReadOnly is true when ClientsDir comes from a read-only
+	// environment directory (ETHER_CLIENTS_DIR) and runtime downloads must be
+	// disabled.
+	ClientsDirReadOnly bool
 	// PersonalHomes keeps the last personalized library list so the first
 	// UserViews after a restart can include it. Nil keeps that list in memory.
 	PersonalHomes PersonalHomeStore

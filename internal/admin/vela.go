@@ -84,6 +84,10 @@ func (h *Handler) velaRoutes(api func(string, http.HandlerFunc)) {
 				err = m.Rollback(r.Context())
 			}
 			if err != nil {
+				if errors.Is(err, veladist.ErrManagedByEnvironment) {
+					writeError(w, http.StatusForbidden, "managed_by_environment", err.Error())
+					return
+				}
 				writeError(w, 409, "vela_action_failed", err.Error())
 				return
 			}

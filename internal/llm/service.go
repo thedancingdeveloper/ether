@@ -558,15 +558,16 @@ func (s *Service) UpdateConfig(cfg config.LLM) {
 	if s == nil || s.client == nil {
 		return
 	}
+	eff := cfg.Effective()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.client.mu.RLock()
-	same := s.client.cfg == cfg
+	same := s.client.cfg == eff
 	s.client.mu.RUnlock()
 	if same {
 		return
 	}
-	s.client.UpdateConfig(cfg)
+	s.client.UpdateConfig(eff)
 	s.generation++
 	s.cache = map[string]*cacheEntry{}
 	s.flights = map[string]chan struct{}{}

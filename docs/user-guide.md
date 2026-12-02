@@ -96,9 +96,15 @@ release Ether picks for the device, followed by each ranked release named by
 its resolution, source, codec/HDR, audio and size, such as
 `2160p WEB-DL HEVC DV · TrueHD 7.1 · 18.4 GB`. Picking a version plays exactly
 that release. **Auto** avoids a video transcode when another release can play
-directly or remux for the device, trying up to three next-ranked releases
-before it accepts a video transcode; an audio-only conversion does not count
-as a reason to switch.
+directly or remux for the device. **Playback › Device › Automatic playback**
+controls how much weight that device fit receives: **Prefer** is the default,
+**Strongly prefer** gives it more weight, and **Only when possible** excludes
+device-incompatible releases when a compatible release exists. These modes
+judge codec, HDR, resolution and container support; they do not override an
+owner quality rule or app bandwidth preset, so Auto can keep the owner's
+preferred source and convert it to meet those limits. When video encoding is
+unavailable, Auto always requires a source whose video can be copied. An
+audio-only conversion does not count as a reason to switch.
 
 Jellyfin library rows list the same menu: **Auto**, then each version set under
 **Releases › Profiles › Version menu** (by default one same-quality version).
@@ -206,6 +212,18 @@ provider API key.
    need it.
 2. Under **Sources › Debrid**, add your debrid account with its API key and use
    **Test** to check it. Lower priority numbers are tried first.
+
+The list of services comes from the server, so it always matches the build
+you run. **Debridge** (a debrid aggregator that serves your own underlying
+debrid accounts from one endpoint) also asks for a **Service address**: the
+base URL of your Debridge service, with your token as the API key. In
+`config.json` that is the `baseUrl` field of a `debrid.providers` entry; it
+is required for `kind: "debridge"` and ignored by other services. When a
+provider cannot say whether a torrent is cached (a degraded or transient
+answer), Ether treats that as *unknown* — the release is skipped for now,
+never marked as uncached — and a provider that gives a cache answer a
+lifetime (`ttl_seconds`) bounds how long Ether remembers it; `0` means the
+answer is used once and not remembered at all.
 
 Without an enabled debrid account, torrent results are ignored. Ether streams
 the file over HTTPS from your debrid service; it never joins a torrent swarm and
@@ -577,6 +595,8 @@ what you want to change:
 | Set up poster providers | **Integrations** |
 | Pick the poster source | **Metadata › Artwork** |
 | Trust a reverse proxy | **Apps › Overview › Away from home › Reverse proxy** (or `ETHER_TRUSTED_PROXIES`, which then replaces that list) |
+| Publish one public address from behind a proxy | Set `ETHER_PUBLIC_URL` (for example `https://alice.example.com:443`); **Apps › Overview › Away from home** then shows it read-only and Ether publishes only it to Plex |
+| Configure a language model | **Integrations › Language model** (shows **Built in** if supplied by `ETHER_AI_*` on an untouched instance; owner changes persist) |
 
 Activity history has one row per viewing. Opens of the same title by the
 same viewer and device within five minutes of each other (probes, a decision
@@ -669,6 +689,10 @@ file under these names:
 - `usenet.minIdle`: warm provider connections kept ready for playback.
 - `usenet.loadMode`: `inOrder` (default) or `balanced`; see
   [Source interruptions](#source-interruptions).
+- `usenet.readAheadParallel`, `usenet.readParallel`, `usenet.prefetchParallel`
+  and `usenet.prefetchSharePercent`: how many articles a stream downloads at
+  once (0 keeps the default). They apply to one computer; see
+  [Usenet streaming speed](#usenet-streaming-speed).
 
 Preview thumbnails appear while a title plays and fill in as playback
 progresses.
@@ -894,10 +918,25 @@ log says what changed.
   Below the search are the releases you pinned. An applicable owner pin selects
   the release for ordinary playback, even when a quality profile would rank it
   lower. Ether still checks that the source is usable and can serve the requested
-  title or episode. If the pinned release fails its health check, Auto playback
-  stops and the pin shows the reason. Choose **Play Version** to play a different
-  release once, or remove the pin to restore automatic selection. Offline downloads
-  use their own profile.
+  title or episode. Each pin has a mode, chosen when you save it and shown in the
+  list:
+
+  - **Strict** (the default): if the pinned release fails its health check or
+    can't be used, Auto playback stops and the pin shows the reason.
+  - **Prefer, with fallback**: Auto tries the pinned release first. If it can't
+    be used, Ether plays the next best release as if there were no pin. The
+    list shows the last reason the preferred release could not be used. A
+    session that fell back stays on its fallback; once Ether's short memory of
+    the failure expires, the next play tries the pinned release again. Version
+    menus mark the pinned release only while it is the one Auto would play. Only
+    a strict pin sends the "pin unhealthy" event, so flows that remove dead pins
+    and pin alerts leave a preference in place.
+
+  Choose **Play Version** to play a different release once, or remove the pin to
+  restore automatic selection. A viewer's own remembered version choice comes
+  before either mode. Offline downloads use their own profile.
+  The [owner release pins API](protocols/owner-release-pins.md) documents the
+  pin modes for console integrations.
 - **Blocklist** lists releases Ether will not pick: ones that failed health
   checks or broke during playback, and ones you blocked. Filter by title or
   source; unblocking a release has it checked again the next time it is a
@@ -1282,6 +1321,144 @@ headers. Provider outages and timeouts are retriable and do not permanently mark
 a release bad. Different cuts of a title can still skip or repeat a short section
 when Ether maps the playback timestamp.
 
+### Usenet release health
+
+Open **Sources › Usenet › Usenet release health**. Leave the URLs empty and
+the three switches off to use Ether's local release checks alone. These options
+apply to Usenet playback, including alternate releases.
+
+**Release blocklist URLs** accepts up to eight trusted HTTP(S) URLs, one per
+line. Ether refreshes at startup, when URLs change, and every five minutes in
+the background. Each fetch has a five-second deadline and an 8 MiB limit on
+the response and on decoded NDJSON. Plain NDJSON and gzip artifacts are
+supported, including hub exports with `?format=native&gz=true`. ETag and Last-Modified validators avoid reprocessing unchanged
+lists. Failed refreshes retain the last usable list in memory. Removing a URL
+stops applying that subscription immediately.
+
+- **AIOStreams native NDJSON** starts with
+  `{"blocklist":1,"updated":<unix seconds>}`. Each subsequent line has a
+  release key in `k`, a verdict in `v`, an observation count in `n`, a timestamp
+  in `at`, and an optional list of provider scopes in `bk`. Ether uses the
+  Usenet keys `wd1` and `nh1` and recognizes `dead`, `defective`, `fake`,
+  and `mislabeled`. An `nd1` key is also accepted from a health service that
+  exports it. [AIOStreams interchange codec](https://github.com/Viren070/AIOStreams/blob/eead34bcd01d91bdb48fd6ef52e352f5096f3520/packages/core/src/release-blocklist/io.ts)
+- **Warden NDJSON** starts with `{"warden":1,"updated":<unix seconds>}`. Its
+  rows contain `fp` (a `wd1` key), `bk` (provider scopes), `deadAt` (Unix
+  seconds) and `n` (count). These rows all mean `dead`. [Warden export implementation](https://github.com/qooode/nzbdavex/blob/ecae3f1/backend/Services/WardenStore.cs)
+
+A `dead` row without scopes applies to every provider. A scoped row applies
+only if it covers all enabled providers, including backfill. A scope can be a
+host name, domain suffix, or the configured Backbone name. Other verdicts
+describe the release itself. Search digests are matched before grabbing the
+NZB. The content digest is matched as soon as the NZB is available.
+
+Set **Release health hub URL** to the base address of a trusted service. The
+two hub switches are independent. They start off unless your operator sets
+different defaults. Your saved choices take precedence. Both switches send
+one-way digests and enabled Usenet provider hostnames. Reports also send the
+outcome and time.
+The hub receives no titles, credentials, indexer URLs, NZBs or message IDs.
+These stable digests can link attempts for the same release across instances.
+
+- **Look up releases before playback** sends a JSON POST to
+  `/api/v1/health/lookup` with `keys` and `hosts`. Ether looks up search keys
+  with the UTC post day and the days on either side, then checks the content
+  digest once the NZB is available. The hub returns a `results` map keyed by
+  digest. Each entry has a `status` of `ok`, `dead` or `unplayable` and may
+  have a null timestamp. Ether skips `unplayable` releases and uses `dead`
+  only when the response has `complete: true`. Each stage shares a 200 ms
+  window across candidates and continues on timeout, bad response or overload.
+- **Report confirmed outcomes to the hub** queues a JSON POST to
+  `/api/v1/health/observations`. An observation includes `keys` and `at`
+  (Unix seconds). `ok` and `missing` require provider host evidence.
+  `missing` requires definitive absence across the configured hosts and a
+  post at least 48 hours old. `defect` covers a release confirmed encrypted
+  or without a playable file and can include a short reason. An observation
+  without an outcome links keys for the same release. Authentication failures,
+  quota or connection limits, timeouts and busy servers are excluded.
+  Reports run in a bounded background queue with a two-second POST deadline.
+
+`wd1` uses the first 16 bytes of SHA-256 over the decimal size, trimmed
+lowercase poster, and Unix day number joined with `|`. It prefers a positive
+enclosure length over the indexer's size attribute. The size must be a
+positive integer no larger than 2^53 − 1. An unknown date uses day zero.
+At least a poster or date is required. `nh1` uses SHA-1 over the decoded
+segment message IDs. Each ID is trimmed, has one surrounding angle bracket
+on each side removed if present, and retains its case. Ether de-duplicates
+IDs across the complete NZB, sorts them by code point, and hashes them with
+one LF after each. `nd1` uses the first 16 bytes of SHA-256 over the canonical
+release name, a `|`, and the UTC date as `YYYY-MM-DD`. Ether lowercases the
+name, replaces filename-forbidden characters with spaces, collapses runs of
+whitespace and dots to single dots, strips edge dots, then removes one trailing
+`.nzb` and strips edge dots again. Reports use only the exact UTC post day.
+
+**Publish release play outcomes to Flows** enables the
+`playback.release.outcome` trigger independently of the hub. Its payload
+contains `keys`, the provider `host`, the `outcome` and `msgids`. A successful
+source open uses a provider verified at open or by a recent playback check
+of that NZB. Conclusive failed playback checks can also emit an outcome.
+The complete message ID list hashes to the payload's `nh1`. A Flow can store
+these IDs or forward them. To forward the payload to your own endpoint, add
+an **HTTP webhook** action and use `{{ payload | json }}` as its body. The
+action accepts up to 16 MiB for this event type.
+
+Operator feed URLs appear read-only. You can add feeds if your operator
+allows it. An operator-supplied hub URL is read-only and uses the same lookup
+and reporting switches. See [Hosting](hosting.md#usenet-release-health) for
+the deployment settings.
+
+
+### Usenet streaming speed
+
+Ether streams a Usenet release by downloading its articles (pieces of about
+700 KB) while you watch. Each article being downloaded holds one connection to
+a provider and usually arrives at 1–3 MB/s, so a stream's speed is roughly the
+number of articles it downloads at once times that. **Sources › Usenet ›
+Streaming speed** sets those numbers for this computer: pick a profile, or open
+**More options** to set each number yourself (the profile then shows as
+**Custom**). Changes apply at once, without a restart, and each setting at 0
+keeps the built-in default.
+
+| Setting | Config key | Default | What it does |
+|---|---|---|---|
+| Read-ahead per stream | `readAheadParallel` | 8 (1–64) | Articles fetched at once just ahead of each viewer. Ether raises it by itself, up to 64, when a high-bitrate title needs more, and shares the connections fairly between streams. |
+| Articles per read | `readParallel` | 16 (1–64) | Articles one read waits on: the start of a title, a seek into a part that is not downloaded yet, and probing a release. |
+| Buffer fill per stream | `prefetchParallel` | 4 (1–32) | Articles fetched at once to fill the buffer set by **Cache › Read ahead while playing** and to warm the next episode. Filling the buffer uses at most half of the stream's current read-ahead (normally *Read-ahead per stream*), so raise both together. |
+| Background share | `prefetchSharePercent` | 25 (5–90) | The share of each provider's connections that buffer filling and other background downloads may hold at once. Viewers' reads always go first. |
+
+**Standard (the defaults) is recommended for most homes**: lines up to about
+300 Mbit/s and 20–50 connections in total. The **Fast connection** profile
+(32 read-ahead, 32 per read, 16 buffer fill, 50 % background share) suits a
+gigabit line with 100 or more connections across your accounts that no other
+downloader uses.
+
+With the defaults the buffer fills in batches of up to 64 MB, each finished
+before the next starts. Once *Read-ahead per stream* or *Buffer fill per
+stream* is raised it fills continuously instead: a slow article holds up only
+its own few megabytes while the other fetches carry on. Either way, after a
+seek the buffer fill drops the fetches ahead of the old position as soon as
+playback carries on at the new one.
+
+When to change them:
+
+- **Raise** them when a stream starts or seeks slowly, or the buffer fills
+  slowly, while your line is mostly idle (compare with a downloader such as
+  SABnzbd on the same accounts). A 1 Gbit/s line carries about 110 MB/s,
+  which takes roughly 40–100 articles at once across all streams.
+- **Lower** them when the accounts have few connections, when a provider
+  reports too many connections, or when other devices or a downloader need the
+  bandwidth. As a rule, *Read-ahead per stream* times the number of people
+  watching at once should stay below the total connections of your accounts.
+  When several people watch at once and the line is full, buffer filling
+  shares the bandwidth with a seek, so the first seconds after a seek can take
+  longer than with Standard.
+- **Background share** can go up to 50–90 % when Ether is the only app using
+  the accounts, and should stay at 25 % or lower when a downloader shares them.
+
+In a cluster these settings are per computer, so a node on a slower line can
+keep lower values; each node still only uses its share of every account's
+connections.
+
 ## Cache management
 
 **Streaming › Cache** controls media retention, opening and resume warming, and an
@@ -1361,6 +1538,13 @@ The TheTVDB card under **Integrations › Catalogues** takes a TheTVDB API key.
 When the `ETHER_TVDB_API_KEY` environment variable sets the key, the card is on,
 its key field is read-only, and it can't be switched off from the console;
 unset the variable to manage the key there again.
+
+Under **Integrations › Language model**, Ether can start with a **Built in**
+language model when the host provides `ETHER_AI_BASE_URL` and `ETHER_AI_MODEL`
+(and optionally `ETHER_AI_API_KEY` or `ETHER_AI_API_KEY_FILE`) on an untouched
+instance. You remain in control: turning the language model off, choosing your
+own provider or clearing the settings overrides the default and persists across
+restarts and backup restores.
 
 ## Add a title by hand
 

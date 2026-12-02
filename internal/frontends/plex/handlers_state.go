@@ -853,6 +853,19 @@ func (s *Server) setTermination(tid, reason string) {
 	s.terms[tid] = termination{reason: reason, at: s.now()}
 }
 
+// clearAttemptTermination drops a failed attempt's undelivered reason when
+// the same player starts a new playback. Plex for Roku keeps one session
+// identifier for the whole app run and sends no timeline after a failed
+// decision, so the stale reason would otherwise end the next title on its
+// first timeline. An owner kill outlives new attempts until its TTL.
+func (s *Server) clearAttemptTermination(tid string) {
+	s.termMu.Lock()
+	defer s.termMu.Unlock()
+	if t, ok := s.terms[tid]; ok && !t.ownerKill {
+		delete(s.terms, tid)
+	}
+}
+
 func (s *Server) takeTermination(tid string) (string, bool) {
 	s.termMu.Lock()
 	defer s.termMu.Unlock()

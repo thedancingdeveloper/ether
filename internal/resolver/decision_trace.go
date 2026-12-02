@@ -145,6 +145,8 @@ func (s *Service) logPlayDecision(tr Trace) {
 	}
 	candidates := make([]readiness, 0, len(tr.Candidates))
 	why := tr.Err
+	var devicePreference string
+	videoEncodeRejected := false
 	for _, c := range tr.Candidates {
 		state := "not_checked"
 		switch {
@@ -156,7 +158,9 @@ func (s *Service) logPlayDecision(tr Trace) {
 			state = "checking"
 		}
 		candidates = append(candidates, readiness{c.ReleaseID, state, c.Reason})
+		videoEncodeRejected = videoEncodeRejected || (c.Rejected && c.Reason == ReasonNeedsVideoTranscode)
 		if c.ReleaseID == tr.Winner {
+			devicePreference = c.DevicePreference
 			why = c.Route
 			if why == "" {
 				why = c.Reason
@@ -166,7 +170,10 @@ func (s *Service) logPlayDecision(tr Trace) {
 			}
 		}
 	}
-	s.log.Info("resolver: play decision", "key", tr.TitleKey, "considered", len(candidates), "candidates", candidates, "chosen", tr.Winner, "why", why, "time_to_decision", tr.TotalDuration, "failover", tr.Failover)
+	if devicePreference == "" && tr.Winner != "" && videoEncodeRejected {
+		devicePreference = "video-encode candidates were ineligible"
+	}
+	s.log.Info("resolver: play decision", "key", tr.TitleKey, "considered", len(candidates), "candidates", candidates, "chosen", tr.Winner, "why", why, "device_preference", devicePreference, "time_to_decision", tr.TotalDuration, "failover", tr.Failover)
 }
 
 func summarizeDiscovery(discovery []DiscoveryTrace) []string {

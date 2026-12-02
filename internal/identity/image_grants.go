@@ -267,16 +267,7 @@ func (s *ImageGrantService) Issue(ctx context.Context, req frontend.ImageGrantRe
 	if err != nil {
 		return "", err
 	}
-	claims := imageClaims{
-		Viewer:   viewer.ID,
-		Item:     int64(req.Item),
-		Channel:  req.Channel,
-		Kind:     req.Image.Kind,
-		Path:     req.Image.Path,
-		Tag:      req.Image.Tag,
-		Subject:  req.Image.Subject,
-		Language: req.Device.Language,
-	}
+	claims := artworkClaims(viewer.ID, req)
 	if !validateImageClaims(claims) {
 		return "", core.ErrUnauthorized
 	}
@@ -287,6 +278,36 @@ func (s *ImageGrantService) Issue(ctx context.Context, req frontend.ImageGrantRe
 		return "", err
 	}
 	return s.sealClaims(claims)
+}
+
+func (s *ImageGrantService) PrepareGuideArtwork(ctx context.Context, credential string, viewerID int64) (func(frontend.ImageGrantRequest) (string, error), error) {
+	viewer, _, err := s.resolveCredential(ctx, credential)
+	if err != nil {
+		return nil, err
+	}
+	if viewer.ID != viewerID {
+		return nil, core.ErrUnauthorized
+	}
+	return func(req frontend.ImageGrantRequest) (string, error) {
+		claims := artworkClaims(viewerID, req)
+		if !validateImageClaims(claims) {
+			return "", core.ErrUnauthorized
+		}
+		return s.sealClaims(claims)
+	}, nil
+}
+
+func artworkClaims(viewerID int64, req frontend.ImageGrantRequest) imageClaims {
+	return imageClaims{
+		Viewer:   viewerID,
+		Item:     int64(req.Item),
+		Channel:  req.Channel,
+		Kind:     req.Image.Kind,
+		Path:     req.Image.Path,
+		Tag:      req.Image.Tag,
+		Subject:  req.Image.Subject,
+		Language: req.Device.Language,
+	}
 }
 
 // IssueChannelLogo seals the channel's own artwork descriptor for the

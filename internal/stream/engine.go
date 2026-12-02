@@ -32,6 +32,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	disccache "github.com/braedonsaunders/ether/internal/disc/cache"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/vault"
 )
@@ -47,7 +48,10 @@ type Options struct {
 	OnLayout   func(releaseID string, l vault.Layout)
 	OnMissing  func(releaseID string)
 	OnHealthy  func(releaseID string)
-	Repair     config.Repair
+	// DiscLayoutCacheDir persists expensive full RAR member listings used by
+	// disc navigation. Empty disables it.
+	DiscLayoutCacheDir string
+	Repair             config.Repair
 	// HotBufferBytes bounds decoded segments kept in memory across all
 	// sources (default 256 MiB).
 	HotBufferBytes int64
@@ -96,9 +100,21 @@ type Options struct {
 	HeadTailCache core.HeadTailCache
 }
 
+// Fetch parallelism defaults (Options.ReadAheadParallel, ReadParallel,
+// PrefetchParallel); config.Usenet documents them for owners.
+const (
+	defaultReadAheadParallel = config.DefaultUsenetReadAheadParallel
+	defaultReadParallel      = config.DefaultUsenetReadParallel
+	defaultPrefetchParallel  = config.DefaultUsenetPrefetchParallel
+)
+
 // OptionsFromConfig derives options from the owner settings.
 func OptionsFromConfig(cfg config.Config) Options {
-	return Options{HealthSamples: cfg.Resolver.HealthSamples, Repair: cfg.Usenet.Repair, PlaybackReadAhead: cfg.EffectiveCache().PlaybackReadAhead()}
+	readAhead, read, prefetch := cfg.Usenet.StreamParallelism()
+	return Options{
+		HealthSamples: cfg.Resolver.HealthSamples, Repair: cfg.Usenet.Repair, PlaybackReadAhead: cfg.EffectiveCache().PlaybackReadAhead(),
+		ReadAheadParallel: readAhead, ReadParallel: read, PrefetchParallel: prefetch,
+	}
 }
 
 func (o Options) withDefaults() Options {
@@ -118,9 +134,9 @@ func (o Options) withDefaults() Options {
 	if o.ReadAheadMax < o.ReadAheadMin {
 		o.ReadAheadMax = o.ReadAheadMin
 	}
-	defi(&o.ReadAheadParallel, 8)
-	defi(&o.ReadParallel, 16)
-	defi(&o.PrefetchParallel, 4)
+	defi(&o.ReadAheadParallel, defaultReadAheadParallel)
+	defi(&o.ReadParallel, defaultReadParallel)
+	defi(&o.PrefetchParallel, defaultPrefetchParallel)
 	defi(&o.HealthSamples, 12)
 	defi(&o.HealthParallel, 16)
 	defi(&o.OpenParallel, 16)
@@ -220,11 +236,19 @@ type Engine struct {
 	playSources sync.Map     // *source -> struct{}: sources running a playback read-ahead loop
 	sources     sync.Map     // *source -> struct{}: open sources (fair share of connections)
 
+	// Live fetch parallelism (Options.ReadAheadParallel, ReadParallel,
+	// PrefetchParallel); UpdateParallelism changes them.
+	readAheadPar, readPar, prefetchPar atomic.Int64
+	// playMaxSpans bounds a rolling play-ahead window (playahead.go); tests
+	// lower it.
+	playMaxSpans int
+
 	par2Loaded, par2Failed, par2Skipped, par2Named, par2Saved, par2Verified, par2Mismatches atomic.Int64
 
 	archiveListMu      sync.Mutex
 	archiveList        map[string]*archiveListCacheEntry
 	archiveListFlights map[string]*archiveListFlight
+	discLayouts        *disccache.Store
 }
 
 // HealthTrace describes the most recent release validation phases.
@@ -281,9 +305,43 @@ func New(fetcher core.ArticleFetcher, cache core.SegmentCache, opts Options, log
 		releases:      map[string]*list.Element{},
 		relLRU:        list.New(),
 		flights:       map[flightKey]*flight{},
+		discLayouts:   disccache.New(opts.DiscLayoutCacheDir, 256<<20),
 	}
 	e.playAhead.Store(int64(max(opts.PlaybackReadAhead, 0)))
+	e.playMaxSpans = playMaxSpans
+	e.UpdateParallelism(opts.ReadAheadParallel, opts.ReadParallel, opts.PrefetchParallel)
 	return e
+}
+
+// UpdateParallelism changes, live, how many article fetches each source
+// runs at once: readAhead is the floor of its near read-ahead (adaptive
+// read-ahead may go higher, up to maxAdaptiveParallel), read serves one
+// ReadAt, prefetch fills the disk play-ahead and Prefetch calls. Zero or
+// negative keeps the default (8, 16 and 4). Values are not capped here, as
+// Options never were: the owner's settings are bounded by
+// config.Usenet.StreamParallelism, and tools such as usenetbench pass
+// their own. Running fetch loops pick the new values up on their next batch.
+func (e *Engine) UpdateParallelism(readAhead, read, prefetch int) {
+	pick := func(v, def int) int64 {
+		if v <= 0 {
+			v = def
+		}
+		return int64(v)
+	}
+	e.readAheadPar.Store(pick(readAhead, defaultReadAheadParallel))
+	e.readPar.Store(pick(read, defaultReadParallel))
+	e.prefetchPar.Store(pick(prefetch, defaultPrefetchParallel))
+}
+
+func (e *Engine) readAheadParallel() int { return int(e.readAheadPar.Load()) }
+func (e *Engine) readParallel() int      { return int(e.readPar.Load()) }
+func (e *Engine) prefetchParallel() int  { return int(e.prefetchPar.Load()) }
+
+// rollingPlayAhead reports whether the disk play-ahead fills through a
+// rolling window: only once the owner has raised the read-ahead or prefetch
+// parallelism. At the defaults, or below them, it keeps fetching in batches.
+func (e *Engine) rollingPlayAhead() bool {
+	return e.readAheadParallel() > defaultReadAheadParallel || e.prefetchParallel() > defaultPrefetchParallel
 }
 
 // Close cancels every in-flight fetch, makes open sources fail and waits
@@ -378,7 +436,11 @@ func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, 
 	openStart := time.Now()
 	liveStart, missingStart := rel.liveArticles.Load(), rel.missingEpoch.Load()
 	// The plan probe is the cold-start head of line: its reads are one stream.
-	p, err := rel.ensurePlan(core.WithStreamKey(ctx, rel), core.PriorityLive, releaseID)
+	priority := core.PriorityLive
+	if core.DiscPrewarm(ctx) {
+		priority = core.PriorityPrefetch
+	}
+	p, err := rel.ensurePlan(core.WithStreamKey(ctx, rel), priority, releaseID)
 	if err != nil {
 		e.release(rel)
 		if IsRejection(err) {
@@ -392,7 +454,7 @@ func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, 
 		e.release(rel)
 		return nil, err
 	}
-	if e.repairOptions().Enabled {
+	if e.repairOptions().Enabled && !core.DiscPrewarm(ctx) {
 		warmCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		if rel.repairMu.TryLock() {
 			e.prepareRepair(warmCtx, rel, core.PriorityReadahead, fetchOpts{cacheID: releaseID, noRepair: true})

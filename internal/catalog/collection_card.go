@@ -103,3 +103,20 @@ func (c *Catalog) CollectionCardMembers(ctx context.Context, f core.Filter, id i
 	}
 	return members, rows.Err()
 }
+
+// CollectionCardCount counts indexed members under the same predicates as
+// the read page. The collection's configured limit is applied before counting.
+func (c *Catalog) CollectionCardCount(ctx context.Context, f core.Filter, id int64, facet, value string, anyPersonal *core.FilterGroup, releaseMode string, lookahead, limit int) (int, error) {
+	from, where, _, args, err := c.collectionCardQuery(ctx, f, id, facet, value, anyPersonal, releaseMode, lookahead)
+	if err != nil {
+		return 0, err
+	}
+	query := "SELECT COUNT(*) FROM (SELECT DISTINCT t.key FROM " + from + " WHERE " + where
+	if limit > 0 {
+		query += " LIMIT ?"
+		args = append(args, limit)
+	}
+	var count int
+	err = c.db.QueryRowContext(ctx, query+") visible_members", args...).Scan(&count)
+	return count, err
+}

@@ -43,7 +43,7 @@ func (m *Manager) PrepareKind(ctx context.Context, user *core.User, in core.Kind
 	}
 	exact := in.Exact && prefer != ""
 	deferSupersession := in.DeferSupersession
-	id := identity{userID: user.ID, clientID: caps.ClientID, key: in.Title.Key, surface: m.playbackSurface(string(caps.Protocol))}
+	id := identity{userID: user.ID, clientID: caps.ClientID, key: in.Title.Key, surface: m.playbackSurface(string(caps.Protocol)), discNavigation: core.DiscNavigation(ctx)}
 	if deferSupersession {
 		id.variant, id.exact = prefer, exact
 	}
@@ -153,7 +153,7 @@ func (m *Manager) openKindCandidate(ctx context.Context, s *session, exclude []s
 		err error
 	)
 	if s.kindOpenCandidate != nil {
-		src, rel, err = s.kindOpenCandidate(ctx, exclude)
+		src, rel, err = s.kindOpenCandidate(core.WithSearchClient(ctx, s.ident.clientID), exclude)
 	} else {
 		defaultID := kindIdentity(core.KindInput{SourceID: s.kindSourceID, Title: s.title})
 		if slices.Contains(exclude, defaultID) {
@@ -268,10 +268,14 @@ func (m *Manager) openKindInitial(ctx context.Context, s *session) (*generation,
 		return nil, err
 	}
 	if g != nil && res != nil {
+		message := "Opened plugin stream " + displayTitle(s.title)
+		if res.Release.Indexer != "" {
+			message = "Resolved " + releaseLabel(res.Release) + " via " + res.Release.Indexer
+		}
 		m.recordTimeline(s, TimelineEvent{
 			Kind:    "candidate",
 			Level:   "info",
-			Message: "Opened plugin stream " + displayTitle(s.title),
+			Message: message,
 			Detail:  timelineOpenedDetail(g.infoSnapshot(), res.Release, g.src.Size()),
 		})
 	}

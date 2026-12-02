@@ -295,6 +295,50 @@ func (h *containerExpandHarness) mustItem(t *testing.T, extID string) core.KindI
 	return it
 }
 
+func TestExactArtistSearchKeepsStoredDiscographyWhileExpansionRuns(t *testing.T) {
+	h := newContainerExpandHarness(t, "community.example.search.local", 24, nil)
+	ctx := t.Context()
+	rec, err := h.items.GetKind(ctx, h.plugin, "music")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Decl.Browse.LiveSearch = true
+	if _, err := h.items.UpsertKind(ctx, h.plugin, h.lib.ID, rec.Decl, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.items.KindUpsert(ctx, h.plugin, "music", []core.KindItem{
+		{ID: "artist", Level: "artist", Title: "Fixture Artist"},
+		{ID: "album", Level: "album", ParentID: "artist", Title: "Stored Album"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	h.rt.mu.Lock()
+	h.rt.routes["/ether/v1/kinds/music/expand"] = func(plugins.Request) (plugins.Response, error) {
+		close(started)
+		<-release
+		return plugins.Response{Status: http.StatusOK, Body: []byte(`{"items":[]}`)}, nil
+	}
+	h.rt.mu.Unlock()
+	search, cancel := context.WithTimeout(core.WithLocalResponse(ctx), time.Second)
+	titles, err := h.kc.Search(search, h.lib, "Fixture Artist", frontend.ItemQuery{}, 20)
+	searchErr := search.Err()
+	cancel()
+	if err != nil || searchErr != nil || len(titles) != 2 || titles[1].Title != "Stored Album" {
+		t.Fatalf("local artist search = %+v, %v, context %v", titles, err, searchErr)
+	}
+	// The expansion is detached from the request. Give its worker time to
+	// reach the plugin even when the local search used most of its budget.
+	background, cancelBackground := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelBackground()
+	select {
+	case <-started:
+	case <-background.Done():
+		t.Fatal("artist expansion did not start in the background")
+	}
+}
+
 func TestContainerExpandOnOpen(t *testing.T) {
 	t.Run("first open expands children, refreshes container, ignores plugin childCount, preserves additive rows, updates tallies, validates tree", func(t *testing.T) {
 		h := newContainerExpandHarness(t, "community.example.w306.first", 24, nil)

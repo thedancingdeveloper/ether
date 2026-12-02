@@ -13,9 +13,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/braedonsaunders/ether/internal/archive"
 	"github.com/braedonsaunders/ether/internal/core"
+	discapi "github.com/braedonsaunders/ether/internal/disc"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/par2"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
@@ -505,7 +507,7 @@ func (b *builder) planConcatRAROffsets(ctx context.Context, vols []*postedFile, 
 			return nil, fmt.Errorf("%w: rar %s holds no video (%d files)", ErrNoPlayableFile, vols[0].Name(), len(members))
 		}
 	}
-	makePlan := func(m *archive.Member) (*plan, error) {
+	planMember := func(ctx context.Context, m *archive.Member) (*plan, error) {
 		if m.Encrypted && b.rel.doc.Password() == "" {
 			return nil, archive.ErrPasswordRequired
 		}
@@ -562,9 +564,13 @@ func (b *builder) planConcatRAROffsets(ctx context.Context, vols []*postedFile, 
 		p.lay = lay
 		return p, nil
 	}
+	makePlan := func(m *archive.Member) (*plan, error) { return planMember(ctx, m) }
 	p, err := makePlan(m)
 	if err == nil && !nv {
-		b.keepSiblings(p, members, m, makePlan)
+		b.attachArchiveDisc(ctx, p, members, m, planMember)
+		if p.disc == nil {
+			b.keepSiblings(p, members, m, makePlan)
+		}
 	}
 	if err == nil && !nv && isISOName(p.name) {
 		b.stashDiscs(members, m, makePlan)
@@ -1057,7 +1063,34 @@ func (b *builder) holdsOnlyOtherEpisode(ctx context.Context, vols []*postedFile)
 
 // rarFullScan reads the headers of every volume and composes members.
 func (b *builder) rarFullScan(ctx context.Context, vols []*postedFile) (*plan, error) {
-	if err := b.heads(ctx, vols); err != nil {
+	if core.DiscNavigation(ctx) {
+		if ordered, parsed, invalidate, validate, ok := b.loadCachedRARLayout(ctx, vols); ok {
+			b.rarLayoutInvalid, b.rarLayoutValidate = invalidate, validate
+			p, err := b.rarFromVolumes(ctx, ordered, parsed)
+			if err == nil {
+				return p, nil
+			}
+			invalidate()
+			b.rarLayoutInvalid, b.rarLayoutValidate = nil, nil
+		}
+	}
+	if core.DiscNavigation(ctx) {
+		discapi.ReportPreparation(ctx, "indexing_disc", 0)
+		defer discapi.ReportPreparation(ctx, "opening_disc", -1)
+		var scanned atomic.Uint64
+		if err := b.parallel(ctx, len(vols), func(ctx context.Context, i int) error {
+			_, err := b.e.segment(ctx, b.rel, vols[i], 0, b.prio, b.fo)
+			if err == nil {
+				n := scanned.Add(1)
+				if n == uint64(len(vols)) || n*100/uint64(len(vols)) != (n-1)*100/uint64(len(vols)) {
+					discapi.ReportPreparation(ctx, "indexing_disc", float64(n)/float64(len(vols)))
+				}
+			}
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	} else if err := b.heads(ctx, vols); err != nil {
 		return nil, err
 	}
 	parsed := make([]*archive.RARVolume, len(vols))
@@ -1078,6 +1111,12 @@ func (b *builder) rarFullScan(ctx context.Context, vols []*postedFile) (*plan, e
 	vols, parsed, err = reorderParsedRARVolumes(vols, parsed)
 	if err != nil {
 		return nil, err
+	}
+	if core.DiscNavigation(ctx) {
+		b.storeCachedRARLayout(ctx, vols, parsed)
+		// This full enumeration supersedes any invalidation raised by the
+		// cached attempt that led here.
+		b.rel.invalidatePlan.Store(false)
 	}
 	return b.rarFromVolumes(ctx, vols, parsed)
 }
@@ -1116,7 +1155,12 @@ func (b *builder) rarFromVolumesOffsets(ctx context.Context, vols []*postedFile,
 			return nil, fmt.Errorf("%w: rar %s holds no video (%d files)", ErrNoPlayableFile, vols[0].Name(), len(members))
 		}
 	}
-	plan := func(m *archive.Member) (*plan, error) {
+	planMember := func(ctx context.Context, m *archive.Member) (*plan, error) {
+		if b.rarLayoutValidate != nil {
+			if err := b.rarLayoutValidate(ctx, m); err != nil {
+				return nil, err
+			}
+		}
 		if m.Encrypted && b.rel.doc.Password() == "" {
 			return nil, archive.ErrPasswordRequired
 		}
@@ -1180,15 +1224,20 @@ func (b *builder) rarFromVolumesOffsets(ctx context.Context, vols []*postedFile,
 			}
 		}
 		p := newPlan(b.rel, kindRAR, path.Base(m.Name), m.Size, vols, info, verified)
+		p.invalidateLayout = b.rarLayoutInvalid
 		p.member = m.Name
 		p.rawNonVideo = nv
 		p.resolvedMember = nv
 		p.shiftedOffsets = baseOff != nil
 		return p, p.init()
 	}
+	plan := func(m *archive.Member) (*plan, error) { return planMember(ctx, m) }
 	p, err := plan(m)
 	if err == nil && !nv {
-		b.keepSiblings(p, members, m, plan)
+		b.attachArchiveDisc(ctx, p, members, m, planMember)
+		if p.disc == nil {
+			b.keepSiblings(p, members, m, plan)
+		}
 	}
 	if err == nil && !nv && isISOName(p.name) {
 		b.stashDiscs(members, m, plan)
@@ -2089,6 +2138,7 @@ func (b *builder) probeObfuscated(ctx context.Context, unknown []*postedFile, se
 			continue
 		}
 		if pr.seg.begin == 0 {
+			pf.rememberDiscName(pr.seg.name)
 			if yn := path.Base(strings.ReplaceAll(pr.seg.name, `\`, "/")); yn != "" && yn != "." {
 				if info := nzb.Classify(yn); info.Kind != nzb.KindUnknown && !nzb.IsObfuscated(yn) {
 					b.rel.setFileInfo(func() { pf.file.Name, pf.file.Info, pf.file.Obfuscated = yn, info, false })

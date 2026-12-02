@@ -67,6 +67,9 @@ type pool struct {
 	// share, when positive, is this node's part of size in a cluster (the
 	// account's connection limit is divided among live nodes).
 	share int
+	// prefetchFraction is the share of the semaphore PriorityPrefetch may
+	// hold (Options.PrefetchFraction; Fetcher.UpdateConfig changes it).
+	prefetchFraction float64
 
 	// minIdle is this pool's effective warm floor setting (per-provider
 	// override or the fetcher-wide value); negative disables the floor.
@@ -162,6 +165,7 @@ func newPool(key string, cfg config.UsenetProvider, o *Options, log *slog.Logger
 	}
 	p.sem.reserveLive = true
 	p.sem.idlePrefetch = true
+	p.prefetchFraction = o.PrefetchFraction
 	p.brk.onChange = o.OnStateChange
 	p.brk.hasHealthy = func() bool { return p.establishedCount() > 0 }
 	p.wireEvents()
@@ -177,6 +181,17 @@ func newPool(key string, cfg config.UsenetProvider, o *Options, log *slog.Logger
 	p.wg.Add(1)
 	go p.janitor()
 	return p
+}
+
+// setPrefetchFraction applies a changed prefetch share of this pool's
+// connections. resizeMu orders it with applySize, which reads the share.
+func (p *pool) setPrefetchFraction(fraction float64) {
+	p.resizeMu.Lock()
+	defer p.resizeMu.Unlock()
+	p.mu.Lock()
+	p.prefetchFraction = fraction
+	p.mu.Unlock()
+	p.sem.setPrefetchFraction(fraction)
 }
 
 // setGlobalMinIdle applies a changed fetcher-wide floor to this pool

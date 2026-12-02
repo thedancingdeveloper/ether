@@ -1,0 +1,213 @@
+package resolver
+
+import (
+	"context"
+	"sort"
+
+	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/transcode"
+)
+
+type versionMenuKey struct{}
+
+func forVersionMenu(ctx context.Context) context.Context {
+	return context.WithValue(ctx, versionMenuKey{}, true)
+}
+
+// Soft source ranking considers decoder capabilities, not delivery policy.
+// Owner quality rules and app bitrate presets are output targets: choosing a
+// source that needs an encode for one of those targets is deliberate and must
+// not change the established source ranking. When video cannot be encoded (or
+// the caller explicitly requires copy), the complete effective caps apply.
+func devicePlaybackCaps(caps core.ClientCaps, remoteCap int, requireCopy bool) (core.ClientCaps, int) {
+	if requireCopy {
+		return caps, remoteCap
+	}
+	caps.MaxBitrateKbps = 0
+	caps.QualityRuleMaxBitrateKbps = 0
+	caps.UploadBudgetCapKbps = 0
+	if caps.DeviceMaxHeightCaptured {
+		caps.MaxHeight = caps.DeviceMaxHeight
+	}
+	return caps, 0
+}
+
+func releaseVideoPenalty(rel core.Release, title *core.Title, caps core.ClientCaps, remoteCap int, probe core.MediaInfo, probed bool) int {
+	if caps.Download || caps.BroadcastBitrateKbps > 0 ||
+		(len(caps.VideoCodecs) == 0 && caps.MaxHeight == 0 && caps.MaxBitrateKbps == 0 &&
+			caps.Product == "" && caps.Platform == "" && caps.Protocol == "") {
+		return 0
+	}
+	info := probe
+	if !probed || probe.Estimated {
+		if releaseNeedsVideoTranscode(rel, title, caps, remoteCap) {
+			return 2 + oversizedVideo(rel.Info.Height, caps.MaxHeight, bitrateForRelease(rel, title), caps.MaxBitrateKbps)
+		}
+		// A release name cannot establish a container, level or bitrate it
+		// does not declare. Leave uncertain releases eligible for probing.
+		if rel.Info.VideoCodec == "" || rel.Info.Container == "" {
+			return 0
+		}
+		info = estimateVariantInfo(title, sizedForEpisode(rel), nil)
+		if bitrateForRelease(rel, title) <= 0 {
+			info.BitrateKbps = 0
+			for i := range info.Streams {
+				info.Streams[i].BitrateKbps = 0
+			}
+		}
+	}
+	opts := core.DecideOptions{DirectPlay: true, DirectStream: true, AudioStream: -1, SubtitleStream: -1}
+	d := transcode.Decide(info, caps, opts, transcode.Policy{RemoteMaxBitrateKbps: remoteCap})
+	if d.Kind == "" || d.Kind == core.DecisionDirectPlay || !d.EncodesVideo(info) {
+		return 0
+	}
+	v := info.Video()
+	return 2 + oversizedVideo(v.Height, caps.MaxHeight, info.BitrateKbps, caps.MaxBitrateKbps)
+}
+
+func bitrateForRelease(rel core.Release, title *core.Title) int {
+	if title == nil || title.Runtime <= 0 || rel.Info.FullSeason {
+		return 0
+	}
+	return int(float64(rel.Size) * 8 / title.Runtime.Seconds() / 1000)
+}
+
+func oversizedVideo(height, maxHeight, bitrate, maxBitrate int) int {
+	if (maxHeight > 0 && height >= 2*maxHeight) || (maxBitrate > 0 && bitrate >= 2*maxBitrate) {
+		return 1
+	}
+	return 0
+}
+
+// rankDevicePlayback shifts an encode down the existing ranking by a bounded
+// number of positions. Only removes encode candidates when a copy candidate
+// exists, except for owner pins and explicit selections.
+func rankDevicePlayback(cands []candidate, mode, preferred string, menu bool, trace *Trace) []candidate {
+	if len(cands) == 0 || mode == "off" {
+		return cands
+	}
+	if mode == "only" {
+		hasCopy := false
+		for _, c := range cands {
+			hasCopy = hasCopy || c.videoPenalty == 0
+		}
+		if hasCopy && !menu {
+			kept := cands[:0]
+			for _, c := range cands {
+				if c.videoPenalty == 0 || c.rel.ID == preferred {
+					kept = append(kept, c)
+				} else if trace != nil {
+					trace.Candidates[c.trace].Reason = "video encode skipped because a video-copy version exists"
+				}
+			}
+			cands = kept
+		}
+	}
+	if cands[0].videoPenalty == 0 && mode != "only" {
+		return cands
+	}
+	weight := 3
+	if mode == "strong" {
+		weight = 10
+	}
+	for i := range cands {
+		c := &cands[i]
+		c.deviceRank = i + weight*c.videoPenalty
+		if mode == "only" && c.videoPenalty > 0 {
+			c.deviceRank += len(cands)
+		}
+	}
+	// Keep the original order between language and release policy bands.
+	for start := 0; start < len(cands); {
+		end := start + 1
+		for end < len(cands) && (mode == "only" || sameDevicePreferenceBand(cands[start], cands[end])) {
+			end++
+		}
+		group := cands[start:end]
+		sort.SliceStable(group, func(i, j int) bool { return group[i].deviceRank < group[j].deviceRank })
+		start = end
+	}
+	return cands
+}
+
+func sameDevicePreferenceBand(a, b candidate) bool {
+	return a.identityWeak == b.identityWeak && a.audioUnverified == b.audioUnverified &&
+		a.trackPreference == b.trackPreference && a.policy.Fallback == b.policy.Fallback && a.langOK == b.langOK &&
+		a.bandwidth == b.bandwidth
+}
+
+func (s *Service) autoVersionCandidates(caps core.ClientCaps, candidates []candidate) []candidate {
+	if videoOff, _ := s.transcodeSettingsFor(caps); !videoOff {
+		return candidates
+	}
+	var eligible []candidate
+	for _, c := range candidates {
+		if c.videoPenalty == 0 {
+			eligible = append(eligible, c)
+		}
+	}
+	return eligible
+}
+
+func (s *Service) includeVideoCopyVersion(ctx context.Context, req core.ResolveRequest, candidates []candidate, versions []core.ReleaseVariant, wanted []string, limit int) []core.ReleaseVariant {
+	videoOff, remoteCap := s.transcodeSettingsFor(req.Client)
+	mode := s.resolverCfg().PreferDirectVersions
+	caps, remoteCap := devicePlaybackCaps(req.Client, remoteCap, videoOff || mode == "only")
+	if len(versions) == 0 || len(candidates) == 0 || req.Client.Download {
+		return versions
+	}
+	isConcrete := func(v core.ReleaseVariant) bool {
+		return v.Release.ID != "" && !core.IsAutoVersionSelector(v.Release.ID) && !core.IsExplicitVersionSlotSelector(v.Release.ID)
+	}
+	playable := func(v core.ReleaseVariant) bool {
+		return isConcrete(v) && releaseVideoPenalty(v.Release, req.Title, caps, remoteCap, v.Info, !v.Info.Estimated) == 0
+	}
+	hasCopy, hasEncode := false, false
+	plays := make(map[string]bool, len(versions))
+	for i := range versions {
+		v := &versions[i]
+		if !isConcrete(*v) {
+			continue
+		}
+		if playable(*v) {
+			hasCopy = true
+			plays[v.ID] = true
+		} else {
+			hasEncode = true
+			if videoOff {
+				v.Availability = core.VersionUnavailable
+				v.AvailabilityNote = "This device needs video transcoding to play this version."
+			}
+		}
+	}
+	if !hasCopy {
+		if limit <= 0 || limit > core.MaxVariants {
+			limit = core.MaxVariants
+		}
+		for _, c := range candidates {
+			if c.videoPenalty != 0 {
+				continue
+			}
+			r := c.rel
+			info, ok := s.probedMediaFor(r)
+			if !ok {
+				info = estimateVariantInfo(req.Title, sizedForEpisode(r), wanted)
+			}
+			availability, note := s.classifyVariantAvailability(ctx, req.Title.Key, r, info, false, true)
+			v := core.ReleaseVariant{ID: r.ID, Release: r, Info: info, Edition: r.Info.Edition, Label: variantLabel(r, "alt"), Availability: availability, AvailabilityNote: note}
+			plays[v.ID] = true
+			if len(versions) < limit || len(versions) == 1 {
+				versions = append(versions, v)
+			} else {
+				versions[len(versions)-1] = v
+			}
+			break
+		}
+	}
+	if hasEncode && (videoOff || mode != "off") {
+		// Auto keeps index zero. Playable explicit versions come first.
+		explicit := versions[1:]
+		sort.SliceStable(explicit, func(i, j int) bool { return plays[explicit[i].ID] && !plays[explicit[j].ID] })
+	}
+	return versions
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
@@ -75,6 +76,22 @@ func titleIDMediaKind(req core.SearchRequest) core.MediaType {
 	return core.TypeMovie
 }
 
+type alternateTVDBLookupKey struct{}
+
+func withAlternateTVDBLookupBudget(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(alternateTVDBLookupKey{}).(*atomic.Bool); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, alternateTVDBLookupKey{}, new(atomic.Bool))
+}
+
+// ClaimAlternateTVDBLookup reserves the one upstream alias lookup for this
+// search. Cached verdicts and the existing TMDB verification use no slot.
+func ClaimAlternateTVDBLookup(ctx context.Context) bool {
+	used, _ := ctx.Value(alternateTVDBLookupKey{}).(*atomic.Bool)
+	return used == nil || used.CompareAndSwap(false, true)
+}
+
 // prepareTitleIDVerifications verifies conflicting indexer title IDs only for
 // releases that already pass every other identity gate (title/alias, year,
 // episode/air-date). Unrelated shows never trigger lookups.
@@ -82,6 +99,7 @@ func (s *Service) prepareTitleIDVerifications(ctx context.Context, t *core.Title
 	if s.verifyTitleIDs == nil || t == nil || sreq.IDs == (core.IDs{}) {
 		return
 	}
+	ctx = withAlternateTVDBLookupBudget(ctx)
 	kind := titleIDMediaKind(sreq)
 	acceptYear := func(y int) bool { return s.seriesYearAccepted(t.ShowKey, y) }
 	seenKeys := map[titleIDCacheKey]core.IDs{}

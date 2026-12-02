@@ -94,8 +94,11 @@ type options struct {
 	copySamplePackets int
 	retryBackoffBase  time.Duration
 	retryBackoffMax   time.Duration
-	dashBacklogPause  int64
-	dashBacklogStop   int64
+	// headerRecoveryBase is the first delay before a copy-header fallback
+	// or a retry of its input; it doubles per restart, up to 8x.
+	headerRecoveryBase time.Duration
+	dashBacklogPause   int64
+	dashBacklogStop    int64
 }
 
 func defaultOptions() options {
@@ -121,6 +124,8 @@ func defaultOptions() options {
 		audioMatchBudget: defaultAudioMatchBudget,
 		retryBackoffBase: retryBackoffBase,
 		retryBackoffMax:  retryBackoffMax,
+
+		headerRecoveryBase: headerRecoveryBase,
 	}
 }
 
@@ -129,6 +134,10 @@ func withRetryBackoff(base, max time.Duration) Option {
 		o.retryBackoffBase = base
 		o.retryBackoffMax = max
 	}
+}
+
+func withHeaderRecovery(base time.Duration) Option {
+	return func(o *options) { o.headerRecoveryBase = base }
 }
 
 // WithRuntimeDir enables managed optional tool installation in this node-local
@@ -257,15 +266,16 @@ func (m *Manager) stageExternalSubtitle(dir string, info core.MediaInfo, source 
 
 // Manager runs ffmpeg for Ether. It implements core.Transcoder.
 type Manager struct {
-	vaapiSpeed   *vaapiSpeedCache
-	textCues     textCueStore
-	slotChanged  chan struct{}
-	slotViewers  list.List
-	slotHolders  []*transcodeSlot
-	subtitleMu   sync.Mutex
-	continuousWG sync.WaitGroup
-	slateMu      sync.Mutex
-	subtitles    subtitleCache
+	videoEncoderUnavailable bool // established by startup capability checks
+	vaapiSpeed              *vaapiSpeedCache
+	textCues                textCueStore
+	slotChanged             chan struct{}
+	slotViewers             list.List
+	slotHolders             []*transcodeSlot
+	subtitleMu              sync.Mutex
+	continuousWG            sync.WaitGroup
+	slateMu                 sync.Mutex
+	subtitles               subtitleCache
 	// subtitleSlotsCh bounds concurrent StreamSubtitle readers.
 	subtitleSlotsCh   chan struct{}
 	subtitleSlotsOnce sync.Once
@@ -358,7 +368,7 @@ func New(cfg config.Transcode, logger *slog.Logger, opts ...Option) (*Manager, e
 	if m.version, err = toolVersion(ctx, m.runner, m.ffmpeg); err != nil {
 		return nil, err
 	}
-	if m.feat, err = probeFeatures(ctx, m.runner, m.ffmpeg); err != nil {
+	if m.feat, err = probeFeatures(ctx, m.runner, m.ffmpeg, !cfg.VideoEncodeBlocked()); err != nil {
 		return nil, err
 	}
 	// FFmpeg build identity: detects the patched segment-clock encoder, independent of client frontend.
@@ -371,13 +381,31 @@ func New(cfg config.Transcode, logger *slog.Logger, opts ...Option) (*Manager, e
 		mode = AccelNone
 	}
 	detector := hwDetector{runner: m.runner, ffmpeg: m.ffmpeg, goos: f.goos, log: m.log, statDevice: deviceExists}
-	m.hw = detector.detect(ctx, mode, cfg.VAAPIDevice, m.feat)
+	m.hw = core.HWAccel{Name: AccelNone}
+	if !cfg.VideoEncodeBlocked() {
+		m.hw = detector.detect(ctx, mode, cfg.VAAPIDevice, m.feat)
+	} else {
+		m.rtx.support = core.VideoEnhancementSupport{SetupState: "off", Backend: rtxBackend, Reason: hardwareProbingSkipped}
+	}
+	if !cfg.VideoEncodeBlocked() && len(m.hw.Encoders) == 0 {
+		m.videoEncoderUnavailable = !m.feat.hasEncoder("libx264")
+		if !m.videoEncoderUnavailable {
+			args := []string{"-hide_banner", "-nostdin", "-loglevel", "error",
+				"-f", "lavfi", "-i", "color=size=64x64:rate=1", "-frames:v", "1",
+				"-c:v", "libx264", "-threads", "1", "-f", "null", "-"}
+			if err := detector.testRun(ctx, args); err != nil {
+				m.videoEncoderUnavailable = true
+				m.log.Warn("CPU video encoder failed its startup check", "err", err)
+			}
+		}
+	}
+
 	if m.hw.Name == AccelNVENC {
 		m.feat.cudaP010ToneMap = probeCUDAP010(ctx, detector, m.hw, m.feat)
 		m.log.Info("CUDA P010 tone-map probe", "available", m.feat.cudaP010ToneMap)
 	}
 
-	if o.runtimeDir == "" {
+	if o.runtimeDir == "" && !cfg.VideoEncodeBlocked() {
 		m.detectRTX(ctx, f.goos)
 	}
 	m.tempDir = cfg.TempDir
@@ -414,7 +442,9 @@ func New(cfg config.Transcode, logger *slog.Logger, opts ...Option) (*Manager, e
 
 	m.wg.Add(1)
 	go m.reaper()
-	m.startRTXSetup(f.goos)
+	if !cfg.VideoEncodeBlocked() {
+		m.startRTXSetup(f.goos)
+	}
 	return m, nil
 }
 
@@ -524,12 +554,13 @@ func (m *Manager) FFprobePath() string { return m.ffprobe }
 // Capability is the owner-visible transcoder health card: which colour and
 // tone-map paths were probed, plus the latest graph failure.
 type Capability struct {
-	Notice          string   `json:"notice,omitempty"`
-	PlaybackError   string   `json:"playbackError,omitempty"`
-	FiltersProbed   bool     `json:"filtersProbed"`
-	HardwareToneMap *bool    `json:"hardwareToneMap,omitempty"`
-	ToneMap         []string `json:"toneMap,omitempty"`
-	Colour          []string `json:"colour,omitempty"`
+	Notice              string   `json:"notice,omitempty"`
+	NoticeInformational bool     `json:"noticeInformational,omitempty"`
+	PlaybackError       string   `json:"playbackError,omitempty"`
+	FiltersProbed       bool     `json:"filtersProbed"`
+	HardwareToneMap     *bool    `json:"hardwareToneMap,omitempty"`
+	ToneMap             []string `json:"toneMap,omitempty"`
+	Colour              []string `json:"colour,omitempty"`
 }
 
 func (m *Manager) vaapiHardwareToneMap() bool {
@@ -568,12 +599,13 @@ func (m *Manager) Capability() Capability {
 		paths = append(paths, "vaapi")
 	}
 	return Capability{
-		Notice:          m.limitation(vaapiHDR),
-		PlaybackError:   playback,
-		FiltersProbed:   m.feat.filtersProbed,
-		HardwareToneMap: hwToneMap,
-		ToneMap:         paths,
-		Colour:          colourPaths(m.feat),
+		Notice:              m.limitation(vaapiHDR),
+		NoticeInformational: m.videoEncodeBlocked(),
+		PlaybackError:       playback,
+		FiltersProbed:       m.feat.filtersProbed,
+		HardwareToneMap:     hwToneMap,
+		ToneMap:             paths,
+		Colour:              colourPaths(m.feat),
 	}
 }
 
@@ -591,9 +623,14 @@ func (m *Manager) noteGraphError(err error) {
 	}
 }
 
+const hardwareProbingSkipped = "Video encoding is disabled by operator policy. Hardware acceleration probing was skipped."
+
 func (m *Manager) limitation(vaapiHDR bool) string {
 	if m == nil {
 		return ""
+	}
+	if m.videoEncodeBlocked() {
+		return hardwareProbingSkipped
 	}
 	var parts []string
 	if !m.feat.filtersProbed {
@@ -741,14 +778,14 @@ func (m *Manager) Policy() Policy {
 }
 
 // VideoTranscodingOff reports whether video re-encoding is disabled for movies
-// and shows in the current configuration.
+// and shows, or there is no usable local video encoder.
 func (m *Manager) VideoTranscodingOff() bool {
 	if m == nil {
 		return false
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.cfg.VideoTranscodingOff()
+	return m.cfg.VideoTranscodingOff() || m.cfg.VideoEncodeBlocked() || m.videoEncoderUnavailable
 }
 
 // Probe implements core.Transcoder.
@@ -763,9 +800,32 @@ func (m *Manager) Probe(ctx context.Context, inputURL string) (*core.MediaInfo, 
 	return info, nil
 }
 
+func (m *Manager) videoEncodeBlocked() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cfg.VideoEncodeBlocked()
+}
+
+func videoOffForRequest(cfg config.Transcode, req core.HLSRequest) bool {
+	return cfg.VideoEncodeBlocked() || (!req.LiveInput && (req.NoVideoTranscode || cfg.VideoTranscodingOff()))
+}
+
 // Decide implements core.Transcoder.
 func (m *Manager) Decide(info core.MediaInfo, caps core.ClientCaps, opts core.DecideOptions) core.Decision {
-	return m.enhanceDecision(info, caps, opts, Decide(info, caps, opts, m.Policy()))
+	if m.videoEncodeBlocked() {
+		caps.NoVideoTranscode = true
+	}
+	pol := m.Policy()
+	d := Decide(info, caps, opts, pol)
+	for range 2 {
+		capH := m.vaapiToneMapCap(info, d)
+		if capH <= 0 || (opts.ToneMapMaxHeight > 0 && opts.ToneMapMaxHeight <= capH) {
+			break
+		}
+		opts.ToneMapMaxHeight = capH
+		d = Decide(info, caps, opts, pol)
+	}
+	return m.enhanceDecision(info, caps, opts, d)
 }
 
 var unsafeID = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
@@ -943,17 +1003,27 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 	if proto == core.ProtocolDASH {
 		d = dashDecision(req.Info, d)
 	}
+	m.mu.Lock()
+	videoOff := videoOffForRequest(m.cfg, req)
+	m.mu.Unlock()
+	if videoOff && d.EncodesVideo(req.Info) {
+		return nil, ErrVideoTranscodingDisabled
+	}
 	v := req.Info.Video()
 	// Profile 5 has no HDR10 fallback. Refuse when this ffmpeg cannot reshape
 	// IPTPQc2 through the RPU, rather than delivering a green/purple encode.
 	if v != nil && v.DolbyVision && v.DolbyVisionProfile == 5 && !d.VideoCopy && !m.ToneMapsDolbyVisionProfile5() {
 		return nil, errors.New("transcode: DoVi (Profile 5) color space is not supported")
 	}
+	if err := m.AdmitDecision(req.Info, d); err != nil {
+		var graphErr *GraphError
+		if errors.As(err, &graphErr) {
+			m.noteGraphError(err)
+		}
+		return nil, err
+	}
 	if v == nil {
 		d.VideoCopy = false
-	}
-	if !req.LiveInput && d.EncodesVideo(req.Info) && (req.NoVideoTranscode || m.VideoTranscodingOff()) {
-		return nil, ErrVideoTranscodingDisabled
 	}
 	if d.VideoCopy && v != nil && d.VideoCodec == "" {
 		d.VideoCodec = v.Codec
@@ -992,7 +1062,7 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 	}
 	d = segmentableAudio(req.Info, d)
 	m.mu.Lock()
-	videoOff := !req.LiveInput && (req.NoVideoTranscode || m.cfg.VideoTranscodingOff())
+	videoOff = videoOffForRequest(m.cfg, req)
 	rtxConfig, _ := normalizedRTX(m.cfg.RTXVideo)
 	adapt := adaptiveFromConfig(m.cfg)
 	if req.Ramp.Version != 0 {
@@ -1108,9 +1178,18 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 	}
 	if req.AdaptiveHLS {
 		for i := range rungs {
-			setAdaptiveRungCodecs(req.Info, &rungs[i], v)
+			encoder, _ := (runSpec{Info: req.Info, Decision: rungs[i].decision, Accel: m.hw, Features: m.feat}).videoEncoder()
+			setAdaptiveRungCodecs(req.Info, &rungs[i], v, encoder)
 		}
 		d = rungs[0].decision
+	} else if req.SDRFallbackRungID != "" && v != nil {
+		// The SDR alternative pins its level so its CODECS are the encoder's.
+		for i := 1; i < len(rungs); i++ {
+			if rungs[i].id == req.SDRFallbackRungID && !rungs[i].decision.VideoCopy {
+				encoder, _ := (runSpec{Info: req.Info, Decision: rungs[i].decision, Accel: m.hw, Features: m.feat}).videoEncoder()
+				setAdaptiveRungCodecs(req.Info, &rungs[i], v, encoder)
+			}
+		}
 	}
 	if proto == core.ProtocolHLS && d.Container == ContainerMatroska && len(rungs) > 1 {
 		// Plex's native player probes every rendition's initialization and
@@ -1425,18 +1504,28 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 	if _, _, ok := splitMediaGeneration("g-" + mediaGeneration + "-segment"); !ok {
 		return nil, errors.New("transcode: invalid media generation")
 	}
+	measuredArchive := req.MeasuredArchive && req.OpenArchiveRange != nil && proto == core.ProtocolHLS &&
+		d.Container == ContainerMPEGTS && d.VideoCopy && v != nil && v.Codec == "h264"
+	if measuredArchive {
+		// Keep natural muxer cuts. Only completed segments are advertised,
+		// and a seek outside that prefix opens a new media generation.
+		plan, total, startSeg = nil, 0, 0
+	}
 	s := &Session{
 		mediaGeneration:         mediaGeneration,
 		archiveInput:            req.ArchiveInput,
 		archiveTrim:             req.ArchiveTrim,
 		openArchiveRange:        req.OpenArchiveRange,
+		measuredArchive:         measuredArchive,
 		serialRungs:             req.QualityRungs || req.AdaptiveHLS,
 		adaptiveHLS:             req.AdaptiveHLS,
 		adaptiveUnavailable:     req.AdaptiveUnavailable,
+		sdrFallback:             req.SDRFallbackRungID,
 		adaptiveCopyAligned:     adaptiveCopyAligned,
 		adaptiveCopyDecodeLead:  copyStart.decodeLead,
 		adaptiveMaxKbps:         req.AdaptiveMaxKbps,
 		copyOrigin:              copyOrigin,
+		copyOriginLead:          copyStart.originLead,
 		androidMatroskaHLS:      d.AndroidMatroskaHLS,
 		healTimestamps:          healTimestamps,
 		encoder:                 life,
@@ -1444,6 +1533,7 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 		m:                       m,
 		dir:                     dir,
 		segDur:                  segDur,
+		startupSegments:         max(1, req.StartupSegments),
 		base:                    base,
 		total:                   total,
 		container:               d.Container,
@@ -1664,6 +1754,12 @@ func (m *Manager) reapIdle(now time.Time) {
 	if m.opts.idleTimeout <= 0 {
 		return
 	}
+	m.mu.Lock()
+	minutes := m.cfg.PauseReleaseMinutes
+	m.mu.Unlock()
+	if minutes <= 0 {
+		minutes = 15
+	}
 	for _, s := range m.Sessions() {
 		// An authenticated stop is terminal even if the dead player keeps
 		// fetching segments: those fetches touch LastAccess, so without
@@ -1678,7 +1774,9 @@ func (m *Manager) reapIdle(now time.Time) {
 		if idle := now.Sub(s.LastAccess()); idle > m.opts.idleTimeout && now.UnixNano() >= s.pauseDeadline() {
 			s.log.Info("closing idle session", "idle", idle.Round(time.Second))
 			_ = s.Close()
+			continue
 		}
+		s.releasePausedResources(now, time.Duration(minutes)*time.Minute)
 	}
 	m.mu.Lock()
 	httpIdle := make([]*httpSession, 0, len(m.httpSessions))

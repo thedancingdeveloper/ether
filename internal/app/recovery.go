@@ -303,6 +303,9 @@ func (rc *recovery) open(r *http.Request, f nodeFacts) bool {
 	if _, ok := readOwnerMirror(rc.dataDir); ok {
 		return false
 	}
+	if rc.front.proxyAuth != nil {
+		return admin.ProxyAuthenticated(r)
+	}
 	return admin.SetupOpen(false, r, identity.ProxyPrefixes(f.Server.EffectiveTrustedProxyCIDRs())...)
 }
 

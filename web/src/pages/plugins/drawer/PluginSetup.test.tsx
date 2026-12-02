@@ -4,8 +4,8 @@ import type { PluginDetail } from "../types";
 import { PluginSetup } from "./PluginSetup";
 
 const apiFetch = vi.hoisted(() => vi.fn());
-vi.mock("../../../lib/api", () => ({
-  ApiError: class ApiError extends Error {},
+vi.mock(import("../../../lib/api"), async (original) => ({
+  ...(await original()),
   apiFetch,
   errorMessage: String,
   isAbort: (e: unknown) => e instanceof DOMException && e.name === "AbortError",

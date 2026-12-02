@@ -226,6 +226,19 @@ func TestDecide(t *testing.T) {
 				container: ContainerMPEGTS, maxHeight: 800, burn: true, audioIdx: 1, reason: []string{"pgs subtitles must be burned in"}},
 		},
 		{
+			// Jellyfin Desktop renders PGS from the original file; an
+			// encode for its bitrate limit drops the track unless burned.
+			name: "PGS-capable client burns PGS when the video is encoded",
+			info: pgs, caps: core.ClientCaps{
+				Product: "Jellyfin Desktop", Platform: "Linux", MaxBitrateKbps: 1500,
+				VideoCodecs: []string{"h264", "hevc"}, AudioCodecs: []string{"aac", "ac3", "eac3"},
+				Containers: []string{"mp4", "mkv", "mpegts"}, SubtitleCodecs: []string{"pgs", "srt"},
+			},
+			opts: func(o *core.DecideOptions) { o.SubtitleStream = 2 },
+			want: want{kind: core.DecisionTranscode, audioCopy: true, videoCodec: "h264", audioCodec: "aac",
+				container: ContainerMPEGTS, burn: true, audioIdx: 1},
+		},
+		{
 			name: "legacy text burn request stays sidecar",
 			info: pgs, caps: appleTV,
 			opts: func(o *core.DecideOptions) { o.SubtitleStream = 5; o.BurnSubtitles = true },
@@ -375,6 +388,38 @@ func TestAppleTVMP3OutputContract(t *testing.T) {
 			d := Decide(info, caps, opts, Policy{})
 			if d.AudioCopy != tc.copy || (!tc.copy && d.AudioCodec != "aac") {
 				t.Fatalf("unexpected audio decision: %+v", d)
+			}
+		})
+	}
+}
+
+func TestEncodedBitmapSubtitleDelivery(t *testing.T) {
+	info := mustParse(t, "mkv_pgs.json")
+	info.Streams[2].Codec = "dvd_subtitle"
+	caps := core.ClientCaps{
+		VideoCodecs: []string{"h264"}, AudioCodecs: []string{"aac"},
+		SubtitleCodecs: []string{"dvd_subtitle"}, HLSContainers: []string{ContainerMatroska},
+	}
+	opts := allow()
+	opts.SubtitleStream = 2
+	opts.MaxBitrateKbps = 1500
+	for _, protocol := range []string{core.ProtocolHLS, core.ProtocolHTTP, core.ProtocolDASH} {
+		t.Run(protocol, func(t *testing.T) {
+			opts := opts
+			opts.Protocol = protocol
+			d := Decide(info, caps, opts, Policy{})
+			wantBurn := protocol == core.ProtocolDASH
+			if d.Kind != core.DecisionTranscode || d.BurnSubtitles != wantBurn {
+				t.Fatalf("decision = %+v, want encoded video with burn=%v", d, wantBurn)
+			}
+			if !strings.Contains(d.Reason, "burning in") && wantBurn {
+				t.Fatalf("decision reason = %q, want bitmap burn explanation", d.Reason)
+			}
+			if protocol == core.ProtocolHLS {
+				dash := dashDecision(info, d)
+				if !dash.BurnSubtitles || dash.Container != ContainerFMP4 {
+					t.Fatalf("DASH decision = %+v, want VobSub burned into fMP4", dash)
+				}
 			}
 		})
 	}

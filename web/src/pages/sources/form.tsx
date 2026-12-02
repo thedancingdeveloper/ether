@@ -62,6 +62,7 @@ export function TextRow({
   placeholder,
   help,
   type,
+  readOnly,
 }: {
   setting?: string;
   label: string;
@@ -71,6 +72,7 @@ export function TextRow({
   placeholder?: string;
   help?: ReactNode;
   type?: string;
+  readOnly?: boolean;
 }) {
   return (
     <SettingsRow
@@ -82,6 +84,7 @@ export function TextRow({
           aria-label={label}
           aria-invalid={error ? true : undefined}
           type={type}
+          readOnly={readOnly}
           value={value}
           placeholder={placeholder}
           onChange={(e) => onChange(e.currentTarget.value)}

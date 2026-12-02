@@ -26,6 +26,7 @@ type surfaceLiveTV struct {
 	channelArtwork   func(*core.Viewer, livetv.Channel) frontend.Image
 	programmeArtwork func(*core.Viewer, livetv.Programme) []frontend.Image
 	artwork          frontend.Artwork
+	guideArtwork     frontend.ItemArtworkPage
 }
 
 func (s surfaceLiveTV) withApp(ctx context.Context) context.Context {

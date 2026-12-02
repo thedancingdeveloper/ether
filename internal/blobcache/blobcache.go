@@ -120,6 +120,7 @@ type ByteSource interface {
 
 // Options configures a Cache.
 type Options struct {
+	Disabled     bool // keep the cache interface available without opening disk storage
 	CheckVolume  func() error
 	Unified      bool
 	Shared       bool
@@ -182,14 +183,6 @@ func Open(dir string, opts ...Options) (*Cache, error) {
 	if sharedCap <= 0 {
 		sharedCap = DefaultSharedCap
 	}
-	if o.CheckVolume != nil {
-		if err := o.CheckVolume(); err != nil {
-			return nil, err
-		}
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("blobcache: mkdir %s: %w", dir, err)
-	}
 	c := &Cache{
 		options: o, dir: dir,
 		logger:              o.Logger.With("component", "blobcache"),
@@ -201,6 +194,18 @@ func Open(dir string, opts ...Options) (*Cache, error) {
 		pluginLibs:          make(map[string]map[string]bool),
 		stopCh:              make(chan struct{}),
 		doneCh:              make(chan struct{}),
+	}
+	if o.Disabled {
+		close(c.doneCh)
+		return c, nil
+	}
+	if o.CheckVolume != nil {
+		if err := o.CheckVolume(); err != nil {
+			return nil, err
+		}
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("blobcache: mkdir %s: %w", dir, err)
 	}
 	if o.Shared {
 		for _, name := range []string{".allocation.lock", ".staging.lock"} {
@@ -407,6 +412,9 @@ func (c *Cache) totalAccounted() int64 {
 // EffectiveSharedCap computes the global cap across all plugin libraries,
 // applying the free-space reserve to both automatic and owner-configured caps.
 func (c *Cache) EffectiveSharedCap() int64 {
+	if c.options.Disabled {
+		return 0
+	}
 	if c.options.Unified {
 		if c.options.PoolCapacity != nil {
 			return c.options.PoolCapacity()
@@ -758,6 +766,9 @@ func newEmptyNamespace(c *Cache, key string, quota Quota) *Namespace {
 }
 
 func (c *Cache) openNamespaceLocked(key string, quota Quota) (*Namespace, error) {
+	if c.options.Disabled {
+		return newEmptyNamespace(c, key, quota), nil
+	}
 	if c.options.CheckVolume != nil {
 		if err := c.options.CheckVolume(); err != nil {
 			return nil, err
@@ -851,6 +862,9 @@ func (n *Namespace) flushIndex() {
 	}
 }
 func (n *Namespace) saveIndex() (err error) {
+	if n.cache.options.Disabled {
+		return nil
+	}
 	n.saveMu.Lock()
 	defer n.saveMu.Unlock()
 	defer func() {

@@ -14,6 +14,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/onair"
 	"github.com/braedonsaunders/ether/internal/onair/raster"
 	"github.com/braedonsaunders/ether/internal/onair/signal"
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 	"github.com/braedonsaunders/ether/internal/transcode"
 )
 
@@ -394,6 +395,12 @@ func (s *Service) startBroadcast(ctx context.Context, ss *session) error {
 	ss.mu.Lock()
 	c, user, caps, refused := ss.info.Channel, ss.user, ss.caps, ss.steadyRefused
 	ss.mu.Unlock()
+	if !s.o.OperatorPolicy.Allows(operatorpolicy.VideoEncode) {
+		if c.Kind == "iptv" {
+			return fmt.Errorf("%w: %w", errSteadyRefused, core.ErrVideoTranscodingDisabled)
+		}
+		return core.ErrVideoTranscodingDisabled
+	}
 	runner, ok := s.transcoder().(transcode.ContinuousRunner)
 	if !ok {
 		if c.Kind == "iptv" && refused == "" {

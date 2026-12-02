@@ -35,12 +35,49 @@ describe("Settings", () => {
       ),
     );
     expect(screen.getByLabelText("Proxy address")).toHaveValue("http://gluetun:8888");
+    fireEvent.click(
+      screen.getByRole("button", { name: "More options: How Ether reaches the internet" }),
+    );
+    fireEvent.click(screen.getByLabelText("Plex account services (plex.tv)"));
     fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
     expect(await screen.findByText("Split tunnel working", {}, WAIT)).toBeVisible();
+    expect(screen.getByText("Plex account services will use 198.51.100.20")).toBeVisible();
     expect(calls(fake, "POST", "/outbound/check")[0]?.body).toMatchObject({
       enabled: true,
       url: "http://gluetun:8888",
+      plextv: true,
     });
+  });
+  it("keeps environment-owned outbound fields read-only", async () => {
+    renderApp("/server", {}, (fake) => {
+      fake.state.boot.locked = [
+        "outbound.enabled",
+        "outbound.url",
+        "outbound.username",
+        "outbound.password",
+        "outbound.debrid",
+        "outbound.plextv",
+      ];
+      fake.state.config.outbound = {
+        ...fake.state.config.outbound!,
+        enabled: true,
+        url: "http://warp:40000",
+        debrid: false,
+        plextv: true,
+      };
+    });
+
+    expect(await screen.findByLabelText("Send sources through a proxy", {}, WAIT)).toBeDisabled();
+    expect(screen.getByText("Fixed by operator policy")).toBeVisible();
+    expect(screen.getByLabelText("Proxy address")).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "More options: How Ether reaches the internet" }),
+    );
+    expect(screen.getByLabelText("Username")).toBeDisabled();
+    expect(screen.getByLabelText("Password")).toBeDisabled();
+    expect(screen.getByLabelText("Debrid services and streams")).toBeDisabled();
+    expect(screen.getByLabelText("Plex account services (plex.tv)")).toBeDisabled();
+    expect(screen.getByLabelText("Names that stay on this network")).toBeEnabled();
   });
   it("removes How apps connect from General and saves dedicated app ports on the app page", async () => {
     const general = renderApp("/server", {}, (f) => {

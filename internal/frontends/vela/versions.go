@@ -18,17 +18,22 @@ func (i *instance) versionsAvailable() bool {
 	return i.host.Editions != nil && i.host.VersionHandles != nil && i.host.Capabilities != nil
 }
 
-func (i *instance) negotiatedClientFor(r *http.Request, dev frontend.Device) client {
+func (i *instance) negotiatedClient(r *http.Request, dev frontend.Device) (client, bool) {
 	if dev.ID != "" {
 		k := i.negotiationKey(r, dev.ID)
 		i.warmMu.Lock()
 		entry, ok := i.warmClients[k]
 		i.warmMu.Unlock()
 		if ok && time.Since(entry.at) < negotiatedClientTTL {
-			return entry.client
+			return entry.client, true
 		}
 	}
-	return client{Device: device{ID: dev.ID, Name: dev.DeviceName, Platform: dev.Platform, AppVersion: dev.Version}}
+	return client{Device: device{ID: dev.ID, Name: dev.DeviceName, Platform: dev.Platform, AppVersion: dev.Version}}, false
+}
+
+func (i *instance) negotiatedClientFor(r *http.Request, dev frontend.Device) client {
+	c, _ := i.negotiatedClient(r, dev)
+	return c
 }
 
 func (i *instance) versions(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +90,7 @@ func (i *instance) versions(w http.ResponseWriter, r *http.Request) {
 	if proj.autoSelectionReason != nil {
 		out["autoSelectionReason"] = proj.autoSelectionReason
 	}
+	i.prewarmDiscVersion(r, v, d.Title)
 	cache(w, r, out)
 }
 
@@ -260,6 +266,7 @@ func applyVersionPlan(plan, from object) {
 
 func (i *instance) titleVersionsProjection(ctx context.Context, v *frontend.Viewer, dev frontend.Device, title frontend.Title, caps frontend.ClientCaps, active activeVersion) (versionsProjection, error) {
 	activeHandle, activeReleaseID := active.handle, active.release.ID
+	caps.Protocol = "vela"
 	if dev.ID != "" {
 		caps.ClientID = frontend.PlaybackClientID("vela", dev.ID)
 	}
@@ -284,6 +291,7 @@ func (i *instance) titleVersionsProjection(ctx context.Context, v *frontend.View
 	autoIdx := -1
 	anyRemembered := false
 	cold := false
+	usedLabels := make(map[string]bool, len(variants))
 	for _, variant := range variants {
 		selector := variantSelectorID(variant)
 		if selector == "" {
@@ -297,6 +305,12 @@ func (i *instance) titleVersionsProjection(ctx context.Context, v *frontend.View
 			cold = true
 		}
 		item := formatVersionItem(handle, variant)
+		if !variant.Auto {
+			item["label"] = quality.DistinctVersionLabel(item["label"].(string), usedLabels)
+		}
+		if meta, ok := i.discVersionMeta(v.ID, title.Key, variant); ok {
+			item["disc"] = meta
+		}
 		if variant.Auto && autoID == "" {
 			autoID, autoIdx = handle, len(items)
 		}
@@ -354,7 +368,7 @@ func (i *instance) titleVersionsProjection(ctx context.Context, v *frontend.View
 			}
 		}
 		if playingItem == nil {
-			playing := frontend.ReleaseVariant{Release: active.release, Info: active.media}
+			playing := active.variant()
 			for _, variant := range listed {
 				if variant.Release.ID != activeReleaseID {
 					continue
@@ -404,7 +418,7 @@ func (i *instance) titleVersionsProjection(ctx context.Context, v *frontend.View
 			}
 			delete(auto, "releaseName")
 			if active.releaseName != "" {
-				auto["releaseName"] = active.releaseName
+				auto["releaseName"] = playingLabel
 			}
 		}
 		auto["label"] = label
@@ -489,9 +503,9 @@ func formatVersionItem(handle string, v frontend.ReleaseVariant) object {
 	vcodec := versionVideoCodec(v, placeholder, probed)
 	audio := versionAudio(v, placeholder, probed)
 	source := versionSource(v, placeholder)
-	edition := strings.TrimSpace(v.Edition)
+	edition := quality.VersionEditionLabel(v.Edition)
 	if edition == "" && !placeholder {
-		edition = strings.TrimSpace(v.Release.Info.Edition)
+		edition = quality.VersionEditionLabel(v.Release.Info.Edition)
 	}
 	var sizeBytes int64
 	if !placeholder {
@@ -520,10 +534,8 @@ func formatVersionItem(handle string, v frontend.ReleaseVariant) object {
 		"recommended":  v.Auto && !v.Remembered,
 		"availability": string(avail),
 	}
-	if !placeholder {
-		if name := frontend.ReleaseDisplayName(v.Release); name != "" {
-			item["releaseName"] = name
-		}
+	if !placeholder && frontend.ReleaseDisplayName(v.Release) != "" {
+		item["releaseName"] = label
 	}
 	if v.Remembered {
 		item["remembered"] = true
@@ -781,6 +793,9 @@ func versionSource(v frontend.ReleaseVariant, placeholder bool) string {
 	if placeholder {
 		return ""
 	}
+	if label := quality.DiscSourceLabel(v.Release, v.DiscFormat); label != "" {
+		return label
+	}
 	if label := frontend.SourceLabel(v.Release.Info.Source); label != "" {
 		return label
 	}
@@ -828,13 +843,22 @@ func versionHumanLabel(v frontend.ReleaseVariant, placeholder bool, res, dr, sou
 		if v.Auto {
 			return "Auto"
 		}
-		if clean := strings.TrimSpace(v.Label); clean != "" {
-			return clean
+		if v.ID == v.Release.ID && frontend.IsExplicitVersionSlotSelector(v.ID) && v.Label != "" {
+			return v.Label
 		}
 		if res != "" {
 			return res
 		}
 		return "Standard"
+	}
+	disc := quality.DiscSourceLabel(v.Release, v.DiscFormat)
+	if disc != "" {
+		switch {
+		case disc == "DVD" && (v.Release.Info.Height <= 576 && (res == "" || res == "480p" || res == "576p")):
+			res = "SD"
+		case disc == "UHD Blu-ray" && res == "":
+			res = "4K"
+		}
 	}
 	var videoParts []string
 	if res != "" {
@@ -850,10 +874,12 @@ func versionHumanLabel(v frontend.ReleaseVariant, placeholder bool, res, dr, sou
 	case "hlg":
 		videoParts = append(videoParts, "HLG")
 	}
-	if source != "" {
+	var segments []string
+	if disc != "" {
+		segments = append(segments, disc)
+	} else if source != "" {
 		videoParts = append(videoParts, source)
 	}
-	var segments []string
 	if len(videoParts) > 0 {
 		segments = append(segments, strings.Join(videoParts, " "))
 	}
@@ -862,11 +888,6 @@ func versionHumanLabel(v frontend.ReleaseVariant, placeholder bool, res, dr, sou
 	}
 	if audioPhrase := versionAudioLabel(audio); audioPhrase != "" {
 		segments = append(segments, audioPhrase)
-	}
-	if len(segments) == 0 {
-		if clean := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(v.Label), "Auto · ")); clean != "" && !strings.EqualFold(clean, "Auto") {
-			segments = append(segments, clean)
-		}
 	}
 	if sizeBytes > 0 {
 		if sizePhrase := formatVersionSize(sizeBytes); sizePhrase != "" {
@@ -887,32 +908,9 @@ func versionAudioLabel(audio object) string {
 		return ""
 	}
 	codec, _ := audio["codec"].(string)
-	display := map[string]string{
-		"truehd": "TrueHD",
-		"eac3":   "DD+",
-		"ac3":    "DD",
-		"dtshd":  "DTS-HD",
-		"dts":    "DTS",
-		"aac":    "AAC",
-		"flac":   "FLAC",
-		"opus":   "Opus",
-		"mp3":    "MP3",
-		"pcm":    "PCM",
-	}[codec]
-	if display == "" && codec != "" {
-		display = strings.ToUpper(codec)
-	}
-	var parts []string
-	if display != "" {
-		parts = append(parts, display)
-	}
-	if atmos, _ := audio["atmos"].(bool); atmos {
-		parts = append(parts, "Atmos")
-	}
-	if ch, _ := audio["channels"].(string); ch != "" {
-		parts = append(parts, ch)
-	}
-	return strings.Join(parts, " ")
+	atmos, _ := audio["atmos"].(bool)
+	channels, _ := audio["channels"].(string)
+	return quality.VersionAudioLabel(frontend.ReleaseInfo{AudioCodec: codec, Atmos: atmos, Channels: channels})
 }
 
 func formatVersionSize(n int64) string {
@@ -949,6 +947,15 @@ func pickListed(listed []frontend.ReleaseVariant, autoIdx int) bool {
 
 func planActiveVersion(plan frontend.PlayPlan) activeVersion {
 	return activeVersion{autoReason: plan.AutoSelectionReason, handle: plan.VersionHandle, release: frontend.Release{ID: plan.ReleaseID}, releaseName: plan.ReleaseName, media: plan.Media}
+}
+
+func (active activeVersion) variant() frontend.ReleaseVariant {
+	release := active.release
+	if release.Name == "" && active.releaseName != "" {
+		release.Name = active.releaseName
+		release.Info = quality.VersionReleaseInfo(active.releaseName)
+	}
+	return frontend.ReleaseVariant{Release: release, Info: active.media}
 }
 
 // pollPlayingRelease reads the release the session's playback reads now and,

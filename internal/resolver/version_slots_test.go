@@ -67,8 +67,10 @@ func TestConfiguredVersionSlots(t *testing.T) {
 			found := false
 			for _, v := range warm {
 				if strings.Contains(v.Label, "GRP") {
-					found = true
+					t.Fatalf("label exposed a release group: %q", v.Label)
 				}
+				found = found || (v.Auto && strings.HasPrefix(v.Label, "Auto · "))
+
 			}
 			if !found {
 				t.Fatal("known releases lost their labels")

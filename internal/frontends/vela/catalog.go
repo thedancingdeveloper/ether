@@ -303,13 +303,21 @@ func (i *instance) titlesWithUserData(r *http.Request, v *frontend.Viewer, token
 			}
 		}
 		item := titleWireForRegions(t, regions)
+		i.projectDisc(item, v.ID, t.Key)
 		if l, ok := loud[t.Key]; ok {
 			if media, ok := item["media"].(object); ok {
 				media["loudness"] = loudnessWire(l)
 			}
 		}
 		scores := append([]frontend.RatingScore(nil), ratings[t.Key]...)
-		if t.VoteCount > 0 && t.Rating >= 0 && t.Rating <= 10 && !math.IsNaN(t.Rating) {
+		hasTMDB := false
+		for _, score := range scores {
+			if score.Source == "tmdb" {
+				hasTMDB = true
+				break
+			}
+		}
+		if !hasTMDB && t.VoteCount > 0 && t.Rating >= 0 && t.Rating <= 10 && !math.IsNaN(t.Rating) {
 			scores = append(scores, frontend.RatingScore{Source: "tmdb", Kind: "audience", Value: t.Rating, Scale: 10, Votes: int64(t.VoteCount)})
 		}
 		if len(scores) > 0 {
@@ -443,13 +451,6 @@ func hasPortrait(images []frontend.GrantedImage) bool {
 // Episode cards keep their still (or landscape fallback) first, followed by
 // an available portrait. Selection happens after batch signing, so every URL
 // retains its item scope.
-func titleArtwork(key frontend.RatingKey, images []frontend.GrantedImage) []frontend.GrantedImage {
-	if key.Kind() != frontend.KindEpisode {
-		return images
-	}
-	return selectEpisodeArtwork(images)
-}
-
 func titleCardArtwork(title frontend.Title, images []frontend.GrantedImage) []frontend.GrantedImage {
 	if title.LandscapeCard {
 		return selectLandscapeCardArtwork(images)
@@ -1124,6 +1125,7 @@ func (i *instance) detail(w http.ResponseWriter, r *http.Request) {
 		ts[0]["themeMusic"] = theme
 	}
 	ts[0]["watch"] = watchWire(d.UserData)
+	i.projectDiscVersion(r, ts[0], v, d.Title)
 	cast, crew, e := i.credits(r, v, t, d)
 	if e != nil {
 		fail(w, e, r)
@@ -1237,8 +1239,9 @@ func (i *instance) children(w http.ResponseWriter, r *http.Request) {
 }
 
 type searchRequest struct {
-	Query, Mode, Cursor string
-	Generation, Limit   int
+	Query, Mode, Cursor    string
+	Intent, IdempotencyKey string
+	Generation, Limit      int
 	// Sort orders the results (searchSorts); "relevance" or empty keeps
 	// the search's own order. Kind limits results to movies, shows, or a
 	// plugin kind; Library scopes results to one visible Vela library.
@@ -1337,6 +1340,10 @@ func (i *instance) search(w http.ResponseWriter, r *http.Request) {
 	unified, _ := i.host.Experience.(frontend.UnifiedSearcher)
 	if b.Mode == "auto" && unified == nil {
 		problem(w, 400, "request", "invalid_search_mode")
+		return
+	}
+	if b.Mode == "typeahead" {
+		i.typeAheadSearch(w, r, v, t, b, iq, targetView, kindLibrary)
 		return
 	}
 	if b.Cursor != "" {

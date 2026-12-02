@@ -37,6 +37,7 @@ var sensitive = map[string]bool{
 	"secret": true, "clientsecret": true, "apikey": true, "xapikey": true, "apitoken": true,
 	"authorization": true, "proxyauthorization": true, "cookie": true, "setcookie": true,
 	"rsskey": true,
+	"setup":  true,
 	"jwt":    true, "sig": true, "signature": true,
 }
 

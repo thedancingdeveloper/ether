@@ -73,7 +73,8 @@
               "matcher",
               "live_events",
               "screens",
-              "debrid_cache_hints"
+              "debrid_cache_hints",
+              "debrid_cache_hints_search"
             ]
           },
           "type": "array",

@@ -46,14 +46,15 @@ func (h *Handler) handleOutboundCheck(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	res := remote.CheckEgress(ctx, egress.PolicyFrom(o), nil)
-	res.RemoteAccess = cfg.Plex.RemoteAccess
-	if host := strings.TrimSpace(cfg.Plex.PublicHost); host != "" {
+	res.RemoteAccess = cfg.Plex.EffectiveRemoteAccess()
+	if host := strings.TrimSpace(cfg.Plex.EffectivePublicHost()); host != "" {
 		res.PublishedIP = host
 		res.PublishedError = ""
 	}
 	if o.Password != "" {
 		res.SourceError = strings.ReplaceAll(res.SourceError, o.Password, "")
 		res.PublishedError = strings.ReplaceAll(res.PublishedError, o.Password, "")
+		res.PlexTVError = strings.ReplaceAll(res.PlexTVError, o.Password, "")
 	}
 	writeJSON(w, http.StatusOK, res)
 }

@@ -42,6 +42,9 @@ const (
 	CapLiveEvents      Capability = "live_events"
 	// CapDebridCacheHints answers POST /ether/debrid/hints.
 	CapDebridCacheHints Capability = "debrid_cache_hints"
+	// CapDebridCacheHintsSearch answers POST /ether/debrid/hints when a
+	// title's search results are gathered (never on Play on its own).
+	CapDebridCacheHintsSearch Capability = "debrid_cache_hints_search"
 )
 
 // Manifest is the EPP/1 manifest document served at GET /manifest.json.

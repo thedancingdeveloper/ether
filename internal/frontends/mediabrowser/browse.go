@@ -150,7 +150,7 @@ func (i *instance) itemDTO(t frontend.Title, state frontend.WatchStatus) map[str
 		bookPath, container, _ := reading.VirtualPath(t)
 		m["Path"] = bookPath
 		m["Container"] = container
-		m["CanDownload"] = i.host.KindStreams != nil
+		m["CanDownload"] = i.host.KindStreams != nil && i.downloadsAllowedByOperator()
 	}
 	if i.protocol == "emby" {
 		delete(m, "LocationType")
@@ -723,7 +723,7 @@ func (i *instance) browseRoutes() error {
 			dto["EnableMediaSourceDisplay"] = false
 		}
 		if !mbIsBookItem(d.Title) && (len(d.Versions) > 0 || d.Title.Type == "movie" || d.Title.Type == "episode") {
-			if sources := i.detailSources(r, v, token, d, dto, key, releaseID); sources != nil {
+			if sources := i.detailSources(r, v, token, d, key, releaseID); sources != nil {
 				i.completeDetailSources(r, dto, d, sources)
 				dto["MediaSources"] = sources
 				if i.protocol == "jellyfin" {
@@ -1257,7 +1257,9 @@ func (i *instance) children(w http.ResponseWriter, r *http.Request) {
 }
 
 func (i *instance) search(w http.ResponseWriter, r *http.Request) {
-	r = r.WithContext(frontend.WithSearchMemo(frontend.WithSearchSummaryFacts(r.Context())))
+	// Search hints carry primary image grants, but no hash or dimensions.
+	ctx := frontend.WithoutArtworkMetadata(frontend.WithoutSynchronousArtworkMetadata(r.Context()))
+	r = r.WithContext(frontend.WithSearchMemo(frontend.WithSearchSummaryFacts(ctx)))
 	v, _, err := i.viewer(r)
 	if err != nil || v == nil {
 		http.Error(w, "Unauthorized", 401)
@@ -1416,6 +1418,10 @@ hintsBuilt:
 }
 
 func (i *instance) items(w http.ResponseWriter, r *http.Request) {
+	if terms := route.Query(r.URL.Query(), "searchTerm"); len(terms) == 1 && strings.TrimSpace(terms[0]) != "" {
+		// Send available image metadata without waiting for background hashing.
+		r = r.WithContext(frontend.WithoutSynchronousArtworkMetadata(r.Context()))
+	}
 	v, token, err := i.viewer(r)
 	if err != nil || v == nil {
 		http.Error(w, "Unauthorized", 401)
