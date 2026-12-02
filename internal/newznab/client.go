@@ -1660,6 +1660,11 @@ const primaryMissKey = "|primary-miss"
 func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Release, error) {
 	// Its own record of private copies, stored with its cached results.
 	ctx, _ = core.WithPrivateHashes(ctx)
+	if budget := c.requestTimeout(); budget > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, budget)
+		defer cancel()
+	}
 	cats, err := core.SearchCategories(req.Category)
 	if err != nil {
 		return nil, err

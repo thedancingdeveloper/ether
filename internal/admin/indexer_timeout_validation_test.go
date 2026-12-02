@@ -8,7 +8,7 @@ import (
 )
 
 func TestValidateConfigIndexerTimeoutSeconds(t *testing.T) {
-	base := config.Default()
+	base := config.Defaults(t.TempDir())
 	base.Indexers = []config.Indexer{{
 		ID:      "ix-1",
 		Name:    "NZBgeek",

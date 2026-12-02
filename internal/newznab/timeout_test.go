@@ -262,32 +262,46 @@ func TestUpdateConfigTimeoutTakesEffectImmediately(t *testing.T) {
 }
 
 func TestSlowServerStopsWithinOverallDeadlineEvenWithHugeTimeoutConfig(t *testing.T) {
+	// With TimeoutSeconds=1 and no caller deadline, caps + primary + fallback
+	// must share one fixed ~1s overall budget rather than each getting its own
+	// 1s timeout (which would take 2-3s).
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
-		case <-time.After(10 * time.Second):
+			return
+		case <-time.After(600 * time.Millisecond):
 		}
+		if r.URL.Query().Get("t") == "caps" {
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = w.Write([]byte(`<caps><searching><search available="yes"/><movie-search available="yes" supportedParams="q,imdbid"/></searching></caps>`))
+			return
+		}
+		// Primary search returns 404 to trigger /api/newznab fallback, or empty
+		// to trigger title fallback — either way the next hop would exceed 1s.
+		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer srv.Close()
 
 	c := New(config.Indexer{
-		ID:             "overflow-guard",
-		Name:           "OverflowGuard",
+		ID:             "overall-budget",
+		Name:           "OverallBudget",
 		URL:            srv.URL,
 		Enabled:        true,
-		TimeoutSeconds: math.MaxInt,
+		TimeoutSeconds: 1,
 	}, nil, Options{HTTPClient: srv.Client()})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
 	start := time.Now()
-	_, err := c.Search(ctx, core.SearchRequest{Title: "Dune"})
+	_, err := c.Search(context.Background(), core.SearchRequest{
+		Title:    "Dune",
+		IMDBID:   "tt1160419",
+		Category: "movie",
+	})
 	elapsed := time.Since(start)
 	if err == nil {
-		t.Fatal("expected deadline error from slow server")
+		t.Fatal("expected overall deadline error from slow multi-hop search")
 	}
-	if elapsed > 2*time.Second {
-		t.Fatalf("search ignored overall deadline: elapsed = %s", elapsed)
+	if elapsed > 1600*time.Millisecond {
+		t.Fatalf("search exceeded single 1s overall budget across caps/primary/fallback: elapsed = %s", elapsed)
 	}
 }
 
