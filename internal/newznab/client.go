@@ -40,10 +40,11 @@ import (
 )
 
 const (
-	defaultMaxNZBBytes = 50 << 20
-	defaultSearchLimit = 100
-	defaultHTTPTimeout = 30 * time.Second
-	defaultCacheTTL    = 6 * time.Hour
+	defaultMaxNZBBytes  = 50 << 20
+	defaultSearchLimit  = 100
+	defaultHTTPTimeout  = 30 * time.Second
+	prowlarrHTTPTimeout = 60 * time.Second
+	defaultCacheTTL     = 6 * time.Hour
 	// capsRetry spaces caps requests after a failure. Every caps request
 	// spends a daily API hit, and searches work (ungated) without caps.
 	capsRetry = time.Hour
@@ -65,6 +66,7 @@ func redactURLError(err error) error {
 // Options tunes a Client or Manager. Zero values get sensible defaults.
 type Options struct {
 	HTTPClient       *http.Client
+	RequestTimeout   time.Duration // optional default per-request HTTP timeout; 0 = defaultHTTPTimeout (or prowlarrHTTPTimeout for Prowlarr)
 	Logger           *slog.Logger
 	SearchCacheTTL   time.Duration // <0 disables cache, 0 = default 6h
 	Vault            vault.Store
@@ -169,6 +171,7 @@ type Client struct {
 	legacyDir     func() string
 	publicIndexer func(context.Context, config.Indexer) bool
 	maxNZB        int64
+	reqTimeout    time.Duration
 	now           func() time.Time
 	backends      func(config.Indexer) (Backend, error)
 	hosts         *HostLimiter
@@ -239,10 +242,11 @@ var _ core.Indexer = (*Client)(nil)
 // New builds a Client for one indexer. db may be nil (budgets and cache
 // then live in memory).
 func New(cfg config.Indexer, db *sql.DB, opts Options) *Client {
-	c := &Client{cfg: cfg, db: db, onEvent: opts.onEvent, events: opts.Events, vault: opts.Vault, legacyDir: opts.LegacyNZBDir, publicIndexer: opts.PublicIndexer, backends: opts.Backend}
+	c := &Client{cfg: cfg, db: db, reqTimeout: opts.RequestTimeout, onEvent: opts.onEvent, events: opts.Events, vault: opts.Vault, legacyDir: opts.LegacyNZBDir, publicIndexer: opts.PublicIndexer, backends: opts.Backend}
+	c.backgroundBR.threshold = backgroundBreakerThreshold
 	hc := opts.HTTPClient
 	if hc == nil {
-		hc = egress.Client(egress.CapIndexers, defaultHTTPTimeout)
+		hc = egress.Client(egress.CapIndexers, c.requestTimeout())
 		c.nzbTimeout = nzbFlightTimeout
 	} else {
 		c.nzbTimeout = hc.Timeout
@@ -274,6 +278,30 @@ func New(cfg config.Indexer, db *sql.DB, opts Options) *Client {
 	}
 	c.SetClientIdentity(opts.ClientIdentity)
 	return c
+}
+
+// isProwlarrIndexer reports whether cfg was imported from Prowlarr and
+// therefore proxies searches through a Prowlarr instance to an upstream
+// indexer.
+func isProwlarrIndexer(cfg config.Indexer) bool {
+	return cfg.ProwlarrImport != nil || strings.HasPrefix(cfg.ID, "prowlarr-")
+}
+
+// requestTimeout returns the per-request HTTP timeout ceiling for this
+// indexer. Precedence: per-indexer config TimeoutSeconds > Options.RequestTimeout
+// > prowlarrHTTPTimeout (for Prowlarr-proxied indexers) > defaultHTTPTimeout.
+func (c *Client) requestTimeout() time.Duration {
+	cfg := c.Config()
+	if cfg.TimeoutSeconds > 0 {
+		return time.Duration(cfg.TimeoutSeconds) * time.Second
+	}
+	if c.reqTimeout > 0 {
+		return c.reqTimeout
+	}
+	if isProwlarrIndexer(cfg) {
+		return prowlarrHTTPTimeout
+	}
+	return defaultHTTPTimeout
 }
 
 func (c *Client) setOnEvent(fn func(Event)) {
@@ -826,7 +854,7 @@ func (c *Client) Caps(ctx context.Context) (*Caps, error) {
 	c.capsMu.Lock()
 	current := c.capsEndpoint() == ep // the config did not change meanwhile
 	if err != nil {
-		if current && !callerLeft(ctx, capsElapsed) && !errors.Is(err, core.ErrBudgetExhausted) && !errors.Is(err, core.ErrIndexerHostBusy) {
+		if current && !callerLeft(ctx, capsElapsed, c.requestTimeout()) && !errors.Is(err, core.ErrBudgetExhausted) && !errors.Is(err, core.ErrIndexerHostBusy) {
 			if background {
 				c.capsBackgroundFailAt = c.now()
 			} else {
@@ -1508,7 +1536,7 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 	started := time.Now()
 	admitted := false
 	reserved := false
-	results, err := c.guardSearch(ctx, u, true, defaultHTTPTimeout, func(ctx context.Context) ([]core.Release, error) {
+	results, err := c.guardSearch(ctx, u, true, c.requestTimeout(), func(ctx context.Context) ([]core.Release, error) {
 		admitted = true
 		started = time.Now()
 		// The hit is reserved once the breaker has admitted the request,
@@ -1686,7 +1714,7 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 	}
 	if capsErr != nil && ctx.Err() != nil {
 		capsElapsed := time.Since(capsStarted)
-		if !callerLeft(ctx, capsElapsed) {
+		if !callerLeft(ctx, capsElapsed, c.requestTimeout()) {
 			c.recordSearchTimeout(ctx, br, capsErr, capsElapsed)
 		}
 		return nil, capsErr

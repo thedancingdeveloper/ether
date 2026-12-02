@@ -328,6 +328,13 @@ func (m *Manager) SearchWithOptions(ctx context.Context, req core.SearchRequest,
 	bgLimit := opts.BackgroundTimeout
 	if bgLimit <= 0 {
 		bgLimit = defaultHTTPTimeout
+		for _, s := range slots {
+			if s.client != nil {
+				if rt := s.client.requestTimeout(); rt > bgLimit {
+					bgLimit = rt
+				}
+			}
+		}
 	}
 
 	runCtx := ctx
