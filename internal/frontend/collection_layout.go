@@ -6,9 +6,12 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 )
 
+// HomeRow is one row of a designed page.
+type HomeRow = core.HomeRow
+
 type CollectionLayout struct {
 	Collection Collection
-	Rows       []core.HomeRow
+	Rows       []HomeRow
 }
 
 type CollectionLayoutReader interface {

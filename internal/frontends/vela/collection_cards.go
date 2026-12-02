@@ -121,7 +121,7 @@ func (i *instance) openCollectionLayout(w http.ResponseWriter, r *http.Request) 
 			title := wire[index[t.Key]]
 			items = append(items, object{"id": title["id"], "kind": "title", "title": title, "receiptToken": ""})
 		}
-		rows = append(rows, object{"id": row.RowID, "title": row.Title, "presentation": row.Present, "items": items})
+		rows = append(rows, layoutRowWire(row, items))
 	}
 	id := ids.RatingKeyGUID(k)
 	varyLanguage(w)
@@ -130,4 +130,33 @@ func (i *instance) openCollectionLayout(w http.ResponseWriter, r *http.Request) 
 		"rows":       rows,
 		"seeAll":     object{"href": "/vela/v0/collections/" + url.PathEscape(id)},
 	})
+}
+
+// layoutRowWire is a collection page row in the same Row shape as Home rows:
+// flat presentation fields, a receipt token and a finished continuation (a
+// page row carries every item it shows).
+func layoutRowWire(row frontend.HomeRow, items []object) object {
+	p := row.Present
+	wire := object{"id": row.RowID, "name": row.Title, "receiptToken": "", "items": items, "continuation": "exhausted"}
+	if p.Numbered {
+		wire["presentation"] = "ranked"
+	}
+	if p.Layout != "" {
+		wire["layout"] = p.Layout
+	}
+	if p.Card != "" {
+		wire["card"] = p.Card
+	}
+	if p.Role != "" {
+		wire["role"] = p.Role
+	} else if len(row.Items) > 0 {
+		wire["role"] = titleRole(row.Items[0])
+	}
+	if p.Personal {
+		wire["personal"] = true
+	}
+	if p.Experience != "" {
+		wire["experience"] = p.Experience
+	}
+	return wire
 }

@@ -631,14 +631,17 @@ func TestBootstrapCollectionCardsThroughArtworkPolicy(t *testing.T) {
 	var designed struct {
 		Collection struct{ ID string }
 		Rows       []struct {
-			ID, Title string
-			Items     []struct{ ID string }
+			ID, Name, Continuation string
+			Items                  []struct{ ID string }
 		}
 		SeeAll struct{ Href string }
 	}
 	getPage("collections/"+target+"/page", &designed)
 	if designed.Collection.ID != target || designed.SeeAll.Href != "/vela/v0/collections/"+target || len(designed.Rows) != 4 {
 		t.Fatalf("collection page header or rows = %+v", designed)
+	}
+	if designed.Rows[0].Name == "" || designed.Rows[0].Continuation != "exhausted" {
+		t.Fatalf("collection page rows must use the Home row shape: %+v", designed.Rows[0])
 	}
 	movies, shows := ids.RatingKeyGUID(core.MovieKey(1)), ids.RatingKeyGUID(core.ShowKey(1))
 	recent := designed.Rows[0].Items
