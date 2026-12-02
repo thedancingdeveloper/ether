@@ -106,9 +106,9 @@ func TestDebugLoggingObservabilityAndCredentialRedaction(t *testing.T) {
 			t.Errorf("expected debug log %q in output:\n%s", want, out)
 		}
 	}
-	for _, secret := range []string{secretUser, secretPass} {
+	for _, secret := range []string{secretUser, secretPass, "a1@example", "a2@example", "a3@example", p1.Host, p2.Host} {
 		if strings.Contains(out, secret) {
-			t.Fatalf("debug log leaked NNTP credential %q", secret)
+			t.Fatalf("debug log leaked sensitive or source-identifying value %q:\n%s", secret, out)
 		}
 	}
 }

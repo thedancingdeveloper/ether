@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -144,7 +145,9 @@ func (r *release) ensurePlanWithCandidate(ctx context.Context, prio core.Priorit
 			// records retain their fast restore path.
 			if !isRestoredDiscCandidate(p) {
 				r.plan = p
-				r.e.log.Debug("stream: restored saved plan", "release", cacheID, "kind", p.kind, "name", p.name, "size", p.size, "volumes", len(p.vols))
+				if r.e.log.Enabled(ctx, slog.LevelDebug) {
+					r.e.log.Debug("stream: restored saved plan", "release", cacheID, "kind", p.kind, "size", p.size, "volumes", len(p.vols))
+				}
 				return p, nil
 			}
 			b.e.log.Debug("replanning legacy vault disc layout", "name", p.member, "kind", p.kind)
@@ -274,16 +277,17 @@ func (b *builder) build(ctx context.Context) (*plan, error) {
 					return nil, err
 				}
 			}
-			b.e.log.Debug("stream plan",
-				"release", b.fo.cacheID,
-				"kind", p.kind,
-				"name", p.name,
-				"size", p.size,
-				"volumes", len(p.vols),
-				"candidates", len(cands),
-				"candidate_index", i,
-				"duration", time.Since(buildStart),
-			)
+			if b.e.log.Enabled(ctx, slog.LevelDebug) {
+				b.e.log.Debug("stream plan",
+					"release", b.fo.cacheID,
+					"kind", p.kind,
+					"size", p.size,
+					"volumes", len(p.vols),
+					"candidates", len(cands),
+					"candidate_index", i,
+					"duration", time.Since(buildStart),
+				)
+			}
 			// A PAR2 index already loaded (obfuscated post, or a health
 			// check reading it alongside) checks the first volume now; the
 			// head is in memory. Open never waits for PAR2.

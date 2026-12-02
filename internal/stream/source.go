@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -182,16 +183,17 @@ func (s *source) Close() error {
 	s.mu.Unlock()
 	s.cancel()
 	s.raWG.Wait()
-	s.e.log.Debug("stream: source closed",
-		"release", s.fo.cacheID,
-		"name", s.plan.name,
-		"size", s.plan.size,
-		"buffered_ahead", s.BufferedAhead(),
-		"hot_hits", s.e.hotHits.Load(),
-		"cache_hits", s.e.cacheHits.Load(),
-		"fetches", s.e.fetches.Load(),
-		"coalesced", s.e.coalesced.Load(),
-	)
+	if s.e.log.Enabled(context.Background(), slog.LevelDebug) {
+		s.e.log.Debug("stream: source closed",
+			"release", s.fo.cacheID,
+			"size", s.plan.size,
+			"buffered_ahead", s.BufferedAhead(),
+			"hot_hits", s.e.hotHits.Load(),
+			"cache_hits", s.e.cacheHits.Load(),
+			"fetches", s.e.fetches.Load(),
+			"coalesced", s.e.coalesced.Load(),
+		)
+	}
 	s.e.sources.Delete(s)
 	s.e.active.Add(-1)
 	s.e.release(s.rel)

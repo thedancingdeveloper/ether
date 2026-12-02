@@ -554,16 +554,17 @@ func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, pri
 			if prio == core.PriorityLive {
 				p.noteLiveFetch(d)
 			}
-			if n := f.bodyLogSeq.Add(1); n%50 == 1 || d >= 500*time.Millisecond {
-				f.log.Debug("usenet: body fetched",
-					"provider", providerLabel(p.cfg),
-					"msgid", id,
-					"prio", prio,
-					"wire_bytes", wire,
-					"decoded_bytes", len(part.Data),
-					"duration", d,
-					"sample_seq", n,
-				)
+			if f.log.Enabled(ctx, slog.LevelDebug) {
+				if n := f.bodyLogSeq.Add(1); n%50 == 1 || d >= 500*time.Millisecond {
+					f.log.Debug("usenet: body fetched",
+						"provider", providerLabel(p.cfg),
+						"prio", prio,
+						"wire_bytes", wire,
+						"decoded_bytes", len(part.Data),
+						"duration", d,
+						"sample_seq", n,
+					)
+				}
 			}
 		}
 		return e
@@ -986,15 +987,18 @@ func (f *Fetcher) each(ctx context.Context, id, kind string, req routeReq, op fu
 				}
 			}
 			if candidate == nil {
-				f.log.Debug("usenet: breaker recovery unavailable", "msgid", id, "pass", pass+1)
+				if f.log.Enabled(ctx, slog.LevelDebug) {
+					f.log.Debug("usenet: breaker recovery unavailable", "pass", pass+1)
+				}
 				break
 			}
-			f.log.Debug("usenet: breaker recovery wait",
-				"provider", providerLabel(candidate.cfg),
-				"msgid", id,
-				"pass", pass+1,
-				"delay", soonest,
-			)
+			if f.log.Enabled(ctx, slog.LevelDebug) {
+				f.log.Debug("usenet: breaker recovery wait",
+					"provider", providerLabel(candidate.cfg),
+					"pass", pass+1,
+					"delay", soonest,
+				)
+			}
 			if candidate.brk.waitReady(recovery) != nil {
 				break
 			}
@@ -1049,13 +1053,14 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 			continue
 		}
 		if prevProvider != "" {
-			f.log.Debug("usenet: provider failover",
-				"kind", kind,
-				"msgid", id,
-				"from", prevProvider,
-				"to", providerLabel(p.cfg),
-				"reason", prevReason,
-			)
+			if f.log.Enabled(ctx, slog.LevelDebug) {
+				f.log.Debug("usenet: provider failover",
+					"kind", kind,
+					"from", prevProvider,
+					"to", providerLabel(p.cfg),
+					"reason", prevReason,
+				)
+			}
 			prevProvider = ""
 		}
 		answered++

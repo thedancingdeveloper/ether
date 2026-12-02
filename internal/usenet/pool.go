@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -257,16 +258,20 @@ func (p *pool) dialOptionsTracked() (DialOptions, *dialAttempt) {
 		},
 		OnIPv4Fallback: func(err error) {
 			attempt.ipv4Fallback = true
-			p.log.Debug("usenet: ipv4 dial fallback", "host", p.cfg.Host, "err", err)
+			if p.log.Enabled(context.Background(), slog.LevelDebug) {
+				p.log.Debug("usenet: ipv4 dial fallback", "err", err)
+			}
 		},
 		OnStatus: func(line string) {
-			if p.o.TraceProtocol {
-				p.log.Debug("nntp status", "connection", connID, "line", line)
+			if p.o.TraceProtocol && p.log.Enabled(context.Background(), slog.LevelDebug) {
+				code, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+				p.log.Debug("nntp status", "connection", connID, "code", code)
 			}
 		},
 		OnCommand: func(line string) {
-			if p.o.TraceProtocol {
-				p.log.Debug("nntp command", "connection", connID, "line", line)
+			if p.o.TraceProtocol && p.log.Enabled(context.Background(), slog.LevelDebug) {
+				verb, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+				p.log.Debug("nntp command", "connection", connID, "verb", strings.ToUpper(verb))
 			}
 		},
 	}, attempt
@@ -584,17 +589,17 @@ func (p *pool) dialConn(ctx context.Context, probe uint64, hedge, wakeIdle bool)
 	}
 	p.dials.Add(1)
 	p.dialSucceeded()
-	p.log.Debug("usenet: connection dialed",
-		"tcp", attempt.tcp,
-		"tls", attempt.tls,
-		"greeting", attempt.greeting,
-		"auth", attempt.auth,
-		"total", time.Since(dialStart),
-		"remote_ip", c.RemoteIP().String(),
-		"ipv4_fallback", attempt.ipv4Fallback,
-		"probe", probe,
-		"hedge", hedge,
-	)
+	if p.log.Enabled(ctx, slog.LevelDebug) {
+		p.log.Debug("usenet: connection dialed",
+			"tcp", attempt.tcp,
+			"tls", attempt.tls,
+			"greeting", attempt.greeting,
+			"auth", attempt.auth,
+			"total", time.Since(dialStart),
+			"ipv4_fallback", attempt.ipv4Fallback,
+			"probe", probe,
+		)
+	}
 	return c, nil
 }
 

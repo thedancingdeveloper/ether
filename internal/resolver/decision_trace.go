@@ -1,7 +1,9 @@
 package resolver
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -312,10 +314,13 @@ func summarizeRejections(candidates []CandidateTrace) (int, map[string]int) {
 }
 
 func (s *Service) logResolveEnd(tr Trace, resolved *core.Resolution, resolveErr error) {
+	log := s.logger()
+	if !log.Enabled(context.Background(), slog.LevelDebug) {
+		return
+	}
 	rejected, summary := summarizeRejections(tr.Candidates)
 	attrs := []any{
 		"title_key", tr.TitleKey,
-		"title", tr.TitleName,
 		"profile", tr.Profile,
 		"speculative", tr.Speculative,
 		"failover", tr.Failover,
@@ -334,7 +339,6 @@ func (s *Service) logResolveEnd(tr Trace, resolved *core.Resolution, resolveErr 
 	if resolved != nil {
 		attrs = append(attrs,
 			"chosen", resolved.Release.ID,
-			"chosen_name", resolved.Release.Name,
 			"chosen_indexer", resolved.Release.Indexer,
 		)
 		for _, c := range tr.Candidates {
@@ -352,5 +356,5 @@ func (s *Service) logResolveEnd(tr Trace, resolved *core.Resolution, resolveErr 
 	} else if tr.Err != "" && resolved == nil {
 		attrs = append(attrs, "err", tr.Err)
 	}
-	s.logger().Debug("resolver: resolve end", attrs...)
+	log.Debug("resolver: resolve end", attrs...)
 }

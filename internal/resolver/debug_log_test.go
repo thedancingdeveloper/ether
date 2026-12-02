@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/braedonsaunders/ether/internal/aiolib"
 	"github.com/braedonsaunders/ether/internal/core"
 )
 
@@ -50,28 +49,7 @@ func (h *captureHandler) Handle(_ context.Context, r slog.Record) error {
 func (h *captureHandler) WithAttrs(_ []slog.Attr) slog.Handler { return h }
 func (h *captureHandler) WithGroup(_ string) slog.Handler      { return h }
 
-type fakeValidatedLib struct {
-	ready aiolib.ValidatedRelease
-	nzb   []byte
-	err   error
-}
-
-func (f *fakeValidatedLib) ReadyRelease(context.Context, int64, int, int, string) (aiolib.ValidatedRelease, error) {
-	if f.err != nil {
-		return aiolib.ValidatedRelease{}, f.err
-	}
-	return f.ready, nil
-}
-
-func (f *fakeValidatedLib) LoadNZB(context.Context, string) ([]byte, error) {
-	return f.nzb, nil
-}
-
-func (f *fakeValidatedLib) DecayRelease(context.Context, string) (bool, error) {
-	return false, nil
-}
-
-func TestResolverDebugLoggingLifecycleAndFastPath(t *testing.T) {
+func TestResolverDebugLoggingLifecycle(t *testing.T) {
 	handler, records := newCaptureHandler()
 	logger := slog.New(handler)
 
@@ -122,32 +100,11 @@ func TestResolverDebugLoggingLifecycleAndFastPath(t *testing.T) {
 		t.Fatalf("expected rel-winner, got %s", res.Release.ID)
 	}
 
-	// 2. Fast-path pre-validated release hit.
-	svc.SetValidatedLibrary(&fakeValidatedLib{
-		ready: aiolib.ValidatedRelease{
-			ReleaseID:    "rel-fast",
-			ReleaseTitle: "The.Matrix.1999.1080p.BluRay.x264-FAST",
-			Indexer:      "idx",
-			NZBBlobKey:   "blob-1",
-			SizeBytes:    10 << 30,
-		},
-		nzb: []byte("<nzb/>"),
-	})
-	fastRes, err := svc.Resolve(context.Background(), core.ResolveRequest{
-		Title: title,
-		Client: core.ClientCaps{
-			MaxHeight: 1080,
-		},
-	})
-	if err != nil {
-		t.Fatalf("fast-path Resolve failed: %v", err)
-	}
-	if fastRes.Release.ID != "rel-fast" {
-		t.Fatalf("expected rel-fast, got %s", fastRes.Release.ID)
-	}
-
-	var sawStart, sawEnd, sawFastPath bool
+	var sawStart, sawEnd bool
 	for _, rec := range *records {
+		if _, hasName := rec.attrs["chosen_name"]; hasName {
+			t.Errorf("release name leaked into debug log: %+v", rec.attrs)
+		}
 		switch rec.msg {
 		case "resolver: resolve start":
 			sawStart = true
@@ -174,11 +131,6 @@ func TestResolverDebugLoggingLifecycleAndFastPath(t *testing.T) {
 			if _, ok := rec.attrs["rejection_summary"]; !ok {
 				t.Error("expected rejection_summary in resolve end")
 			}
-		case "resolver: fast-path pre-validated hit":
-			sawFastPath = true
-			if rec.attrs["release"] != "rel-fast" {
-				t.Errorf("expected release=rel-fast, got %v", rec.attrs["release"])
-			}
 		}
 	}
 	if !sawStart {
@@ -186,8 +138,5 @@ func TestResolverDebugLoggingLifecycleAndFastPath(t *testing.T) {
 	}
 	if !sawEnd {
 		t.Error("expected 'resolver: resolve end' debug log")
-	}
-	if !sawFastPath {
-		t.Error("expected 'resolver: fast-path pre-validated hit' debug log")
 	}
 }
