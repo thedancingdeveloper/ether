@@ -196,43 +196,82 @@ var (
 
 const maxPluginCursorEntries = 512
 
+// pluginCursorKey names one checkpoint: the keyset cursor that follows the
+// first offset rows of the page scan a prefix identifies.
+type pluginCursorKey struct {
+	prefix string
+	offset int
+}
+
+// pluginCursorCache holds keyset cursors by scan prefix and offset. It is
+// bounded to maxPluginCursorEntries checkpoints, evicting the oldest first.
+// offsets lists each prefix's cached offsets in ascending order so floor can
+// find the nearest checkpoint at or below an offset.
 type pluginCursorCache struct {
-	mu    sync.Mutex
-	order []string
-	items map[string]string
+	mu      sync.Mutex
+	order   []pluginCursorKey
+	items   map[pluginCursorKey]string
+	offsets map[string][]int
 }
 
 func newPluginCursorCache() *pluginCursorCache {
 	return &pluginCursorCache{
-		items: make(map[string]string),
+		items:   make(map[pluginCursorKey]string),
+		offsets: make(map[string][]int),
 	}
 }
 
-func (c *pluginCursorCache) get(key string) (string, bool) {
+// floor returns the cursor cached at the largest offset at or below offset for
+// prefix, and that offset. ok is false when the prefix has no such checkpoint.
+func (c *pluginCursorCache) floor(prefix string, offset int) (cursor string, at int, ok bool) {
 	if c == nil {
-		return "", false
+		return "", 0, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	v, ok := c.items[key]
-	return v, ok
+	offs := c.offsets[prefix]
+	i, _ := slices.BinarySearch(offs, offset+1) // first offset above the request
+	if i == 0 {
+		return "", 0, false
+	}
+	at = offs[i-1]
+	return c.items[pluginCursorKey{prefix, at}], at, true
 }
 
-func (c *pluginCursorCache) put(key, cursor string) {
-	if c == nil || key == "" || cursor == "" {
+func (c *pluginCursorCache) put(prefix string, offset int, cursor string) {
+	if c == nil || prefix == "" || cursor == "" {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	key := pluginCursorKey{prefix, offset}
 	if _, exists := c.items[key]; !exists {
 		if len(c.order) >= maxPluginCursorEntries {
 			evict := c.order[0]
 			c.order = c.order[1:]
 			delete(c.items, evict)
+			c.dropOffset(evict)
 		}
 		c.order = append(c.order, key)
+		offs := c.offsets[prefix]
+		i, _ := slices.BinarySearch(offs, offset)
+		c.offsets[prefix] = slices.Insert(offs, i, offset)
 	}
 	c.items[key] = cursor
+}
+
+// dropOffset removes key's offset from its prefix's list, and the list itself
+// when it empties, so retired prefixes leave nothing behind.
+func (c *pluginCursorCache) dropOffset(key pluginCursorKey) {
+	offs := c.offsets[key.prefix]
+	if i, found := slices.BinarySearch(offs, key.offset); found {
+		offs = slices.Delete(offs, i, i+1)
+	}
+	if len(offs) == 0 {
+		delete(c.offsets, key.prefix)
+		return
+	}
+	c.offsets[key.prefix] = offs
 }
 
 func filterMediaType(lib core.Library) core.MediaType {
@@ -956,6 +995,29 @@ type PluginBrowseSkipper interface {
 	SkipBrowse(ctx context.Context, lib core.Library, q frontend.ItemQuery, cursor string, n int) (next string, skipped int, ok bool, err error)
 }
 
+// PluginCatalogRevision is an optional capability of a plugin library adapter:
+// it reports the revision of the stored catalogue, a number that changes
+// whenever an item is added, changed or removed. It is one value for every
+// plugin library. ok is false when the adapter has none. Cached page cursors
+// are keyed by it: a cursor is a position in the catalogue as it stood, and
+// after an insert or delete ahead of it the same offset is a different row.
+type PluginCatalogRevision interface {
+	CatalogRevision(ctx context.Context) (revision uint64, ok bool)
+}
+
+// pluginCursorScope appends the catalogue revision to a cursor scope, so
+// checkpoints taken before a catalogue change never match after it. Without
+// the capability the scope is returned unchanged. The revision is read once
+// per request and the result used for every lookup and store of that request.
+func (s *Service) pluginCursorScope(ctx context.Context, scope string) string {
+	if r, ok := s.d.PluginLibraries.(PluginCatalogRevision); ok {
+		if rev, ok := r.CatalogRevision(ctx); ok {
+			return scope + ":rev:" + strconv.FormatUint(rev, 10)
+		}
+	}
+	return scope
+}
+
 // pluginSkipStep is how many rows one SkipBrowse call passes. Skipped rows are
 // a ref and a sort value, far smaller than the 500 full items Browse steps use.
 const pluginSkipStep = 5000
@@ -1196,13 +1258,13 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 		if v != nil {
 			viewerID = v.ID
 		}
-		prefix := pluginCursorPrefix(fmt.Sprintf("lib:%d:u:%d", lib.ID, viewerID), q)
+		prefix := pluginCursorPrefix(s.pluginCursorScope(ctx, fmt.Sprintf("lib:%d:u:%d", lib.ID, viewerID)), q)
 		cursor := ""
 		curOffset := 0
-		if offset > 0 && s.pluginCursors != nil {
-			if cached, ok := s.pluginCursors.get(prefix + strconv.Itoa(offset)); ok {
+		if offset > 0 {
+			if cached, at, ok := s.pluginCursors.floor(prefix, offset); ok {
 				cursor = cached
-				curOffset = offset
+				curOffset = at
 			}
 		}
 		// Advance keyset cursor up to offset without retaining skipped pages.
@@ -1225,7 +1287,7 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 			curOffset += skipped
 			cursor = next
 			if s.pluginCursors != nil {
-				s.pluginCursors.put(prefix+strconv.Itoa(curOffset), cursor)
+				s.pluginCursors.put(prefix, curOffset, cursor)
 			}
 		}
 		for curOffset < offset {
@@ -1240,7 +1302,7 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 			curOffset += len(page.Items)
 			cursor = page.NextCursor
 			if s.pluginCursors != nil {
-				s.pluginCursors.put(prefix+strconv.Itoa(curOffset), cursor)
+				s.pluginCursors.put(prefix, curOffset, cursor)
 			}
 		}
 		page, err := s.d.PluginLibraries.Browse(ctx, lib, q, cursor, limit)
@@ -1248,7 +1310,7 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 			return core.Page{}, err
 		}
 		if page.NextCursor != "" && s.pluginCursors != nil {
-			s.pluginCursors.put(prefix+strconv.Itoa(offset+len(page.Items)), page.NextCursor)
+			s.pluginCursors.put(prefix, offset+len(page.Items), page.NextCursor)
 		}
 		if page.Items == nil {
 			page.Items = []core.Title{}
@@ -1375,13 +1437,13 @@ func (s *Service) pluginChildren(ctx context.Context, v *core.User, parent core.
 	if v != nil && pluginQuerySQLReady(q) && levelRoleSQLReady && len(q.Types) == 0 && len(q.UnservedTypes) == 0 && len(q.ExcludedTypes) == 0 &&
 		q.Watched == nil && v.MaxContentRating == "" && q.Filter.MaxContentRating == "" &&
 		len(q.Filter.ExcludeKeys) == 0 && len(q.Filter.ExcludeGenres) == 0 && s.pluginPolicyPassive(v) && q.Sort == "" && q.Limit > 0 {
-		prefix := pluginCursorPrefix("child:"+parent.String(), q)
+		prefix := pluginCursorPrefix(s.pluginCursorScope(ctx, "child:"+parent.String()), q)
 		cursor := ""
 		curOffset := 0
-		if offset > 0 && s.pluginCursors != nil {
-			if cached, ok := s.pluginCursors.get(prefix + strconv.Itoa(offset)); ok {
+		if offset > 0 {
+			if cached, at, ok := s.pluginCursors.floor(prefix, offset); ok {
 				cursor = cached
-				curOffset = offset
+				curOffset = at
 			}
 		}
 		for curOffset < offset {
@@ -1396,7 +1458,7 @@ func (s *Service) pluginChildren(ctx context.Context, v *core.User, parent core.
 			curOffset += len(page.Items)
 			cursor = page.NextCursor
 			if s.pluginCursors != nil {
-				s.pluginCursors.put(prefix+strconv.Itoa(curOffset), cursor)
+				s.pluginCursors.put(prefix, curOffset, cursor)
 			}
 		}
 		page, err := fetchChildren(cursor, limit)
@@ -1404,7 +1466,7 @@ func (s *Service) pluginChildren(ctx context.Context, v *core.User, parent core.
 			return core.Page{}, err
 		}
 		if page.NextCursor != "" && s.pluginCursors != nil {
-			s.pluginCursors.put(prefix+strconv.Itoa(offset+len(page.Items)), page.NextCursor)
+			s.pluginCursors.put(prefix, offset+len(page.Items), page.NextCursor)
 		}
 		if page.Items == nil {
 			page.Items = []core.Title{}

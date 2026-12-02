@@ -876,6 +876,21 @@ func (c *KindCatalog) browseQuery(ctx context.Context, lib core.Library, q front
 	return rec, bq, true, nil
 }
 
+var _ experience.PluginCatalogRevision = (*KindCatalog)(nil)
+
+// CatalogRevision implements experience.PluginCatalogRevision: the items
+// service's sync generation, which moves on every upsert, delete, purge and
+// reindex, and after an expansion that adds nothing. It is global across
+// plugins. The generation is bumped inside the write transaction, so a page
+// read between the bump and the commit can cache a cursor under the new
+// revision that the commit then outdates; a later write moves it again.
+func (c *KindCatalog) CatalogRevision(context.Context) (uint64, bool) {
+	if c == nil || c.items == nil {
+		return 0, false
+	}
+	return c.items.Generation(), true
+}
+
 var _ experience.PluginBrowseSkipper = (*KindCatalog)(nil)
 
 // SkipBrowse implements experience.PluginBrowseSkipper: the cursor after the
