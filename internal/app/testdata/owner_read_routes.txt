@@ -172,6 +172,7 @@ app/extensions.go extensionHandlers mount "cache" | mount
 app/extensions.go extensionHandlers mount "calendar" | mount
 app/extensions.go extensionHandlers mount "cluster" | mount
 app/extensions.go extensionHandlers mount "experience" | mount
+app/extensions.go extensionHandlers mount "indexer-order" | mount
 app/extensions.go extensionHandlers mount "indexer-sites" | mount
 app/extensions.go extensionHandlers mount "indexer-usage" | mount
 app/extensions.go extensionHandlers mount "livetv" | mount
