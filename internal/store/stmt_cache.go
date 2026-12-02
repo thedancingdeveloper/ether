@@ -227,13 +227,20 @@ func (c *stmtConn) Begin() (driver.Tx, error) {
 
 func (c *stmtConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	// BEGIN IMMEDIATE is where a writer waits for SQLite's write lock.
-	start := time.Now()
-	if rec := recorderFrom(ctx); rec != nil {
-		defer func() { rec.waited(time.Since(start)) }()
+	rec := recorderFrom(ctx)
+	debug := storeDebugEnabled(ctx)
+	if rec != nil || debug {
+		start := time.Now()
+		defer func() {
+			d := time.Since(start)
+			if rec != nil {
+				rec.waited(d)
+			}
+			if debug {
+				logSlowTxBegin(ctx, d)
+			}
+		}()
 	}
-	defer func() {
-		logSlowTxBegin(time.Since(start))
-	}()
 	gated := c.gate != nil && !opts.ReadOnly
 	if gated {
 		if err := c.gate.acquire(ctx); err != nil {
@@ -333,14 +340,21 @@ func (s stmtHold) ExecContext(ctx context.Context, args []driver.NamedValue) (dr
 		return nil, err
 	}
 	defer release()
+	rec := recorderFrom(ctx)
+	debug := storeDebugEnabled(ctx)
+	if rec == nil && !debug {
+		return s.exec(ctx, args)
+	}
 	start := time.Now()
 	res, err := s.exec(ctx, args)
 	d := time.Since(start)
-	if rec := recorderFrom(ctx); rec != nil {
+	if rec != nil {
 		rec.record(s.query, 0, d)
 		rec.wrote()
 	}
-	logSlowQuery("exec", s.query, d)
+	if debug {
+		logSlowQuery(ctx, "exec", s.query, d)
+	}
 	return res, err
 }
 
@@ -373,11 +387,18 @@ func (s stmtHold) QueryContext(ctx context.Context, args []driver.NamedValue) (d
 }
 
 func (s stmtHold) queryRows(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	rec := recorderFrom(ctx)
+	debug := storeDebugEnabled(ctx)
+	if rec == nil && !debug {
+		return s.run(ctx, args)
+	}
 	start := time.Now()
 	rows, err := s.run(ctx, args)
 	d := time.Since(start)
-	logSlowQuery("query", s.query, d)
-	if rec := recorderFrom(ctx); rec != nil {
+	if debug {
+		logSlowQuery(ctx, "query", s.query, d)
+	}
+	if rec != nil {
 		if err != nil {
 			rec.record(s.query, 0, d)
 			return nil, err

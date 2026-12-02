@@ -1005,10 +1005,27 @@ func (n *Namespace) LookupKey(key string) (Ref, bool) {
 }
 
 // OpenByKey opens a blob previously stored under key, touching its LRU atime.
+func (n *Namespace) libraryKeySafe() string {
+	n.mu.Lock()
+	k := n.libraryKey
+	n.mu.Unlock()
+	return k
+}
+
+func blobKeyHash(key string) string {
+	if key == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:6])
+}
+
 func (n *Namespace) OpenByKey(key string) (ByteSource, error) {
 	ref, ok := n.LookupKey(key)
 	if !ok {
-		n.cache.logger.Debug("blobcache: miss", "library", n.libraryKey, "key", key, "reason", "key_not_found")
+		if n.cache.logger.Enabled(context.Background(), slog.LevelDebug) {
+			n.cache.logger.Debug("blobcache: miss", "library", n.libraryKeySafe(), "key_hash", blobKeyHash(key), "reason", "key_not_found")
+		}
 		return nil, ErrNotFound
 	}
 	return n.Open(ref)
@@ -1177,7 +1194,9 @@ func (n *Namespace) PutWithExpectedSHA256(ctx context.Context, key string, r io.
 	}
 	n.cache.enforceGlobalLimitProtected(0, n, digest)
 	n.flushIndex()
-	n.cache.logger.Debug("blobcache: put", "library", n.libraryKey, "ref", Ref("blob:"+digest), "size", written, "key", key)
+	if n.cache.logger.Enabled(ctx, slog.LevelDebug) {
+		n.cache.logger.Debug("blobcache: put", "library", n.libraryKeySafe(), "ref", Ref("blob:"+digest), "size", written, "key_hash", blobKeyHash(key))
+	}
 	return Ref("blob:" + digest), nil
 }
 
@@ -1254,21 +1273,23 @@ func (n *Namespace) open(ref Ref, recordAccess bool) (ByteSource, error) {
 	n.mu.Lock()
 	e := n.blobs[hash]
 	if e == nil {
+		libKey := n.libraryKey
 		n.mu.Unlock()
-		if recordAccess {
-			n.cache.logger.Debug("blobcache: miss", "library", n.libraryKey, "ref", ref, "reason", "not_found")
+		if recordAccess && n.cache.logger.Enabled(context.Background(), slog.LevelDebug) {
+			n.cache.logger.Debug("blobcache: miss", "library", libKey, "ref", ref, "reason", "not_found")
 		}
 		return nil, ErrNotFound
 	}
 	if n.isExpiredLocked(e, now) {
+		libKey := n.libraryKey
 		isOpen := n.isOpenLocked(hash)
 		n.mu.Unlock()
 		if recordAccess && !isOpen {
 			n.evictHash(hash)
 			n.flushIndex()
 		}
-		if recordAccess {
-			n.cache.logger.Debug("blobcache: miss", "library", n.libraryKey, "ref", ref, "reason", "expired")
+		if recordAccess && n.cache.logger.Enabled(context.Background(), slog.LevelDebug) {
+			n.cache.logger.Debug("blobcache: miss", "library", libKey, "ref", ref, "reason", "expired")
 		}
 		return nil, ErrNotFound
 	}
@@ -1302,7 +1323,9 @@ func (n *Namespace) open(ref Ref, recordAccess bool) (ByteSource, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			if recordAccess {
 				n.flushIndex()
-				n.cache.logger.Debug("blobcache: miss", "library", n.libraryKey, "ref", ref, "reason", "file_missing")
+				if n.cache.logger.Enabled(context.Background(), slog.LevelDebug) {
+					n.cache.logger.Debug("blobcache: miss", "library", n.libraryKeySafe(), "ref", ref, "reason", "file_missing")
+				}
 			}
 			return nil, ErrNotFound
 		}
@@ -1338,8 +1361,8 @@ func (n *Namespace) open(ref Ref, recordAccess bool) (ByteSource, error) {
 	if shouldFlush || (recordAccess && n.cache.options.Shared) {
 		n.flushIndex()
 	}
-	if recordAccess {
-		n.cache.logger.Debug("blobcache: hit", "library", n.libraryKey, "ref", ref, "size", size)
+	if recordAccess && n.cache.logger.Enabled(context.Background(), slog.LevelDebug) {
+		n.cache.logger.Debug("blobcache: hit", "library", n.libraryKeySafe(), "ref", ref, "size", size)
 	}
 	return &fileSource{
 		lease: lease, f: f,
@@ -1401,13 +1424,14 @@ func (n *Namespace) dropEntryLocked(hash string) int64 {
 
 func (n *Namespace) evictHash(hash string) int64 {
 	n.mu.Lock()
+	libKey := n.libraryKey
 	size, err := n.removeFileLocked(hash)
 	n.mu.Unlock()
 	if err != nil && !errors.Is(err, ErrFileInUse) && !errors.Is(err, ErrNotFound) {
 		n.cache.logger.Warn("remove cache file", "err", err)
 	}
-	if size > 0 {
-		n.cache.logger.Debug("blobcache: evict", "library", n.libraryKey, "hash", hash, "freed_bytes", size)
+	if size > 0 && n.cache.logger.Enabled(context.Background(), slog.LevelDebug) {
+		n.cache.logger.Debug("blobcache: evict", "library", libKey, "hash", hash, "freed_bytes", size)
 	}
 	return size
 }

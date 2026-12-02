@@ -105,16 +105,23 @@ func (c *pgConn) Begin() (driver.Tx, error) {
 }
 
 func (c *pgConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
-	start := time.Now()
-	if rec := recorderFrom(ctx); rec != nil {
-		defer func() { rec.waited(time.Since(start)) }()
+	rec := recorderFrom(ctx)
+	debug := storeDebugEnabled(ctx)
+	if rec != nil || debug {
+		start := time.Now()
+		defer func() {
+			d := time.Since(start)
+			if rec != nil {
+				rec.waited(d)
+			}
+			if debug {
+				logSlowTxBegin(ctx, d)
+			}
+		}()
 	}
-	defer func() {
-		logSlowTxBegin(time.Since(start))
-	}()
 	tx, err := c.inner.BeginTx(ctx, opts)
 	if err == nil && !opts.ReadOnly {
-		if rec := recorderFrom(ctx); rec != nil {
+		if rec != nil {
 			rec.beganWrite()
 		}
 	}
@@ -122,16 +129,21 @@ func (c *pgConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx,
 }
 
 func (c *pgConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
-	start := time.Now()
 	rec := recorderFrom(ctx)
-	defer func() {
-		d := time.Since(start)
-		if rec != nil {
-			rec.record(query, 0, d)
-			rec.wrote()
-		}
-		logSlowQuery("exec", query, d)
-	}()
+	debug := storeDebugEnabled(ctx)
+	if rec != nil || debug {
+		start := time.Now()
+		defer func() {
+			d := time.Since(start)
+			if rec != nil {
+				rec.record(query, 0, d)
+				rec.wrote()
+			}
+			if debug {
+				logSlowQuery(ctx, "exec", query, d)
+			}
+		}()
+	}
 	res, err := c.inner.ExecContext(ctx, sharedRebind.get(query), args)
 	if err != nil {
 		return nil, err
@@ -140,11 +152,17 @@ func (c *pgConn) ExecContext(ctx context.Context, query string, args []driver.Na
 }
 
 func (c *pgConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	rec := recorderFrom(ctx)
+	debug := storeDebugEnabled(ctx)
+	if rec == nil && !debug {
+		return c.inner.QueryContext(ctx, sharedRebind.get(query), args)
+	}
 	start := time.Now()
 	rows, err := c.inner.QueryContext(ctx, sharedRebind.get(query), args)
 	d := time.Since(start)
-	logSlowQuery("query", query, d)
-	rec := recorderFrom(ctx)
+	if debug {
+		logSlowQuery(ctx, "query", query, d)
+	}
 	if rec == nil {
 		return rows, err
 	}

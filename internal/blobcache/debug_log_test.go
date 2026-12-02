@@ -1,0 +1,67 @@
+package blobcache
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+)
+
+func TestBlobcacheDebugLogHashesKeysAndIsRaceFreeWithNamespace(t *testing.T) {
+	var (
+		mu  sync.Mutex
+		buf bytes.Buffer
+	)
+	logger := slog.New(slog.NewTextHandler(&lockedWriter{mu: &mu, buf: &buf}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	cache, err := Open(t.TempDir(), Options{Logger: logger, Shared: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+
+	ns := cache.Namespace("lib-race", Quota{})
+	secretKey := "private/movie-secret-key-98765"
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			cache.Namespace("lib-race", Quota{})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			if _, err := ns.Put(context.Background(), secretKey, strings.NewReader("payload")); err != nil {
+				t.Errorf("Put: %v", err)
+				return
+			}
+			_, _ = ns.OpenByKey("missing-" + secretKey)
+		}
+	}()
+	wg.Wait()
+
+	mu.Lock()
+	out := buf.String()
+	mu.Unlock()
+	if !strings.Contains(out, "key_hash=") {
+		t.Fatalf("expected key_hash in debug output, got %q", out)
+	}
+	if strings.Contains(out, secretKey) {
+		t.Fatalf("raw cache key leaked into debug output: %q", out)
+	}
+}
+
+type lockedWriter struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
