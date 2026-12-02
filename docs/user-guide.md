@@ -462,6 +462,28 @@ separately. Plex watchlist changes stay in Ether: Ether does not write to
 plex.tv, and a subsequent Plex watchlist sync can restore an item removed in
 Ether. Remove it in Plex as well if you do not want it restored.
 
+## Console settings supplied by your host
+
+If a setting says it is set by the environment, Ether shows the active
+value and locks editing. Credential fields stay masked. If you manage the
+deployment, you can remove the override and restart Ether to return to the
+saved console value.
+
+- **Apps › Plex › Account** shows who claimed the server and whether the
+  claim came from the environment. On first setup or with no Plex owner,
+  you can sign in through Plex or paste a code from [plex.tv/claim](https://plex.tv/claim).
+- **Apps › Published addresses** shows the addresses used for public links.
+  An app address supplied by the environment takes precedence for that app.
+- **Integrations** contains Trakt, Simkl, OpenSubtitles, SubDL, SubSource,
+  TheIntroDB, and the language model and speech-to-text keys. Trakt and
+  Simkl stay on while either app credential is set by the environment.
+- **Playback › Extras** contains the optional SkipDB key. **Sources ›
+  Import from Prowlarr** contains the Prowlarr URL and API key.
+- The main listener port is under **Apps › Plex**. The dedicated owner
+  console port is under **General**.
+
+See the [environment variable table](install.md#environment-overrides).
+
 ## Import viewing progress from Trakt
 
 Enable Trakt under **Integrations**, then link the viewer under **Viewers ›

@@ -77,6 +77,7 @@ func RedactConfig(cfg config.Config) config.Config {
 	out.Posters.APIKey = redact(out.Posters.APIKey)
 	out.Posters.URLTemplate = redact(out.Posters.URLTemplate)
 	out.Markers.APIKey = redact(out.Markers.APIKey)
+	out.Markers.SkipDBAPIKey = redact(out.Markers.SkipDBAPIKey)
 	out.Plex.Token = redact(out.Plex.Token)
 	out.Catalog.TMDBKey = redact(out.Catalog.TMDBKey)
 	out.Catalog.TVDBKey = redact(out.Catalog.TVDBKey)
@@ -267,6 +268,25 @@ func llmIdentity(l config.LLM) string {
 // somewhere else is not restored: it is reported as a FieldError and left
 // empty.
 func UnredactConfig(next, prev config.Config) (config.Config, []FieldError) {
+	// These deployment credentials apply to the configured destination. Only
+	// committed config edits can rebind them. Draft connection tests retain
+	// the destination checks below.
+	for _, field := range []struct {
+		path string
+		next *string
+		prev string
+	}{
+		{"trakt.clientSecret", &next.Trakt.ClientSecret, prev.Trakt.ClientSecret},
+		{"simkl.clientSecret", &next.Simkl.ClientSecret, prev.Simkl.ClientSecret},
+		{"openSubtitles.password", &next.OpenSubtitles.Password, prev.OpenSubtitles.Password},
+		{"llm.apiKey", &next.LLM.APIKey, prev.LLM.APIKey},
+		{"llm.speechApiKey", &next.LLM.SpeechAPIKey, prev.LLM.SpeechAPIKey},
+		{"prowlarr.apiKey", &next.Prowlarr.APIKey, prev.Prowlarr.APIKey},
+	} {
+		if isRedacted(*field.next) && config.IntegrationEnvironmentSet(field.path) {
+			*field.next = field.prev
+		}
+	}
 	var errs placeholderErrors
 	out := next
 	for id, a := range out.Posters.Accounts.Entries() {
@@ -280,6 +300,7 @@ func UnredactConfig(next, prev config.Config) (config.Config, []FieldError) {
 	out.Posters.URLTemplate = errs.restore("posters.urlTemplate", next.Posters.URLTemplate, prev.Posters.URLTemplate, samePosterDestination)
 	out.Posters.APIKey = errs.restore("posters.apiKey", next.Posters.APIKey, prev.Posters.APIKey, samePosterDestination && out.Posters.URLTemplate == prev.Posters.URLTemplate)
 	out.Markers.APIKey = errs.restore("markers.apiKey", next.Markers.APIKey, prev.Markers.APIKey, true)
+	out.Markers.SkipDBAPIKey = errs.restore("markers.skipDbApiKey", next.Markers.SkipDBAPIKey, prev.Markers.SkipDBAPIKey, true)
 	out.Plex.Token = errs.restore("plex.token", next.Plex.Token, prev.Plex.Token, true)
 	out.Catalog.TMDBKey = errs.restore("catalog.tmdbKey", next.Catalog.TMDBKey, prev.Catalog.TMDBKey, true)
 	out.Catalog.TVDBKey = errs.restore("catalog.tvdbKey", next.Catalog.TVDBKey, prev.Catalog.TVDBKey, true)

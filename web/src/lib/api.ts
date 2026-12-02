@@ -419,7 +419,8 @@ export const api = {
   pinStart: () => post<{ id: string; code: string; authUrl: string }>("/plex/pin"),
   pinPoll: (id: string) =>
     apiFetch<{ done: boolean }>(`/plex/pin/${encodeURIComponent(id)}`, { method: "POST" }),
-  claim: () => post<{ ok: boolean }>("/plex/claim"),
+  claim: (code?: string) =>
+    post<{ ok: boolean }>("/plex/claim", code === undefined ? undefined : { code }),
   syncPlexFriends: () => post<{ ok: boolean }>("/plex/friends/sync"),
 
   // ---- Config ---------------------------------------------------------------

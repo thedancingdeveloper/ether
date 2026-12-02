@@ -128,16 +128,7 @@ func EnvOutboundLocks() (map[string]any, error) {
 	return locks, nil
 }
 
-// OutboundEnvForPath names the environment variable that owns path, or "".
-// It is used only for owner-facing lock errors; values and file paths are never returned.
-func OutboundEnvForPath(path string) string {
-	locks, err := EnvOutboundLocks()
-	if err != nil {
-		return ""
-	}
-	if _, ok := locks[path]; !ok {
-		return ""
-	}
+func outboundEnvSource(path string) string {
 	switch path {
 	case "outbound.enabled", "outbound.preset", "outbound.url", "outbound.username", "outbound.password":
 		if strings.TrimSpace(os.Getenv(OutboundProxyEnv)) != "" {

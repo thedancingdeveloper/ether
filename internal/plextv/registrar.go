@@ -1601,8 +1601,42 @@ func (r *Registrar) Claim(ctx context.Context, userToken string) (*ClaimResult, 
 	return r.claim(ctx, userToken, true)
 }
 
+// ClaimWithCode exchanges a short-lived Plex claim code for the first owner.
+func (r *Registrar) ClaimWithCode(ctx context.Context, code string, fromEnvironment bool) error {
+	r.claimMu.Lock()
+	defer r.claimMu.Unlock()
+	if !strings.HasPrefix(code, "claim-") || len(code) <= len("claim-") {
+		return errors.New("enter a Plex claim code from plex.tv/claim")
+	}
+	if !claimEligible(r.o.Config.Get().Plex) {
+		return errors.New("a Plex owner is already configured")
+	}
+	_, err := r.completeClaim(ctx, true, "", fromEnvironment, func() (*ClaimResult, error) {
+		token, err := r.client.ExchangeClaim(ctx, code)
+		if err != nil {
+			return nil, errors.New("Plex could not exchange the claim code")
+		}
+		owner, err := r.client.User(ctx, token)
+		if err != nil || owner.ID == 0 {
+			return nil, errors.New("Plex could not verify the claim owner")
+		}
+		return &ClaimResult{ServerToken: token, Owner: *owner}, nil
+	})
+	return err
+}
+
+func claimEligible(p config.Plex) bool {
+	return !p.Claimed && p.OwnerPlexID == 0 && p.Token == ""
+}
+
 // claim requires claimMu.
 func (r *Registrar) claim(ctx context.Context, userToken string, explicit bool) (*ClaimResult, error) {
+	return r.completeClaim(ctx, explicit, userToken, false, func() (*ClaimResult, error) {
+		return r.client.Claim(ctx, userToken)
+	})
+}
+
+func (r *Registrar) completeClaim(ctx context.Context, explicit bool, userToken string, fromEnvironment bool, exchange func() (*ClaimResult, error)) (*ClaimResult, error) {
 	// Persist before the remote operation so a crash after claim cannot lose
 	// the need to bind a managed certificate to the new device record.
 	if r.o.Certs != nil {
@@ -1610,15 +1644,21 @@ func (r *Registrar) claim(ctx context.Context, userToken string, explicit bool) 
 			return nil, fmt.Errorf("plextv: prepare certificate for claim: %w", err)
 		}
 	}
-	res, err := r.client.Claim(ctx, userToken)
+	res, err := exchange()
 	if err != nil {
 		return nil, err
 	}
 	if err := r.o.Config.Update(func(c *config.Config) error {
+		if userToken == "" && !claimEligible(c.Plex) {
+			return errors.New("a Plex owner is already configured")
+		}
 		c.Plex.Token = res.ServerToken
 		c.Plex.OwnerPlexID = res.Owner.ID
 		c.Plex.OwnerUsername = res.Owner.Username
 		c.Plex.Claimed = true
+		if explicit {
+			c.Plex.ClaimedFromEnvironment = fromEnvironment
+		}
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("plextv: persist claim: %w", err)
@@ -1632,7 +1672,7 @@ func (r *Registrar) claim(ctx context.Context, userToken string, explicit bool) 
 	r.mu.Lock()
 	r.claimedToken = res.ServerToken
 	r.diagnosticOwnerToken = ""
-	if explicit && userToken != res.ServerToken {
+	if explicit && userToken != "" && userToken != res.ServerToken {
 		r.diagnosticOwnerToken = userToken
 		r.diagnosticOwnerUntil = r.o.Now().Add(time.Minute)
 	}
@@ -1687,6 +1727,7 @@ func (r *Registrar) Unclaim(ctx context.Context) error {
 	r.mu.Unlock()
 	if err := r.o.Config.Update(func(c *config.Config) error {
 		c.Plex.Claimed = false
+		c.Plex.ClaimedFromEnvironment = false
 		return nil
 	}); err != nil {
 		return err

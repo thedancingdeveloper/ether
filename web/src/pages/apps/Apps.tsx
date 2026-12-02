@@ -723,11 +723,10 @@ function ProtocolSettings({
   const [publishedDrawerOpen, setPublishedDrawerOpen] = useState(false);
   const [velaPortDrawerOpen, setVelaPortDrawerOpen] = useState(false);
   const editablePort = DEDICATED_PORT_APPS.has(id);
+  const publishedAddressLock =
+    useApp().boot?.environmentLocks?.[`frontends.${id}.publishedAddresses`];
   const canPublishAddresses =
-    id !== "plex" &&
-    id !== "dlna" &&
-    info?.descriptor.auth !== "none_lan" &&
-    (id !== "vela" || Boolean(info?.status.webPlayerReady));
+    id !== "plex" && id !== "dlna" && info?.descriptor.auth !== "none_lan";
   const publishedAddresses = draft?.publishedAddresses ?? info?.status.publishedAddresses ?? [];
 
   async function savePublishedAddresses(next: string[]) {
@@ -808,6 +807,7 @@ function ProtocolSettings({
         <AppAddressCard
           info={info}
           publishedAddresses={publishedAddresses}
+          publishedAddressLock={publishedAddressLock}
           onEditPublishedAddresses={
             canPublishAddresses ? () => setPublishedDrawerOpen(true) : undefined
           }

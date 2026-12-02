@@ -23,6 +23,7 @@ func (a *App) runPublicRole(ctx context.Context) error {
 		return err
 	}
 	defer a.cluster.Close()
+	a.claimFromEnvironment(ctx)
 	stopPrivate, err := a.startPrivate(ctx)
 	if err != nil {
 		return err

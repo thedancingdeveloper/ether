@@ -228,6 +228,10 @@ func (h *Handler) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	if authed {
 		debridDefaultURLs = config.EnvDebridDefaultURLs()
 	}
+	environmentLocks := h.deps.Config.EnvironmentLocks()
+	if config.EnvPlexClaimSet() && !cfg.Plex.Claimed {
+		environmentLocks["plex.claimCode"] = config.PlexClaimEnv
+	}
 	viewerSignInMethods := signInMethods
 	if !plex && h.deps.SignIn != nil && h.deps.PlexOwnerConfigured != nil && h.deps.PlexOwnerConfigured() {
 		signInMethods = append(signInMethods, "plex")
@@ -247,6 +251,7 @@ func (h *Handler) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		"proxyAuthEnabled":    h.deps.ProxyAuth != nil,
 		"setupCodeRequired":   !authed && h.setupCodeAvailable(r),
 		"capabilities":        h.deps.Config.OperatorPolicy().Capabilities(),
+		"environmentLocks":    environmentLocks,
 		"locked":              h.environmentLockedSettings(),
 		"setupPresets":        h.deps.Config.OperatorPolicy().SetupPresets(),
 		"debridKinds":         h.deps.Config.OperatorPolicy().DebridKinds(),

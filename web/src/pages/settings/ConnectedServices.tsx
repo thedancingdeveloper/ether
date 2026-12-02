@@ -57,7 +57,13 @@ import { MDBListSettings } from "./MDBListIntegration";
 import { PlexServers, PlexServersCard } from "./PlexServers";
 import { LanguageFeatures } from "./LanguageFeatures";
 import { LanguageModelSettings } from "./LanguageModel";
-import { asObj, GenericFields, SchemaField, type FieldGroup } from "./SchemaForm";
+import {
+  asObj,
+  environmentLockNote,
+  GenericFields,
+  SchemaField,
+  type FieldGroup,
+} from "./SchemaForm";
 import * as S from "./schema";
 
 type Obj = Record<string, unknown>;
@@ -512,7 +518,7 @@ export function ConnectedServices({
   /** Enabled flags only. The page derives translated labels while rendering. */
   onEnabled: (enabled: Partial<Record<ServiceTab, boolean>>) => void;
 }) {
-  const { refreshDashboard } = useApp();
+  const { boot, refreshDashboard } = useApp();
   const navigate = useNavigate();
   const ownerPath = useOwnerViewerPath();
   const { tab: requested } = useParams();
@@ -726,6 +732,7 @@ export function ConnectedServices({
 
   const toggleService = (service: Service, next: boolean) =>
     enqueue(async () => {
+      if (boot.environmentLocks?.[`${service.configKey}.${service.flag}`]) return;
       const draftNow = model.current.draft;
       const storedNow = model.current.stored;
       if (!draftNow || !storedNow) return;
@@ -1030,6 +1037,7 @@ export function ConnectedServices({
       {SERVICES.map((s) => {
         if (s.tab === "plexservers" || (tab !== s.tab && !visited.has(s.tab))) return null;
         const value = draft[s.configKey] ?? {};
+        const flagEnv = boot.environmentLocks?.[`${s.configKey}.${s.flag}`];
         const set = (next: Obj) => setDraft({ ...draft, [s.configKey]: next });
         const testButton =
           s.test && s.testLabel ? (
@@ -1050,7 +1058,8 @@ export function ConnectedServices({
                 s.tab === "llm" && stored?.llm?.builtIn === true ? t("Built in") : undefined
               }
               onToggle={(next) => void toggleService(s, next)}
-              disabled={locked}
+              disabled={locked || !!flagEnv}
+              toggleHelp={flagEnv ? environmentLockNote(flagEnv) : undefined}
               test={testButton}
               href={
                 s.tab === "introdb"
@@ -1261,6 +1270,7 @@ function ServiceOverview({
   const saved = (tab: Service["tab"]) => stored?.[service(tab).configKey] ?? {};
   const on = (tab: Service["tab"]) => flagOf(saved(tab), service(tab).flag);
   const switchesHeld = locked || busyId !== null;
+  const envLocks = useApp().boot?.environmentLocks;
   async function toggleCatalogue(id: string, enabled: boolean) {
     setTogglingCatalogue(id);
     try {
@@ -1414,7 +1424,14 @@ function ServiceOverview({
           )}
           enabled={on("trakt")}
           busy={locked || busyId === "trakt"}
-          disabled={switchesHeld}
+          disabled={switchesHeld || !!envLocks?.["trakt.enabled"]}
+          details={
+            envLocks?.["trakt.enabled"] ? (
+              <p className="text-xs text-fg-muted">
+                {environmentLockNote(envLocks["trakt.enabled"])}
+              </p>
+            ) : null
+          }
           onToggle={(next) => onToggle(service("trakt"), next)}
           configureHref="/services/trakt"
           configureLabel={on("trakt") ? t("Manage Trakt") : t("Set up Trakt")}
@@ -1432,7 +1449,14 @@ function ServiceOverview({
           )}
           enabled={on("simkl")}
           busy={locked || busyId === "simkl"}
-          disabled={switchesHeld}
+          disabled={switchesHeld || !!envLocks?.["simkl.enabled"]}
+          details={
+            envLocks?.["simkl.enabled"] ? (
+              <p className="text-xs text-fg-muted">
+                {environmentLockNote(envLocks["simkl.enabled"])}
+              </p>
+            ) : null
+          }
           onToggle={(next) => onToggle(service("simkl"), next)}
           configureHref="/services/simkl"
           configureLabel={on("simkl") ? t("Manage Simkl") : t("Set up Simkl")}

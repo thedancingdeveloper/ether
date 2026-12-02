@@ -498,19 +498,6 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	warnInvalidEnvMetadataEndpoints(a.log)
 	a.logClientsDirStatus()
 	warnInvalidEnvAIDefault(a.log)
-	// ETHER_PORT sets the HTTP port before the UI is reachable, e.g. to run
-	// next to a Plex Media Server already using 32400 with host networking.
-	// It is saved, so plex.tv, LAN discovery and port mapping all agree.
-	port, err := envPort()
-	if err != nil {
-		return nil, startFail(startup.FailConfig, err)
-	}
-	if port != 0 && a.cfg.Get().Server.Port != port {
-		if err := a.cfg.Update(func(c *config.Config) error { c.Server.Port = port; return nil }); err != nil {
-			return nil, startFail(startup.FailConfig, fmt.Errorf("ETHER_PORT: %w", err))
-		}
-		a.log.Info("server port set from ETHER_PORT", "port", port)
-	}
 	if err := a.keepListeningPort(); err != nil {
 		return nil, startFail(startup.FailConfig, err)
 	}
@@ -889,6 +876,7 @@ func (a *App) Run(ctx context.Context) error {
 		}
 		return err
 	}
+	a.claimFromEnvironment(ctx)
 	stopPrivate, err := a.startPrivate(ctx)
 	if err != nil {
 		return err

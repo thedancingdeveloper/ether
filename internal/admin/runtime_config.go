@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,7 +14,10 @@ import (
 func RuntimeSourceConfig(c config.Config) config.Config {
 	problems := ValidateConfigSections(c, []string{"usenet", "indexers", "subtitles"})
 	c.Usenet.Providers = withoutInvalidRows(c.Usenet.Providers, problems, "usenet.providers[")
-	c.Indexers = withoutInvalidRows(c.Indexers, problems, "indexers[")
+	c.Indexers = slices.Clone(withoutInvalidRows(c.Indexers, problems, "indexers["))
+	for i, ix := range c.Indexers {
+		c.Indexers[i] = c.IndexerWithProwlarrKey(ix)
+	}
 	c.Subtitles.Providers = withoutInvalidRows(c.Subtitles.Providers, problems, "subtitles.providers[")
 	return c
 }

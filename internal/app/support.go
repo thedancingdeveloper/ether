@@ -70,8 +70,10 @@ func (a *App) supportDeps() diagnostics.Deps {
 
 func supportSecrets(cfg config.Config) []string {
 	out := config.ProtectedValues(cfg)
-	if v := strings.TrimSpace(os.Getenv("ETHER_DATABASE_URL")); v != "" {
-		out = append(out, v)
+	for _, variable := range []string{"ETHER_DATABASE_URL", config.PlexClaimEnv} {
+		if v := strings.TrimSpace(os.Getenv(variable)); v != "" {
+			out = append(out, v)
+		}
 	}
 	for _, key := range []string{tmdb.EnvKey(), tvdb.EnvKey(), tmdb.EnvDefaultKey(), tvdb.EnvDefaultKey()} {
 		if key != "" {

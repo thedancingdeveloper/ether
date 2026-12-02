@@ -102,9 +102,13 @@ func (h *Handler) saveConfig(prepare func(config.Config) (config.Config, []Field
 		}
 		// An omitted field or a redacted token represents no identity edit.
 		// Unchanged snapshot values also must not undo a concurrent claim.
+		next.Plex.ClaimedFromEnvironment = livePlex.ClaimedFromEnvironment
 		_, claimProvided := plexFields["claimed"]
 		if !claimProvided {
 			next.Plex.Claimed = livePlex.Claimed
+		}
+		if !next.Plex.Claimed {
+			next.Plex.ClaimedFromEnvironment = false
 		}
 		// Older unclaimed documents contain empty identity values. Treat those
 		// as stale when they omit claimed and a claim now exists; explicit
@@ -160,8 +164,9 @@ func (h *Handler) saveConfig(prepare func(config.Config) (config.Config, []Field
 	var lock *config.OperatorLockError
 	if errors.As(err, &lock) {
 		message := lock.Error()
-		if env := config.OutboundEnvForPath(lock.Path); env != "" {
+		if env := h.deps.Config.EnvironmentLock(lock.Path); env != "" {
 			message = "set by environment (" + env + ")"
+
 		}
 		return []FieldError{{Field: lock.Path, Message: message}}, nil
 	}
@@ -254,7 +259,7 @@ func (h *Handler) validateEnvironmentLocks(next, prev config.Config) []FieldErro
 		if !item.changed {
 			continue
 		}
-		if env := config.OutboundEnvForPath(item.path); env != "" {
+		if env := h.deps.Config.EnvironmentLock(item.path); env != "" {
 			errs = append(errs, FieldError{Field: item.path, Message: "set by environment (" + env + ")"})
 		}
 	}
@@ -526,6 +531,7 @@ func (h *Handler) handlePutSection(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) signOutPlex(w http.ResponseWriter) {
 	if err := h.persistConfig(func(c *config.Config) error {
 		c.Plex.Claimed = false
+		c.Plex.ClaimedFromEnvironment = false
 		return nil
 	}); err != nil {
 		h.log.Error("admin: sign out of Plex", "err", err)
@@ -787,6 +793,11 @@ func reconcileLLMWrite(prev, next config.LLM, llmSectionWrite bool) config.LLM {
 		return next
 	}
 
+	if config.IntegrationEnvironmentSet("llm.apiKey") && next.APIKey == prev.APIKey &&
+		next.Enabled == prev.Enabled && next.Provider == prev.Provider &&
+		next.BaseURL == prev.BaseURL && next.Model == prev.Model {
+		return next
+	}
 	if next.Enabled || hasChatFields ||
 		next.Enabled != prev.Enabled ||
 		next.Provider != prev.Provider ||

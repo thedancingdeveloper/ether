@@ -236,7 +236,24 @@ func (h *Handler) handlePINPoll(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) handleClaim(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), h.deps.TestTimeout)
 	defer cancel()
-	if err := h.deps.PlexAuth.Claim(ctx); err != nil {
+	var err error
+	if r.ContentLength != 0 {
+		var in struct {
+			Code *string `json:"code"`
+		}
+		if err := decodeJSON(r, &in); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_json", "invalid claim request")
+			return
+		}
+		if in.Code != nil {
+			err = h.claimPlexWithCode(ctx, *in.Code)
+		} else {
+			err = h.deps.PlexAuth.Claim(ctx)
+		}
+	} else {
+		err = h.deps.PlexAuth.Claim(ctx)
+	}
+	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, plextv.ErrClaimExchangeFailed) {
 			msg = "Plex couldn't link this server. Try again in a minute."
@@ -245,6 +262,19 @@ func (h *Handler) handleClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (h *Handler) claimPlexWithCode(ctx context.Context, code string) error {
+	if config.EnvPlexClaimSet() {
+		return errors.New("Plex claim code is set by the environment")
+	}
+	claim, ok := h.deps.PlexAuth.(interface {
+		ClaimWithCode(context.Context, string) error
+	})
+	if !ok {
+		return errors.New("Plex claim is unavailable")
+	}
+	return claim.ClaimWithCode(ctx, code)
 }
 
 func (h *Handler) handleSyncPlexFriends(w http.ResponseWriter, r *http.Request) {

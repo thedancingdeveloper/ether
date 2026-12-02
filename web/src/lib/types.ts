@@ -448,6 +448,7 @@ export interface EtherConfig {
     ownerPlexId: number;
     ownerUsername: string;
     claimed: boolean;
+    claimedFromEnvironment?: boolean;
     usePlexMetadata?: boolean | null;
     disableWebhooks?: boolean;
     remoteAccess: boolean;
@@ -902,6 +903,7 @@ export interface SetupStatus {
 export interface Bootstrap {
   capabilities?: Record<string, boolean>;
   locked?: string[];
+  environmentLocks?: Record<string, string>;
   setupPresets?: string[] | null;
   debridKinds?: string[] | null;
   debridDefaultUrls?: Record<string, { url: string; locked?: boolean }> | null;

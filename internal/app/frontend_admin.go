@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"net"
-	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -259,8 +258,11 @@ func (f *frontendControl) PutSettings(ctx context.Context, id frontend.Protocol,
 				return fmt.Errorf("unsupported Plex setting %s", key)
 			}
 		}
-		if os.Getenv("ETHER_PORT") != "" {
-			return errors.New("ETHER_PORT controls the listening port")
+		if f.config.EnvironmentLock("server.port") != "" {
+			if port, supplied := s["port"]; supplied && port != float64(f.config.Read().Server.Port) {
+				return errors.New("ETHER_PORT controls the listening port")
+			}
+			return nil
 		}
 		oldPort := f.config.Get().Server.Port
 		if port, ok := s["port"].(float64); ok && int(port) != oldPort {
@@ -305,7 +307,9 @@ func (f *frontendControl) PutSettings(ctx context.Context, id frontend.Protocol,
 		// A present empty list clears it.
 		if hasPublishedAddresses {
 			v.PublishedAddresses = publishedAddresses
-			v.PublicURL = ""
+			if f.config.EnvironmentLock("frontends."+string(id)+".publishedAddresses") == "" {
+				v.PublicURL = ""
+			}
 		}
 		_, hasPort := s["port"].(float64)
 		v.Settings = make(map[string]any, len(s))

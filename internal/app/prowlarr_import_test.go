@@ -514,3 +514,27 @@ func TestProwlarrSyncKeepsOwnerOverrides(t *testing.T) {
 		t.Fatalf("untouched indexer did not follow the connection: %+v", ix)
 	}
 }
+
+func TestProwlarrEnvironmentKeyIsLinkedWithoutSavingIt(t *testing.T) {
+	t.Setenv("ETHER_PROWLARR_API_KEY", "environment-key")
+	body := `[{"id":4,"name":"News","enable":true,"protocol":"usenet"}]`
+	status := http.StatusOK
+	a, store, url := prowlarrTestApp(t, &body, &status, "")
+	if w := postProwlarr(t, a, url, true); w.Code != http.StatusOK {
+		t.Fatalf("import returned %d", w.Code)
+	}
+
+	cfg := store.Get()
+	if len(cfg.Indexers) != 1 || cfg.Indexers[0].APIKey != "" {
+		t.Fatal("import copied the connection secret into an indexer setting")
+	}
+	runtime := admin.RuntimeSourceConfig(cfg)
+	if len(runtime.Indexers) != 1 || runtime.Indexers[0].APIKey != "environment-key" {
+		t.Fatal("the imported indexer did not receive its runtime credential")
+	}
+	moved := cfg.Indexers[0]
+	moved.URL = "https://different.example.com/4"
+	if cfg.IndexerWithProwlarrKey(moved).APIKey != "" {
+		t.Fatal("the connection credential followed an unrelated URL")
+	}
+}

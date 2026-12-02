@@ -99,6 +99,7 @@ var mixedSections = map[string]map[string]Scope{
 		"ownerPlexId":                Shared,
 		"ownerUsername":              Shared,
 		"claimed":                    Shared,
+		"claimedFromEnvironment":     Shared,
 		"remoteAccess":               Shared,
 		"customUrls":                 Shared,
 		"certHash":                   Shared,

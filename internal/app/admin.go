@@ -122,13 +122,14 @@ func (a *App) buildAdmin() http.Handler {
 				return nil
 			}
 			if a.indexers != nil {
-				return a.indexers.TestIndexer(ctx, ix, a.cfg.Get().ClientIdentity)
+				cfg := a.cfg.Read()
+				return a.indexers.TestIndexer(ctx, cfg.IndexerWithProwlarrKey(ix), cfg.ClientIdentity)
 			}
 			return newznab.Test(ctx, ix, a.cfg.Get().ClientIdentity)
 		},
 		TestIndexerIdentity: func(ctx context.Context, ix config.Indexer, policy config.ClientIdentity) (config.Identity, error) {
 			if a.indexers != nil {
-				return a.indexers.TestIndexerCaps(ctx, ix, policy)
+				return a.indexers.TestIndexerCaps(ctx, a.cfg.Read().IndexerWithProwlarrKey(ix), policy)
 			}
 			return newznab.TestCaps(ctx, ix, policy)
 		},
@@ -672,6 +673,10 @@ func (p *plexAuth) Claim(ctx context.Context) error {
 	}
 	p.mu.Unlock()
 	return p.app.users.BootstrapOwner(ctx, p.app.cfg.Get().Plex)
+}
+
+func (p *plexAuth) ClaimWithCode(ctx context.Context, code string) error {
+	return p.app.registrar.ClaimWithCode(ctx, strings.TrimSpace(code), false)
 }
 
 func (p *plexAuth) Status() any { return p.app.registrar.Status() }

@@ -21,6 +21,7 @@ func (e *OperatorLockError) Error() string { return e.Path + " is fixed by opera
 
 type settingLock struct {
 	path             string
+	environment      string
 	get              func(Config) any
 	set              func(*Config, any)
 	value            any
@@ -97,11 +98,28 @@ func loadOperatorPolicy(dataDir string) (operatorpolicy.Policy, []settingLock, e
 			declared["frontends."+id+".enabled"] = json.RawMessage("false")
 		}
 	}
-	locks := make([]settingLock, 0, len(declared))
+	environment, err := integrationEnvironmentLocks()
+	if err != nil {
+		return policy, nil, err
+	}
+	locks := make([]settingLock, 0, len(declared)+len(environment))
+	for _, path := range slices.Sorted(maps.Keys(environment)) {
+		lock := environment[path]
+		if _, exists := declared[path]; exists {
+			return policy, nil, fmt.Errorf("operator policy lock %q conflicts with %s", path, lock.environment)
+		}
+		locks = append(locks, lock)
+	}
 	for _, path := range slices.Sorted(maps.Keys(declared)) {
 		lock, err := compileSettingLock(path, declared[path])
 		if err != nil {
 			return policy, nil, fmt.Errorf("operator policy lock %q: %w", path, err)
+		}
+		if _, fromEnv := envOutbound[path]; fromEnv {
+			lock.environment = outboundEnvSource(path)
+		}
+		if path == "resolver.preferDirectVersions" && strings.TrimSpace(os.Getenv("ETHER_PREFER_DIRECT_VERSIONS")) != "" {
+			lock.environment = "ETHER_PREFER_DIRECT_VERSIONS"
 		}
 		locks = append(locks, lock)
 	}
@@ -138,7 +156,7 @@ func compileSettingLock(path string, raw json.RawMessage) (settingLock, error) {
 	switch path {
 	case "catalog.releaseMode", "catalog.homeReleaseOffsetDays", "server.machineIdentifier",
 		"plex.clientIdentifier", "plex.claimed", "plex.token", "plex.ownerPlexId", "plex.ownerUsername",
-		"plex.certHash", "server.portExplicit", "extras.defaultOnMigrated", "posters.generation":
+		"plex.claimedFromEnvironment", "plex.certHash", "server.portExplicit", "extras.defaultOnMigrated", "posters.generation":
 		return lock, fmt.Errorf("internal setting")
 	}
 	t := reflect.TypeFor[Config]()
@@ -325,10 +343,10 @@ func (s *Store) prepareUpdate(raw Config, edit func(*Config) error) (Config, err
 		if !ok {
 			continue
 		}
-		id = strings.TrimSuffix(id, ".enabled")
+		id, _, _ = strings.Cut(id, ".")
 		if _, exists := raw.Frontends[id]; !exists {
 			fe := next.Frontends[id]
-			if reflect.DeepEqual(fe, Frontend{Enabled: lock.get(raw).(bool)}) {
+			if reflect.DeepEqual(fe, Frontend{}) {
 				delete(next.Frontends, id)
 			}
 		}

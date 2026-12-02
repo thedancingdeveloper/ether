@@ -12,6 +12,7 @@ export function IntegrationTab({
   ready = true,
   statusLabel,
   onToggle,
+  toggleHelp,
   disabled,
   test,
   href,
@@ -26,6 +27,7 @@ export function IntegrationTab({
   statusLabel?: string;
   onToggle?: (on: boolean) => void;
   disabled?: boolean;
+  toggleHelp?: string;
   test?: ReactNode;
   href?: string;
   usage?: string;
@@ -43,6 +45,7 @@ export function IntegrationTab({
           <Badge variant={!enabled ? "secondary" : ready ? "success" : "warning"}>
             {!enabled ? t("Off") : ready ? (statusLabel ?? t("Connected")) : t("Needs a key")}
           </Badge>
+          {toggleHelp ? <p className="text-xs text-fg-muted">{toggleHelp}</p> : null}
         </div>
         <div className="flex w-full items-center justify-end gap-3 sm:w-auto">
           {test}

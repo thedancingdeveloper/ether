@@ -38,6 +38,27 @@ owner-authenticated bootstrap calls as well. Viewer portal requests keep their
 existing access rules. MCP, OAuth registration and token exchange, and OAuth
 discovery keep their existing machine access rules.
 
+For separate app subdomains, set
+`ETHER_PUBLISHED_ADDRESSES=jellyfin=https://jf.example.com,vela=https://vela.example.com`.
+Each app can appear once. Use the console app IDs `jellyfin`, `emby`, `silo`,
+`vela`, `stremio`, `webdav`, `m3u`, or `xtream`. The URL accepts the
+same HTTP(S) address or path prefix as **Apps › Published addresses**.
+Each listed app uses that address for its public links. Other apps keep
+their saved addresses or their `ETHER_PUBLIC_URL` defaults. Plex uses its
+own public address settings. Configure the corresponding routes in your proxy.
+
+On an installation without an owner, set `ETHER_PLEX_CLAIM` to a fresh code
+from [plex.tv/claim](https://plex.tv/claim). Ether tries the code on startup
+and saves the resulting Plex connection. Remove the variable after the
+claim succeeds. The Plex account page shows that the claim came from the
+environment.
+
+The [environment table](install.md#environment-overrides) lists the
+integration credentials and Prowlarr connection settings available to
+deployment manifests. Ether shows the effective settings in the console,
+with credentials masked and overridden fields locked. Remove the variables
+and restart to return to your saved console settings.
+
 ### Traefik and Kubernetes example
 
 Use three priorities. Route the following paths directly at priority 300 and

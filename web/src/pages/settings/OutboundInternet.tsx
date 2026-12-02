@@ -18,6 +18,7 @@ import { SettingsRow } from "../../components/SettingsRow";
 import { t } from "../../i18n";
 import { api, ApiError } from "../../lib/api";
 import { useAsync } from "../../lib/hooks";
+import { environmentLockNote } from "./SchemaForm";
 import type { EtherConfig } from "../../lib/types";
 
 interface OutboundConfig {
@@ -83,9 +84,16 @@ export function outboundVerdict(r: OutboundCheck): "split" | "same" | "down" | "
 }
 
 export function OutboundInternet({ hidden = false }: { hidden?: boolean }) {
-  const locked = useAppOptional()?.boot.locked ?? [];
+  const boot = useAppOptional()?.boot;
+  const locked = boot?.locked ?? [];
+  const environment = boot?.environmentLocks ?? {};
+  const sources = new Set(
+    Object.entries(environment)
+      .filter(([path]) => path.startsWith("outbound."))
+      .map(([, variable]) => variable),
+  );
   const fixed = (field: string) => locked.includes(`outbound.${field}`);
-  const anyLocked = locked.some((path) => path.startsWith("outbound."));
+  const policyLocked = locked.some((path) => path.startsWith("outbound.") && !environment[path]);
   const config = useAsync(() => api.getConfig(), []);
   const saved = useMemo(() => (config.data ? defaults(config.data.outbound) : null), [config.data]);
   const { draft, setDraft, dirty, reset } = useDraft(saved);
@@ -160,7 +168,14 @@ export function OutboundInternet({ hidden = false }: { hidden?: boolean }) {
         "Use one proxy for selected source traffic and Plex account services. Plex streams, updates and your router stay on your normal connection.",
       )}
     >
-      {anyLocked ? (
+      {Array.from(sources, (variable) => (
+        <p key={variable} className="border-b border-border px-4 py-2 text-xs text-fg-muted">
+          {variable === "ETHER_OUTBOUND_PROXY_FILE"
+            ? t("Set from the outbound proxy file (ETHER_OUTBOUND_PROXY_FILE).")
+            : environmentLockNote(variable)}
+        </p>
+      ))}
+      {policyLocked ? (
         <p className="border-b border-border px-4 py-2 text-xs text-fg-muted">
           {t("Fixed by operator policy")}
         </p>

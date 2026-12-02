@@ -21,7 +21,7 @@ import { t, tx } from "../../i18n";
 import { ApiError, api, apiFetch, errorMessage } from "../../lib/api";
 import { useAsync, useInterval } from "../../lib/hooks";
 import type { EtherConfig } from "../../lib/types";
-import { SchemaField, type FieldDef } from "../settings/SchemaForm";
+import { environmentLockNote, SchemaField, type FieldDef } from "../settings/SchemaForm";
 import * as schema from "../settings/schema";
 import { PlexStatus } from "../settings/sections";
 import { claimFailureMessage, plexAccountClaimed, translatePlexFieldError } from "./plex-account";
@@ -106,6 +106,8 @@ function PlexAccount({
 }) {
   const plex = config.plex;
   const claimed = plexAccountClaimed(plex);
+  const codeLocked = !!useAppOptional()?.boot?.environmentLocks?.["plex.claimCode"];
+  const [claimCode, setClaimCode] = useState("");
   const [pin, setPin] = useState<Pin | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -123,11 +125,12 @@ function PlexAccount({
     };
   }, []);
 
-  async function claimServer() {
+  async function claimServer(code?: string) {
     if (!mounted.current) return;
     setBusy(true);
     try {
-      await api.claim();
+      await api.claim(code);
+      setClaimCode("");
       if (!mounted.current) return;
       setClaimFailed(false);
       setNotice(t("Server claimed to your Plex account."));
@@ -226,6 +229,31 @@ function PlexAccount({
           )
         }
       />
+      {claimed && plex.claimedFromEnvironment ? (
+        <p className="px-5 pb-3 text-sm text-fg-muted">{environmentLockNote("ETHER_PLEX_CLAIM")}</p>
+      ) : null}
+      {!claimed && !pin ? (
+        <>
+          <SchemaField
+            def={{ key: "claimCode", label: t("Plex claim code"), kind: "secret" }}
+            path="plex.claimCode"
+            value={codeLocked ? "••••••••" : claimCode}
+            onChange={(value) => setClaimCode(String(value))}
+          />
+          {!codeLocked ? (
+            <div className="px-5 pb-3">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy || !claimCode.trim()}
+                onClick={() => void claimServer(claimCode)}
+              >
+                {t("Claim with code")}
+              </Button>
+            </div>
+          ) : null}
+        </>
+      ) : null}
       {pin ? (
         <div className="space-y-3 px-5 py-4">
           <p className="text-sm text-fg">

@@ -259,10 +259,19 @@ from support bundles.
 | `ETHER_PROXY_AUTH_SECRET` | Shared header value for deployments that supply the secret directly as an environment variable. |
 | `ETHER_SETUP_TOKEN` | Optional pinned first-run setup code. Generate one with `openssl rand -hex 16`. Ether generates a random code when this is unset. |
 | `ETHER_PUBLIC_URL` | The one public address of this instance, for example `https://alice.example.com:443`. Ether publishes only this URL to plex.tv and uses it for its own public links. See below. |
+| `ETHER_PLEX_CLAIM` | A short-lived code from plex.tv/claim. Ether exchanges it at startup if there is no owner and saves the resulting Plex connection. The code itself is never saved. |
+| `ETHER_PUBLISHED_ADDRESSES` | Comma-separated app addresses such as `jellyfin=https://jf.example.com,vela=https://vela.example.com`. Each entry replaces and locks that app’s published-address list. |
+| `ETHER_TRAKT_CLIENT_ID`, `ETHER_TRAKT_CLIENT_SECRET` | Trakt app credentials. Setting either enables Trakt and locks its switch. |
+| `ETHER_SIMKL_CLIENT_ID`, `ETHER_SIMKL_CLIENT_SECRET` | Simkl app credentials. Setting either enables Simkl and locks its switch. |
+| `ETHER_OPENSUBTITLES_API_KEY`, `ETHER_OPENSUBTITLES_USERNAME`, `ETHER_OPENSUBTITLES_PASSWORD` | OpenSubtitles API key and account credentials. |
+| `ETHER_SUBDL_API_KEY`, `ETHER_SUBSOURCE_API_KEY` | API keys for the matching subtitle providers. |
+| `ETHER_LLM_API_KEY`, `ETHER_LLM_SPEECH_API_KEY` | API keys for the configured language model and speech-to-text endpoint. |
+| `ETHER_INTRODB_API_KEY`, `ETHER_SKIPDB_API_KEY` | Optional API keys for the matching skip-time providers. |
+| `ETHER_PROWLARR_URL`, `ETHER_PROWLARR_API_KEY` | Prowlarr HTTP(S) base URL and API key for discovery and sync. |
+| `ETHER_PORT`, `ETHER_CONSOLE_PORT` | Main server port and dedicated owner-console port. Each takes a port from 1 to 65535. |
 | `ETHER_OUTBOUND_PROXY` | HTTP, HTTPS, or SOCKS5 proxy address for Ether's selective outbound routes. May include credentials; use the file variable for mounted secrets. |
 | `ETHER_OUTBOUND_PROXY_FILE` | Path to a file containing one proxy URL, including optional credentials. A direct `ETHER_OUTBOUND_PROXY` value takes precedence. |
 | `ETHER_OUTBOUND_PROXY_ROUTES` | Comma-separated routes controlled by the operator: `indexers`, `stremio`, `livetv`, `debrid`, `usenet`, `metadata`, `extras`, and `plextv`. Unlisted routes stay direct. |
-
 | `ETHER_RELEASE_BLOCKLIST_URLS` | Up to eight Usenet release blocklist URLs separated by commas or newlines. Overrides and locks the console's URL field. |
 | `ETHER_RELEASE_HEALTH_HUB_URL` | Base URL for an optional Usenet release health hub. Overrides and locks the URL field. |
 | `ETHER_RELEASE_HEALTH_DEFAULTS` | Comma-separated release-health switches to enable before the owner sets a preference. Accepts `lookup`, `report`, and `playEvents`. |
@@ -287,9 +296,6 @@ or `ETHER_AI_API_KEY_FILE` is redacted from support bundles. If the owner later
 switches AI off, chooses another provider or clears the fields, Ether records
 that choice in its configuration so it persists across restarts and backup
 restores.
-
-The existing `ETHER_PORT` startup option saves the chosen listener port in
-`config.json`.
 
 #### Metadata endpoint overrides
 

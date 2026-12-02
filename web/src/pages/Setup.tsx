@@ -1,3 +1,4 @@
+import { environmentLockNote, SchemaField } from "./settings/SchemaForm";
 import {
   Alert,
   AlertDescription,
@@ -548,6 +549,8 @@ export default function Setup() {
   const [cacheVolume, setCacheVolume] = useState("");
   const [serverSteps, setServerSteps] = useState<Record<string, boolean>>({});
   const [finished, setFinished] = useState(false);
+  const codeLocked = !!app?.boot?.environmentLocks?.["plex.claimCode"];
+  const [claimCode, setClaimCode] = useState("");
   const [claimMsg, setClaimMsg] = useState("");
   const [plexRecovery, setPlexRecovery] = useState(false);
   const [claimFailed, setClaimFailed] = useState(false);
@@ -682,7 +685,7 @@ export default function Setup() {
     };
   }, [stepId, cfg?.cache.dir]);
 
-  const claimServer = async () => {
+  const claimServer = async (code?: string) => {
     if (!mounted.current || claiming.current) return;
     claiming.current = true;
     const run = ++claimRun.current;
@@ -691,7 +694,8 @@ export default function Setup() {
     setError(null);
     try {
       try {
-        await api.claim();
+        await api.claim(code);
+        setClaimCode("");
         if (!current()) return;
         setClaimMsg(t("Server claimed to your Plex account."));
         setClaimFailed(false);
@@ -1399,6 +1403,9 @@ export default function Setup() {
                   ? t("Signed in as {user}.", { user: cfg.plex.ownerUsername })
                   : t("Signed in.")}{" "}
                 {claimMsg}
+                {cfg.plex.claimedFromEnvironment ? (
+                  <p>{environmentLockNote("ETHER_PLEX_CLAIM")}</p>
+                ) : null}
               </AlertDescription>
             </Alert>
           ) : null}
@@ -1436,6 +1443,26 @@ export default function Setup() {
               {plexSigned ? t("Reconnect") : t("Sign in to plex.tv")}
             </Button>
           )}
+          {!plexSigned && !pin ? (
+            <>
+              <SchemaField
+                def={{ key: "claimCode", label: t("Plex claim code"), kind: "secret" }}
+                path="plex.claimCode"
+                value={codeLocked ? "••••••••" : claimCode}
+                onChange={(value) => setClaimCode(String(value))}
+              />
+              {!codeLocked ? (
+                <Button
+                  className="px-4 py-2"
+                  variant="outline"
+                  disabled={saving || !claimCode.trim()}
+                  onClick={() => void claimServer(claimCode)}
+                >
+                  {t("Claim with code")}
+                </Button>
+              ) : null}
+            </>
+          ) : null}
           {claimMsg && (!cfg.plex.claimed || claimFailed) ? (
             <p className="text-sm text-fg-muted">{claimMsg}</p>
           ) : null}

@@ -1,3 +1,4 @@
+import { useAppOptional } from "../../app-context";
 import { Button, Input, SettingsSection, Spinner, Switch, toast } from "@braedonsaunders/appkit-ui";
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Copy, XCircle } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -21,7 +22,7 @@ import { t, tx } from "../../i18n";
 import { API_BASE, ApiError, apiBlob, apiFetch, errorMessage } from "../../lib/api";
 import { useAsync } from "../../lib/hooks";
 import type { EtherConfig } from "../../lib/types";
-import { SchemaField } from "../settings/SchemaForm";
+import { environmentLockNote, SchemaField } from "../settings/SchemaForm";
 import { SERVER } from "../settings/schema";
 import { StremioMark } from "../sources/marks";
 import { appLabel, appPath } from "./catalog";
@@ -842,6 +843,7 @@ export function AppAddressCard({
   info,
   configuredRemote,
   publishedAddresses,
+  publishedAddressLock,
   onEditPublishedAddresses,
   velaPort,
   port,
@@ -854,6 +856,7 @@ export function AppAddressCard({
   info: HubFrontendInfo;
   configuredRemote?: string;
   publishedAddresses?: string[];
+  publishedAddressLock?: string;
   onEditPublishedAddresses?: () => void;
   velaPort?: { port?: number; serveOnMainPort: boolean; onEdit: () => void };
   port?: number;
@@ -901,6 +904,7 @@ export function AppAddressCard({
   }, [savedPlexPort]);
 
   const editableDedicatedPort = DEDICATED_PORT_APPS.has(id);
+  const mainPortLock = useAppOptional()?.boot?.environmentLocks?.["server.port"];
   const editablePlexPort = id === "plex" && onSavePlexPort != null;
   const plexPortDirty = plexPortText.trim() !== String(savedPlexPort);
 
@@ -1058,9 +1062,13 @@ export function AppAddressCard({
           <SettingsRow
             setting="port"
             title={<label htmlFor="plex-port">{t("Port")}</label>}
-            description={t(
-              "Ether's main port on this computer — Plex Media Server uses 32400. Saving restarts Ether and reconnects this page.",
-            )}
+            description={
+              mainPortLock
+                ? environmentLockNote(mainPortLock)
+                : t(
+                    "Ether's main port on this computer — Plex Media Server uses 32400. Saving restarts Ether and reconnects this page.",
+                  )
+            }
             control={
               <div className="flex items-center gap-2">
                 <Input
@@ -1071,7 +1079,7 @@ export function AppAddressCard({
                   max={65535}
                   className="w-28"
                   value={plexPortText}
-                  disabled={plexPortSaving}
+                  disabled={plexPortSaving || !!mainPortLock}
                   onChange={(e) => setPlexPortText(e.currentTarget.value)}
                 />
                 {plexPortDirty ? (
@@ -1140,7 +1148,14 @@ export function AppAddressCard({
           }
         />
       )}
-      {onEditPublishedAddresses ? (
+      {publishedAddressLock ? (
+        <SettingsRow
+          setting="publishedAddresses"
+          title={t("Published addresses")}
+          description={environmentLockNote(publishedAddressLock)}
+          control={<code className="break-all text-xs">{effectivePublished.join(", ")}</code>}
+        />
+      ) : onEditPublishedAddresses ? (
         <SettingsRow
           setting="publishedAddresses"
           title={t("Published addresses")}

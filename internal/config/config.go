@@ -261,11 +261,12 @@ type Plex struct {
 	// features by server version, so tracking can reach endpoints Ether lacks.
 	TrackLatestVersion bool `json:"trackLatestVersion,omitempty"`
 	// Token is the owner's plex.tv token from sign-in; the server token.
-	Token            string `json:"token"`
-	ClientIdentifier string `json:"clientIdentifier"` // X-Plex-Client-Identifier Ether uses towards plex.tv
-	OwnerPlexID      int64  `json:"ownerPlexId"`
-	OwnerUsername    string `json:"ownerUsername"`
-	Claimed          bool   `json:"claimed"`
+	Token                  string `json:"token"`
+	ClientIdentifier       string `json:"clientIdentifier"` // X-Plex-Client-Identifier Ether uses towards plex.tv
+	OwnerPlexID            int64  `json:"ownerPlexId"`
+	OwnerUsername          string `json:"ownerUsername"`
+	Claimed                bool   `json:"claimed"`
+	ClaimedFromEnvironment bool   `json:"claimedFromEnvironment,omitempty"`
 	// UsePlexMetadata serves cached Plex metadata-provider fields to Plex
 	// apps when a title has a verified plex:// guid. On by default (nil);
 	// the owner can turn it off.
@@ -519,10 +520,13 @@ func (c Config) PluginIndexerPriority(plugin string) (int, bool) {
 
 // IndexerImport is one Prowlarr sync's values for an imported indexer.
 type IndexerImport struct {
-	DailyLimit int  `json:"dailyLimit"`
-	DailyGrabs int  `json:"dailyGrabs"`
-	Priority   int  `json:"priority"`
-	Enabled    bool `json:"enabled"`
+	// ConnectionKey means the imported gateway uses the Prowlarr connection
+	// key. The import never copies an environment credential into this row.
+	ConnectionKey bool `json:"connectionKey,omitempty"`
+	DailyLimit    int  `json:"dailyLimit"`
+	DailyGrabs    int  `json:"dailyGrabs"`
+	Priority      int  `json:"priority"`
+	Enabled       bool `json:"enabled"`
 }
 
 // Indexer kinds (Indexer.Kind).
