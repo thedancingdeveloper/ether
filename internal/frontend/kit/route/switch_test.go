@@ -56,6 +56,19 @@ func TestSwitchSelectsFirstMatchingBranch(t *testing.T) {
 	}
 }
 
+func TestLeafPreservesInheritedPathValue(t *testing.T) {
+	h := Leaf(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(r.PathValue("path")))
+	}))
+	r := httptest.NewRequest(http.MethodGet, "/tail", nil)
+	r.SetPathValue("path", "from parent")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if got := w.Body.String(); got != "from parent" {
+		t.Fatalf("path value = %q, want inherited value", got)
+	}
+}
+
 func TestSwitchSetsPathValuesAndGuardRequest(t *testing.T) {
 	type key struct{}
 	s := NewSwitch(Segments, http.NotFoundHandler())

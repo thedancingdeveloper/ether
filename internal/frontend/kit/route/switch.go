@@ -140,7 +140,7 @@ func (s *Switch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// the caller's values as they were.
 		selected := r
 		if len(values) > 0 {
-			selected = r.Clone(r.Context())
+			selected = clonePathValues(r)
 		}
 		for j := 0; j < len(values); j += 2 {
 			selected.SetPathValue(values[j], values[j+1])
@@ -157,6 +157,21 @@ func (s *Switch) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// A fallback never answers under an identity a parent selected.
 	s.next.ServeHTTP(w, withSelection(r, cur.then(selection{prefix: cur.prefix})))
+}
+
+// Clone is the public way to isolate the standard library's path values.
+// Leave the request data shared, as with WithContext, so matching does not
+// copy arbitrarily large headers, trailers or parsed forms.
+func clonePathValues(r *http.Request) *http.Request {
+	pathRequest := *r
+	pathRequest.URL = nil
+	pathRequest.Header, pathRequest.Trailer, pathRequest.TransferEncoding = nil, nil, nil
+	pathRequest.Form, pathRequest.PostForm, pathRequest.MultipartForm = nil, nil, nil
+	cloned := pathRequest.Clone(r.Context())
+	cloned.URL = r.URL
+	cloned.Header, cloned.Trailer, cloned.TransferEncoding = r.Header, r.Trailer, r.TransferEncoding
+	cloned.Form, cloned.PostForm, cloned.MultipartForm = r.Form, r.PostForm, r.MultipartForm
+	return cloned
 }
 
 // Selects lists the routes a Switch can select, followed by those of the
@@ -205,8 +220,9 @@ func Opaque(h http.Handler) *Switch {
 // Leaf gives a single handler serving a whole mount the identity
 // "* /{path...}" at that mount, without changing what it serves.
 func Leaf(h http.Handler) *Switch {
-	s := NewSwitch(func(*http.Request) []string { return []string{""} }, http.NotFoundHandler())
-	s.Handle("*", "/{path...}", h)
+	s := NewSwitch(func(*http.Request) []string { return nil }, http.NotFoundHandler())
+	rt := Route{Method: "*", Pattern: "/{path...}"}
+	s.branches = []branch{{route: rt, handler: decorate(rt, h)}}
 	return s
 }
 
