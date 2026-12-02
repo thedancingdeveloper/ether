@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/frontend"
 )
 
@@ -16,7 +15,7 @@ func TestPlaybackWebhookEpisodePayload(t *testing.T) {
 		Title: "Episode", ShowTitle: "Series", Season: 2, Episode: 3, Year: 2025,
 		IDs: frontend.IDs{IMDB: "tt123", TMDB: 456, TVDB: 789}, ShowIDs: frontend.IDs{TMDB: 100},
 	}
-	got, err := json.Marshal(PlaybackWebhookPayload("media.scrobble", "Ether", "machine", viewer, title, events.PlaybackSessionContext{}))
+	got, err := json.Marshal(PlaybackWebhookPayload("media.scrobble", "Ether", "machine", viewer, title, WebhookPlayer{}))
 	if err != nil {
 		t.Fatal(err)
 	}

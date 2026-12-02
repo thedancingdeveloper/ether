@@ -64,5 +64,8 @@ func (a *App) plexWebhookPayload(ctx context.Context, event string, session even
 	if viewer.IsOwner {
 		viewer.Username = cmp.Or(cfg.Plex.OwnerUsername, viewer.Username)
 	}
-	return plex.PlaybackWebhookPayload(event, cmp.Or(cfg.Server.FriendlyName, "Ether"), cfg.Server.MachineIdentifier, viewer, title, session)
+	return plex.PlaybackWebhookPayload(event, cmp.Or(cfg.Server.FriendlyName, "Ether"), cfg.Server.MachineIdentifier, viewer, title, plex.WebhookPlayer{
+		Local: session.Network.Location == "lan", PublicAddress: session.Network.RemoteIP,
+		Title: cmp.Or(session.Client.Name, session.Client.Product), UUID: session.Client.ID,
+	})
 }

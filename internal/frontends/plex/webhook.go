@@ -1,15 +1,20 @@
 package plex
 
 import (
-	"cmp"
-
-	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/frontend"
 )
 
+// WebhookPlayer is the playing device as Plex webhooks describe it.
+type WebhookPlayer struct {
+	Local         bool
+	PublicAddress string
+	Title         string
+	UUID          string
+}
+
 // PlaybackWebhookPayload applies the same primary GUID, external IDs, rating
 // key, and account ID as the Plex frontend.
-func PlaybackWebhookPayload(event, serverName, machineID string, viewer frontend.User, title *frontend.Title, session events.PlaybackSessionContext) any {
+func PlaybackWebhookPayload(event, serverName, machineID string, viewer frontend.User, title *frontend.Title, player WebhookPlayer) any {
 	guids := make([]map[string]string, 0, 3)
 	for _, g := range externalGuids(title) {
 		// The frontend model uses custom plex tags instead of encoding/json.
@@ -40,8 +45,8 @@ func PlaybackWebhookPayload(event, serverName, machineID string, viewer frontend
 			"title": serverName, "uuid": machineID,
 		},
 		"Player": map[string]any{
-			"local": session.Network.Location == "lan", "publicAddress": session.Network.RemoteIP,
-			"title": cmp.Or(session.Client.Name, session.Client.Product), "uuid": session.Client.ID,
+			"local": player.Local, "publicAddress": player.PublicAddress,
+			"title": player.Title, "uuid": player.UUID,
 		},
 		"Metadata": metadata,
 	}

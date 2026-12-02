@@ -60,7 +60,7 @@ func TestSourcesFileUsesUnifiedOrderAlongsideProwlarr(t *testing.T) {
 	prowlarr := config.Prowlarr{URL: "https://prowlarr.example.test", Tags: []int{1}}
 	imported := config.Indexer{ID: newznab.ProwlarrIDPrefix(prowlarr) + "1", URL: prowlarr.URL, Priority: 5, Enabled: true}
 	if err := store.Update(func(c *config.Config) error {
-		applyProwlarrSync(c, prowlarr, []config.Indexer{imported})
+		applyProwlarrSync(c, prowlarr, []config.Indexer{imported}, false)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func TestSourcesFileUsesUnifiedOrderAlongsideProwlarr(t *testing.T) {
 		t.Fatalf("unified order = %v, want %v", got, want)
 	}
 	if err := store.Update(func(c *config.Config) error {
-		if stopped := applyProwlarrSync(c, prowlarr, nil); stopped != 1 {
+		if stopped := applyProwlarrSync(c, prowlarr, nil, false); stopped != 1 {
 			t.Fatalf("sync stopped %d indexers, want 1", stopped)
 		}
 		return nil
