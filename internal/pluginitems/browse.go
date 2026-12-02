@@ -666,25 +666,11 @@ func (s *Service) Browse(ctx context.Context, q BrowseQuery) (BrowsePage, error)
 	if len(items) > limit {
 		last := items[limit-1]
 		items = items[:limit]
-		cur := browseCursor{
-			Sort:    col,
-			Desc:    desc,
-			ItemRef: string(last.Ref),
-		}
-		switch col {
-		case "sort_title":
-			cur.StrVal = last.SortTitle
-		case "added_at":
-			cur.IntVal = last.AddedAt
-		case "released":
-			cur.IntVal = last.Released
-		case "year":
-			cur.IntVal = int64(last.Year)
-		case "idx":
-			cur.IntVal = int64(last.Index)
-		case "rating":
-			cur.FloatVal = last.Rating
-		}
+		cur := newBrowseCursor(col, desc, string(last.Ref), browseSortValue{
+			Str:   last.SortTitle,
+			Int:   browseIntSortValue(col, last),
+			Float: last.Rating,
+		})
 		nextCursor = encodeBrowseCursor(cur)
 	}
 
@@ -704,6 +690,45 @@ func (s *Service) Browse(ctx context.Context, q BrowseQuery) (BrowsePage, error)
 		TotalExact: totalExact,
 		NextCursor: nextCursor,
 	}, nil
+}
+
+// browseSortValue carries the value of the sort column of one row; only the
+// field the column's kind reads is used.
+type browseSortValue struct {
+	Str   string
+	Int   int64
+	Float float64
+}
+
+// browseIntSortValue returns the integer sort column col of an item.
+func browseIntSortValue(col string, it core.KindItem) int64 {
+	switch col {
+	case "added_at":
+		return it.AddedAt
+	case "released":
+		return it.Released
+	case "year":
+		return int64(it.Year)
+	case "idx":
+		return int64(it.Index)
+	}
+	return 0
+}
+
+// newBrowseCursor builds the keyset cursor that follows the row with item_ref
+// ref and sort value v. Browse and SkipBrowse both build cursors here so they
+// cannot disagree.
+func newBrowseCursor(col string, desc bool, ref string, v browseSortValue) browseCursor {
+	cur := browseCursor{Sort: col, Desc: desc, ItemRef: ref}
+	switch col {
+	case "sort_title":
+		cur.StrVal = v.Str
+	case "added_at", "released", "year", "idx":
+		cur.IntVal = v.Int
+	case "rating":
+		cur.FloatVal = v.Float
+	}
+	return cur
 }
 
 // largeFacetMinMatches is the minimum tallied match count before Browse drives
