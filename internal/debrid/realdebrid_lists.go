@@ -34,6 +34,11 @@ type rdLists struct {
 type rdList struct {
 	at     time.Time
 	byHash map[string]string
+	// second names, for a hash with more than one row, the row byHash
+	// would name without its own; rest holds the hash of every row
+	// neither names, by id.
+	second map[string]string
+	rest   map[string]string
 	more   bool // a recent page that did not show the whole account
 	flight *rdRead
 }
@@ -75,6 +80,15 @@ func (e notCountedError) Unwrap() []error { return []error{e.error, errListNotCo
 
 func (l *rdList) fresh(now time.Time) bool {
 	return l.byHash != nil && now.Sub(l.at) <= listTTL
+}
+
+// other returns a row of hash other than stale, and whether l lists stale
+// for hash, in any state.
+func (l *rdList) other(hash, stale string) (string, bool) {
+	if id := l.byHash[hash]; id != stale {
+		return id, id == "" && l.rest[stale] == hash
+	}
+	return l.second[hash], true
 }
 
 // known answers from fresh lists only and never reads: a hash is absent
@@ -125,35 +139,113 @@ func (c *rdLists) find(ctx context.Context, clock func() time.Time, hash string,
 			return "", notCountedError{fmt.Errorf("%w: %w", ErrListIncomplete, errListUnsettled)}
 		}
 		reads++
-		f := c.read(ctx, clock, now, l, load)
-		f.waiting++
-		c.mu.Unlock()
-		select {
-		case <-ctx.Done():
-		case <-f.done:
-		}
-		c.mu.Lock()
-		f.waiting--
-		if err := ctx.Err(); err != nil {
-			c.mu.Unlock()
+		if err := c.await(ctx, c.read(ctx, clock, now, l, load)); err != nil {
 			return "", err
 		}
-		if f.dropped || f.err != nil && f.background && !lowPriority(ctx) {
-			// A foreground lookup does not fail with a read the
-			// background budget refused; it reads at its own priority.
-			c.mu.Unlock()
-			continue
-		}
-		if err := f.err; err != nil {
-			if f.reported {
-				err = notCountedError{err}
-			}
-			f.reported = true
-			c.mu.Unlock()
-			return "", err
-		}
-		c.mu.Unlock()
 	}
+}
+
+// findSince looks the hash up in a whole list read after since: the one
+// held when it is, otherwise one read as in find. since may be stored to
+// the second, so a list whose read began in that second counts only when
+// this lookup began it.
+func (c *rdLists) findSince(ctx context.Context, clock func() time.Time, hash string, since time.Time, all func(context.Context) (rdList, error)) (string, error) {
+	hash = strings.ToLower(hash)
+	now := clock()
+	after := since.Truncate(time.Second).Add(time.Second)
+	if now.Before(after) {
+		after = now
+	}
+	for reads := 0; ; reads++ {
+		c.mu.Lock()
+		l := &c.full
+		if l.fresh(now) && !l.at.Before(after) {
+			id := l.byHash[hash]
+			c.mu.Unlock()
+			return id, nil
+		}
+		if l.flight == nil && now.Before(c.unsettledUntil) {
+			err := c.unsettled
+			c.mu.Unlock()
+			return "", err
+		}
+		if reads == 1+rdRereads {
+			c.mu.Unlock()
+			return "", notCountedError{fmt.Errorf("%w: %w", ErrListIncomplete, errListUnsettled)}
+		}
+		if err := c.await(ctx, c.read(ctx, clock, now, l, all)); err != nil {
+			return "", err
+		}
+	}
+}
+
+// findOther looks for a row of hash other than stale, a torrent that
+// turned out gone, in lists whose read began when this lookup did or
+// later: the recent page and, when the account holds more than it showed,
+// the whole list. listed reports that those lists name stale for hash.
+func (c *rdLists) findOther(ctx context.Context, clock func() time.Time, hash, stale string, recent, all func(context.Context) (rdList, error)) (id string, listed bool, err error) {
+	hash = strings.ToLower(hash)
+	now := clock()
+	for reads := 0; ; reads++ {
+		c.mu.Lock()
+		l, load := &c.recent, recent
+		if l.fresh(now) && !l.at.Before(now) {
+			id, listed = l.other(hash, stale)
+			if id != "" || !l.more {
+				c.mu.Unlock()
+				return id, listed, nil
+			}
+			l, load = &c.full, all
+			if l.fresh(now) && !l.at.Before(now) {
+				id, inFull := l.other(hash, stale)
+				c.mu.Unlock()
+				return id, listed || inFull, nil
+			}
+			if l.flight == nil && now.Before(c.unsettledUntil) {
+				err := c.unsettled
+				c.mu.Unlock()
+				return "", listed, err
+			}
+		}
+		if reads == 2+rdRereads {
+			c.mu.Unlock()
+			return "", listed, notCountedError{fmt.Errorf("%w: %w", ErrListIncomplete, errListUnsettled)}
+		}
+		if err := c.await(ctx, c.read(ctx, clock, now, l, load)); err != nil {
+			return "", listed, err
+		}
+	}
+}
+
+// await waits for the read f; c.mu is held on entry and released on
+// return. It returns nil when f was kept, and when the caller should look
+// again: f was not kept for a delete, or a foreground lookup joined a read
+// started at background priority that failed (it reads at its own
+// priority instead).
+func (c *rdLists) await(ctx context.Context, f *rdRead) error {
+	f.waiting++
+	c.mu.Unlock()
+	select {
+	case <-ctx.Done():
+	case <-f.done:
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	f.waiting--
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if f.dropped || f.err != nil && f.background && !lowPriority(ctx) {
+		return nil
+	}
+	if err := f.err; err != nil {
+		if f.reported {
+			err = notCountedError{err}
+		}
+		f.reported = true
+		return err
+	}
+	return nil
 }
 
 // read joins the read of l in flight or starts one. c.mu is held.

@@ -2329,7 +2329,7 @@ func (s *Service) acquireOn(ctx context.Context, e *entry, base Payload, choose 
 		// One still downloading (pending) stays as it is.
 		req.TorrentID = ""
 		req.privateChecked = false
-		id, release, cerr := s.reclaimAdd(ctx, e, hash, torrentID)
+		id, release, cerr := s.reclaimOrFind(ctx, e, hash, torrentID, err)
 		if cerr == nil {
 			defer release()
 			req.TorrentID = id

@@ -553,6 +553,26 @@ func (s *Service) reclaimAdd(ctx context.Context, e *entry, hash, stale string) 
 	return id, release, err
 }
 
+// reclaimOrFind is reclaimAdd that, on Real-Debrid, then looks on the
+// account again for another row of the hash than the stale torrent, which
+// failed with cause: one found is used instead of adding. A lookup that
+// cannot tell, or lists that still name only the stale torrent, mean no
+// add on that account.
+func (s *Service) reclaimOrFind(ctx context.Context, e *entry, hash, stale string, cause error) (string, func(), error) {
+	id, release, err := s.reclaimAdd(ctx, e, hash, stale)
+	finder, ok := e.p.(interface {
+		findOther(ctx context.Context, hash, stale string, cause error) (string, error)
+	})
+	if err != nil || id != "" || !ok {
+		return id, release, err
+	}
+	if id, err = finder.findOther(ctx, hash, stale, cause); err != nil {
+		release()
+		return "", func() {}, err
+	}
+	return id, release, nil
+}
+
 // tryClaim takes the add claim when nobody recorded a torrent id, no fresh
 // claim is held and the torrent was not just found uncached; otherwise it reports the recorded torrent id and
 // whether the row says the torrent was recently found uncached.
