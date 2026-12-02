@@ -103,6 +103,7 @@ type connLimit struct {
 	// recent closes when an older window rolls over, and lets hedges account
 	// for sockets the server may still be tearing down.
 	lastClose    time.Time
+	closing      int // sockets currently executing Close/Quit before TCP teardown completes
 	recentCloses []recentClose
 
 	// Speculative hedge dial accounting (guarded by pool.mu).
@@ -224,12 +225,39 @@ func (p *pool) pruneClosesLocked(now time.Time) {
 	}
 }
 
-// closingLocked reports how many sockets Ether closed within teardownGrace
-// that the server may still count against its connection limit. p.mu must be
-// held.
+// closingLocked reports how many sockets are still closing (in Quit/Close) or
+// were closed within teardownGrace and may still count against the server's
+// connection limit. p.mu must be held.
 func (p *pool) closingLocked(now time.Time) int {
 	p.pruneClosesLocked(now)
-	return len(p.limit.recentCloses)
+	return p.limit.closing + len(p.limit.recentCloses)
+}
+
+// isTemporaryHedgeCapacityRefusal reports a transient connection-capacity
+// refusal on a speculative hedge (excluding simultaneous-IP locks, stated
+// connection limits, and general 400/502 service outages).
+func isTemporaryHedgeCapacityRefusal(err error, established int) bool {
+	if err == nil || !errors.Is(err, ErrServiceUnavailable) {
+		return false
+	}
+	if isIPLimitErr(err) || statedConnLimit(err) > 0 {
+		return false
+	}
+	if errors.Is(err, ErrConnectionLimit) {
+		return true
+	}
+	if established <= 0 {
+		return false
+	}
+	var pe *ProtocolError
+	if errors.As(err, &pe) {
+		msg := strings.ToLower(pe.Msg)
+		return strings.Contains(msg, "connection") ||
+			strings.Contains(msg, "session") ||
+			strings.Contains(msg, "limit") ||
+			strings.Contains(msg, "too many")
+	}
+	return false
 }
 
 // noteCloseLocked is noteClose with p.mu held.

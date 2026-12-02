@@ -194,3 +194,124 @@ func TestEstablishedDialsRaisePrematureUnknownCap(t *testing.T) {
 		t.Fatalf("after 5 established connections, MaxConnections = %d, want 5", got)
 	}
 }
+
+func TestClosingSocketsStayCountedDuringHeldQuit(t *testing.T) {
+	quitEntered := make(chan struct{}, 2)
+	releaseQuit := make(chan struct{})
+	s := nntptest.Start(t, nntptest.Options{MaxConns: 2})
+	s.SetFault(func(cmd, _ string) nntptest.Fault {
+		if cmd == "QUIT" {
+			select {
+			case quitEntered <- struct{}{}:
+			default:
+			}
+			<-releaseQuit
+		}
+		return nntptest.Fault{}
+	})
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 2)}, Options{
+		MinIdle: -1, KeepAlive: -1,
+		limits: limitTiming{teardownGrace: 50 * time.Millisecond},
+	})
+	if err := f.Warm(context.Background(), 2); err != nil {
+		t.Fatal(err)
+	}
+	p := poolFor(t, f, "p")
+
+	// Shrink share to 1 to trigger an async QUIT, then immediately restore
+	// share to 2 while the server is still holding QUIT open.
+	p.setShare(1)
+	select {
+	case <-quitEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("QUIT was not sent")
+	}
+	p.setShare(2)
+
+	// While QUIT is still open, the closing socket must remain counted so
+	// dialNew refuses locally (errAtLimit) instead of over-dialing into a 502.
+	if _, err := p.dialNew(context.Background(), false); !errors.Is(err, errAtLimit) {
+		t.Fatalf("dialNew during held QUIT = %v, want errAtLimit", err)
+	}
+	if got := statsFor(f, "p").LimitRefusals; got != 0 {
+		t.Fatalf("LimitRefusals during held QUIT = %d, want 0", got)
+	}
+
+	// Release QUIT; once the socket finishes closing, teardown grace starts
+	// and a subsequent dial succeeds cleanly with zero server rejections.
+	close(releaseQuit)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		p.mu.Lock()
+		closing := p.limit.closing
+		p.mu.Unlock()
+		if closing == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("closing socket never completed QUIT")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	c, err := p.dialNew(context.Background(), false)
+	if err != nil {
+		t.Fatalf("dialNew after QUIT closed: %v", err)
+	}
+	p.discard(c)
+	if got := statsFor(f, "p").LimitRefusals; got != 0 {
+		t.Fatalf("LimitRefusals after teardown = %d, want 0", got)
+	}
+}
+
+func TestIsTemporaryHedgeCapacityRefusalClassification(t *testing.T) {
+	tests := []struct {
+		name        string
+		err         error
+		established int
+		want        bool
+	}{
+		{
+			name:        "explicit ErrConnectionLimit without stated cap",
+			err:         ErrConnectionLimit,
+			established: 4,
+			want:        true,
+		},
+		{
+			name:        "unstated 502 too many connections with established pool",
+			err:         refusal("too many connections"),
+			established: 4,
+			want:        true,
+		},
+		{
+			name:        "general 502 service outage keeps normal handling",
+			err:         refusal("server undergoing maintenance"),
+			established: 4,
+			want:        false,
+		},
+		{
+			name:        "cold 502 with zero established sockets is an outage",
+			err:         refusal("too many connections"),
+			established: 0,
+			want:        false,
+		},
+		{
+			name:        "simultaneous IP lock keeps normal handling",
+			err:         refusal("already connected from another ip address"),
+			established: 4,
+			want:        false,
+		},
+		{
+			name:        "stated connection limit keeps normal learning",
+			err:         refusal("connection limit (50) reached"),
+			established: 4,
+			want:        false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isTemporaryHedgeCapacityRefusal(tc.err, tc.established); got != tc.want {
+				t.Fatalf("isTemporaryHedgeCapacityRefusal(%v, %d) = %v, want %v", tc.err, tc.established, got, tc.want)
+			}
+		})
+	}
+}

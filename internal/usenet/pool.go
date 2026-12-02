@@ -441,7 +441,7 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge bool) (*Conn, error) {
 			p.mu.Unlock()
 			return nil, errAtLimit
 		}
-	} else if p.live >= p.effectiveLocked() {
+	} else if p.live+p.limit.closing >= p.effectiveLocked() {
 		p.mu.Unlock()
 		return nil, errAtLimit
 	}
@@ -468,9 +468,11 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge bool) (*Conn, error) {
 		switch {
 		case ctxErr(ctx) != nil:
 			return nil, ctxErr(ctx)
-		case hedge && errors.Is(err, ErrServiceUnavailable):
-			// A speculative hedge hitting the server's connection limit must
-			// not shrink the pool's learned limit or trip its breaker.
+		case hedge && isTemporaryHedgeCapacityRefusal(err, p.establishedCount()):
+			// A speculative hedge hitting a temporary connection-capacity
+			// refusal must not shrink the pool's learned limit or trip its
+			// breaker, while real outages, IP locks, and stated limits keep
+			// their normal handling.
 			p.hedgeRefused()
 			return nil, atLimitError{err: err}
 		case errors.Is(err, ErrAuthFailed):
@@ -524,9 +526,9 @@ func (p *pool) put(c *Conn, prio core.Priority) {
 		if p.closed || p.live > p.effectiveLocked() {
 			// Closed, or above a size that shrank while c was in use.
 			p.live--
-			p.noteCloseLocked(1)
+			p.limit.closing++
 			p.mu.Unlock()
-			go c.Quit()
+			go p.finishClose(c, true)
 		} else {
 			wasEmpty := len(p.idle) == 0
 			c.idleSince = now
@@ -549,12 +551,26 @@ func (p *pool) put(c *Conn, prio core.Priority) {
 	}
 }
 
-func (p *pool) discard(c *Conn) {
-	_ = c.Close()
+// finishClose closes c (with QUIT when quit is true), then decrements closing
+// and starts teardown grace only after the socket has actually closed.
+func (p *pool) finishClose(c *Conn, quit bool) {
+	if quit {
+		_ = c.Quit()
+	} else {
+		_ = c.Close()
+	}
 	p.mu.Lock()
-	p.live--
+	p.limit.closing--
 	p.noteCloseLocked(1)
 	p.mu.Unlock()
+}
+
+func (p *pool) discard(c *Conn) {
+	p.mu.Lock()
+	p.live--
+	p.limit.closing++
+	p.mu.Unlock()
+	p.finishClose(c, false)
 }
 
 // discardIdle closes every idle connection. Used when a reused connection
@@ -565,12 +581,12 @@ func (p *pool) discardIdle() {
 	idle := p.idle
 	p.idle = nil
 	p.live -= len(idle)
+	p.limit.closing += len(idle)
 	p.mu.Unlock()
 	for _, c := range idle {
-		_ = c.Close()
+		p.finishClose(c, false)
 	}
 	if len(idle) > 0 {
-		p.noteClose(len(idle))
 		p.maintainFloor()
 	}
 }
@@ -621,12 +637,10 @@ func (p *pool) sweep() {
 	clear(p.idle[len(keep):])
 	p.idle = keep
 	p.live -= len(expired)
+	p.limit.closing += len(expired)
 	p.mu.Unlock()
-	if len(expired) > 0 {
-		p.noteClose(len(expired))
-	}
 	for _, c := range expired {
-		_ = c.Quit()
+		p.finishClose(c, true)
 	}
 	if p.o.KeepAlive > 0 {
 		for i := 0; i < 4; i++ {
@@ -777,9 +791,9 @@ func (p *pool) keepAliveOne(now time.Time) bool {
 	p.mu.Lock()
 	if p.closed {
 		p.live--
+		p.limit.closing++
 		p.mu.Unlock()
-		_ = c.Close()
-		p.noteClose(1)
+		p.finishClose(c, false)
 		return true
 	}
 	// Just pinged, but still the least recently used for requests: keep it
@@ -1268,13 +1282,11 @@ func (p *pool) setShare(n int) bool {
 		p.idle[0] = nil
 		p.idle = p.idle[1:]
 		p.live--
+		p.limit.closing++
 	}
 	p.mu.Unlock()
-	if len(drop) > 0 {
-		p.noteClose(len(drop))
-	}
 	for _, c := range drop {
-		go c.Quit()
+		go p.finishClose(c, true)
 	}
 	if before == target {
 		return false
