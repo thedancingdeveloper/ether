@@ -2437,13 +2437,20 @@ func (s *Service) fresh(p Payload) bool {
 	return s.now().Before(due)
 }
 
+// expired reports a link past its expiry: it must not be sent. A link past
+// only its refresh point may still be.
+func (s *Service) expired(p Payload) bool {
+	return !p.Expires.IsZero() && !s.now().Before(p.Expires)
+}
+
 // shortLinkRefresh is the refresh point of a link issued for ttl and expiring
 // at expires. A link living at least twice linkMargin returns zero and keeps
 // that margin. A shorter one is reused for half its lifetime, but keeps at
 // least linkUseBudget, so a request admitted while it is fresh still reaches
-// the server before it expires.
+// the server before it expires. A link too short for that budget is still
+// reused for its first quarter, so its refresh point never falls at issuance.
 func shortLinkRefresh(expires time.Time, ttl time.Duration) time.Time {
-	if margin := max(ttl/2, linkUseBudget); margin < linkMargin {
+	if margin := max(ttl/2, min(linkUseBudget, ttl-ttl/4)); margin < linkMargin {
 		return expires.Add(-margin)
 	}
 	return time.Time{}

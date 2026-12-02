@@ -1890,42 +1890,59 @@ func (f *remoteFile) rangeGet(ctx context.Context, start, end int64, urgent bool
 			}
 		}
 		rerouted = false
-		rctx := ctx
-		// One flag for both lanes: the mark that mints the request with a
-		// redirect-refusing client also decides who answers its 3xx below.
-		replayRead := !payload.IsDirect() && !payload.IsPluginProvider() && payload.OnReplayEdge
-		if payload.IsDirect() || payload.IsPluginProvider() {
-			rctx = withDirect(ctx, payload)
-		} else if replayRead {
-			rctx = withReplay(ctx)
+		var replayRead bool
+		// prepare derives the request context from the link it sends:
+		// routing, replay marker and, for a short link, its expiry check.
+		prepare := func() context.Context {
+			rctx := ctx
+			// One flag for both lanes: the mark that mints the request with a
+			// redirect-refusing client also decides who answers its 3xx below.
+			replayRead = !payload.IsDirect() && !payload.IsPluginProvider() && payload.OnReplayEdge
+			if payload.IsDirect() || payload.IsPluginProvider() {
+				rctx = withDirect(ctx, payload)
+			} else if replayRead {
+				rctx = withReplay(ctx)
+			}
+			if p := payload; p.hardExpiry() {
+				rctx = context.WithValue(rctx, linkExpiredKey{}, func() bool { return f.e.svc.expired(p) })
+			}
+			return rctx
 		}
+		rctx := prepare()
 		if isAnalysisRead(ctx) {
 			f.analysis.requests.Add(1)
 			f.e.svc.analysisTotals.requests.Add(1)
 		}
 		wireStart, wireEnd, wireSize := payload.wireRange(start, end)
-		if !payload.RefreshAt.IsZero() {
-			rctx = context.WithValue(rctx, linkDueKey{}, func() bool { return !payload.RefreshAt.IsZero() && !f.e.svc.fresh(payload) })
-		}
-		relinkFailed := false
-		resp, tm, err := f.e.get(rctx, u, wireStart, wireEnd, wireSize, urgent, f.conns, func() (string, error) {
-			// A short link can fall due while the request waits for a
-			// connection: take a fresh one before sending, never the old.
-			if payload.RefreshAt.IsZero() || f.e.svc.fresh(payload) {
-				return u, nil
+		relinkFailed, replaced := false, false
+		resp, tm, err := f.e.get(rctx, u, wireStart, wireEnd, wireSize, urgent, f.conns, func() (admittedRequest, error) {
+			// A link can expire while the request waits for a connection:
+			// take one new link before sending, never the old. Past its
+			// refresh point alone it is still sent.
+			if !payload.hardExpiry() || !f.e.svc.expired(payload) {
+				return admittedRequest{rctx, u, wireStart, wireEnd, wireSize}, nil
+			}
+			if replaced {
+				return admittedRequest{}, errLinkExpired // the replacement expired too: retry
 			}
 			next, g, err := f.link(ctx, false)
+			if err == nil {
+				err = f.checkMediaPause(next.Provider, next.URL)
+			}
 			if err != nil {
 				relinkFailed = true
-				return "", err
+				return admittedRequest{}, err
 			}
+			replaced = true
 			snap, payload, gen, u = next, next, g, next.URL
-			return u, nil
+			rctx = prepare()
+			wireStart, wireEnd, wireSize = payload.wireRange(start, end)
+			return admittedRequest{rctx, u, wireStart, wireEnd, wireSize}, nil
 		})
 		if relinkFailed || errors.Is(err, errLinkMoved) {
 			return nil, tm, servedBy{}, err // as a failed link above
 		}
-		if errors.Is(err, errLinkDue) {
+		if errors.Is(err, errLinkExpired) {
 			lastErr, rerouted = err, true // next attempt relinks at once
 			continue
 		}
@@ -2157,15 +2174,23 @@ func checkContentRange(v string, start, end, size int64) error {
 // it waited for admission.
 var errLinkMoved = fmt.Errorf("debrid: link moved hosts during admission: %w", ErrTransient)
 
-// errLinkDue stops a request whose short link fell due during host backoff;
-// rangeGet retries it on a fresh link. linkDueKey carries the check.
-var errLinkDue = fmt.Errorf("debrid: link fell due during host backoff: %w", ErrTransient)
+// errLinkExpired stops a request whose short link expired before it was
+// sent; rangeGet retries it on a new link. linkExpiredKey carries the check.
+var errLinkExpired = fmt.Errorf("debrid: link expired before sending: %w", ErrTransient)
 
-type linkDueKey struct{}
+type linkExpiredKey struct{}
+
+// admittedRequest is what a request sends once admitted: its context, URL
+// and wire range.
+type admittedRequest struct {
+	ctx              context.Context
+	u                string
+	start, end, size int64
+}
 
 // admitted, when set, runs once the request holds its connection slot and
-// host admission, and returns the URL to send; its error fails the request.
-func (e *Engine) get(ctx context.Context, u string, start, end, size int64, urgent bool, slots chan struct{}, admitted func() (string, error)) (*http.Response, timing, error) {
+// host admission, and returns what to send; its error fails the request.
+func (e *Engine) get(ctx context.Context, u string, start, end, size int64, urgent bool, slots chan struct{}, admitted func() (admittedRequest, error)) (*http.Response, timing, error) {
 	// Preempt drains before waiting on either per-file or host admission.
 	// Holding this registration through header/first-byte acquisition also
 	// prevents a newly abandoned background range from starting a drain.
@@ -2241,7 +2266,8 @@ func (e *Engine) get(ctx context.Context, u string, start, end, size int64, urge
 			<-slots
 			return nil, timing{}, err
 		}
-		u = next
+		ctx, u, start, end, size = next.ctx, next.u, next.start, next.end, next.size
+		_, direct = ctx.Value(directKey{}).(Payload)
 		nextAddr := ""
 		if !direct {
 			nextAddr = dialAddr(u)
@@ -2647,8 +2673,8 @@ func (e *Engine) send(ctx context.Context, hc *http.Client, u string, start, end
 	if err := e.backoff.wait(ctx, host); err != nil {
 		return nil, timing{}, err
 	}
-	if due, ok := ctx.Value(linkDueKey{}).(func() bool); ok && due() {
-		return nil, timing{}, errLinkDue
+	if expired, ok := ctx.Value(linkExpiredKey{}).(func() bool); ok && expired() {
+		return nil, timing{}, errLinkExpired
 	}
 	began = time.Now()
 	var resp *http.Response
