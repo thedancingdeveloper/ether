@@ -19,6 +19,7 @@ type Store struct {
 	db                 *sql.DB
 	now                func() time.Time
 	hasCatalog         atomic.Bool
+	sortBackfilled     atomic.Bool
 	claimMu            sync.Mutex
 	lastClaimMediaType string
 }
@@ -508,17 +509,31 @@ func (s *Store) resolveSortDate(ctx context.Context, tx *sql.Tx, catalogKey int6
 	return 0
 }
 
-func queueOrderClauses(hasCatalog bool) (joins, sortDateExpr string) {
-	if !hasCatalog {
-		joins = `LEFT JOIN library_episode_monitors lem ON lem.catalog_key=vq.catalog_key AND lem.season=vq.season AND lem.episode=vq.episode`
-		sortDateExpr = `COALESCE(NULLIF(vq.sort_date, 0), lem.air_date, 0)`
-		return joins, sortDateExpr
+// backfillCatalogSortDates populates sort_date once for any legacy queued movie
+// rows whose sort_date is still 0, using catalog_titles' primary key (key).
+// Running this once avoids joining catalog_titles on every claim query.
+func (s *Store) backfillCatalogSortDates(ctx context.Context) {
+	if s.sortBackfilled.Load() {
+		return
 	}
-	joins = `LEFT JOIN library_episode_monitors lem ON lem.catalog_key=vq.catalog_key AND lem.season=vq.season AND lem.episode=vq.episode
-LEFT JOIN catalog_titles ct_ep ON (vq.season>0 OR vq.episode>0) AND ct_ep.show_key=vq.catalog_key AND ct_ep.season=vq.season AND ct_ep.episode=vq.episode AND ct_ep.type='episode'
-LEFT JOIN catalog_titles ct_mv ON vq.season=0 AND vq.episode=0 AND ct_mv.key=vq.catalog_key`
-	sortDateExpr = `COALESCE(NULLIF(vq.sort_date, 0), NULLIF(lem.air_date, 0), NULLIF(ct_ep.released_ts, 0), NULLIF(ct_mv.released_ts, 0), CASE WHEN COALESCE(NULLIF(ct_ep.year, 0), NULLIF(ct_mv.year, 0), 0)>0 THEN CAST((COALESCE(NULLIF(ct_ep.year, 0), NULLIF(ct_mv.year, 0)) - 1970) AS BIGINT) * 31536000 ELSE 0 END, 0)`
-	return joins, sortDateExpr
+	if !s.hasCatalogTitles(ctx) {
+		return
+	}
+	if !s.sortBackfilled.CompareAndSwap(false, true) {
+		return
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE validation_queue
+SET sort_date = COALESCE(
+	(SELECT CASE
+		WHEN ct.released_ts <> 0 THEN ct.released_ts
+		WHEN ct.year > 0 THEN CAST((ct.year - 1970) AS BIGINT) * 31536000
+		ELSE 0
+	END
+	FROM catalog_titles ct
+	WHERE ct.key = validation_queue.catalog_key),
+	0
+)
+WHERE state = ? AND sort_date = 0 AND season = 0 AND episode = 0`, QueueQueued)
 }
 
 // Enqueue adds a validation job for a title/episode. If a queued or running
@@ -603,11 +618,11 @@ func (s *Store) ListQueue(ctx context.Context, state string) ([]QueueItem, error
 // season DESC, episode DESC, id DESC. It returns ErrNotFound when nothing is
 // runnable.
 func (s *Store) ClaimNext(ctx context.Context) (QueueItem, error) {
+	s.backfillCatalogSortDates(ctx)
 	now := s.unix()
-	joins, sortDateExpr := queueOrderClauses(s.hasCatalogTitles(ctx))
-	query := `SELECT vq.id FROM validation_queue vq ` + joins + `
-WHERE vq.state=? AND vq.not_before<=?
-ORDER BY CASE WHEN ` + sortDateExpr + `<>0 THEN 0 ELSE 1 END ASC, ` + sortDateExpr + ` DESC, vq.season DESC, vq.episode DESC, vq.id DESC
+	const query = `SELECT id FROM validation_queue
+WHERE state=? AND not_before<=?
+ORDER BY CASE WHEN sort_date<>0 THEN 0 ELSE 1 END ASC, sort_date DESC, season DESC, episode DESC, id DESC
 LIMIT 1`
 	// The conditional UPDATE makes the claim safe against concurrent
 	// claimers: only one wins a given row, the others retry on the next.

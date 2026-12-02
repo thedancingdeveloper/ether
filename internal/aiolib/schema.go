@@ -10,6 +10,7 @@ import "github.com/braedonsaunders/ether/internal/store"
 func init() {
 	store.Register("aio_library", 1, schemaV1)
 	store.Register("aio_library", 2, schemaV2)
+	store.Register("aio_library", 3, schemaV3)
 }
 
 // schemaV1 is standard SQLite DDL; internal/store translates it for PostgreSQL.
@@ -83,6 +84,20 @@ CREATE TABLE indexer_budget_usage (
 const schemaV2 = `
 ALTER TABLE validation_queue ADD COLUMN sort_date INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX validation_queue_claim_newest ON validation_queue(state, not_before, sort_date DESC, season DESC, episode DESC, id DESC);
+`
+
+const schemaV3 = `
+UPDATE validation_queue
+SET sort_date = COALESCE(
+	(SELECT lem.air_date FROM library_episode_monitors lem
+	 WHERE lem.catalog_key = validation_queue.catalog_key
+	   AND lem.season = validation_queue.season
+	   AND lem.episode = validation_queue.episode
+	   AND lem.air_date <> 0),
+	0
+)
+WHERE sort_date = 0 AND (season > 0 OR episode > 0);
+CREATE INDEX IF NOT EXISTS validation_queue_claim_prioritized ON validation_queue(state, reason, not_before, sort_date DESC, season DESC, episode DESC, id DESC);
 `
 
 // Media types.
