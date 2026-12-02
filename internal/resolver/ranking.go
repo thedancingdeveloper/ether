@@ -17,7 +17,7 @@ import (
 // (docs/quality-ranking.md):
 //
 //	gates       Only-play fallback tier, accepted audio language, fits the connection
-//	standard    quality position, revision, custom format score, preferred
+//	standard    quality position, viewer subtitle priority, revision, custom format score, preferred
 //	            protocol, soft source-delivery hint, indexer priority, seeders
 //	            and peers (torrents) or age (Usenet), size
 //	tie-breaks  played fine recently, indexer reliability, a single episode
@@ -110,6 +110,9 @@ func compareCandidates(a, b candidate) bool {
 	// Radarr/Sonarr.
 	if x.position != y.position {
 		return x.position > y.position
+	}
+	if a.subtitlePriority != b.subtitlePriority {
+		return a.subtitlePriority
 	}
 	if x.revision != y.revision {
 		return x.revision > y.revision
@@ -381,7 +384,7 @@ func preferredSource(mode string) string {
 	return ""
 }
 
-// prioritizeOwnerTracks restores track preference after soft quality and
+// prioritizeOwnerTracks restores original-audio preference after soft quality and
 // delivery promotions, keeping identity and required-audio checks first.
 func prioritizeOwnerTracks(cands []candidate) {
 	if len(cands) < 2 || !slices.ContainsFunc(cands[1:], func(c candidate) bool {
@@ -407,6 +410,20 @@ func prioritizeOwnerTracks(cands []candidate) {
 }
 
 func samePreferenceTier(a, b candidate) bool {
+	return sameProfilePreferenceTier(a, b) && a.subtitlePriority == b.subtitlePriority
+}
+
+// weakerTrackPreference reports when playback history would undo a current
+// track preference. Subtitle priority applies within the same quality group.
+func weakerTrackPreference(played, lead candidate) bool {
+	if played.trackPreference != lead.trackPreference {
+		return played.trackPreference < lead.trackPreference
+	}
+	return played.keys.position == lead.keys.position && sameProfilePreferenceTier(played, lead) &&
+		lead.subtitlePriority && !played.subtitlePriority
+}
+
+func sameProfilePreferenceTier(a, b candidate) bool {
 	return a.videoPenalty == b.videoPenalty && a.trackPreference == b.trackPreference && a.audioUnverified == b.audioUnverified && a.localFirst == b.localFirst && a.belowScore == b.belowScore && a.fallback == b.fallback &&
 		(!a.belowScore || a.counted == b.counted) && (!a.fallback || a.keys.height == b.keys.height)
 }

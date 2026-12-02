@@ -570,7 +570,6 @@ func isCanonicalLanguageName(s string) bool {
 }
 
 const (
-	wantedSubtitlePreference    = 1
 	assumedOriginalPreference   = 2
 	confirmedOriginalPreference = 4
 )
