@@ -315,7 +315,13 @@ func (c *Catalog) ProjectEpisodeTitles(ctx context.Context, titles []core.Title)
 }
 
 func applyEpisodeCoordinate(t *core.Title, e EpisodeCoordinate) {
-	t.Season, t.Episode, t.AbsoluteEpisode = e.Season, e.Episode, e.Absolute
+	t.Season, t.Episode = e.Season, e.Episode
+	// Absolute numbering identifies the underlying episode, not its display
+	// coordinate. Some provider orders (including TVDB official) omit it, so
+	// keep the canonical value hydration already established in that case.
+	if e.Absolute > 0 {
+		t.AbsoluteEpisode = e.Absolute
+	}
 	t.ParentKey, t.EpisodeAirDate = e.ParentKey, e.AirDate
 }
 

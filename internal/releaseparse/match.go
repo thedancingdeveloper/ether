@@ -795,6 +795,23 @@ func EpisodeMatchesNumbering(parsed core.ReleaseInfo, season, episode, absolute 
 	return false
 }
 
+// EpisodeMatchesReleaseNumbering applies the media convention to otherwise
+// ambiguous season-less E-numbers. Anime releases for a later season normally
+// count from the start of the series, so E001 must not satisfy S05E01 when the
+// verified absolute episode is 89; E089 still does. Other media keep the
+// ordinary in-season interpretation.
+func EpisodeMatchesReleaseNumbering(parsed core.ReleaseInfo, season, episode, absolute int, anime bool) bool {
+	if anime && season > 1 && absolute > 0 && absolute != episode && len(parsed.Seasons) == 0 && len(parsed.AbsoluteEpisodes) == 0 && len(parsed.Episodes) > 0 {
+		for _, n := range parsed.Episodes {
+			if n == absolute {
+				return true
+			}
+		}
+		return false
+	}
+	return EpisodeMatchesNumbering(parsed, season, episode, absolute)
+}
+
 // SeasonNumberingUnderCour reports whether a release or file labelled with
 // cour (part) cour > 1 may still be matched by its season-counted numbering.
 // "Show.S04.Part.2.S04E09" counts E09 within season 4, so a request without
@@ -844,7 +861,7 @@ func EpisodeMatchesRequest(info core.ReleaseInfo, req core.SearchRequest) bool {
 			return false
 		}
 	}
-	if EpisodeMatchesNumbering(info, req.Season, req.Episode, abs) {
+	if EpisodeMatchesReleaseNumbering(info, req.Season, req.Episode, abs, req.Anime) {
 		return true
 	}
 	if req.CourTVDBSeason > 0 && req.CourTVDBEpisode > 0 && info.Cour == 0 && len(info.Seasons) > 0 &&

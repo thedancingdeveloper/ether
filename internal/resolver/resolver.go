@@ -3667,7 +3667,7 @@ func releaseNumbers(info core.ReleaseInfo, req core.SearchRequest) (int, int) {
 		}
 		return season, episode
 	}
-	if !releaseparse.EpisodeMatchesNumbering(info, req.Season, req.Episode, absoluteEpisode(req)) && info.Cour == 0 {
+	if !releaseparse.EpisodeMatchesReleaseNumbering(info, req.Season, req.Episode, absoluteEpisode(req), req.Anime) && info.Cour == 0 {
 		if courTVDBEpisodeMatch(info, req) {
 			return req.CourTVDBSeason, req.CourTVDBEpisode
 		}

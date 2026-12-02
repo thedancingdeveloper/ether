@@ -303,7 +303,7 @@ func (f localIdentity) otherEpisode(rel core.Release, t *core.Title, req core.Se
 	for _, n := range slices.Sorted(maps.Keys(f.Episodes)) {
 		title := f.Episodes[n]
 		words := identityWords(title)
-		if n == req.Episode || slices.Contains(rel.Info.Episodes, n) || words == "" || words == own || len(strings.Fields(words)) < 2 || (own != "" && identityPhrase(req.EpisodeTitle, title)) {
+		if n == req.Episode || n == req.AbsoluteEpisode || slices.Contains(rel.Info.Episodes, n) || slices.Contains(rel.Info.AbsoluteEpisodes, n) || words == "" || words == own || len(strings.Fields(words)) < 2 || (own != "" && identityPhrase(req.EpisodeTitle, title)) {
 			continue
 		}
 		inShowTitle := false

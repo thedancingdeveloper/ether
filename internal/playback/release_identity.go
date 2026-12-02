@@ -70,7 +70,8 @@ func payloadMatchesTitle(nzb []byte, title *core.Title) bool {
 		if releaseparse.AbsoluteConflict(info, absolute) {
 			return false
 		}
-		if releaseparse.EpisodeMatchesNumbering(info, season, episode, absolute) {
+		anime := p.Target != nil && p.Target.Anime
+		if releaseparse.EpisodeMatchesReleaseNumbering(info, season, episode, absolute, anime) {
 			return true
 		}
 		if p.Target != nil && p.Target.CanonicalSeason == origSeason && p.Target.CanonicalEpisode == origEpisode {
@@ -169,7 +170,7 @@ func releaseMatchesTitle(rel core.Release, title *core.Title) bool {
 				}
 			}
 		} else {
-			matched := releaseparse.EpisodeMatchesNumbering(info, season, episode, absolute)
+			matched := releaseparse.EpisodeMatchesReleaseNumbering(info, season, episode, absolute, rel.Target != nil && rel.Target.Anime)
 			if !matched && !releaseparse.AbsoluteConflict(info, absolute) && rel.Target != nil && rel.Target.CanonicalSeason == origSeason && rel.Target.CanonicalEpisode == origEpisode {
 				for _, alias := range rel.Target.Aliases {
 					if releaseparse.EpisodeMatches(info, alias.Season, alias.Episode) {
