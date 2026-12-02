@@ -266,10 +266,14 @@ func (s *Store) LockedSettings() []string {
 func (s *Store) effectiveConfig(raw Config) Config {
 	raw.operatorPolicy = s.operatorPolicy
 	raw.Transcode.videoEncodeBlocked = !s.operatorPolicy.Allows(operatorpolicy.VideoEncode)
-	if len(s.settingLocks) == 0 {
+	if len(s.settingLocks) == 0 && s.sources.sourceFileLocks == nil {
 		return raw
 	}
 	effective := clone(raw)
+	effective.sourceFileLocks = s.sources.sourceFileLocks
+	effective.Usenet.Providers = overlaySourceRows(effective.Usenet.Providers, s.sources.Usenet.Providers, usenetSourceID)
+	effective.Debrid.Providers = overlaySourceRows(effective.Debrid.Providers, s.sources.Debrid.Providers, debridSourceID)
+	effective.Indexers = overlaySourceRows(effective.Indexers, s.sources.Indexers, indexerSourceID)
 	for _, lock := range s.settingLocks {
 		lock.set(&effective, lock.value)
 		if lock.path == "llm.enabled" {
@@ -336,6 +340,9 @@ func (s *Store) prepareUpdate(raw Config, edit func(*Config) error) (Config, err
 				Set(reflect.ValueOf(saved).Elem().FieldByIndex(lock.sharedCacheField))
 		}
 	}
+	if err := s.restoreSources(&next, raw); err != nil {
+		return Config{}, err
+	}
 	// Applying an enabled-state lock can create a frontend entry only in
 	// memory. Remove its synthetic row when saving an unrelated edit.
 	for _, lock := range s.settingLocks {
@@ -361,14 +368,14 @@ func (s *Store) prepareUpdate(raw Config, edit func(*Config) error) (Config, err
 
 // Call with the writer lock or snapshot lock held, or during Open.
 func (s *Store) storedConfig() Config {
-	if len(s.settingLocks) == 0 {
+	if len(s.settingLocks) == 0 && s.sources.sourceFileLocks == nil {
 		return s.cfg
 	}
 	return s.rawConfig
 }
 
 func (s *Store) setConfigs(raw Config) {
-	if len(s.settingLocks) > 0 {
+	if len(s.settingLocks) > 0 || s.sources.sourceFileLocks != nil {
 		s.rawConfig = raw
 	}
 	s.cfg = s.effectiveConfig(raw)

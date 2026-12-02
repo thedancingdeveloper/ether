@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/braedonsaunders/ether/internal/config"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // sameProwlarrURL reports whether two Prowlarr base URLs name the same
@@ -114,6 +115,8 @@ func RedactConfig(cfg config.Config) config.Config {
 			ix.SecretSettings = redactMap(ix.SecretSettings)
 			if ix.IsStremio() {
 				ix.URL = redactStremioURL(ix.URL)
+			} else {
+				ix.URL = logredact.String(ix.URL)
 			}
 			out.Indexers[i] = ix
 		}
@@ -122,6 +125,7 @@ func RedactConfig(cfg config.Config) config.Config {
 		out.Debrid.Providers = make([]config.DebridProvider, len(cfg.Debrid.Providers))
 		for i, p := range cfg.Debrid.Providers {
 			p.APIKey = redact(p.APIKey)
+			p.BaseURL = logredact.String(p.BaseURL)
 			out.Debrid.Providers[i] = p
 		}
 	}
@@ -398,6 +402,9 @@ func (e *placeholderErrors) unredactIndexer(field string, ix config.Indexer, fla
 	for _, o := range prev.Indexers {
 		if ix.ID != "" && o.ID == ix.ID {
 			old, found = o, true
+			if !ix.IsStremio() && !old.IsStremio() && ix.URL == logredact.String(old.URL) {
+				ix.URL = old.URL
+			}
 			break
 		}
 	}
@@ -520,7 +527,11 @@ func (e *placeholderErrors) unredactDebrid(field string, p config.DebridProvider
 	bound := false
 	for _, o := range prev {
 		if p.ID != "" && o.ID == p.ID {
-			old, bound = o, debridIdentity(o) == debridIdentity(p)
+			old = o
+			if p.BaseURL == logredact.String(old.BaseURL) {
+				p.BaseURL = old.BaseURL
+			}
+			bound = debridIdentity(o) == debridIdentity(p)
 			break
 		}
 	}

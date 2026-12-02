@@ -16,6 +16,7 @@ export interface UsenetProvider {
   enabled: boolean;
   /** Article store shared with other accounts; "" or absent = its own. */
   backbone?: string;
+  minIdle?: number;
 }
 
 export interface Indexer {
@@ -904,6 +905,7 @@ export interface Bootstrap {
   capabilities?: Record<string, boolean>;
   locked?: string[];
   environmentLocks?: Record<string, string>;
+  sourcesFile?: { usenet?: string[]; debrid?: string[]; indexers?: string[] };
   setupPresets?: string[] | null;
   debridKinds?: string[] | null;
   debridDefaultUrls?: Record<string, { url: string; locked?: boolean }> | null;

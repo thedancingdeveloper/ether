@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/braedonsaunders/ether/internal/config"
@@ -145,6 +146,13 @@ func (a *App) saveIndexerOrder(w http.ResponseWriter, r *http.Request) bool {
 		if err := c.SetIndexerOrder(body.Order); err != nil {
 			invalid = err
 			return err
+		}
+		if len(c.SourceFileLocks().Indexers) > 0 {
+			actual := indexerOrder(*c, recs).Order
+			if len(actual) < len(body.Order) || !slices.Equal(actual[:len(body.Order)], body.Order) {
+				invalid = errors.New("The sources file fixes some priorities. Choose another position or change the file.")
+				return invalid
+			}
 		}
 		return nil
 	})

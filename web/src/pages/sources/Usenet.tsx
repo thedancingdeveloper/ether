@@ -35,6 +35,7 @@ import {
   NumRow,
   OrderButtons,
   RecordDrawer,
+  orderProviders,
   TextRow,
   recordErrors,
   swap,
@@ -218,7 +219,8 @@ export function UsenetProviders({
   /** Changes when the add gallery asks for a new provider. */
   addNonce?: number | null;
 } = {}) {
-  const { dashboard, refreshDashboard } = useApp();
+  const { boot, dashboard, refreshDashboard } = useApp();
+  const isFileSource = (id: string) => boot.sourcesFile?.usenet?.includes(id) ?? false;
   const config = useAsync(() => api.getSection<EtherConfig["usenet"]>("usenet"), [importVersion]);
   const seenAdd = useRef(0);
   const [repairDraft, setRepairDraft] = useState<NonNullable<
@@ -268,7 +270,7 @@ export function UsenetProviders({
   async function commit(list: UsenetProvider[], message: string) {
     if (!cfg) return;
     await api.putSection("usenet", {
-      providers: list.map((p, priority) => ({ ...p, priority })),
+      providers: list,
     });
     toast.success(message);
     await config.reload();
@@ -329,14 +331,18 @@ export function UsenetProviders({
   useEffect(() => {
     if (!addNonce || !cfg || seenAdd.current === addNonce) return;
     seenAdd.current = addNonce;
-    open(providers.length, blankProvider(providers.length));
+    open(providers.length, blankProvider((providers.at(-1)?.priority ?? -1) + 1));
   }, [addNonce, cfg, providers.length]);
   const close = () => {
     if (!saving) setEditing(null);
   };
 
   async function save() {
-    if (!editing) return;
+    if (!editing || fileLocked) return;
+    if (isNew && !editing.draft.id) {
+      setErrors({ id: t("Required") });
+      return;
+    }
     const { index, draft } = editing;
     const list =
       index < providers.length
@@ -371,10 +377,11 @@ export function UsenetProviders({
     setSaving(true);
     setError(null);
     try {
-      await commit(
-        providers.filter((_, j) => j !== index),
-        t("Provider removed"),
-      );
+      const remaining = providers.filter((_, j) => j !== index);
+      const list = boot.sourcesFile?.usenet?.length
+        ? remaining
+        : orderProviders(remaining, isFileSource);
+      await commit(list, t("Provider removed"));
       setEditing(null);
     } catch (e) {
       setError(e);
@@ -383,9 +390,9 @@ export function UsenetProviders({
     }
   }
 
-  async function move(i: number, d: -1 | 1) {
+  async function reorder(list: typeof providers) {
     try {
-      await commit(swap(providers, i, i + d), t("Provider order saved"));
+      await commit(orderProviders(list, isFileSource), t("Provider order saved"));
     } catch (e) {
       toastError(t("Couldn't reorder providers"), e);
     }
@@ -405,6 +412,9 @@ export function UsenetProviders({
     setSpeedDraft((d) => (d ? { ...d, [k]: n } : d));
   const primaries = providers.filter((p) => p.enabled && !p.backfill).length;
   const draft = editing?.draft;
+  const fileLocked = Boolean(
+    editing && editing.index < providers.length && isFileSource(editing.draft.id),
+  );
   const selectedStatus = live.find((p) => p.id === draft?.id);
   const set = (patch: Partial<UsenetProvider>) =>
     setEditing((e) => (e ? { ...e, draft: { ...e.draft, ...patch } } : e));
@@ -431,7 +441,12 @@ export function UsenetProviders({
               )
         }
         actions={
-          <Button size="sm" onClick={() => open(providers.length, blankProvider(providers.length))}>
+          <Button
+            size="sm"
+            onClick={() =>
+              open(providers.length, blankProvider((providers.at(-1)?.priority ?? -1) + 1))
+            }
+          >
             <Plus size={14} /> {t("Add a Usenet provider")}
           </Button>
         }
@@ -450,7 +465,8 @@ export function UsenetProviders({
             items={providers}
             getId={(p) => p.id}
             className="space-y-3"
-            onReorder={(next) => void commit(next, t("Provider order saved"))}
+            onReorder={(next) => void reorder(next)}
+            canDrag={(p) => !isFileSource(p.id)}
             renderItem={(p, handle, i) => {
               const stat = live.find((s) => s.id === p.id);
               const label = providerName(p, i);
@@ -469,6 +485,9 @@ export function UsenetProviders({
                   problem={usenetFix(p.enabled, stat?.state, stat?.lastError)}
                   meta={
                     <>
+                      {isFileSource(p.id) ? (
+                        <Badge variant="outline">{t("From the sources file")}</Badge>
+                      ) : null}
                       {!p.enabled ? <Badge variant="secondary">{t("Disabled")}</Badge> : null}
                       {stat ? (
                         <Badge variant={stat.state === "ok" ? "success" : "warning"}>
@@ -486,11 +505,17 @@ export function UsenetProviders({
                       label={label}
                       i={i}
                       n={providers.length}
-                      onMove={(d) => void move(i, d)}
+                      onMove={(d) => void reorder(swap(providers, i, i + d))}
+                      disabled={isFileSource(p.id)}
                     />
                   }
-                  handle={handle}
-                  editLabel={t("Edit {name}", { name: label })}
+                  handle={isFileSource(p.id) ? undefined : handle}
+                  fileLocked={isFileSource(p.id)}
+                  editLabel={
+                    isFileSource(p.id)
+                      ? t("View {name}", { name: label })
+                      : t("Edit {name}", { name: label })
+                  }
                   onEdit={() => open(i, p)}
                 />
               );
@@ -726,6 +751,7 @@ export function UsenetProviders({
       </RecordDrawer>
 
       <RecordDrawer
+        fileLocked={fileLocked}
         summary={
           draft && !isNew ? (
             <div className="space-y-5">
@@ -839,6 +865,7 @@ export function UsenetProviders({
               <SecretInput
                 ariaLabel={t("Password")}
                 value={draft.password}
+                disabled={fileLocked}
                 onChange={(v) => set({ password: v })}
               />
             </SettingsRow>
@@ -861,7 +888,29 @@ export function UsenetProviders({
               )}
               onChange={(v) => set({ backfill: v })}
             />
-            <MoreOptions label={t("More options")}>
+            <MoreOptions label={t("More options")} reveal={fileLocked || Boolean(errors.id)}>
+              <TextRow
+                label={t("Source ID")}
+                value={draft.id}
+                readOnly={!isNew}
+                onChange={(id) => set({ id })}
+                error={errors.id}
+              />
+              <NumRow
+                label={t("Priority")}
+                value={draft.priority}
+                onChange={(priority) => set({ priority })}
+                help={t("Lower numbers are tried first.")}
+              />
+              <NumRow
+                label={t("Warm connections")}
+                value={draft.minIdle ?? 0}
+                onChange={(minIdle) => set({ minIdle })}
+                help={t(
+                  "0 inherits the Usenet setting. A negative number disables warm connections for this provider.",
+                )}
+              />
+
               <TextRow
                 label={t("Backbone")}
                 value={draft.backbone ?? ""}

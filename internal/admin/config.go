@@ -85,6 +85,7 @@ func (h *Handler) saveConfig(prepare func(config.Config) (config.Config, []Field
 			}
 			scope = configValidationScope(next, scope)
 			errs = ValidateConfigSections(next, scope)
+			errs = append(errs, validateNewSourceIDs(prev, next, scope)...)
 			if h.deps.ValidateExtra != nil {
 				errs = append(errs, h.deps.ValidateExtra(next, scope)...)
 			}
@@ -169,6 +170,10 @@ func (h *Handler) saveConfig(prepare func(config.Config) (config.Config, []Field
 
 		}
 		return []FieldError{{Field: lock.Path, Message: message}}, nil
+	}
+	var sourceLock *config.SourceFileLockError
+	if errors.As(err, &sourceLock) {
+		return []FieldError{{Field: sourceLock.Section, Message: sourceLock.Error()}}, nil
 	}
 	var debridPolicy *config.DebridKindPolicyError
 	if errors.As(err, &debridPolicy) {

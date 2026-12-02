@@ -47,6 +47,8 @@ import { debridMark } from "./marks";
 import {
   OrderButtons,
   RecordDrawer,
+  NumRow,
+  orderProviders,
   TextRow,
   recordErrors,
   swap,
@@ -243,6 +245,7 @@ export function DebridSources({
   addKind?: { nonce: number; kind: DebridKind } | null;
 } = {}) {
   const { boot, refreshDashboard } = useApp();
+  const isFileSource = (id: string) => boot.sourcesFile?.debrid?.includes(id) ?? false;
   const config = useAsync(() => api.getConfig(), [importVersion]);
   // Live status refreshes on its own; a failed poll leaves the list usable.
   const status = useAsync(() => api.debridStatus().catch(() => null), [importVersion]);
@@ -287,7 +290,7 @@ export function DebridSources({
     if (!debrid) return;
     await api.putSection("debrid", {
       ...debrid,
-      providers: list.map((p, priority) => ({ ...p, priority })),
+      providers: list,
     });
     toast.success(message);
     await reloadAll();
@@ -306,7 +309,7 @@ export function DebridSources({
     if (!addKind || !debrid || seenAdd.current === addKind.nonce) return;
     seenAdd.current = addKind.nonce;
     if (kindInfo(kinds, addKind.kind)?.allowed !== false) {
-      open(providers.length, blankProvider(providers.length, addKind.kind));
+      open(providers.length, blankProvider((providers.at(-1)?.priority ?? -1) + 1, addKind.kind));
     }
     // Open once per gallery choice. `open` closes over the list at that moment.
   }, [addKind, debrid, kinds, providers.length]);
@@ -327,7 +330,11 @@ export function DebridSources({
   };
 
   async function save() {
-    if (!editing) return;
+    if (!editing || fileLocked) return;
+    if (isNew && !editing.draft.id) {
+      setErrors({ id: t("Required") });
+      return;
+    }
     const { index, draft } = editing;
     const list =
       index < providers.length
@@ -363,10 +370,11 @@ export function DebridSources({
     setSaving(true);
     setError(null);
     try {
-      await commit(
-        providers.filter((_, j) => j !== index),
-        t("Provider removed"),
-      );
+      const remaining = providers.filter((_, j) => j !== index);
+      const list = boot.sourcesFile?.debrid?.length
+        ? remaining
+        : orderProviders(remaining, isFileSource);
+      await commit(list, t("Provider removed"));
       setEditing(null);
     } catch (e) {
       setError(e);
@@ -375,9 +383,9 @@ export function DebridSources({
     }
   }
 
-  async function move(i: number, d: -1 | 1) {
+  async function reorder(list: typeof providers) {
     try {
-      await commit(swap(providers, i, i + d), t("Provider order saved"));
+      await commit(orderProviders(list, isFileSource), t("Provider order saved"));
     } catch (e) {
       toastError(t("Couldn't reorder providers"), e);
     }
@@ -390,6 +398,9 @@ export function DebridSources({
   if (!cfg || !debrid) return <LoadingRows rows={3} />;
 
   const draft = editing?.draft;
+  const fileLocked = Boolean(
+    editing && editing.index < providers.length && isFileSource(editing.draft.id),
+  );
   const defaultAddress = draft && boot.debridDefaultUrls?.[draft.kind];
   const usesDefaultAddress = defaultAddress && (defaultAddress.locked || !draft?.baseUrl?.trim());
   const blocked = draft && kindInfo(kinds, draft.kind)?.allowed === false;
@@ -428,7 +439,12 @@ export function DebridSources({
           newKind && (
             <Button
               size="sm"
-              onClick={() => open(providers.length, blankProvider(providers.length, newKind))}
+              onClick={() =>
+                open(
+                  providers.length,
+                  blankProvider((providers.at(-1)?.priority ?? -1) + 1, newKind),
+                )
+              }
             >
               <Plus size={14} /> {t("Add a debrid service")}
             </Button>
@@ -449,7 +465,8 @@ export function DebridSources({
             items={providers}
             getId={(p) => p.id}
             className="space-y-3"
-            onReorder={(next) => void commit(next, t("Provider order saved"))}
+            onReorder={(next) => void reorder(next)}
+            canDrag={(p) => !isFileSource(p.id)}
             renderItem={(p, handle, i) => {
               const s = live.find((x) => x.id === p.id);
               const label = providerName(kinds, p, i);
@@ -489,6 +506,9 @@ export function DebridSources({
                   problem={retrySeconds > 0 ? null : debridFix(p.enabled, s?.state)}
                   meta={
                     <>
+                      {isFileSource(p.id) ? (
+                        <Badge variant="outline">{t("From the sources file")}</Badge>
+                      ) : null}
                       <Badge variant="outline">{debridKindLabel(kinds, p.kind)}</Badge>
                       {kindInfo(kinds, p.kind)?.allowed === false ? (
                         <Badge variant="secondary">{t("Disabled by operator policy")}</Badge>
@@ -502,11 +522,17 @@ export function DebridSources({
                       label={label}
                       i={i}
                       n={providers.length}
-                      onMove={(d) => void move(i, d)}
+                      onMove={(d) => void reorder(swap(providers, i, i + d))}
+                      disabled={isFileSource(p.id)}
                     />
                   }
-                  handle={handle}
-                  editLabel={t("Edit {name}", { name: label })}
+                  handle={isFileSource(p.id) ? undefined : handle}
+                  fileLocked={isFileSource(p.id)}
+                  editLabel={
+                    isFileSource(p.id)
+                      ? t("View {name}", { name: label })
+                      : t("Edit {name}", { name: label })
+                  }
                   onEdit={() => open(i, p)}
                   logo={debridMark(p.kind) ?? undefined}
                 />
@@ -535,6 +561,7 @@ export function DebridSources({
       <DebridSettings debrid={debrid} onSaved={reloadAll} />
 
       <RecordDrawer
+        fileLocked={fileLocked}
         summary={
           draft && !isNew ? (
             <div className="space-y-5">
@@ -630,6 +657,27 @@ export function DebridSources({
         {draft ? (
           <SettingsSection title={t("Account")}>
             <TextRow
+              label={t("Source ID")}
+              value={draft.id}
+              readOnly={!isNew}
+              onChange={(id) => set({ id })}
+              error={errors.id}
+            />
+            <NumRow
+              label={t("Priority")}
+              value={draft.priority}
+              onChange={(priority) => set({ priority })}
+              help={t("Lower numbers are tried first.")}
+            />
+            <NumRow
+              label={t("Account capacity")}
+              unit="Mbps"
+              min={0}
+              value={draft.throughputMbps ?? 0}
+              onChange={(throughputMbps) => set({ throughputMbps })}
+              help={t("0 measures account capacity automatically.")}
+            />
+            <TextRow
               label={t("Name")}
               value={draft.name}
               placeholder={debridKindLabel(kinds, draft.kind)}
@@ -718,6 +766,7 @@ export function DebridSources({
               <SecretInput
                 ariaLabel={t("API key")}
                 value={draft.apiKey}
+                disabled={fileLocked}
                 invalid={Boolean(errors.apiKey)}
                 onChange={(v) => set({ apiKey: v })}
               />

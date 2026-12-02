@@ -333,7 +333,8 @@ export function IndexerList({
   version?: number;
   addRequest?: { nonce: number; type: "site" | "newznab" | "stremio" | "zilean" } | null;
 }) {
-  const { dashboard, refreshDashboard } = useApp();
+  const { boot, dashboard, refreshDashboard } = useApp();
+  const isFileSource = (id: string) => boot.sourcesFile?.indexers?.includes(id) ?? false;
   const config = useAsync(() => api.getConfig(), [version]);
   const requestUsage = useAsync(
     (signal) => apiFetch<UsageReport>("/indexer-usage", { signal }),
@@ -480,7 +481,11 @@ export function IndexerList({
   }, [addRequest, cfg, indexers.length]);
 
   async function save() {
-    if (!editing) return;
+    if (!editing || fileLocked) return;
+    if (isNew && !editing.draft.id) {
+      setErrors({ id: t("Required") });
+      return;
+    }
     const { index } = editing;
     const draft = isStremio(editing.draft)
       ? {
@@ -581,6 +586,9 @@ export function IndexerList({
   if (!cfg) return <LoadingRows rows={3} />;
 
   const draft = editing?.draft;
+  const fileLocked = Boolean(
+    editing && editing.index < indexers.length && isFileSource(editing.draft.id),
+  );
   const set = (patch: Partial<Indexer>) =>
     setEditing((e) => (e ? { ...e, draft: { ...e.draft, ...patch } } : e));
   const isNew = editing ? editing.index >= indexers.length : false;
@@ -668,6 +676,7 @@ export function IndexerList({
             getId={(row) => row.id}
             className="space-y-3"
             onReorder={(next) => void saveOrder(next)}
+            canDrag={(row) => !isFileSource(row.id)}
             renderItem={(row, handle, i) => {
               const order = (
                 <OrderButtons
@@ -675,6 +684,7 @@ export function IndexerList({
                   i={i}
                   n={rows.length}
                   onMove={(d) => void move(i, d)}
+                  disabled={isFileSource(row.id)}
                 />
               );
               if (row.kind === "plugin") {
@@ -761,6 +771,9 @@ export function IndexerList({
                       ) : (
                         <Badge variant="outline">{protocolLabel(ix)}</Badge>
                       )}
+                      {isFileSource(ix.id) ? (
+                        <Badge variant="outline">{t("From the sources file")}</Badge>
+                      ) : null}
                       {!ix.enabled ? <Badge variant="secondary">{t("Disabled")}</Badge> : null}
                       <LiveStatusBadge
                         s={s}
@@ -770,8 +783,13 @@ export function IndexerList({
                     </>
                   }
                   order={order}
-                  handle={handle}
-                  editLabel={t("Edit {name}", { name: label })}
+                  handle={isFileSource(ix.id) ? undefined : handle}
+                  fileLocked={isFileSource(ix.id)}
+                  editLabel={
+                    isFileSource(ix.id)
+                      ? t("View {name}", { name: label })
+                      : t("Edit {name}", { name: label })
+                  }
                   onEdit={() => open(row.index, ix)}
                 />
               );
@@ -828,6 +846,7 @@ export function IndexerList({
       </Drawer>
 
       <RecordDrawer
+        fileLocked={fileLocked}
         enabled={draft?.enabled}
         onEnabledChange={(enabled) => set({ enabled })}
         open={editing !== null}
@@ -1011,6 +1030,7 @@ export function IndexerList({
                   <SecretInput
                     ariaLabel={t("API key")}
                     value={draft.apiKey}
+                    disabled={fileLocked}
                     onChange={(v) => set({ apiKey: v })}
                   />
                 </SettingsRow>
@@ -1025,7 +1045,20 @@ export function IndexerList({
             {builtin && draftDef ? (
               <SiteSettingsFields def={draftDef} draft={draft} onChange={set} errors={errors} />
             ) : null}
-            <MoreOptions label={t("More options")}>
+            <MoreOptions label={t("More options")} reveal={fileLocked || Boolean(errors.id)}>
+              <TextRow
+                label={t("Source ID")}
+                value={draft.id}
+                readOnly={!isNew}
+                onChange={(id) => set({ id })}
+                error={errors.id}
+              />
+              <NumRow
+                label={t("Priority")}
+                value={draft.priority}
+                onChange={(priority) => set({ priority })}
+                help={t("Lower numbers are tried first.")}
+              />
               {stremio ? null : (
                 <SettingsSection
                   title={t("Release language")}

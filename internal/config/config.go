@@ -29,8 +29,9 @@ type Vela struct {
 }
 
 type Config struct {
-	operatorPolicy operatorpolicy.Policy
-	Vela           Vela `json:"vela,omitempty"`
+	sourceFileLocks *SourceFileLocks
+	operatorPolicy  operatorpolicy.Policy
+	Vela            Vela `json:"vela,omitempty"`
 	// Frontends selects protocol listeners by their registered ID.
 	Frontends map[string]Frontend `json:"frontends,omitempty"`
 	// FrontendPorts are node-local listener port overrides.
@@ -1244,6 +1245,7 @@ func defaultDataDir(goos string, getenv func(string) string, home func() (string
 
 // Store loads, saves and broadcasts the config.
 type Store struct {
+	sources        Config
 	policyMu       sync.RWMutex
 	policyBump     func() error
 	policyErr      error
@@ -1340,10 +1342,14 @@ func openStore(dataDir string, restored bool) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	sources, err := loadSourcesFile(locks)
+	if err != nil {
+		return nil, err
+	}
 	if err := EnsureDataDir(dataDir); err != nil {
 		return nil, err
 	}
-	s := &Store{path: filepath.Join(dataDir, "config.json"), cfg: Defaults(dataDir), kick: make(chan struct{}, 1), syncDir: syncDirAfterRename, operatorPolicy: policy, settingLocks: locks}
+	s := &Store{sources: sources, path: filepath.Join(dataDir, "config.json"), cfg: Defaults(dataDir), kick: make(chan struct{}, 1), syncDir: syncDirAfterRename, operatorPolicy: policy, settingLocks: locks}
 	b, err := os.ReadFile(s.path)
 	readErr := err
 	_, statErr := os.Lstat(filepath.Join(dataDir, CredentialKeyFile))
@@ -1436,6 +1442,10 @@ func Read(dataDir string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	sources, err := loadSourcesFile(locks)
+	if err != nil {
+		return Config{}, err
+	}
 	path := filepath.Join(dataDir, "config.json")
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -1455,7 +1465,7 @@ func Read(dataDir string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("parse %s: %w", path, err)
 	}
-	return (&Store{operatorPolicy: policy, settingLocks: locks}).effectiveConfig(cfg), nil
+	return (&Store{sources: sources, operatorPolicy: policy, settingLocks: locks}).effectiveConfig(cfg), nil
 }
 
 // decodeOverDefaults loads the current stored shape without upgrade rewrites.
@@ -1879,14 +1889,25 @@ func (c *Config) SetIndexerOrder(order []string) error {
 		}
 	}
 	slices.SortStableFunc(rest, func(a, b int) int { return cmp.Compare(c.Indexers[a].Priority, c.Indexers[b].Priority) })
+	fullOrder := slices.Clone(order)
+	for _, i := range rest {
+		fullOrder = append(fullOrder, c.Indexers[i].ID)
+	}
+	priorities, err := c.indexerOrderPriorities(fullOrder)
+	if err != nil {
+		return err
+	}
 	next := slices.Clone(c.Indexers)
 	for i := range next {
 		if p, ok := pos[next[i].ID]; ok {
-			next[i].Priority = p
+			next[i].Priority = priorities[p]
 		}
 	}
 	for k, i := range rest {
-		next[i].Priority = len(order) + k
+		next[i].Priority = priorities[len(order)+k]
+	}
+	for i := range placed {
+		placed[i].Priority = priorities[placed[i].Priority]
 	}
 	c.Indexers = next
 	c.PluginIndexers = placed

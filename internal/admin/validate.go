@@ -110,6 +110,34 @@ func ValidateConfigSections(cfg config.Config, sections []string) []FieldError {
 	return labelConfigItems(cfg, v.errs)
 }
 
+func validateNewSourceIDs(prev, next config.Config, scope []string) []FieldError {
+	var v validator
+	if slices.Contains(scope, "usenet") {
+		checkNewSourceIDs(&v, "usenet.providers", prev.Usenet.Providers, next.Usenet.Providers, func(p config.UsenetProvider) string { return p.ID })
+	}
+	if slices.Contains(scope, "debrid") {
+		checkNewSourceIDs(&v, "debrid.providers", prev.Debrid.Providers, next.Debrid.Providers, func(p config.DebridProvider) string { return p.ID })
+	}
+	if slices.Contains(scope, "indexers") {
+		checkNewSourceIDs(&v, "indexers", prev.Indexers, next.Indexers, func(p config.Indexer) string { return p.ID })
+	}
+	return v.errs
+}
+
+func checkNewSourceIDs[T any](v *validator, path string, prev, next []T, id func(T) string) {
+	existing := make(map[string]bool, len(prev))
+	for _, row := range prev {
+		existing[id(row)] = true
+	}
+	for i, row := range next {
+		if key := id(row); key != "" && !existing[key] {
+			if problem := config.SourceIDProblem(key, path == "indexers"); problem != "" {
+				v.add(fmt.Sprintf("%s[%d].id", path, i), "%s", problem)
+			}
+		}
+	}
+}
+
 // labelConfigItems gives list validation errors the owner's record name. If a
 // row is unnamed, its service kind is still more useful than only its position.
 func labelConfigItems(cfg config.Config, errs []FieldError) []FieldError {

@@ -318,6 +318,7 @@ export function HealthStrip({
  */
 export function RecordDrawer({
   summary,
+  fileLocked = false,
   enabled,
   onEnabledChange,
   open,
@@ -337,6 +338,7 @@ export function RecordDrawer({
   children,
 }: {
   summary?: ReactNode;
+  fileLocked?: boolean;
   enabled?: boolean;
   onEnabledChange?: (enabled: boolean) => void;
   open: boolean;
@@ -369,7 +371,7 @@ export function RecordDrawer({
       footer={
         <div className="flex w-full flex-wrap items-center gap-2">
           {tools}
-          {onRemove ? (
+          {onRemove && !fileLocked ? (
             <Button
               variant="ghost"
               size="sm"
@@ -382,29 +384,70 @@ export function RecordDrawer({
           ) : null}
           <span className="flex-1" />
           <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>
-            {t("Cancel")}
+            {fileLocked ? t("Close") : t("Cancel")}
           </Button>
-          <Button size="sm" onClick={onSave} disabled={saving || saveDisabled}>
-            {saving ? t("Saving…") : saveLabel}
-          </Button>
+          {fileLocked ? null : (
+            <Button size="sm" onClick={onSave} disabled={saving || saveDisabled}>
+              {saving ? t("Saving…") : saveLabel}
+            </Button>
+          )}
         </div>
       }
     >
       <div className="space-y-4">
         {summary}
         {error ? <MutationError error={error} /> : null}
-        {onEnabledChange ? (
-          <label className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm">
-            <span className="font-medium">{t("Enabled")}</span>
-            <Switch
-              aria-label={t("Enabled")}
-              checked={enabled ?? true}
-              onChange={(e) => onEnabledChange(e.currentTarget.checked)}
-            />
-          </label>
+        {fileLocked ? (
+          <p role="status" className="rounded-md border border-border px-3 py-2 text-sm">
+            {t("Set by the sources file")}
+          </p>
         ) : null}
-        {children}
+        <fieldset disabled={fileLocked} className="min-w-0 space-y-4">
+          {onEnabledChange ? (
+            <label className="flex items-center justify-between gap-3 rounded-md border border-border px-3 py-2 text-sm">
+              <span className="font-medium">{t("Enabled")}</span>
+              <Switch
+                aria-label={t("Enabled")}
+                checked={enabled ?? true}
+                onChange={(e) => onEnabledChange(e.currentTarget.checked)}
+              />
+            </label>
+          ) : null}
+          {children}
+        </fieldset>
       </div>
     </Drawer>
   );
+}
+
+// Reassign priority when the owner reorders accounts, leaving file rows fixed.
+export function orderProviders<T extends { id: string; priority: number }>(
+  list: T[],
+  locked: (id: string) => boolean,
+): T[] {
+  const out = [...list];
+  let start = 0;
+  let previous = -1;
+  for (let i = 0; i < list.length; i++) {
+    const provider = list[i]!;
+    if (!locked(provider.id)) continue;
+    const count = i - start;
+    if (
+      start > 0 &&
+      (provider.priority < previous || (count > 0 && provider.priority - count <= previous))
+    ) {
+      throw new Error(
+        t("The sources file fixes some priorities. Choose another position or change the file."),
+      );
+    }
+    for (let j = start; j < i; j++) {
+      out[j] = { ...list[j]!, priority: provider.priority - (i - j) };
+    }
+    start = i + 1;
+    previous = provider.priority;
+  }
+  for (let i = start; i < list.length; i++) {
+    out[i] = { ...list[i]!, priority: previous + 1 + i - start };
+  }
+  return out;
 }

@@ -253,6 +253,86 @@ untouched AI settings adopts this as **Built in**. Owners can change or disable
 it, and that choice persists. Environment values stay outside the saved
 configuration.
 
+## Mounted sources
+
+Set `ETHER_SOURCES_FILE` to the path of a mounted JSON file, for example
+`/etc/ether/sources.json`. The file is optional. Mount it read-only and keep
+its credentials in environment variables or separate read-only secret mounts.
+
+```json
+{
+  "usenet": {
+    "providers": [
+      {
+        "id": "primary-news",
+        "name": "Primary news",
+        "host": "news.example.com",
+        "port": 563,
+        "tls": true,
+        "username": "account-name",
+        "password": "${NEWS_PASSWORD}",
+        "connections": 20,
+        "priority": 10,
+        "enabled": true
+      }
+    ]
+  },
+  "debrid": {
+    "providers": [
+      {
+        "id": "torbox-primary",
+        "kind": "torbox",
+        "name": "TorBox",
+        "apiKeyFile": "/run/secrets/torbox",
+        "priority": 10,
+        "enabled": true
+      }
+    ]
+  },
+  "indexers": [
+    {
+      "id": "private-news",
+      "name": "Private news indexer",
+      "url": "https://indexer.example.com",
+      "protocol": "usenet",
+      "apiKeyFile": "/run/secrets/newznab",
+      "priority": 10,
+      "enabled": true,
+      "movieCategories": [2000],
+      "tvCategories": [5000]
+    }
+  ]
+}
+```
+
+Use `protocol: "torrent"` for Torznab. Newznab and Torznab both use
+`kind: "newznab"` when a kind is specified. Use `passwordFile` for a Usenet
+password or `apiKeyFile` for a debrid or indexer API key. Supply each secret
+either directly or through its file. Ether expands `${ENV_NAME}` references
+in secret values and secret file paths. Relative secret paths are relative to
+the sources document. Ether removes a final newline (LF or CRLF) from each
+secret file. An unreadable file, an unset referenced variable, or an invalid
+source entry prevents startup. An omitted `enabled` defaults to true. A
+whole-list operator policy lock and a file declaration for the same provider
+list are conflicting settings.
+
+Every row needs a stable ID unique within its list. Keep the ID when you edit
+a row or rotate a key so Ether can keep state associated with that ID. To
+override a console entry, use the **Source ID** shown in its editor. The
+mounted row replaces the whole saved row while the file is active. Ether
+reads the file at startup and keeps its rows and credentials out of
+`config.json`. Remove a declaration or unset `ETHER_SOURCES_FILE` and restart
+to restore the saved row, or remove the row from the list if it existed only
+in the file.
+
+Under **Sources › Usenet**, **Debrid**, and **Indexers**, these rows are
+labelled **From the sources file**. Open **View** to see their settings and
+masked credentials. Lower priority values run first. Mounted indexers share
+one search order with console indexers and plugin sources, and the file fixes
+the priority of its rows. Leave gaps between file priorities if you want to
+move other rows between them in the console. Keep Prowlarr sync configured
+in the console. The `prowlarr-` and `plugin:` indexer ID prefixes are reserved.
+
 ## Usenet streaming speed
 
 Open **Sources › Usenet › Streaming speed** to choose a profile or tune

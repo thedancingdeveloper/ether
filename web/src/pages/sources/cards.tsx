@@ -1,5 +1,5 @@
 import { Button, Input } from "@braedonsaunders/appkit-ui";
-import { Pencil } from "lucide-react";
+import { Eye, Pencil } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { DragHandle, type DragHandleProps } from "../../components/Sortable";
 import { Drawer } from "../../components/Drawer";
@@ -80,6 +80,7 @@ export function SourceCard({
   notice,
   problem,
   editLabel,
+  fileLocked = false,
   onEdit,
   order,
   handle,
@@ -93,6 +94,7 @@ export function SourceCard({
   notice?: string | null;
   problem?: string | null;
   editLabel: string;
+  fileLocked?: boolean;
   onEdit: () => void;
   order?: ReactNode;
   handle?: DragHandleProps;
@@ -116,8 +118,8 @@ export function SourceCard({
       <div className="col-start-3 row-start-1 flex shrink-0 items-center gap-1 self-center sm:row-span-2 sm:self-start">
         {order}
         <Button variant="outline" size="sm" onClick={onEdit} aria-label={editLabel}>
-          <Pencil size={13} />
-          <span className="hidden sm:inline">{t("Edit")}</span>
+          {fileLocked ? <Eye size={13} /> : <Pencil size={13} />}
+          <span className="hidden sm:inline">{fileLocked ? t("View") : t("Edit")}</span>
         </Button>
       </div>
       {hasDetails ? (

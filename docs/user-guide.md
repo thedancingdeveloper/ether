@@ -188,6 +188,22 @@ add a rule under **Releases › Rules**. A rule wins over the Away profile.
 in an app, at home or away, and which rule decided.
 Ether supplies no media, provider accounts or indexer access.
 
+## Manage source accounts and indexers
+
+Add and edit Usenet providers, debrid accounts, and Newznab or Torznab indexers
+under **Sources › Usenet**, **Debrid**, and **Indexers**. Each editor shows its
+stable **Source ID** and **Priority**. Lower priorities are tried first, and
+indexers and plugin sources share the same search order. On Usenet providers,
+**Warm connections** uses the Usenet default at zero and disables the warm
+floor for that provider with a negative value. On debrid accounts,
+**Account capacity** uses automatic measurement at zero.
+
+A row labelled **From the sources file** was declared by the person hosting
+Ether. Select **View** to see its locked settings and masked credentials.
+Changes to that row take effect after the host edits the file and restarts
+Ether. If the host removes the declaration, the previous console row with the
+same ID returns after restart. See [Mounted sources](hosting.md#mounted-sources).
+
 ## Import provider accounts
 
 Select **Import** under **Sources › Debrid**, **Sources › Usenet**, or on

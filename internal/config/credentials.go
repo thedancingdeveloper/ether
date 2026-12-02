@@ -467,6 +467,13 @@ func clone(c Config) Config {
 	_ = json.Unmarshal(b, &out)
 	syncDerived(&out)
 	out.operatorPolicy = c.operatorPolicy
+	if c.sourceFileLocks != nil {
+		locks := *c.sourceFileLocks
+		locks.Usenet = slices.Clone(locks.Usenet)
+		locks.Debrid = slices.Clone(locks.Debrid)
+		locks.Indexers = slices.Clone(locks.Indexers)
+		out.sourceFileLocks = &locks
+	}
 	out.Transcode.videoEncodeBlocked = c.Transcode.videoEncodeBlocked
 	out.LLM.lockedOff = c.LLM.lockedOff
 	return out
