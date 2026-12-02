@@ -503,6 +503,7 @@ type QueueWorkerDeps struct {
 	Targets        TargetResolver             // optional; defaults to Monitor-based target resolution
 	Connections    ConnectionCapacityProvider // optional; dynamically scales worker concurrency (*usenet.Fetcher)
 	PlaybackActive func() bool                // optional; throttles concurrency while live playback is active
+	OnValidated    func(ctx context.Context, rel ValidatedRelease)
 }
 
 // QueueWorkerOptions configures QueueWorker. Zero values take sensible defaults.
@@ -565,6 +566,7 @@ type QueueWorker struct {
 	connections    ConnectionCapacityProvider
 	prefetchConns  PrefetchCapacityProvider
 	playbackActive func() bool
+	onValidated    func(ctx context.Context, rel ValidatedRelease)
 	opts           QueueWorkerOptions
 	log            *slog.Logger
 	wakeCh         chan struct{}
@@ -664,6 +666,7 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 		connections:    conns,
 		prefetchConns:  prefetchConns,
 		playbackActive: deps.PlaybackActive,
+		onValidated:    deps.OnValidated,
 		opts:           opts,
 		log:            log,
 		wakeCh:         make(chan struct{}, 1),
@@ -1304,6 +1307,9 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 		}
 		if aerr := w.store.Ack(ctx, job.ID); aerr != nil {
 			return res, aerr
+		}
+		if w.onValidated != nil {
+			w.onValidated(ctx, stored)
 		}
 		res.Outcome = OutcomeValidated
 		res.Release = &stored

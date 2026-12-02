@@ -53,6 +53,38 @@ func TestStoreArrSourceLibrariesCRUD(t *testing.T) {
 	if len(all) != 2 || all[0].SourceID != "radarr-main" || all[0].LibraryID != 4 || all[1].SourceID != "sonarr-main" {
 		t.Fatalf("ListArrSourceLibraries = %+v", all)
 	}
+
+	if err := st.ReplaceArrSourceItems(ctx, "radarr-main", []int64{101, 102, 103}); err != nil {
+		t.Fatalf("ReplaceArrSourceItems: %v", err)
+	}
+	if _, err := st.UpsertValidatedRelease(ctx, ValidatedRelease{
+		CatalogKey: 102, ReleaseID: "rel-102", ReleaseTitle: "Movie.2160p", Indexer: "idx",
+		QualityProfile: "4K", NZBBlobKey: "blob:1", Status: ReleaseReady, CheckedAt: 1, NextCheckAt: 2,
+	}); err != nil {
+		t.Fatalf("UpsertValidatedRelease: %v", err)
+	}
+	readyKeys, err := st.ReadyKeysForArrSource(ctx, "radarr-main")
+	if err != nil {
+		t.Fatalf("ReadyKeysForArrSource: %v", err)
+	}
+	if len(readyKeys) != 1 || readyKeys[0] != 102 {
+		t.Fatalf("ReadyKeysForArrSource = %v, want [102]", readyKeys)
+	}
+	sources, err := st.ArrSourceIDsForCatalogKey(ctx, 102)
+	if err != nil || len(sources) != 1 || sources[0] != "radarr-main" {
+		t.Fatalf("ArrSourceIDsForCatalogKey = (%v, %v), want [radarr-main]", sources, err)
+	}
+
+	if _, err := st.UpsertValidatedRelease(ctx, ValidatedRelease{
+		CatalogKey: 200, Season: 1, Episode: 3, ReleaseID: "rel-200", ReleaseTitle: "Show.S01E03.2160p", Indexer: "idx",
+		QualityProfile: "4K", NZBBlobKey: "blob:2", Status: ReleaseReady, CheckedAt: 1, NextCheckAt: 2,
+	}); err != nil {
+		t.Fatalf("UpsertValidatedRelease ep: %v", err)
+	}
+	eps, err := st.ReadyEpisodesForShow(ctx, 200)
+	if err != nil || len(eps) != 1 || !eps[[2]int{1, 3}] {
+		t.Fatalf("ReadyEpisodesForShow = (%v, %v), want {(1,3):true}", eps, err)
+	}
 }
 
 func TestArrSyncSchedulerInvokesOnReconcileAndOnSynced(t *testing.T) {

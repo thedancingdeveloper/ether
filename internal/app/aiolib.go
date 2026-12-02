@@ -122,6 +122,7 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 			Targets:        a.aiolibTargetResolver(),
 			Connections:    a.fetcher,
 			PlaybackActive: a.aiolibPlaybackActive,
+			OnValidated:    a.onAIOLibReleaseValidated,
 		}, aiolib.QueueWorkerOptions{
 			Now:    now,
 			Logger: a.log.With("component", "aiolib-queue"),

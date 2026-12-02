@@ -27,10 +27,17 @@ func (s *Server) metadataChildren(ctx context.Context, pr *Request, k frontend.R
 		return s.kindChildren(ctx, pr, k)
 	}
 	load := func() ([]frontend.Title, error) {
+		var items []frontend.Title
+		var err error
 		if s.episodeOrder() != nil {
-			return s.episodeOrder().Children(ctx, pr.User, k)
+			items, err = s.episodeOrder().Children(ctx, pr.User, k)
+		} else {
+			items, err = s.catalog().Children(ctx, k)
 		}
-		return s.catalog().Children(ctx, k)
+		if err != nil {
+			return nil, err
+		}
+		return s.filterReadyShowChildren(ctx, k, items), nil
 	}
 	if !reqmemo.Active(ctx) {
 		return load()
@@ -65,10 +72,17 @@ func (s *Server) metadataGrandchildren(ctx context.Context, pr *Request, k front
 		return s.metadataGrandchildrenOf(ctx, pr, parent)
 	}
 	load := func() ([]frontend.Title, error) {
+		var items []frontend.Title
+		var err error
 		if s.episodeOrder() != nil {
-			return s.episodeOrder().Grandchildren(ctx, pr.User, k)
+			items, err = s.episodeOrder().Grandchildren(ctx, pr.User, k)
+		} else {
+			items, err = s.catalog().Grandchildren(ctx, k)
 		}
-		return s.catalog().Grandchildren(ctx, k)
+		if err != nil {
+			return nil, err
+		}
+		return s.filterReadyShowChildren(ctx, k, items), nil
 	}
 	if !reqmemo.Active(ctx) {
 		return load()

@@ -576,7 +576,11 @@ type Host struct {
 	// Library titles. Nil means no Library store is wired, so Plex's
 	// Library-only scope (plex.exposeTmdbDiscover=false) cannot be applied.
 	LibraryMonitorKeys func(context.Context) ([]RatingKey, error)
-	Now                func() time.Time
+	// ReadyEpisodesForShow returns the (season, episode) pairs for a show that
+	// currently have a ready validated release in AIO Library. Nil means no
+	// AIO Library store is wired, so show children are left unfiltered.
+	ReadyEpisodesForShow func(context.Context, RatingKey) (map[[2]int]bool, error)
+	Now                  func() time.Time
 	// TracePlayback logs HLS/transcode diagnostics when ETHER_TRACE_PLAYBACK=1.
 	TracePlayback bool
 	// ServerIdentity describes how this server presents its machine and build identity.
