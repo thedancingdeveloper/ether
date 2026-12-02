@@ -71,9 +71,37 @@ func (r *release) repairParity(pf *postedFile) bool {
 	return pf.file.Info.Kind == nzb.KindPar2
 }
 
-// prepareRepair does no speculative full-media download. Metadata remains
-// bounded; small recovery probes may choose summary equations in advance.
-// Caller holds r.repairMu. Ambiguous file identities disable repair.
+// Warm summary metadata opportunistically. An actual gap can still initialize
+// repair on demand. A healthy open need not wait for parity article reads.
+func (e *Engine) warmRepair(r *release, releaseID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed || !r.repairMu.TryLock() {
+		return
+	}
+	if r.repair != nil {
+		r.repairMu.Unlock()
+		return
+	}
+	select {
+	case e.repairWarm <- struct{}{}:
+	default:
+		r.repairMu.Unlock()
+		return
+	}
+	r.refs++
+	e.wg.Go(func() {
+		defer e.release(r)
+		defer func() { <-e.repairWarm }()
+		defer r.repairMu.Unlock()
+		ctx, cancel := context.WithTimeout(e.ctx, 2*time.Second)
+		defer cancel()
+		e.prepareRepair(ctx, r, core.PriorityReadahead, fetchOpts{cacheID: releaseID, noRepair: true})
+	})
+}
+
+// prepareRepair reads bounded metadata. Small recovery probes may choose
+// summary equations in advance. Caller holds r.repairMu.
 func (e *Engine) prepareRepair(ctx context.Context, r *release, prio core.Priority, fo fetchOpts) *repairSession {
 	if r.repair != nil {
 		return r.repair

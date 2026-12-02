@@ -918,7 +918,7 @@ func (m *Manager) prewarm(requestCtx context.Context, user *core.User, key core.
 						}
 					}
 				} else if playProbe {
-					res, err = m.nextResolutionTracking(ctx, session, &tried, audioRejected, alternates)
+					res, err = m.nextResolutionTracking(ctx, session, &tried, audioRejected, alternates, false)
 				} else {
 					res, err = m.nextWarmResolution(ctx, session, &tried, audioRejected, alternates)
 				}
@@ -1631,17 +1631,22 @@ func (m *Manager) takeWarmResolution(ctx context.Context, id identity, profile c
 		m.mu.Unlock()
 		return nil
 	}
+	// Only promote a flight with the same decoder and bandwidth inputs.
+	// A different device's finished facts may still be re-ranked below.
+	sameSelection := e.profileKey == profileKey(profile) && slices.Equal(e.caps.VideoCodecs, caps.VideoCodecs) &&
+		e.caps.MaxHeight == caps.MaxHeight && e.caps.MaxBitrateKbps == caps.MaxBitrateKbps &&
+		e.caps.HDR10 == caps.HDR10 && e.caps.DolbyVision == caps.DolbyVision
 	m.mu.Unlock()
 	// Once Play is waiting, this is foreground preparation. Keep its
 	// existing resolve/open/probe work instead of cancelling it at the
 	// speculative deadline and repeating it on Play's critical path.
-	if e.foreground != nil {
+	if sameSelection && e.foreground != nil {
 		select {
 		case e.foreground <- ctx:
 		default:
 		}
 	}
-	if !e.nextEpisode && (e.playProbe || e.isPromoted()) && prefer == "" {
+	if sameSelection && !e.nextEpisode && (e.playProbe || e.isPromoted()) && isAutoVersionSelector(prefer) {
 		select {
 		case <-e.done:
 		case <-ctx.Done():

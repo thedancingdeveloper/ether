@@ -23,14 +23,14 @@ func (m *Manager) sessionFitsSelection(s *session, caps core.ClientCaps, prefer 
 	if m.sessionNeedsVideoTranscode(s, g, caps) {
 		return false
 	}
-	if prefer != "" && g.releaseID() != prefer {
+	if (exact || !isAutoVersionSelector(prefer)) && g.releaseID() != prefer {
 		// Reuse a session opened for the same configured slot, including a
 		// lower tier when that slot's preferred height was unavailable.
 		if exact || (!g.res.MatchesVersion(prefer) && !(core.IsExplicitVersionSlotSelector(prefer) && s.prefer == prefer)) {
 			return false
 		}
 	}
-	if !exact && prefer == "" && !caps.DefaultRemoteBitrate && caps.MaxBitrateKbps > 0 &&
+	if !exact && isAutoVersionSelector(prefer) && !caps.DefaultRemoteBitrate && caps.MaxBitrateKbps > 0 &&
 		(s.caps.DefaultRemoteBitrate || s.caps.MaxBitrateKbps <= 0 || caps.MaxBitrateKbps < s.caps.MaxBitrateKbps) &&
 		g.res != nil && !fitsRequestedBitrate(g.res.Release, g.infoSnapshot(), s.title, caps.MaxBitrateKbps) {
 		return false

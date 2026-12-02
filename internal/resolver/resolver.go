@@ -1606,30 +1606,8 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		return nil, failed(fmt.Errorf("%q: %w", t.Title, core.ErrNotAvailable))
 	}
 
-	// A quality change may prefer a known HD source that saves decoding work.
-	// This is a soft preference: never promote unknown/SD, ambiguous, starved,
-	// wrong-audio or below-score sources, and never discard a healthy fallback.
-	if req.Prefer == "" && pin == nil && req.Client.PreferredSourceHeight >= 720 {
-		suitable := func(c candidate) bool {
-			return c.rel.Info.Height >= 720 && c.rel.Info.Height <= req.Client.PreferredSourceHeight && !c.identityWeak && !c.identityConflict && !c.audioUnverified && !c.starved && !c.belowScore && c.langOK
-		}
-		sort.SliceStable(cands, func(i, j int) bool { return suitable(cands[i]) && !suitable(cands[j]) })
-	}
-	if req.Prefer == "" && pin == nil && req.Client.MaxBitrateKbps > 0 && !req.Client.DefaultRemoteBitrate {
-		cleanHD := func(c candidate) bool {
-			return c.rel.Info.Height >= 720 && !c.identityWeak && !c.identityConflict && !c.audioUnverified && !c.starved && !c.belowScore && c.langOK
-		}
-		fitsCap := func(c candidate) bool { return cleanHD(c) && c.bandwidth > 0 }
-		if slices.ContainsFunc(cands, fitsCap) {
-			sort.SliceStable(cands, func(i, j int) bool {
-				return fitsCap(cands[i]) && !fitsCap(cands[j]) && cands[j].bandwidth <= 0
-			})
-		} else if req.Client.MaxBitrateKbps <= 12000 && !slices.ContainsFunc(cands, func(c candidate) bool { return c.bandwidth > 0 }) {
-			hd1080 := func(c candidate) bool { return cleanHD(c) && c.rel.Info.Height <= 1080 }
-			sort.SliceStable(cands, func(i, j int) bool {
-				return hd1080(cands[i]) && !hd1080(cands[j]) && cands[j].rel.Info.Height > 1080
-			})
-		}
+	if req.Prefer == "" && pin == nil {
+		favorRequestedSource(cands, req.Client)
 	}
 
 	// Preserve normal ranking within each codec family, after policy gates.

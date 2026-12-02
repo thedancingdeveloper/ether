@@ -1525,8 +1525,18 @@ func (s *Server) awaitSource(ctx context.Context, r *http.Request, pr *Request) 
 	// A genuine failure is answered now so admission does not repeat the search.
 	// A restart after a track change waits for the release being watched.
 	release, exact := s.restartRelease(s.playIdentityFor(pr, p.key), "")
-	if _, err := pw.PrepareWithin(p.sourceDecisionContext(ctx), decisionSourceWait, pr.User, p.key, p.sourceSelectionCaps(), release, exact); err != nil {
+	start := time.Now()
+	endpoint := "decision"
+	if !strings.HasSuffix(r.URL.Path, "/decision") {
+		endpoint = "start"
+	}
+	source, err := pw.PrepareWithin(p.sourceDecisionContext(ctx), decisionSourceWait, pr.User, p.key, p.sourceSelectionCaps(), release, exact)
+	if err != nil {
+		s.log.Debug("Plex source wait failed", "key", p.key, "session", p.sessionID, "endpoint", endpoint, "duration", time.Since(start), "err", err)
 		return ctx, t, err
+	}
+	if source != nil {
+		s.log.Debug("Plex source ready", "key", p.key, "session", p.sessionID, "endpoint", endpoint, "source", source.ID, "duration", time.Since(start))
 	}
 	return ctx, nil, nil
 }

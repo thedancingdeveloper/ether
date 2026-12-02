@@ -935,7 +935,7 @@ func userLabel(u *core.User) string {
 
 func (m *Manager) prepareIdentity(userID int64, key core.RatingKey, caps core.ClientCaps, prefer string, exact, deferSupersession bool) identity {
 	id := identity{userID: userID, clientID: caps.ClientID, key: key, surface: m.playbackSurface(string(caps.Protocol))}
-	if deferSupersession {
+	if deferSupersession && (exact || !isAutoVersionSelector(prefer)) {
 		id.variant, id.exact = prefer, exact
 	}
 	return id
@@ -1038,8 +1038,10 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		}
 		m.lastCaps[user.ID] = caps
 		s := m.byIdent[id]
-		if s == nil && deferSupersession && prefer != "" && !exact {
-			if def := m.byIdent[identity{userID: user.ID, clientID: caps.ClientID, key: key, surface: id.surface}]; m.sessionFitsSelection(def, caps, prefer, false) {
+		if s == nil && deferSupersession && !isAutoVersionSelector(prefer) && !exact {
+			autoID := id
+			autoID.variant = ""
+			if def := m.byIdent[autoID]; m.sessionFitsSelection(def, caps, prefer, false) {
 				s = def
 			}
 		}
@@ -1132,7 +1134,8 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		// this selection rather than resolving and opening a second source.
 		alt := fk
 		alt.deferSupersession = true
-		alt.id.variant, alt.id.exact = prefer, exact
+		alt.id = m.prepareIdentity(user.ID, key, caps, prefer, exact, true)
+		alt.id.discNavigation = id.discNavigation
 		if f = m.flights[alt]; f != nil {
 			fk = alt
 		}

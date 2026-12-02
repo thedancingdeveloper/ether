@@ -107,7 +107,7 @@ func TestFailedPreferenceJoinsTried(t *testing.T) {
 	h.m.deps.Resolver = failedPreferenceResolver{h.resolver}
 	s := preferenceSession(h)
 	var tried []string
-	res, err := h.m.nextResolutionTracking(t.Context(), s, &tried, nil, nil)
+	res, err := h.m.nextResolutionTracking(t.Context(), s, &tried, nil, nil, false)
 	if err != nil || res.Release.ID != "B" || !slices.Equal(tried, []string{"A"}) {
 		t.Fatalf("tried %v after %+v %v", tried, res, err)
 	}
