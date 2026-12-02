@@ -1,0 +1,250 @@
+package debrid
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/braedonsaunders/ether/internal/core"
+)
+
+// rdLists keeps a Real-Debrid account's recent page and, for an account
+// larger than that page, its whole list, each for listTTL from the start of
+// its read. Each list is read once for all callers, detached from the
+// caller that started it, so a caller giving up does not fail the others.
+// Adds and confirmed deletes made here are applied to the lists held and to
+// reads in flight. A delete of a listed torrent drops that list: the hash
+// may have another copy on the account that the list does not name.
+type rdLists struct {
+	mu     sync.Mutex
+	recent rdList
+	full   rdList
+	// unsettled is the last whole-list read that did not add up, returned
+	// to misses until unsettledUntil instead of reading again.
+	unsettled      error
+	unsettledUntil time.Time
+	// published, when set, runs after a read is kept and before its
+	// waiters wake (tests only).
+	published func()
+}
+
+type rdList struct {
+	at     time.Time
+	byHash map[string]string
+	more   bool // a recent page that did not show the whole account
+	flight *rdRead
+}
+
+// rdRead is a list read in flight.
+type rdRead struct {
+	done       chan struct{}
+	err        error
+	reported   bool              // a caller has already returned err
+	background bool              // started by a low-priority lookup
+	dropped    bool              // finished but not kept: it named a deleted torrent
+	waiting    int               // callers waiting for the read
+	added      map[string]string // adds made while the read was in flight
+	removed    map[string]bool   // ids deleted while the read was in flight
+}
+
+// rdRereads bounds how often one lookup reads a list again, beyond the
+// recent page and the whole list once each, whatever made it look again: a
+// read dropped for a delete, a list dropped after it was kept, or a read
+// that failed at background priority.
+const rdRereads = 2
+
+// rdUnsettledHold is how long a whole list that did not add up answers
+// misses before it is read again.
+const rdUnsettledHold = 5 * time.Second
+
+// errRDListUnknown is a lookup that only lists already read could answer
+// and they could not: no add may follow it.
+var errRDListUnknown = fmt.Errorf("real-debrid: torrent list not read recently: %w", core.ErrForegroundOnly)
+
+// errListNotCounted marks a list failure that does not count against the
+// account's health: the list moved while it was read, or another caller
+// already returned the same failed read.
+var errListNotCounted = errors.New("real-debrid: list failure already counted")
+
+type notCountedError struct{ error }
+
+func (e notCountedError) Unwrap() []error { return []error{e.error, errListNotCounted} }
+
+func (l *rdList) fresh(now time.Time) bool {
+	return l.byHash != nil && now.Sub(l.at) <= listTTL
+}
+
+// known answers from fresh lists only and never reads: a hash is absent
+// only when a fresh list shows the whole account without it.
+func (c *rdLists) known(now time.Time, hash string) (string, error) {
+	hash = strings.ToLower(hash)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.recent.fresh(now) {
+		if id, ok := c.recent.byHash[hash]; ok || !c.recent.more {
+			return id, nil
+		}
+	}
+	if c.full.fresh(now) {
+		return c.full.byHash[hash], nil
+	}
+	return "", errRDListUnknown
+}
+
+// find looks in the recent page and, when the account holds more than it
+// showed, in the whole list, reading each when it is not fresh.
+func (c *rdLists) find(ctx context.Context, clock func() time.Time, hash string, recent, all func(context.Context) (rdList, error)) (string, error) {
+	hash = strings.ToLower(hash)
+	now := clock()
+	reads := 0
+	for {
+		c.mu.Lock()
+		l, load := &c.recent, recent
+		if l.fresh(now) {
+			if id, ok := l.byHash[hash]; ok || !l.more {
+				c.mu.Unlock()
+				return id, nil
+			}
+			l, load = &c.full, all
+			if l.fresh(now) {
+				id := l.byHash[hash]
+				c.mu.Unlock()
+				return id, nil
+			}
+			if l.flight == nil && now.Before(c.unsettledUntil) {
+				err := c.unsettled
+				c.mu.Unlock()
+				return "", err
+			}
+		}
+		if reads == 2+rdRereads {
+			c.mu.Unlock()
+			return "", notCountedError{fmt.Errorf("%w: %w", ErrListIncomplete, errListUnsettled)}
+		}
+		reads++
+		f := c.read(ctx, clock, now, l, load)
+		f.waiting++
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+		case <-f.done:
+		}
+		c.mu.Lock()
+		f.waiting--
+		if err := ctx.Err(); err != nil {
+			c.mu.Unlock()
+			return "", err
+		}
+		if f.dropped || f.err != nil && f.background && !lowPriority(ctx) {
+			// A foreground lookup does not fail with a read the
+			// background budget refused; it reads at its own priority.
+			c.mu.Unlock()
+			continue
+		}
+		if err := f.err; err != nil {
+			if f.reported {
+				err = notCountedError{err}
+			}
+			f.reported = true
+			c.mu.Unlock()
+			return "", err
+		}
+		c.mu.Unlock()
+	}
+}
+
+// read joins the read of l in flight or starts one. c.mu is held.
+func (c *rdLists) read(ctx context.Context, clock func() time.Time, now time.Time, l *rdList, load func(context.Context) (rdList, error)) *rdRead {
+	if l.flight != nil {
+		return l.flight
+	}
+	f := &rdRead{done: make(chan struct{}), background: lowPriority(ctx)}
+	l.flight = f
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), providerOpTimeout)
+	go func() {
+		defer cancel()
+		got, err := load(ctx)
+		c.mu.Lock()
+		l.flight = nil
+		switch {
+		case errors.Is(err, errListUnsettled):
+			err = notCountedError{err}
+			c.unsettled, c.unsettledUntil = err, clock().Add(rdUnsettledHold)
+		case err == nil && names(got.byHash, f.removed):
+			f.dropped = true
+		case err == nil:
+			for hash, id := range f.added {
+				got.byHash[hash] = id
+			}
+			got.at = now
+			*l = got
+		}
+		f.err = err
+		published := c.published
+		c.mu.Unlock()
+		if published != nil && err == nil && !f.dropped {
+			published()
+		}
+		close(f.done)
+	}()
+	return f
+}
+
+// names reports whether m lists any of ids.
+func names(m map[string]string, ids map[string]bool) bool {
+	if len(ids) == 0 {
+		return false
+	}
+	for _, id := range m {
+		if ids[id] {
+			return true
+		}
+	}
+	return false
+}
+
+// remember records a torrent this server just added.
+func (c *rdLists) remember(hash, id string) {
+	hash = strings.ToLower(hash)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, l := range []*rdList{&c.recent, &c.full} {
+		if l.byHash != nil {
+			l.byHash[hash] = id
+		}
+		if f := l.flight; f != nil {
+			if f.added == nil {
+				f.added = map[string]string{}
+			}
+			f.added[hash] = id
+		}
+	}
+}
+
+// forget drops every list that names a torrent this server deleted.
+func (c *rdLists) forget(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, l := range []*rdList{&c.recent, &c.full} {
+		for _, v := range l.byHash {
+			if v == id {
+				l.byHash = nil
+				break
+			}
+		}
+		if f := l.flight; f != nil {
+			if f.removed == nil {
+				f.removed = map[string]bool{}
+			}
+			f.removed[id] = true
+			for hash, v := range f.added {
+				if v == id {
+					delete(f.added, hash)
+				}
+			}
+		}
+	}
+}

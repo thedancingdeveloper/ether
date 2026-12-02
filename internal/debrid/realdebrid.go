@@ -38,7 +38,7 @@ type realDebrid struct {
 	pace *accountPacer
 	key  string
 	opts ProviderOptions
-	list listCache
+	list rdLists
 }
 
 func newRealDebrid(key string, opts ProviderOptions) *realDebrid {
@@ -284,32 +284,82 @@ func (p *realDebrid) listPage(ctx context.Context, offset, limit int) ([]rdListI
 	return page, total, nil
 }
 
-// Find looks the hash up in the account's most recent torrents.
+// Find looks the hash up in the account's most recent torrents and, when
+// the account holds more than that page showed, in its whole list. A list
+// that cannot be read in full is an error, never a miss. Low-priority
+// lookups use lists already read when those show the answer. Otherwise a
+// lookup that may go on to add (next-episode preparation) reads them at
+// background priority, and any other is undecided.
 func (p *realDebrid) Find(ctx context.Context, hash string) (string, error) {
 	if lowPriority(ctx) {
-		return p.list.known(p.opts.Now(), hash), nil
+		id, err := p.list.known(p.opts.Now(), hash)
+		if err == nil || !mayTrialAdd(ctx) {
+			return id, err
+		}
+		if id, err = p.list.find(ctx, p.opts.Now, hash, p.loadRecent, p.loadAll); err != nil {
+			return "", fmt.Errorf("%w: %w", errRDListUnknown, err)
+		}
+		return id, nil
 	}
-	return p.list.find(ctx, p.opts.Now(), hash, func(ctx context.Context) (map[string]string, error) {
-		items, err := p.listTorrents(ctx)
-		if err != nil {
-			return nil, err
+	return p.list.find(ctx, p.opts.Now, hash, p.loadRecent, p.loadAll)
+}
+
+// loadAll reads the account's whole list.
+func (p *realDebrid) loadAll(ctx context.Context) (rdList, error) {
+	items, err := p.listAll(ctx)
+	if err != nil {
+		return rdList{}, err
+	}
+	return rdList{byHash: rdIndex(items)}, nil
+}
+
+// loadRecent reads the account's 100 most recent torrents and notes whether
+// the account holds more: by the reply's total, or when it has none, by a
+// full page. A total other than one number equal to the rows returned, a
+// 200 whose body is not an array, or a blank or repeated id means the page
+// does not show the whole account.
+func (p *realDebrid) loadRecent(ctx context.Context) (rdList, error) {
+	var items []rdListItem
+	var reply apiReply
+	if err := p.do(ctx, apiRequest{method: http.MethodGet, path: "/torrents", query: url.Values{"limit": {"100"}}, reply: &reply}, &items); err != nil {
+		return rdList{}, err
+	}
+	more := len(items) >= 100
+	if counts := reply.header.Values("X-Total-Count"); len(counts) > 0 {
+		total, err := strconv.Atoi(strings.TrimSpace(counts[0]))
+		more = len(counts) > 1 || err != nil || total != len(items)
+	}
+	seen := make(map[string]bool, len(items))
+	for _, it := range items {
+		if strings.TrimSpace(it.ID) == "" || seen[it.ID] {
+			more = true
 		}
-		m := map[string]string{}
-		for _, it := range items {
-			if it.Status == "downloaded" && it.ID != "" && m[strings.ToLower(it.Hash)] == "" {
-				m[strings.ToLower(it.Hash)] = it.ID
+		seen[it.ID] = true
+	}
+	if items == nil && reply.status != http.StatusNoContent {
+		more = true
+	}
+	return rdList{byHash: rdIndex(items), more: more}, nil
+}
+
+// rdIndex maps each hash to a downloaded torrent, or else to one still on
+// its way. Rows with a blank id are left out.
+func rdIndex(items []rdListItem) map[string]string {
+	m := map[string]string{}
+	for _, it := range items {
+		if it.Status == "downloaded" && strings.TrimSpace(it.ID) != "" && m[strings.ToLower(it.Hash)] == "" {
+			m[strings.ToLower(it.Hash)] = it.ID
+		}
+	}
+	for _, it := range items {
+		switch it.Status {
+		case "magnet_conversion", "waiting_files_selection", "queued", "downloading", "compressing", "uploading":
+			if hash := strings.ToLower(it.Hash); strings.TrimSpace(it.ID) != "" && m[hash] == "" {
+				m[hash] = it.ID
 			}
 		}
-		for _, it := range items {
-			switch it.Status {
-			case "magnet_conversion", "waiting_files_selection", "queued", "downloading", "compressing", "uploading":
-				if hash := strings.ToLower(it.Hash); it.ID != "" && m[hash] == "" {
-					m[hash] = it.ID
-				}
-			}
-		}
-		return m, nil
-	})
+	}
+	return m
 }
 
 var errRDAddUnconfirmed = fmt.Errorf("real-debrid: torrent add could not be confirmed: %w", core.ErrSourceUnavailable)
@@ -616,8 +666,11 @@ func (p *realDebrid) Remove(ctx context.Context, torrentID string) error {
 	if torrentID == "" {
 		return nil
 	}
-	p.list.forget(torrentID)
-	return p.do(ctx, apiRequest{method: http.MethodDelete, path: "/torrents/delete/" + url.PathEscape(torrentID)}, nil)
+	err := p.do(ctx, apiRequest{method: http.MethodDelete, path: "/torrents/delete/" + url.PathEscape(torrentID)}, nil)
+	if err == nil || errors.Is(err, ErrGone) {
+		p.list.forget(torrentID)
+	}
+	return err
 }
 
 func (p *realDebrid) Account(ctx context.Context) (Account, error) {

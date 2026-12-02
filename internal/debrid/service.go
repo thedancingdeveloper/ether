@@ -538,7 +538,7 @@ func (e *entry) observeTransition(now time.Time, err error) (ev *backoffEvent, p
 		}
 		return nil, prevState, 0
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, core.ErrForegroundOnly) || errors.Is(err, core.ErrBudgetExhausted) || errors.Is(err, core.ErrDebridThrottled) || errors.Is(err, core.ErrDebridAddPaced) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, core.ErrForegroundOnly) || errors.Is(err, core.ErrBudgetExhausted) || errors.Is(err, core.ErrDebridThrottled) || errors.Is(err, core.ErrDebridAddPaced) || errors.Is(err, errListNotCounted) {
 		return nil, prevState, 0
 	}
 	e.stats.Failures++
