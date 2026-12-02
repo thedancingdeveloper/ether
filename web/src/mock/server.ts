@@ -63,6 +63,8 @@ import type {
   EtherUser,
   JoinTokenInfo,
   LogEntry,
+  IndexerOrder,
+  PluginIndexerRow,
 } from "../lib/types";
 import {
   COLLECTIONS,
@@ -1014,6 +1016,29 @@ export function createFakeServer(opts: FakeOptions = {}) {
   const mdblistAccounts = new Map<number, { connected: boolean; lastSync?: string }>();
   const traktAccounts = new Map<number, Omit<TraktStatus, "configured">>();
   const extendMock = createExtendMock();
+  /** The one indexer search order (internal/app/indexer_order.go). */
+  const indexerOrder = (): IndexerOrder => {
+    const placed = new Map((state.config.pluginIndexers ?? []).map((p) => [p.plugin, p.priority]));
+    const plugins: PluginIndexerRow[] = extendMock.sourcePlugins().map((p) => ({
+      id: `plugin:${p.id}`,
+      plugin: p.id,
+      name: p.name,
+      enabled: p.enabled && p.streamsOn,
+      pluginEnabled: p.enabled,
+      placed: placed.has(p.id),
+      priority: placed.get(p.id) ?? 1 << 20,
+      class: p.source?.class,
+      abilities: p.source?.abilities,
+      limits: p.source?.limits,
+      rolesOff: p.rolesOff,
+      version: p.version,
+    }));
+    const rows = [
+      ...(state.config.indexers ?? []).map((ix) => ({ id: ix.id, priority: ix.priority })),
+      ...plugins.map((p) => ({ id: p.id, priority: p.priority })),
+    ].sort((a, b) => a.priority - b.priority);
+    return { order: rows.map((r) => r.id), plugins };
+  };
   const velaBranding = createVelaBrandingMock();
   const prerolls = createPrerollsMock({
     seed: opts.prerolls,
@@ -4760,6 +4785,47 @@ export function createFakeServer(opts: FakeOptions = {}) {
         return json(dashboard());
       case "GET /indexer-usage":
         return json(indexerUsage());
+      case "GET /indexer-order":
+        return json(indexerOrder());
+      case "PUT /indexer-order": {
+        const order = (body as { order?: unknown })?.order;
+        if (!Array.isArray(order) || order.some((id) => typeof id !== "string")) {
+          return json(
+            { error: { code: "bad_json", message: "Send the order as {order: [ids]}." } },
+            400,
+          );
+        }
+        const owner = new Set((state.config.indexers ?? []).map((ix) => ix.id));
+        const sources = new Set(extendMock.sourcePlugins().map((p) => `plugin:${p.id}`));
+        if (
+          new Set(order).size !== order.length ||
+          order.some((id) => !owner.has(id) && !sources.has(id))
+        ) {
+          return json(
+            {
+              error: {
+                code: "invalid_order",
+                message:
+                  "The list names an indexer that is no longer installed. Reload and try again.",
+              },
+            },
+            400,
+          );
+        }
+        const pos = new Map(order.map((id, i) => [id, i] as const));
+        const rest = (state.config.indexers ?? [])
+          .filter((ix) => !pos.has(ix.id))
+          .sort((a, b) => a.priority - b.priority);
+        state.config.indexers = (state.config.indexers ?? []).map((ix) => ({
+          ...ix,
+          priority: pos.get(ix.id) ?? order.length + rest.indexOf(ix),
+        }));
+        state.config.pluginIndexers = order
+          .map((id, i) => ({ id, i }))
+          .filter(({ id }) => id.startsWith("plugin:") && !owner.has(id))
+          .map(({ id, i }) => ({ plugin: id.slice("plugin:".length), priority: i }));
+        return json(indexerOrder());
+      }
       case "GET /stats/sources":
         return json(sourceHistory(Math.min(90, Math.max(1, Number(q.get("days")) || 30))));
       case "GET /stats/infrastructure":

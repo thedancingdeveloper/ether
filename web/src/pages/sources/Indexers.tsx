@@ -37,6 +37,7 @@ import type {
   ClientIdentityConfig,
   Indexer,
   IndexerProtocol,
+  PluginIndexerRow,
   SiteDefinition,
   SiteTestResult,
 } from "../../lib/types";
@@ -58,9 +59,18 @@ import {
   useTests,
   type Errors,
 } from "./form";
-import { PluginSourceCards, SourceCard } from "./cards";
+import { SourceCard } from "./cards";
+import {
+  PluginIndexerCard,
+  PluginIndexerDrawer,
+  mergeIndexerRows,
+  nextIndexerPriority,
+  type IndexerListRow,
+} from "./PluginIndexers";
+import { testPluginSource, type PluginRecord } from "./PluginSources";
 import { StremioMark } from "./marks";
-import { normalizeAddonUrl, addonUrlHasDebridKey } from "../../components/addons/addons";
+import { addonsApi, normalizeAddonUrl, addonUrlHasDebridKey } from "../../components/addons/addons";
+import { invalidateRegistry } from "../../lib/extend";
 import {
   MissingDefinition,
   SiteDefinitionRow,
@@ -111,6 +121,33 @@ function IndexerRequestSummary({ usage }: { usage: IndexerUsage }) {
       </p>
     </div>
   );
+}
+
+/** A row's live search status from the dashboard: paused, waiting or capped. */
+function LiveStatusBadge({
+  s,
+  dailyLimit,
+  dailyGrabs,
+}: {
+  s: Record<string, unknown> | undefined;
+  dailyLimit: number;
+  dailyGrabs: number;
+}) {
+  if (!s) return null;
+  const now = Date.now() / 1000;
+  if (Number(s.pausedUntil ?? 0) > now) {
+    return <Badge variant="warning">{t("Paused · retries automatically")}</Badge>;
+  }
+  if (Number(s.retryAt ?? 0) > now) {
+    return <Badge variant="warning">{t("Waiting for service · retries automatically")}</Badge>;
+  }
+  if (
+    (dailyLimit > 0 && Number(s.hitsRemaining) === 0) ||
+    (dailyGrabs > 0 && Number(s.grabsRemaining) === 0)
+  ) {
+    return <Badge variant="warning">{t("Personal cap reached")}</Badge>;
+  }
+  return null;
 }
 
 function blankIndexer(priority: number): Indexer {
@@ -283,9 +320,10 @@ function SiteTestResults({ result }: { result: SiteTestResult }) {
 }
 
 /**
- * Indexers in search order: sites, Newznab/Torznab URLs and Stremio addons,
- * each edited in a drawer, followed by the site definitions and their
- * settings edited in place. `version` changes when indexers were added
+ * Indexers in search order: sites, Newznab/Torznab URLs, Stremio addons and
+ * the release sources plugins add, in one list with one order, each edited
+ * in a drawer, followed by the site definitions and their settings edited
+ * in place. `version` changes when indexers were added
  * elsewhere (Prowlarr import).
  */
 export function IndexerList({
@@ -305,6 +343,21 @@ export function IndexerList({
     () => api.getSection<ClientIdentityConfig | null>("clientIdentity"),
     [version],
   );
+  // The one search order over owner rows and plugin sources (GET
+  // /indexer-order), and the plugins' health for their rows.
+  const [orderVersion, setOrderVersion] = useState(0);
+  const searchOrder = useAsync(
+    (signal) => api.indexerOrder(signal).catch(() => null),
+    [version, orderVersion],
+  );
+  const pluginsQuery = useAsync(
+    () => apiFetch<{ plugins?: PluginRecord[] } | PluginRecord[]>("/plugins").catch(() => null),
+    [orderVersion],
+  );
+  const [pluginEditing, setPluginEditing] = useState<{
+    source: PluginIndexerRow;
+    enabled: boolean;
+  } | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [params, setParams] = useSearchParams();
   const rulesLinked = params.get("identity") === "1";
@@ -349,21 +402,47 @@ export function IndexerList({
   );
   const status = dashboard?.sections?.indexers;
   const live = Array.isArray(status) ? status.filter(isPlainObject) : [];
-  const statFor = (ix: Indexer) => live.find((s) => s.indexer === ix.name || s.id === ix.id);
-  const usageFor = (ix: Indexer) => requestUsage.data?.indexers?.find((row) => row.id === ix.id);
+  const statFor = (ix: { id: string; name: string }) =>
+    live.find((s) => s.indexer === ix.name || s.id === ix.id);
+  const usageFor = (ix: { id: string }) =>
+    requestUsage.data?.indexers?.find((row) => row.id === ix.id);
   const notifyDefinitionsChanged = () => {
     setSitesVersion((v) => v + 1);
     void refreshDashboard();
   };
 
+  const order = searchOrder.data;
+  const rows = useMemo(() => mergeIndexerRows(indexers, order), [indexers, order]);
+  const pluginsById = useMemo(() => {
+    const raw = pluginsQuery.data;
+    const list = Array.isArray(raw) ? raw : (raw?.plugins ?? []);
+    return new Map(list.filter((p) => typeof p?.id === "string").map((p) => [p.id, p]));
+  }, [pluginsQuery.data]);
+  const newPriority = () => nextIndexerPriority(indexers, order);
+
+  /**
+   * Saves owner rows. Priorities are kept as they are: plugin sources share
+   * the same scale, so renumbering here would move rows past them.
+   */
   async function commit(list: Indexer[], message: string) {
-    await api.putSection(
-      "indexers",
-      list.map((ix, priority) => ({ ...ix, priority })),
-    );
+    await api.putSection("indexers", list);
     toast.success(message);
     await config.reload();
+    setOrderVersion((v) => v + 1);
     void statuses.reload();
+    void refreshDashboard();
+  }
+
+  /** Saves the one search order over both kinds of row. */
+  async function saveOrder(next: IndexerListRow[]) {
+    try {
+      await api.saveIndexerOrder(next.map((row) => row.id));
+      toast.success(t("Indexer order saved"));
+    } catch (e) {
+      toastError(t("Couldn't reorder indexers"), e);
+    }
+    await config.reload();
+    setOrderVersion((v) => v + 1);
     void refreshDashboard();
   }
 
@@ -380,7 +459,7 @@ export function IndexerList({
   };
   const addSite = (def: SiteDefinition) => {
     setInstalled(def);
-    open(indexers.length, blankSiteIndexer(def, indexers.length));
+    open(indexers.length, blankSiteIndexer(def, newPriority()));
   };
   useEffect(() => {
     if (!addRequest || !cfg || seenAdd.current === addRequest.nonce) return;
@@ -393,10 +472,10 @@ export function IndexerList({
     open(
       indexers.length,
       addRequest.type === "stremio"
-        ? blankStremioIndexer(indexers.length)
+        ? blankStremioIndexer(newPriority())
         : addRequest.type === "zilean"
-          ? blankZileanIndexer(indexers.length)
-          : blankIndexer(indexers.length),
+          ? blankZileanIndexer(newPriority())
+          : blankIndexer(newPriority()),
     );
   }, [addRequest, cfg, indexers.length]);
 
@@ -456,10 +535,29 @@ export function IndexerList({
   }
 
   async function move(i: number, d: -1 | 1) {
+    await saveOrder(swap(rows, i, i + d));
+  }
+
+  async function savePlugin() {
+    if (!pluginEditing) return;
+    const { source, enabled } = pluginEditing;
+    // The row's Enabled is the plugin's streams role; its other roles keep
+    // their state.
+    const off = source.rolesOff.filter((role) => role !== "stream_source");
+    if (!enabled) off.push("stream_source");
+    setSaving(true);
+    setError(null);
     try {
-      await commit(swap(indexers, i, i + d), t("Indexer order saved"));
+      await addonsApi.setRoles(source.plugin, off);
+      invalidateRegistry();
+      toast.success(t("Indexer saved"));
+      setPluginEditing(null);
+      setOrderVersion((v) => v + 1);
+      void refreshDashboard();
     } catch (e) {
-      toastError(t("Couldn't reorder indexers"), e);
+      setError(e);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -505,6 +603,11 @@ export function IndexerList({
           </AlertDescription>
         </Alert>
       ) : null}
+      <IdentityRulesCard
+        rules={identityRules}
+        defaultUserAgent={defaultUserAgent}
+        onOpen={() => setRulesOpen(true)}
+      />
       <Section
         id="sources-indexers"
         title={t("Indexers")}
@@ -551,7 +654,7 @@ export function IndexerList({
         }
         bodyClassName="space-y-3 p-4"
       >
-        {indexers.length === 0 ? (
+        {rows.length === 0 ? (
           <EmptyState
             icon={<Search />}
             title={t("No indexers")}
@@ -561,11 +664,47 @@ export function IndexerList({
           />
         ) : (
           <SortableList
-            items={indexers}
-            getId={(ix) => ix.id}
+            items={rows}
+            getId={(row) => row.id}
             className="space-y-3"
-            onReorder={(next) => void commit(next, t("Indexer order saved"))}
-            renderItem={(ix, handle, i) => {
+            onReorder={(next) => void saveOrder(next)}
+            renderItem={(row, handle, i) => {
+              const order = (
+                <OrderButtons
+                  label={row.kind === "plugin" ? row.source.name : indexerName(row.ix, i)}
+                  i={i}
+                  n={rows.length}
+                  onMove={(d) => void move(i, d)}
+                />
+              );
+              if (row.kind === "plugin") {
+                const source = row.source;
+                const usage = usageFor(source);
+                const test = tests[source.id];
+                return (
+                  <PluginIndexerCard
+                    source={source}
+                    position={i + 1}
+                    plugin={pluginsById.get(source.plugin)}
+                    details={usage ? <IndexerRequestSummary usage={usage} /> : null}
+                    status={<LiveStatusBadge s={statFor(source)} dailyLimit={0} dailyGrabs={0} />}
+                    tested={
+                      test?.status === "ok"
+                        ? { ok: true, message: test.message }
+                        : test?.status === "fail"
+                          ? { ok: false, message: test.message }
+                          : undefined
+                    }
+                    order={order}
+                    handle={handle}
+                    onEdit={() => {
+                      setError(null);
+                      setPluginEditing({ source, enabled: source.enabled });
+                    }}
+                  />
+                );
+              }
+              const ix = row.ix;
               const s = statFor(ix);
               const label = indexerName(ix, i);
               const usage = usageFor(ix);
@@ -623,49 +762,23 @@ export function IndexerList({
                         <Badge variant="outline">{protocolLabel(ix)}</Badge>
                       )}
                       {!ix.enabled ? <Badge variant="secondary">{t("Disabled")}</Badge> : null}
-                      {s && Number(s.pausedUntil ?? 0) > Date.now() / 1000 ? (
-                        <Badge variant="warning">{t("Paused · retries automatically")}</Badge>
-                      ) : s && Number(s.retryAt ?? 0) > Date.now() / 1000 ? (
-                        <Badge variant="warning">
-                          {t("Waiting for service · retries automatically")}
-                        </Badge>
-                      ) : s &&
-                        ((ix.dailyLimit > 0 && Number(s.hitsRemaining) === 0) ||
-                          (ix.dailyGrabs > 0 && Number(s.grabsRemaining) === 0)) ? (
-                        <Badge variant="warning">{t("Personal cap reached")}</Badge>
-                      ) : null}
+                      <LiveStatusBadge
+                        s={s}
+                        dailyLimit={ix.dailyLimit}
+                        dailyGrabs={ix.dailyGrabs}
+                      />
                     </>
                   }
-                  order={
-                    <OrderButtons
-                      label={label}
-                      i={i}
-                      n={indexers.length}
-                      onMove={(d) => void move(i, d)}
-                    />
-                  }
+                  order={order}
                   handle={handle}
                   editLabel={t("Edit {name}", { name: label })}
-                  onEdit={() => open(i, ix)}
+                  onEdit={() => open(row.index, ix)}
                 />
               );
             }}
           />
         )}
       </Section>
-
-      <IdentityRulesCard
-        rules={identityRules}
-        defaultUserAgent={defaultUserAgent}
-        onOpen={() => setRulesOpen(true)}
-      />
-      <PluginSourceCards
-        classes={["indexer", "direct"]}
-        sectionTitle={t("Plugin sources")}
-        sectionDescription={t(
-          "Release indexers and direct or local folder sources contributed by enabled plugins.",
-        )}
-      />
 
       <SiteDefinitions
         cfg={cfg}
@@ -1010,6 +1123,29 @@ export function IndexerList({
           </>
         ) : null}
       </RecordDrawer>
+
+      <PluginIndexerDrawer
+        source={pluginEditing?.source ?? null}
+        enabled={pluginEditing?.enabled ?? true}
+        onEnabledChange={(enabled) => setPluginEditing((e) => (e ? { ...e, enabled } : e))}
+        plugin={pluginEditing ? pluginsById.get(pluginEditing.source.plugin) : undefined}
+        usage={(() => {
+          const usage = pluginEditing ? usageFor(pluginEditing.source) : undefined;
+          return usage ? <IndexerRequestSummary usage={usage} /> : null;
+        })()}
+        testState={(pluginEditing && tests[pluginEditing.source.id]) || { status: "idle" }}
+        onTest={() => {
+          if (!pluginEditing) return;
+          const { id, plugin } = pluginEditing.source;
+          runTest(id, () => testPluginSource(plugin));
+        }}
+        saving={saving}
+        error={error}
+        onSave={() => void savePlugin()}
+        onClose={() => {
+          if (!saving) setPluginEditing(null);
+        }}
+      />
 
       <IdentityRulesDrawer
         open={rulesOpen || rulesLinked}

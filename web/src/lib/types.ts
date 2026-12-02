@@ -54,6 +54,43 @@ export interface Indexer {
   language?: string;
 }
 
+/** Where an installed plugin's release source sits in the indexer search order. */
+export interface PluginIndexerPlacement {
+  plugin: string;
+  priority: number;
+}
+
+/**
+ * One installed plugin's release source on Sources › Indexers. It shares the
+ * owner's indexer list and search order; the plugin is its configuration.
+ */
+export interface PluginIndexerRow {
+  /** "plugin:<plugin id>", the id it has in the search order and usage reports. */
+  id: string;
+  plugin: string;
+  name: string;
+  /** Searched: the plugin is on and its streams role is on. */
+  enabled: boolean;
+  pluginEnabled: boolean;
+  /** False until the owner positions it; it is then searched after every placed row. */
+  placed: boolean;
+  priority: number;
+  /** debrid | usenet | indexer | direct; absent for a plain Stremio add-on. */
+  class?: string;
+  abilities?: string[] | null;
+  limits?: Record<string, number> | null;
+  /** Roles the owner switched off, sent back whole when one is switched. */
+  rolesOff: string[];
+  version?: string;
+}
+
+/** GET/PUT /indexer-order: the one search order over both kinds of row. */
+export interface IndexerOrder {
+  /** Owner indexer ids and plugin source ids, searched first to last. */
+  order: string[];
+  plugins: PluginIndexerRow[];
+}
+
 /** What an identity rule applies to. */
 export type IdentityTargetKind =
   "all_searches" | "indexer" | "host" | "nzb_downloads" | "torrent_downloads";
@@ -451,6 +488,8 @@ export interface EtherConfig {
     };
   };
   indexers: Indexer[] | null;
+  /** Plugin release sources placed in the indexer search order. */
+  pluginIndexers?: PluginIndexerPlacement[] | null;
   /** Client Ether presents to Newznab/Torznab indexers. */
   clientIdentity?: ClientIdentityConfig;
   indexerSites?: IndexerSitesConfig;

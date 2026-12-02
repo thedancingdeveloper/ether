@@ -61,6 +61,7 @@ import type {
   IdentityRule,
   IdentityTestResult,
   Indexer,
+  IndexerOrder,
   IndexerPreviewRequest,
   LLMModel,
   LLMProvider,
@@ -483,6 +484,9 @@ export const api = {
   setupPreset: (id: string) =>
     apiFetch<{ name: string; url: string }>(`/setup/presets/${encodeURIComponent(id)}`),
   testIndexer: (ix: Indexer) => post<TestResult>("/test/indexer", ix),
+  /** The one indexer search order: owner indexers and plugin sources together. */
+  indexerOrder: (signal?: AbortSignal) => apiFetch<IndexerOrder>("/indexer-order", { signal }),
+  saveIndexerOrder: (order: string[]) => put<IndexerOrder>("/indexer-order", { order }),
   previewIndexer: (req: IndexerPreviewRequest) => post<RequestPreview>("/indexer/preview", req),
   testIndexerIdentity: (indexerId: string, rules?: IdentityRule[]) =>
     post<IdentityTestResult>("/test/indexer-identity", {
