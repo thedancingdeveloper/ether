@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -1024,7 +1025,9 @@ const pluginSkipStep = 5000
 
 // Per-request budgets for reaching a deep page. A request that spends one
 // returns frontend.ErrPageScanBudget after storing its checkpoint; the retry
-// resumes from it, so each retry advances by at least the budget.
+// resumes from it, so each retry advances by at least the budget. They apply
+// only to requests marked with frontend.WithPageScanRetry (see
+// pluginPageBudgets).
 const (
 	// pluginSkipRowBudget is how many rows one request may pass by key alone
 	// (SkipBrowse). It is far above the deepest page a library has (21,600 is
@@ -1036,6 +1039,17 @@ const (
 	pluginFallbackRowBudget = 5_000
 )
 
+// pluginPageBudgets returns the key-only and full-row budgets for one request:
+// the bounded ones when the caller's frontend retries a spent budget, and no
+// bound otherwise, so a frontend without a retry answer keeps reaching the page
+// in one request.
+func pluginPageBudgets(ctx context.Context) (skip, fallback int) {
+	if !frontend.PageScanRetry(ctx) {
+		return math.MaxInt, math.MaxInt
+	}
+	return pluginSkipRowBudget, pluginFallbackRowBudget
+}
+
 // pluginDeepPageBudgetExhausted is the one answer for a deep page whose walk
 // spent its request budget: reached is the offset the walk checkpointed at and
 // wanted the offset the page starts at. Every budget stop goes through it so
@@ -1043,6 +1057,9 @@ const (
 // frontend.ErrPageScanBudget, which the Plex frontend answers with 503 and
 // Retry-After.
 func (s *Service) pluginDeepPageBudgetExhausted(ctx context.Context, walk string, reached, wanted int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.d.Log != nil {
 		s.d.Log.DebugContext(ctx, "deep plugin page walk spent its request budget", "walk", walk, "reached", reached, "wanted", wanted)
 	}
@@ -1299,7 +1316,7 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 		stepQ.NoTotal = true
 		stepQ.CheapTotal = false
 		skipper, _ := s.d.PluginLibraries.(PluginBrowseSkipper)
-		skipBudget := pluginSkipRowBudget
+		skipBudget, fallbackBudget := pluginPageBudgets(ctx)
 		for skipper != nil && curOffset < offset {
 			if skipBudget <= 0 {
 				return core.Page{}, s.pluginDeepPageBudgetExhausted(ctx, "skip", curOffset, offset)
@@ -1322,7 +1339,6 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 				s.pluginCursors.put(prefix, curOffset, cursor)
 			}
 		}
-		fallbackBudget := pluginFallbackRowBudget
 		for curOffset < offset {
 			if fallbackBudget <= 0 {
 				return core.Page{}, s.pluginDeepPageBudgetExhausted(ctx, "browse", curOffset, offset)
@@ -1483,7 +1499,7 @@ func (s *Service) pluginChildren(ctx context.Context, v *core.User, parent core.
 				curOffset = at
 			}
 		}
-		fallbackBudget := pluginFallbackRowBudget
+		_, fallbackBudget := pluginPageBudgets(ctx)
 		for curOffset < offset {
 			if fallbackBudget <= 0 {
 				return core.Page{}, s.pluginDeepPageBudgetExhausted(ctx, "children", curOffset, offset)

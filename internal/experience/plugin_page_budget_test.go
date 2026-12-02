@@ -72,7 +72,21 @@ func newVirtualService(t *testing.T, v *virtualLibrary) *Service {
 func readDeepPage(s *Service, offset int) (core.Page, error) {
 	lib := core.Library{ID: 7, Source: core.LibraryPlugin}
 	q := frontend.ItemQuery{Level: "album", Limit: 20, Offset: offset}
-	return s.readPluginLibraryItems(context.Background(), &core.User{ID: 5}, lib, q, nil)
+	return s.readPluginLibraryItems(frontend.WithPageScanRetry(context.Background()), &core.User{ID: 5}, lib, q, nil)
+}
+
+// A frontend that does not retry a spent budget keeps the unbounded walk:
+// the page arrives in one request, as before budgets existed.
+func TestDeepPageUnboundedWithoutRetryingFrontend(t *testing.T) {
+	const offset = 12_000
+	v := &virtualLibrary{size: 30_000, rev: 1, decline: true}
+	s := newVirtualService(t, v)
+	lib := core.Library{ID: 7, Source: core.LibraryPlugin}
+	page, err := s.readPluginLibraryItems(context.Background(), &core.User{ID: 5}, lib, frontend.ItemQuery{Level: "album", Limit: 20, Offset: offset}, nil)
+	if err != nil {
+		t.Fatalf("err = %v, want the page in one request", err)
+	}
+	wantDeepPage(t, page, offset)
 }
 
 func wantDeepPage(t *testing.T, page core.Page, offset int) {
@@ -219,7 +233,7 @@ func TestDeepPageConvergesWithinBoundedRetries(t *testing.T) {
 func TestDeepPageContextCancelStillReturnsContextError(t *testing.T) {
 	v := &virtualLibrary{size: 30_000, rev: 1, decline: true}
 	s := newVirtualService(t, v)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(frontend.WithPageScanRetry(context.Background()))
 	v.onBrowse = func() error {
 		cancel()
 		return ctx.Err()

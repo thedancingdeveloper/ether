@@ -256,6 +256,8 @@ func (s *Server) parse(next http.Handler) http.Handler {
 		}
 		ctx := withRequest(r.Context(), pr)
 		ctx = frontend.WithBrowseScope(ctx, browseScope(r, pr))
+		// Plex answers a spent deep-page budget with 503 and Retry-After.
+		ctx = frontend.WithPageScanRetry(ctx)
 		if s.plexMetaOn() {
 			ctx = frontend.WithPlexSaferRating(ctx)
 		}
