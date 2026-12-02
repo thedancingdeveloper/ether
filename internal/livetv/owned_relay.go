@@ -1191,7 +1191,7 @@ func (p *relayProducer) recover(ctx context.Context, why string) {
 	p.mu.Unlock()
 }
 
-func (s *Service) resolveSessionSource(ctx context.Context, ss *session, c Channel, src StreamSource) (raw string, rawHdrs map[string]string, hdrs http.Header, err error) {
+func (s *Service) resolveSessionSource(ctx context.Context, ss *session, c Channel, src *StreamSource) (raw string, rawHdrs map[string]string, hdrs http.Header, err error) {
 	ss.mu.Lock()
 	direct := ss.direct
 	ss.mu.Unlock()
@@ -1205,14 +1205,14 @@ func (s *Service) resolveSessionSource(ctx context.Context, ss *session, c Chann
 		}
 		return dURL, dRawHdrs, dHdrs, nil
 	}
-	raw, hdrs, err = s.ResolveStreamSource(ctx, c, src)
+	raw, hdrs, err = s.resolveStreamSource(ctx, c, src)
 	return raw, src.Headers, hdrs, err
 }
 
 func (p *relayProducer) switchSource(ctx context.Context, ss *session, c Channel, src StreamSource, probe bool) error {
 	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	raw, rawHdrs, headers, err := p.s.resolveSessionSource(sctx, ss, c, src)
+	raw, rawHdrs, headers, err := p.s.resolveSessionSource(sctx, ss, c, &src)
 	if err != nil {
 		return err
 	}

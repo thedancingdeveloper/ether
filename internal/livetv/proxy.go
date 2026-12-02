@@ -2,6 +2,7 @@ package livetv
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -78,7 +79,7 @@ func rewriteHLS(body []byte, base *url.URL, rewrite func(string) string) ([]byte
 	return []byte(strings.Join(lines, "\n")), nil
 }
 
-func (s *Service) upstreamWithHeaders(ctx context.Context, raw string, r *http.Request, headers http.Header, source string, public ...http.Header) (*http.Response, error) {
+func (s *Service) upstreamWithHeaders(ctx context.Context, raw string, r *http.Request, headers http.Header, source string, policy streamURLPolicy, public ...http.Header) (*http.Response, error) {
 	originURL, err := url.Parse(source)
 	if err != nil {
 		return nil, err
@@ -86,6 +87,7 @@ func (s *Service) upstreamWithHeaders(ctx context.Context, raw string, r *http.R
 	origin := relayOrigin(originURL)
 	client := *s.o.HTTPClient
 	scopeInputRedirects(&client, origin, headers, defaultUserAgent(), public...)
+	s.applyStreamURLPolicy(&client, policy)
 	var last error
 	for attempt := 0; attempt < 3; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
@@ -112,6 +114,9 @@ func (s *Service) upstreamWithHeaders(ctx context.Context, raw string, r *http.R
 		}
 		if res != nil {
 			res.Body.Close()
+		}
+		if errors.Is(err, errStreamDestination) {
+			return nil, Diagnose("upstream_headers", err)
 		}
 		last = err
 		if last == nil {

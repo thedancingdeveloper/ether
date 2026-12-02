@@ -107,6 +107,7 @@ type playSession struct {
 	position                         time.Duration
 	cursor                           uint64
 	lastPlanEvent                    time.Time
+	lastObservationWarning           time.Time
 	events                           []object
 	signal                           chan struct{}
 	stream                           context.CancelFunc
@@ -340,7 +341,7 @@ func (i *instance) playback(w http.ResponseWriter, r *http.Request) {
 				i.failFor(w, v, e, r)
 				return
 			}
-			detail := frontend.DiagnoseLiveTV("tune", e)
+			detail := frontend.DiagnoseLiveTV("tune", e, r.Header.Get("Accept-Language"))
 			send(w, 503, object{"error": object{"class": "source", "code": detail.Code, "message": detail.Message, "retry": object{"allowed": false}}})
 		} else {
 			i.failFor(w, v, e, r)
@@ -502,9 +503,10 @@ func (i *instance) playback(w http.ResponseWriter, r *http.Request) {
 		alignUnobservedLivePosition(ps)
 	}
 	if b.TitleID != "" {
-		ps.versionsCold = i.attachPlaybackVersions(r.Context(), v, dev, item, declared.Client, planActiveVersion(plan), p)
+		ps.versionsCold = i.attachPlaybackVersions(r.Context(), v, dev, item, declared.Client, ps.active, p)
 	}
 	i.refreshInitialTrickplay(r.Context(), i.access(r, v), s.ID, ps)
+	ps.updatePlaybackReleaseName()
 	i.registerPlaySession(ps)
 	send(w, 200, p)
 	i.watchSession(v, dev, s.ID, scope, ps)
@@ -582,12 +584,24 @@ func (s *playSession) snapshot() object {
 }
 func (s *playSession) revisePlan() {
 	s.updateServerHandoff()
+	s.updatePlaybackReleaseName()
 	s.revision++
 	s.plan["revision"] = s.revision
 	s.plan["sourceGeneration"] = s.source
 	s.plan["seekGeneration"] = s.seek
 	s.plan["positionSeconds"] = s.position.Seconds()
 	s.updateBehindLive()
+}
+
+func (s *playSession) updatePlaybackReleaseName() {
+	paths, _ := s.plan["paths"].([]object)
+	for _, path := range paths {
+		if path["id"] == s.plan["selectedPathId"] && s.active.releaseName != "" {
+			path["releaseName"] = s.active.releaseName
+		} else {
+			delete(path, "releaseName")
+		}
+	}
 }
 
 func (s *playSession) publish(kind string) {
@@ -1205,7 +1219,7 @@ func (i *instance) command(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.item != 0 {
 			item, caps, dev := s.item, s.declaredCaps, requestDevice(r)
-			active := planActiveVersion(plan)
+			active := s.active
 			versionPlan := object{}
 			cold := false
 			if !s.port(w, func() {
@@ -1339,12 +1353,10 @@ func (i *instance) observe(w http.ResponseWriter, r *http.Request) {
 	}
 	var b struct {
 		SourceGeneration, SeekGeneration, Sequence uint64
-		PositionSeconds                            float64
+		PositionSeconds                            *float64
 		ThroughputBps                              json.RawMessage
 		State, SelectedPathID                      string
-		AudioTrackID                               *string
-		SubtitleTrackID                            json.RawMessage
-		Error                                      *struct{ Class, Message string }
+		AudioTrackID, SubtitleTrackID, Error       json.RawMessage
 	}
 	if body(r, &b) != nil {
 		problem(w, 400, "request", "invalid_request")
@@ -1367,8 +1379,12 @@ func (i *instance) observe(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, object{"accepted": true})
 		return
 	}
-	pos, ok := seconds(b.PositionSeconds)
-	if !ok || b.SelectedPathID != s.plan["selectedPathId"] {
+	if b.PositionSeconds == nil || b.SelectedPathID != s.plan["selectedPathId"] {
+		problem(w, 400, "request", "invalid_observation")
+		return
+	}
+	pos, ok := seconds(*b.PositionSeconds)
+	if !ok || pos < 0 {
 		problem(w, 400, "request", "invalid_observation")
 		return
 	}
@@ -1378,44 +1394,52 @@ func (i *instance) observe(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "request", "invalid_state")
 		return
 	}
+	var discarded []string
 	var throughput float64
 	if len(b.ThroughputBps) > 0 {
 		if json.Unmarshal(b.ThroughputBps, &throughput) != nil || !frontend.ValidClientThroughput(throughput) {
-			problem(w, 400, "request", "invalid_observation")
-			return
+			throughput = 0
+			discarded = append(discarded, "throughputBps")
 		}
 	}
 	var audioIndex, subtitleIndex *int
-	if b.AudioTrackID != nil {
-		n, ok := offeredTrack(s.plan, "audioTracks", *b.AudioTrackID)
-		if !ok {
-			problem(w, 400, "request", "invalid_audio_track")
-			return
+	if len(b.AudioTrackID) > 0 && string(b.AudioTrackID) != "null" {
+		var id string
+		if err := json.Unmarshal(b.AudioTrackID, &id); err != nil {
+			discarded = append(discarded, "audioTrackId")
+		} else if n, offered := offeredTrack(s.plan, "audioTracks", id); offered && id == s.plan["selectedAudioTrackId"] {
+			audioIndex = &n
+		} else {
+			discarded = append(discarded, "audioTrackId")
 		}
-		if b.AudioTrackID != nil && *b.AudioTrackID != s.plan["selectedAudioTrackId"] {
-			problem(w, 409, "conflict", "track_command_required")
-			return
-		}
-		audioIndex = &n
 	}
 	var subtitleID any
 	if len(b.SubtitleTrackID) > 0 {
-		n := -1
-		if string(b.SubtitleTrackID) != "null" {
+		if string(b.SubtitleTrackID) == "null" {
+			off := -1
+			subtitleIndex = &off
+		} else {
 			var id string
-			if json.Unmarshal(b.SubtitleTrackID, &id) != nil {
-				problem(w, 400, "request", "invalid_subtitle_track")
-				return
+			if err := json.Unmarshal(b.SubtitleTrackID, &id); err != nil {
+				discarded = append(discarded, "subtitleTrackId")
+			} else if n, offered := offeredTrack(s.plan, "subtitleTracks", id); offered {
+				subtitleIndex, subtitleID = &n, id
+			} else {
+				discarded = append(discarded, "subtitleTrackId")
 			}
-			var ok bool
-			n, ok = offeredTrack(s.plan, "subtitleTracks", id)
-			if !ok {
-				problem(w, 400, "request", "invalid_subtitle_track")
-				return
-			}
-			subtitleID = id
 		}
-		subtitleIndex = &n
+	}
+	var clientError *struct{ Class, Message string }
+	if len(b.Error) > 0 {
+		if err := json.Unmarshal(b.Error, &clientError); err != nil ||
+			clientError != nil && clientError.Class != "source" && clientError.Class != "decoder" && clientError.Class != "transient" {
+			clientError = nil
+			discarded = append(discarded, "error")
+		}
+	}
+	if now := time.Now(); len(discarded) > 0 && now.Sub(s.lastObservationWarning) >= time.Minute {
+		s.lastObservationWarning = now
+		slog.WarnContext(r.Context(), "vela observation discarded invalid optional fields", "session", s.id, "fields", discarded)
 	}
 	archive := s.archive != nil
 	saveInfo, save := s.catchUpToSave(b.State, i.catchUpNow())
@@ -1443,22 +1467,18 @@ func (i *instance) observe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if b.Error != nil {
-		switch b.Error.Class {
-		case "source", "decoder", "transient":
-			// Keep correlation without retaining arbitrary client text containing URLs.
-			digest := sha256.Sum256([]byte(b.Error.Message))
-			s.clientErrors = append(s.clientErrors, object{"at": time.Now().UTC(), "sourceGeneration": s.source, "seekGeneration": s.seek, "class": b.Error.Class, "messageHash": fmt.Sprintf("%x", digest), "positionSeconds": pos.Seconds()})
-			if len(s.clientErrors) > 8 {
-				s.clientErrors = s.clientErrors[len(s.clientErrors)-8:]
-			}
+	if clientError != nil {
+		// Keep correlation without retaining arbitrary client text containing URLs.
+		digest := sha256.Sum256([]byte(clientError.Message))
+		s.clientErrors = append(s.clientErrors, object{"at": time.Now().UTC(), "sourceGeneration": s.source, "seekGeneration": s.seek, "class": clientError.Class, "messageHash": fmt.Sprintf("%x", digest), "positionSeconds": pos.Seconds()})
+		if len(s.clientErrors) > 8 {
+			s.clientErrors = s.clientErrors[len(s.clientErrors)-8:]
 		}
 	}
 	// Decoder failures can arrive before delivery has produced enough samples
 	// to diagnose throughput. Use the same handoff, preserving source and seek
 	// fencing, when the player reports a startup stall.
-	playerFailed := b.Error != nil && (b.Error.Class == "decoder" ||
-		(b.Error.Class == "source" || b.Error.Class == "transient") && strings.HasPrefix(b.Error.Message, "Core startup made no "))
+	playerFailed := clientError != nil && (clientError.Class == "decoder" || strings.HasPrefix(clientError.Message, "Core startup made no "))
 	s.observeDirectDelivery(time.Now(), b.State, pos, throughput)
 	s.sequence = b.Sequence
 	s.observedSource = s.source
@@ -1468,17 +1488,14 @@ func (i *instance) observe(w http.ResponseWriter, r *http.Request) {
 		if !s.observedAt.IsZero() {
 			attrs = append(attrs, "after", time.Since(s.observedAt).Round(time.Millisecond))
 		}
-		if b.Error != nil {
-			attrs = append(attrs, "errorClass", b.Error.Class)
+		if clientError != nil {
+			attrs = append(attrs, "errorClass", clientError.Class)
 		}
 		slog.Info("vela player state", attrs...)
 		s.observedState, s.observedAt = b.State, time.Now()
 	}
-	if b.AudioTrackID != nil {
-		s.plan["selectedAudioTrackId"] = *b.AudioTrackID
-	}
-	tracksChanged := len(b.SubtitleTrackID) > 0 && s.plan["selectedSubtitleTrackId"] != subtitleID
-	if len(b.SubtitleTrackID) > 0 {
+	tracksChanged := subtitleIndex != nil && s.plan["selectedSubtitleTrackId"] != subtitleID
+	if subtitleIndex != nil {
 		s.plan["selectedSubtitleTrackId"] = subtitleID
 	}
 	if b.State == "ended" {

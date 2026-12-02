@@ -18,6 +18,7 @@ func init() {
 		func(stage string, err error) frontend.LiveTVTuneDiagnosis {
 			d := Diagnose(stage, err)
 			return frontend.LiveTVTuneDiagnosis{
+				BlockedHost:    d.BlockedHost,
 				Code:           d.Code,
 				Stage:          d.Stage,
 				UpstreamStatus: d.UpstreamStatus,
@@ -53,6 +54,7 @@ func ToFrontendChannel(c Channel) frontend.LiveTVChannel {
 		ID:            c.ID,
 		Number:        c.Number,
 		Name:          c.Name,
+		Health:        c.Health,
 		Kind:          c.Kind,
 		Enabled:       c.Enabled,
 		Logo:          c.Logo,

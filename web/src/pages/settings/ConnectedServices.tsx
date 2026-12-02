@@ -511,6 +511,8 @@ export function ConnectedServices({
   const cfg = config.data;
   const sources = useAsync(metadataSources, []);
   const tmdb = sources.data?.find((source) => source.id === "tmdb");
+  const tvdbFromEnvironment =
+    sources.data?.find((source) => source.id === "tvdb")?.keySource === "environment";
   // i18n: memo holds no copy — only stable config keys and stored values.
   const stored = useMemo(() => {
     if (!cfg) return null;
@@ -971,6 +973,8 @@ export function ConnectedServices({
               posterCards={posterCards}
               posterSavedNote={posterSavedNote}
               tmdbBundled={tmdb?.keySource === "built-in"}
+              tmdbFromEnvironment={tmdb?.keySource === "environment"}
+              tvdbFromEnvironment={tvdbFromEnvironment}
               onMetadataSave={(patch) =>
                 enqueue(async () => {
                   const res = await api.putSection("catalog", patch);
@@ -1184,10 +1188,15 @@ function ServiceOverview({
   posterCards,
   posterSavedNote,
   tmdbBundled,
+  tmdbFromEnvironment,
+  tvdbFromEnvironment = false,
   onMetadataSave,
   onRatingsSetup,
 }: {
   tmdbBundled: boolean;
+  tmdbFromEnvironment: boolean;
+  /** ETHER_TVDB_API_KEY sets the TheTVDB key. */
+  tvdbFromEnvironment?: boolean;
   onMetadataSave: (patch: Record<string, string | boolean>) => Promise<void>;
   onRatingsSetup: (next: boolean) => void;
   posterCards: ReactNode;
@@ -1248,10 +1257,11 @@ function ServiceOverview({
             source={source}
             storedKey={String(stored?.catalog?.[builtinMetadataSources[source].key] ?? "")}
             bundled={source === "tmdb" && tmdbBundled}
+            fromEnvironment={source === "tmdb" ? tmdbFromEnvironment : tvdbFromEnvironment}
             enabled={
               source === "tmdb"
                 ? stored?.catalog?.tmdbDisabled !== true
-                : secretConfigured(stored?.catalog?.tvdbKey)
+                : tvdbFromEnvironment || secretConfigured(stored?.catalog?.tvdbKey)
             }
             onSetEnabled={async (enabled) => {
               await onMetadataSave(

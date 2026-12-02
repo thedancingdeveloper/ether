@@ -91,6 +91,10 @@ func (a *App) buildAdmin() http.Handler {
 		Version:          a.opts.Version,
 		PlexAuth:         &plexAuth{app: a, pins: map[string]*plextv.PIN{}},
 		SignIn:           &plexSignIn{app: a, pins: map[string]*plextv.PIN{}},
+		PlexOwnerConfigured: func() bool {
+			viewer := a.users.ActivePlexUserByPlexID(a.users.OwnerPlexID())
+			return viewer != nil && viewer.IsOwner
+		},
 		ResolveOwnerToken: func(ctx context.Context, token string) (*core.User, error) {
 			if auth.IsOwnerSession(token) {
 				return a.users.OwnerSession(ctx, token)
@@ -183,13 +187,7 @@ func (a *App) buildAdmin() http.Handler {
 			}
 			return r
 		},
-		CatalogStatus: func(ctx context.Context) any {
-			s, err := a.catalog.Stats(ctx)
-			if err != nil {
-				return map[string]string{"error": err.Error()}
-			}
-			return s
-		},
+		CatalogStatus:      a.catalogStatus,
 		PauseTierMigration: a.catalog.SetTierMigrationPaused,
 		StartCatalogSync: func(ctx context.Context) error {
 			return a.catalog.StartFullSync(ctx, a.catalogJobs)
@@ -366,6 +364,7 @@ func (a *App) buildAdmin() http.Handler {
 			})
 		}
 	}
+	a.startCatalogStatus()
 	return catalogueDeadline("console", sourceOwnerContext(h))
 }
 

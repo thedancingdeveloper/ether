@@ -29,7 +29,7 @@ const APIVersion = "1.2.3"
 // /media/providers (providers=true, which omits a few, as PMS does).
 // allowSync is the viewer's own download permission: Plex Web's
 // showSyncDownload gate reads server.allowSync for library providers.
-func (s *Server) serverInfoAttrs(providers bool, viewer *frontend.User) []model.Attr {
+func (s *Server) serverInfoAttrs(ctx context.Context, providers bool, viewer *frontend.User) []model.Attr {
 	id := s.identity()
 	c := s.cfg()
 	signIn, mapping := "none", "unknown"
@@ -55,7 +55,7 @@ func (s *Server) serverInfoAttrs(providers bool, viewer *frontend.User) []model.
 		model.A("allowMediaDeletion", false),
 		model.A("allowSharing", true),
 		model.A("allowSync", s.downloadsAllowed(viewer)),
-		model.A("allowTuners", s.liveTVEnabled()),
+		model.A("allowTuners", s.liveTVEnabled() && s.svc().liveTV.VisibleTo(ctx, viewer)),
 		model.A("apiVersion", APIVersion),
 		model.A("backgroundProcessing", false),
 		model.A("certificate", c.Plex.CertFile != ""),
@@ -122,7 +122,7 @@ var rootDirectories = []string{
 }
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
-	mc := &model.MediaContainer{Extra: s.serverInfoAttrs(false, FromContext(r.Context()).User)}
+	mc := &model.MediaContainer{Extra: s.serverInfoAttrs(r.Context(), false, FromContext(r.Context()).User)}
 	for _, d := range rootDirectories {
 		mc.Directory = append(mc.Directory, model.Directory{Count: 1, Key: d, Title: d})
 	}
@@ -284,7 +284,7 @@ func (s *Server) handleProviders(w http.ResponseWriter, r *http.Request) {
 	if s.downloadsAllowed(u) {
 		provider.Feature = append(provider.Feature, downloadSubscribeFeature)
 	}
-	mc := &model.MediaContainer{Size: 1, Extra: s.serverInfoAttrs(true, u), MediaProvider: []model.MediaProvider{provider}}
+	mc := &model.MediaContainer{Size: 1, Extra: s.serverInfoAttrs(r.Context(), true, u), MediaProvider: []model.MediaProvider{provider}}
 	if p := s.liveTVProvider(r.Context(), FromContext(r.Context()).User); p != nil {
 		mc.MediaProvider = append(mc.MediaProvider, *p)
 		mc.Size++

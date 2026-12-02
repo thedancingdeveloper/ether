@@ -37,6 +37,9 @@ func (h *host) requireWritableToolContext(ctx context.Context) error {
 }
 
 func (h *host) record(ctx context.Context) (Record, Grants, error) {
+	if h.m.settingsQuarantined(h.plugin) {
+		return Record{}, Grants{}, ErrDisabled
+	}
 	return h.m.store.hostAccess(ctx, h.plugin)
 }
 
@@ -200,7 +203,7 @@ func (h *host) SecretSet(ctx context.Context, name, value string, ttlSec int64) 
 	if err != nil {
 		return err
 	}
-	if secretFieldNames(row.Schema)[name] || row.Secrets[name] != "" {
+	if secretFieldNames(row.Schema, nil)[name] || row.Secrets[name] != "" {
 		return fmt.Errorf("%w: secret %s is owner-configured and cannot be modified by the plugin", ErrPermissionDenied, name)
 	}
 	if value == "" {
@@ -243,7 +246,7 @@ func (h *host) SecretDelete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if secretFieldNames(row.Schema)[name] || row.Secrets[name] != "" {
+	if secretFieldNames(row.Schema, nil)[name] || row.Secrets[name] != "" {
 		return fmt.Errorf("%w: secret %s is owner-configured and cannot be modified by the plugin", ErrPermissionDenied, name)
 	}
 	return h.m.store.deleteDerivedSecret(ctx, h.plugin, name)
@@ -289,6 +292,57 @@ func (m *Manager) AllowNetworkHost(ctx context.Context, pluginID, hostName strin
 	}
 	h.noteDenied("network")
 	return false
+}
+
+type liveStreamNetworkError struct {
+	Host string
+}
+
+func (e *liveStreamNetworkError) BlockedHost() string { return e.Host }
+func (e *liveStreamNetworkError) Error() string       { return ErrPermissionDenied.Error() }
+func (e *liveStreamNetworkError) Unwrap() error       { return ErrPermissionDenied }
+
+// AuthorizeLiveStreamURL checks current grants for each plugin playback request.
+func (m *Manager) AuthorizeLiveStreamURL(ctx context.Context, pluginID string, u *url.URL) (context.Context, bool, error) {
+	h := &host{m: m, plugin: pluginID}
+	r, g, err := h.record(ctx)
+	if err != nil {
+		return ctx, false, err
+	}
+	if u == nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		m.CheckIndexerNetwork(u.Hostname()) != nil {
+		return ctx, false, ErrPermissionDenied
+	}
+	blocked := &liveStreamNetworkError{Host: u.Hostname()}
+	if g.revoked("network") {
+		h.noteDenied("network")
+		return ctx, false, blocked
+	}
+	ctx = safefetch.WithTrustedOriginFor(ctx, "", u.String())
+	if r.Manifest.IsStremioOnly() {
+		if r.SourceKind != "url" || r.SourceURL == "" {
+			return ctx, false, ErrPermissionDenied
+		}
+		ctx = safefetch.WithTrustedHosts(ctx, nil)
+		if g.LAN {
+			ctx = safefetch.WithTrustedOriginFor(ctx, r.SourceURL, u.String())
+		}
+		return ctx, true, nil
+	}
+	operator := DeclaresOperatorHosts(r.Manifest)
+	if networkAllowedURL(r.Manifest.Ether.Permissions.Network, u) || g.allowsLocalURL(u) ||
+		(operator && g.allowsOperatorURL(u)) {
+		return safefetch.WithTrustedHosts(ctx, trustedFetchHosts(r.Manifest, g)), true, nil
+	}
+	switch {
+	case operator:
+		m.noteBlockedOperatorHost(ctx, pluginID, urlHostPortDisplay(u))
+	case IsLocalNetworkHost(u.Hostname()):
+		m.noteBlockedLocalHost(ctx, pluginID, urlHostPortDisplay(u))
+	default:
+		h.noteDenied("network")
+	}
+	return ctx, false, blocked
 }
 
 // hostAllowed matches a host against the manifest network list.

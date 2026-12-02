@@ -274,7 +274,7 @@ func TestVelaVersionsEndpointAndChoiceClearing(t *testing.T) {
 				Edition: "Director's Cut",
 				Release: frontend.Release{
 					ID: "rel-dv-remux", Size: 58 << 30,
-					Name: "/mnt/media/The.Matrix.1999.2160p.REMUX.DV.TrueHD.7.1.Atmos-SECRETGRP.mkv",
+					Name: "/mnt/media/The.Matrix.1999.2160p.REMUX.DV.TrueHD.7.1.Atmos-SECRETGRP.mkv", Protocol: "local",
 					Info: frontend.ReleaseInfo{
 						Height: 2160, Source: frontend.Source("remux"), VideoCodec: "hevc",
 						DolbyVision: true, AudioCodec: "truehd", Atmos: true, Channels: "7.1", Group: "SECRETGRP",
@@ -294,7 +294,8 @@ func TestVelaVersionsEndpointAndChoiceClearing(t *testing.T) {
 				ID: "slot:alt1", Pinned: true, Availability: frontend.VersionCached,
 				Release: frontend.Release{
 					ID: "rel-1080p-webdl", Size: 7 << 30,
-					Name: "The.Matrix.1999.1080p.WEB-DL.DDP5.1.Atmos.H.264-OTHERGRP",
+					Name:   "The.Matrix.1999.1080p.WEB-DL.DDP5.1.Atmos.H.264-OTHERGRP",
+					NZBURL: "https://example.invalid/download?token=fixture-access-key",
 					Info: frontend.ReleaseInfo{
 						Height: 1080, Source: frontend.Source("webdl"), VideoCodec: "h264",
 						AudioCodec: "eac3", Atmos: true, Channels: "5.1", Group: "OTHERGRP",
@@ -324,16 +325,16 @@ func TestVelaVersionsEndpointAndChoiceClearing(t *testing.T) {
 	}
 
 	// 2. GET /vela/v0/titles/{id}/versions returns clean human labels, probed audio,
-	// remembered + pinned badges, and ZERO raw release names/groups/paths!
+	// remembered + pinned badges, and display names without access details.
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, velaReq("GET", "/vela/v0/titles/"+movieGUID+"/versions", ""))
 	if w.Code != 200 {
 		t.Fatalf("GET versions %d: %s", w.Code, w.Body.String())
 	}
 	rawBody := w.Body.String()
-	for _, forbidden := range []string{"SECRETGRP", "OTHERGRP", "/mnt/media", ".mkv", "slot:auto", "rel-dv-remux"} {
+	for _, forbidden := range []string{"/mnt/media", "example.invalid", "fixture-access-key", "slot:auto", "rel-dv-remux"} {
 		if strings.Contains(rawBody, forbidden) {
-			t.Fatalf("versions response leaked raw token %q in %s", forbidden, rawBody)
+			t.Error("versions response exposed internal source details")
 		}
 	}
 	var listResp struct {
@@ -347,6 +348,7 @@ func TestVelaVersionsEndpointAndChoiceClearing(t *testing.T) {
 		Versions []struct {
 			ID           string   `json:"id"`
 			Label        string   `json:"label"`
+			ReleaseName  string   `json:"releaseName"`
 			Recommended  bool     `json:"recommended"`
 			Remembered   bool     `json:"remembered"`
 			Pinned       bool     `json:"pinned"`
@@ -393,6 +395,11 @@ func TestVelaVersionsEndpointAndChoiceClearing(t *testing.T) {
 	v1 := listResp.Versions[1]
 	if v1.ID != hAlt || !v1.Pinned || v1.Remembered || v1.Availability != "cached" {
 		t.Fatalf("v1 = %+v", v1)
+	}
+	if v0.ReleaseName != "The.Matrix.1999.2160p.REMUX.DV.TrueHD.7.1.Atmos-SECRETGRP.mkv" ||
+		v1.ReleaseName != "The.Matrix.1999.1080p.WEB-DL.DDP5.1.Atmos.H.264-OTHERGRP" ||
+		strings.Contains(v0.Label, "SECRETGRP") || strings.Contains(v1.Label, "OTHERGRP") {
+		t.Error("release names and version labels differ from their display contracts")
 	}
 	if editions.searches != 0 {
 		t.Fatalf("GET /versions triggered %d RefillSearchCache calls, want 0", editions.searches)
@@ -686,9 +693,9 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 	h4K := "22222222-2222-4222-8222-222222222222"
 	h1080 := "33333333-3333-4333-8333-333333333333"
 	h720 := "44444444-4444-4444-8444-444444444444"
-	rel4K := frontend.Release{ID: "rel-4k", Info: frontend.ReleaseInfo{Height: 2160, Source: frontend.Source("remux"), VideoCodec: "hevc"}}
-	rel1080 := frontend.Release{ID: "rel-1080", Info: frontend.ReleaseInfo{Height: 1080, Source: frontend.Source("webdl"), VideoCodec: "hevc"}}
-	rel720 := frontend.Release{ID: "rel-720", Info: frontend.ReleaseInfo{Height: 720, Source: frontend.Source("webdl"), VideoCodec: "h264"}}
+	rel4K := frontend.Release{ID: "rel-4k", Name: "Example.2160p.REMUX", Info: frontend.ReleaseInfo{Height: 2160, Source: frontend.Source("remux"), VideoCodec: "hevc"}}
+	rel1080 := frontend.Release{ID: "rel-1080", Name: "/srv/media/example/versions/Example.1080p.mkv", Protocol: "local", Info: frontend.ReleaseInfo{Height: 1080, Source: frontend.Source("webdl"), VideoCodec: "hevc"}}
+	rel720 := frontend.Release{ID: "rel-720", Name: "Plugin source: 720p", Info: frontend.ReleaseInfo{Height: 720, Source: frontend.Source("webdl"), VideoCodec: "h264"}}
 	editions := &versionsEditionsFake{slots: []frontend.ReleaseVariant{
 		{ID: frontend.KindAutoVersionID, Label: "Auto · 4K Remux", Auto: true, Availability: frontend.VersionCached, Release: rel4K},
 		{ID: rel4K.ID, Availability: frontend.VersionCached, Release: rel4K},
@@ -705,7 +712,7 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 			Media:      frontend.MediaInfo{Container: "mkv", Duration: 2 * time.Hour, Streams: []frontend.StreamInfo{{Index: 0, Type: "video", Codec: "hevc", Width: 1920, Height: 1080}, {Index: 1, Type: "audio", Codec: "eac3", Channels: 6, Language: "eng", Default: true}}},
 			Decision:   frontend.Decision{Kind: frontend.DecisionDirectPlay, AudioStream: 1, SubtitleStream: -1, Reason: "direct_play"},
 			DirectPlay: true, DirectStream: true, HLS: true, ETag: "etag-1",
-			ReleaseID: rel1080.ID,
+			ReleaseID: rel1080.ID, ReleaseName: "Example.1080p.mkv",
 		}, nil
 	}
 	db := openVelaTestReplayDB(t)
@@ -736,6 +743,8 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 		PlayingVersionID  *string  `json:"playingVersionId"`
 		PlayingLabel      string   `json:"playingLabel"`
 		Versions          []object `json:"versions"`
+		Paths             []object `json:"paths"`
+		SelectedPathID    string   `json:"selectedPathId"`
 	}
 
 	// Outside a session: Auto plus an explicit, selectable 4K row.
@@ -751,6 +760,9 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 	if list.Versions[0]["label"] != "Auto (best available)" || list.PlayingVersionID != nil || list.PlayingLabel != "" {
 		t.Fatalf("idle Auto label = %v playing=%v/%q", list.Versions[0]["label"], list.PlayingVersionID, list.PlayingLabel)
 	}
+	if list.Versions[1]["releaseName"] != rel4K.Name || list.Versions[2]["releaseName"] != "Example.1080p.mkv" || list.Versions[3]["releaseName"] != rel720.Name {
+		t.Fatal("version release names differ from the source display names")
+	}
 
 	// Auto fell back at open: selected stays Auto, playing names 1080p.
 	w = httptest.NewRecorder()
@@ -764,6 +776,9 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 	}
 	if label, _ := plan.Versions[0]["label"].(string); label != "Auto · now "+plan.PlayingLabel || plan.Versions[0]["resolution"] != "1080p" {
 		t.Fatalf("playing Auto row = %+v", plan.Versions[0])
+	}
+	if plan.Versions[0]["releaseName"] != "Example.1080p.mkv" || selectedPlaybackPath(object{"selectedPathId": plan.SelectedPathID}, plan.Paths)["releaseName"] != "Example.1080p.mkv" {
+		t.Fatal("Auto and the selected playback path must name the admitted source")
 	}
 
 	// A mid-stream failover to 720p moves playing on the next snapshot.
@@ -781,5 +796,36 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 	}
 	if snap.Plan.SelectedVersionID != hAuto || snap.Plan.PlayingVersionID == nil || *snap.Plan.PlayingVersionID != h720 || !strings.HasPrefix(snap.Plan.PlayingLabel, "720p") || snap.Plan.Revision <= plan.Revision {
 		t.Fatalf("after failover selected=%q playing=%v/%q revision %d->%d", snap.Plan.SelectedVersionID, snap.Plan.PlayingVersionID, snap.Plan.PlayingLabel, plan.Revision, snap.Plan.Revision)
+	}
+	if selectedPlaybackPath(object{"selectedPathId": snap.Plan.SelectedPathID}, snap.Plan.Paths)["releaseName"] != rel720.Name {
+		t.Fatal("selected playback path must name the replacement source")
+	}
+}
+
+func TestVersionItemReleaseNameOmitsSourceLocators(t *testing.T) {
+	for _, name := range []string{
+		"https://example.invalid/play/opaque",
+		"//example.invalid/play/opaque",
+		"/play/video.mkv?token=opaque/path",
+		"https%3a%2f%2fexample.invalid%2fopaque",
+		"magnet:?xt=opaque",
+		"token=opaque",
+		"",
+	} {
+		rel := frontend.Release{ID: "plugin-source", Name: name, StreamURL: "https://example.invalid/opaque"}
+		if _, ok := formatVersionItem("handle", frontend.ReleaseVariant{Release: rel})["releaseName"]; ok {
+			t.Error("version exposed a name for an unnamed or locator-shaped plugin source")
+		}
+	}
+	unnamed := frontend.Release{ID: "unnamed-plugin", Name: "Generated title", DisplayName: new("")}
+	if _, ok := formatVersionItem("handle", frontend.ReleaseVariant{Release: unnamed})["releaseName"]; ok {
+		t.Fatal("version exposed a synthetic source title")
+	}
+	folder := frontend.Release{
+		ID: "folder-source", Protocol: "direct", Name: "Custom ranking title",
+		GUID: `plugin:folders:file:C:\media\deep\Example.mkv`,
+	}
+	if formatVersionItem("handle", frontend.ReleaseVariant{Release: folder})["releaseName"] != "Example.mkv" {
+		t.Fatal("folder release must show the actual file basename")
 	}
 }

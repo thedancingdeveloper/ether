@@ -91,6 +91,7 @@ type FilterGroup struct {
 	LastViewedBefore int64         `json:"lastViewedBefore,omitempty"`
 	OnWatchlist      *bool         `json:"onWatchlist,omitempty"`
 	Watchlist        *bool         `json:"watchlist,omitempty"`
+	RatingAtLeast    *float64      `json:"ratingAtLeast,omitempty"`
 	Favorite         *bool         `json:"favorite,omitempty"`
 	Watched          *bool         `json:"watched,omitempty"`
 	Unwatched        *bool         `json:"unwatched,omitempty"`
@@ -730,7 +731,7 @@ type Indexer interface {
 }
 
 type ResolveRequest struct {
-	// ClientDeliveryBudgetKbps is an advisory measured last-mile budget, set by the resolver.
+	// ClientDeliveryBudgetKbps is an advisory last-mile budget based on recent device stalls and measurements.
 	ClientDeliveryBudgetKbps int
 	// PreferVideoCodec softly preserves the representation family during background replacement.
 	PreferVideoCodec string
@@ -934,6 +935,11 @@ type ResolvedMemberSource interface {
 // on the decoded member.
 type CompressedZipMemberSource interface {
 	CompressedZipMember() (name string, method uint16, uncompressedSize int64, expectedCRC32 uint32)
+}
+
+// NZBProbeOpener opens an NZB at background priority for bounded metadata reads.
+type NZBProbeOpener interface {
+	OpenForProbe(ctx context.Context, releaseID string, nzbData []byte) (MediaSource, error)
 }
 
 type Engine interface {

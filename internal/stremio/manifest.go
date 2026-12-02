@@ -158,13 +158,17 @@ var ErrConfigurationRequired = errors.New("the add-on must be configured first: 
 // Extras returns the catalog's extras in the current form, folding in the
 // older extraSupported/extraRequired lists.
 func (c Catalog) Extras() []Extra {
-	out := append([]Extra(nil), c.Extra...)
+	var out []Extra
 	have := map[string]int{}
-	for i, e := range out {
-		have[e.Name] = i
+	for _, e := range c.Extra {
+		if strings.TrimSpace(e.Name) == "" {
+			continue
+		}
+		have[e.Name] = len(out)
+		out = append(out, e)
 	}
 	for _, name := range c.ExtraSupported {
-		if _, ok := have[name]; !ok && name != "" {
+		if _, ok := have[name]; !ok && strings.TrimSpace(name) != "" {
 			have[name] = len(out)
 			out = append(out, Extra{Name: name})
 		}
@@ -172,7 +176,7 @@ func (c Catalog) Extras() []Extra {
 	for _, name := range c.ExtraRequired {
 		if i, ok := have[name]; ok {
 			out[i].IsRequired = true
-		} else if name != "" {
+		} else if strings.TrimSpace(name) != "" {
 			have[name] = len(out)
 			out = append(out, Extra{Name: name, IsRequired: true})
 		}

@@ -70,3 +70,29 @@ func TestProxyDeliversNonJSONBodyAsBase64(t *testing.T) {
 		t.Fatalf("JSON bodyBase64 decoded to %q err=%v", raw, err)
 	}
 }
+
+func TestAdapterDocumentResponseHeaders(t *testing.T) {
+	const body = "<p>Adapter document</p>"
+	resp := plugins.Response{
+		Headers: map[string]string{
+			"Content-Type":            "text/html",
+			"Content-Security-Policy": "sandbox allow-same-origin",
+			"X-Content-Type-Options":  "none",
+		},
+		Body: []byte(body),
+	}
+	for name, write := range map[string]func(http.ResponseWriter){
+		"buffered": func(w http.ResponseWriter) { writeResponse(w, resp) },
+		"streamed": func(w http.ResponseWriter) { writeStream(w, resp, strings.NewReader(body)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			write(rec)
+			headers := rec.Result().Header
+			if rec.Code != http.StatusOK || rec.Body.String() != body || headers.Get("Content-Type") != "text/html" ||
+				headers.Get("Content-Security-Policy") != "sandbox" || headers.Get("X-Content-Type-Options") != "nosniff" {
+				t.Fatalf("adapter response = %d %v %q", rec.Code, headers, rec.Body.String())
+			}
+		})
+	}
+}

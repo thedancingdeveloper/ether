@@ -56,13 +56,37 @@ certified yet. Emby for TV 2.0.9 on Apple TV is unsupported: it
 requests server-hosted Emby Web assets, which Ether does not ship, and reports
 that the server needs updating. For Apple TV, try Infuse or Swiftfin with
 Ether; their feature support remains subject to the test matrix above.
-Emby's own app restrictions still apply. Its [Premiere feature matrix](https://support.emby.media/support/articles/Premiere-Feature-Matrix.html)
-lists full playback in the iOS and Android mobile apps as requiring an App
-Unlock or Premiere; Windows, Linux, macOS and game-console apps require
-Premiere for full playback. It lists free full playback for Roku, Apple TV and
-LG/Samsung TVs, and up to five TV devices for Android TV or Fire TV; Live TV
-requires Premiere. Availability and device limits can change, so consult Emby's
-matrix. Ether does not provide or emulate an Emby Premiere entitlement.
+
+### Emby Premiere and free playback
+
+Emby apps use the connected server's Premiere status. Ether has no Premiere key
+entry or official way to validate a key, so an existing Emby Premiere key
+cannot unlock features on Ether. Ether never emulates, unlocks, or bypasses Emby
+Premiere or any paid client feature.
+
+| Feature or platform | What stays locked or limited on Ether | How to play without an Emby pass |
+| --- | --- | --- |
+| Browser TV layout (Emby TV Mode) | Playback in Emby's browser TV layout requires Premiere. Ether does not host Emby Web. | Enable Jellyfin and open `/web/` on its port, or use Jellyfin for Android TV or Roku. On Apple TV, use Swiftfin or Silo. |
+| Desktop and consoles | Emby's Windows, Linux, macOS, Xbox and PS4 apps require Premiere for full playback. Emby lists a one-minute preview on these apps. | Use Jellyfin Web or Stremio on desktop, Jellyfin on Xbox, or Plex on a PS4 on your home network. |
+| iOS and Android mobile apps | Emby lists a one-minute preview without a paid App Unlock or Premiere. The separate App Unlock covers full playback in the mobile app. | Use Jellyfin on either platform, Swiftfin on iOS, or Findroid on Android. |
+| Android TV and Fire TV | Emby allows full library playback for up to five TV devices without Premiere. | Use Jellyfin for Android TV on Android TV and Android-based Fire TV devices. Silo is also an option on Android TV. |
+| Roku, LG and Samsung TVs, and Apple TV | Emby lists full library playback as free on these platforms. Emby for TV 2.x on Apple TV requires server-hosted Emby Web assets and cannot connect to Ether. | Use Jellyfin for Roku, Jellyfin on LG webOS, a compatible LAN DLNA player, or Swiftfin or Silo on Apple TV. |
+| Live TV in native Emby apps | Emby Live TV requires Premiere even where library playback is free. | Use Ether's [M3U playlist and XMLTV guide](#m3u-and-xmltv) in a compatible IPTV app. VLC can play the M3U playlist. |
+| Now-playing lyrics | The Emby lyrics panel requires Premiere in apps that enforce the gate, even when lyrics are available for a track. | Use Jellyfin Web or another Jellyfin client that displays lyrics. Ether supplies lyrics when available. |
+| Other paid app features | Offline media, CarPlay, Android Auto, Apple Watch support, camera uploads, client themes, theme songs and videos, and subtitle search during playback remain gated where Emby requires Premiere. | Use the free clients above for library playback. Each app has its own feature set. |
+
+The five-device allowance on Android TV and Fire TV is Emby's free playback
+rule. On a server with Premiere, Emby's standard key covers 30 devices using
+Premiere features, counted across the servers on that key. The free alternatives
+above do not use an Emby Premiere device slot. For current rules, see
+[Emby's Premiere feature matrix](https://emby.media/support/articles/Premiere-Feature-Matrix.html)
+and [Premiere device limits](https://emby.media/support/articles/Premiere-Limits.html).
+
+The same library is also available to compatible WebDAV and LAN DLNA players.
+For Stremio, install the viewer's private addon via the viewer portal. On
+Apple TV, iPhone, iPad and Mac, [Infuse](https://firecore.com/infuse) can play
+supported formats without an Emby pass. Some formats and features require
+Infuse Pro.
 
 ### Choose a version
 
@@ -201,6 +225,12 @@ never downloads a whole file.
   so the next play of that title starts straight away.
 - **Season packs:** for an episode, Ether streams that episode's file from a
   torrent season pack. Pins, blocks and health checks apply to the episode.
+
+Ether uses recent sustained playback reads to estimate account capacity.
+The estimate can break ties between similar releases. If you know your
+account's capacity, set `throughputMbps` on its entry in `debrid.providers`
+in `config.json`. Use a positive whole number in Mbps, or use `0` to measure
+automatically.
 
 Torrents whose video is inside RAR archives are skipped. A result that only
 offers a `.torrent` link costs one indexer download to read its hash.
@@ -546,6 +576,7 @@ what you want to change:
 | Arrange rows in Plex | **Home** |
 | Set up poster providers | **Integrations** |
 | Pick the poster source | **Metadata › Artwork** |
+| Trust a reverse proxy | **Apps › Overview › Away from home › Reverse proxy** (or `ETHER_TRUSTED_PROXIES`, which then replaces that list) |
 
 Activity history has one row per viewing. Opens of the same title by the
 same viewer and device within five minutes of each other (probes, a decision
@@ -690,22 +721,20 @@ and in the Emby apps. Infuse, Swiftfin, Silo, Stremio and DLNA players do not
 ask the server for intros, so they start the title without a pre-roll. In a
 cluster, a pre-roll plays only on the node that converted it.
 
-## Subtitles from OpenSubtitles
+## Subtitle providers
 
-With OpenSubtitles enabled, Ether adds subtitles in each viewer's preferred
-languages (**Audio & subtitles**) when a release doesn't include them. They
-appear in the Plex app's subtitle menu as external tracks, such as "English (SRT
-External)", and subtitle mode **Always** selects them.
+Enable **Download a subtitle automatically when playback starts** to have Ether
+look for each missing preferred subtitle language once the video is playing.
+Ether checks enabled subtitle providers for a match to the chosen release.
+Manual subtitle choices and subtitles-off settings take precedence.
 
-- Ether downloads them while a title's page is open and when playback starts.
-  The first time a title is opened they can take a few seconds to appear; reopen
-  the page or start playback to see them.
-- **Search** in the Plex subtitle menu lists OpenSubtitles results for a
-  language. Choosing one downloads it, adds it to the title for every viewer and
+- Downloads run in the background. Some players may only show the new external
+  tracks after reopening playback. Opening a title page does not trigger a download.
+- **Search** in the Plex subtitle menu lists results from enabled providers.
+  Choosing a result downloads it, adds it to the title for every viewer and
   selects it for you.
-- Every download counts against the OpenSubtitles daily quota. Signing in with
-  an OpenSubtitles account raises it. Ether limits background downloads so
-  browsing doesn't use it up.
+- OpenSubtitles downloads count toward its daily quota. Ether limits automatic
+  downloads to one per viewer, title and language.
 - When a stream is converted, text subtitles are sent alongside the video
   rather than burned into it.
 
@@ -1327,6 +1356,11 @@ An app's **Refresh metadata** (Infuse: **Update Metadata**) refreshes that one
 title from TMDB when the owner asks; a season or episode refreshes its show.
 Other viewers get the same refusal Plex and Jellyfin give non-administrators.
 Repeat requests for the same title within 10 minutes do nothing new.
+
+The TheTVDB card under **Integrations › Catalogues** takes a TheTVDB API key.
+When the `ETHER_TVDB_API_KEY` environment variable sets the key, the card is on,
+its key field is read-only, and it can't be switched off from the console;
+unset the variable to manage the key there again.
 
 ## Add a title by hand
 

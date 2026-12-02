@@ -680,7 +680,23 @@
                       },
                       "sorts": {
                         "items": {
-                          "type": "string"
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "title",
+                                "added",
+                                "released",
+                                "year",
+                                "rating",
+                                "index",
+                                "lastViewed"
+                              ]
+                            },
+                            {
+                              "pattern": "^field:[a-z][a-zA-Z0-9_]{0,39}$",
+                              "type": "string"
+                            }
+                          ]
                         },
                         "type": "array"
                       }
@@ -718,6 +734,9 @@
                         },
                         "label": {
                           "type": "string"
+                        },
+                        "rules": {
+                          "type": "boolean"
                         },
                         "type": {
                           "enum": [
@@ -1423,14 +1442,22 @@
                               "type": "array"
                             },
                             "sort": {
-                              "enum": [
-                                "title",
-                                "added",
-                                "released",
-                                "year",
-                                "rating",
-                                "index",
-                                "lastViewed"
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "title",
+                                    "added",
+                                    "released",
+                                    "year",
+                                    "rating",
+                                    "index",
+                                    "lastViewed"
+                                  ]
+                                },
+                                {
+                                  "pattern": "^field:[a-z][a-zA-Z0-9_]{0,39}$",
+                                  "type": "string"
+                                }
                               ]
                             }
                           },
@@ -1937,6 +1964,10 @@
                     "indexer",
                     "direct"
                   ]
+                },
+                "fileCoverage": {
+                  "type": "boolean",
+                  "description": "Opt a hosted stream_source with folders read permission in to POST /ether/source/file-coverage. Ether sends {root, paths} with up to 32 slash-relative paths, including directories. Return {covered} with the exact requested paths already matched by the plugin. Ether keeps entries visible if the callback fails."
                 },
                 "limits": true,
                 "search": {

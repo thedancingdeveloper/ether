@@ -27,6 +27,8 @@ const (
 	subtitleCacheBytes = 64 << 20
 	// subtitleEntryMax is the largest track kept.
 	subtitleEntryMax = 8 << 20
+	// Negative index results have no WebVTT bytes, so cap their count.
+	subtitleIndexMissesMax = 4096
 )
 
 type subtitleEntry struct {
@@ -42,6 +44,9 @@ type subtitleCache struct {
 	m     map[string]*subtitleEntry
 	lru   list.List // of *subtitleEntry, most recent first
 	bytes int
+
+	indexMisses map[string]*list.Element
+	missLRU     list.List
 }
 
 // extract returns the track's WebVTT, extracting it once per key.
@@ -111,6 +116,35 @@ func (c *subtitleCache) cached(key string) ([]byte, bool) {
 	}
 	c.lru.MoveToFront(e.elem)
 	return e.data, true
+}
+
+// indexUnavailable tracks deterministic index failures separately from WebVTT
+// so a later full extraction can still populate the track cache.
+func (c *subtitleCache) indexUnavailable(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.indexMisses[key]; e != nil {
+		c.missLRU.MoveToFront(e)
+		return true
+	}
+	return false
+}
+
+func (c *subtitleCache) rememberIndexMiss(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.indexMisses[key]; e != nil {
+		c.missLRU.MoveToFront(e)
+		return
+	}
+	if c.indexMisses == nil {
+		c.indexMisses = make(map[string]*list.Element)
+	}
+	c.indexMisses[key] = c.missLRU.PushFront(key)
+	if c.missLRU.Len() > subtitleIndexMissesMax {
+		old := c.missLRU.Remove(c.missLRU.Back()).(string)
+		delete(c.indexMisses, old)
+	}
 }
 
 func subtitleCacheKey(source, inputCodec string, index int) string {

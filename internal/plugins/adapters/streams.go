@@ -1154,6 +1154,14 @@ func (e *Engine) CheckArticles(ctx context.Context, releaseID string, nzbData []
 	return core.UsenetCheckResult{}, core.ErrNotAvailable
 }
 
+// OpenForProbe forwards an NZB metadata-only open to the streaming engine.
+func (e *Engine) OpenForProbe(ctx context.Context, releaseID string, data []byte) (core.MediaSource, error) {
+	if opener, ok := e.inner.(core.NZBProbeOpener); ok {
+		return opener.OpenForProbe(ctx, releaseID, data)
+	}
+	return nil, core.ErrNotAvailable
+}
+
 type localFileSource struct {
 	file      *os.File
 	size      int64

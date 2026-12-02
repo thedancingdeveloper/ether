@@ -608,7 +608,7 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 		session, err := i.host.Sessions.Open(r.Context(), frontend.OpenRequest{Protocol: i.protocol, PlanID: plan.ID, Viewer: v, Device: dev})
 		if err != nil {
 			if channel != "" {
-				i.liveTuneError(w, err)
+				i.liveTuneError(w, r, err)
 				return
 			}
 			if !jellyfinStaticFallback(err) || !staticPlayable {
@@ -936,12 +936,12 @@ func (i *instance) liveStreamsOpen(w http.ResponseWriter, r *http.Request) {
 	intent := frontend.PlayIntent{Options: opts, AllowTranscoding: &allowed}
 	plan, err := i.host.Sessions.Plan(r.Context(), frontend.PlanRequest{Viewer: v, Device: dev, Protocol: i.protocol, Channel: channel, Caps: capability.Client, Intent: intent})
 	if err != nil {
-		i.liveTuneError(w, err)
+		i.liveTuneError(w, r, err)
 		return
 	}
 	session, err := i.host.Sessions.Open(r.Context(), frontend.OpenRequest{Protocol: i.protocol, PlanID: plan.ID, Viewer: v, Device: dev})
 	if err != nil {
-		i.liveTuneError(w, err)
+		i.liveTuneError(w, r, err)
 		return
 	}
 	url, err := i.host.Sessions.StartStream(r.Context(), frontend.SessionAccess{Viewer: v, Device: dev, Protocol: i.protocol}, session.ID, frontend.StreamRequest{Format: frontend.StreamHLS})
@@ -1828,8 +1828,8 @@ func (i *instance) streamAlias(w http.ResponseWriter, r *http.Request) {
 }
 
 // Both MediaBrowser dialects resolve tune failures with a native playback code.
-func (i *instance) liveTuneError(w http.ResponseWriter, err error) {
-	detail := frontend.DiagnoseLiveTV("tune", err)
+func (i *instance) liveTuneError(w http.ResponseWriter, r *http.Request, err error) {
+	detail := frontend.DiagnoseLiveTV("tune", err, r.Header.Get("Accept-Language"))
 	code := "NoCompatibleStream"
 	if errors.Is(err, frontend.ErrUnauthorized) {
 		code = "NotAllowed"

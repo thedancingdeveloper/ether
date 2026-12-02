@@ -30,10 +30,6 @@ import (
 func TestAutomaticSubtitleBrokerFlow(t *testing.T)        { automaticSubtitleBrokerFlow(t, "jellyfin") }
 func TestAutomaticSubtitlePlexPlaybackStart(t *testing.T) { automaticSubtitleBrokerFlow(t, "plex") }
 func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol) {
-	// A hang guard, not a speed bar: when this is the process's first test to
-	// open a database, New migrates the image every new database copies.
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
 	body, err := os.ReadFile("../transcode/testdata/nativeprobe/h264_aac_movtext_faststart.mp4")
 	if err != nil {
 		t.Fatal(err)
@@ -59,18 +55,28 @@ func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol) {
 	}
 	media := &operabilityMedia{tmdb: 999, relID: "automatic-fixture", body: body}
 	encoder := &operabilityTranscoder{max: 1}
-	a, err := New(ctx, Options{DataDir: dir, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), FixtureMedia: media, FixtureTranscoder: encoder, plextvHTTP: &http.Client{Transport: fakePlexTVTransport{}}, diskUsage: func() (int64, int64, error) { return 1 << 40, 1 << 39, nil }})
+	// The first New in a test process migrates the shared SQLite image.
+	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancelStartup()
+	a, err := New(startupCtx, Options{DataDir: dir, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), FixtureMedia: media, FixtureTranscoder: encoder, plextvHTTP: &http.Client{Transport: fakePlexTVTransport{}}, diskUsage: func() (int64, int64, error) { return 1 << 40, 1 << 39, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
 	var searches, downloads atomic.Int32
 	var provider *httptest.Server
 	provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/subtitles":
 			searches.Add(1)
-			json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"attributes": map[string]any{"language": "nl", "release": "Automatic Fixture.2000.720p.WEB-DL.H264.AAC", "files": []any{map[string]any{"file_id": 286, "file_name": "fixture.srt"}}}}}})
+			language := r.URL.Query().Get("languages")
+			fileID := 286
+			if language == "de" {
+				fileID++
+			}
+			json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"attributes": map[string]any{"language": language, "release": "Automatic Fixture.2000.720p.WEB-DL.H264.AAC", "files": []any{map[string]any{"file_id": fileID, "file_name": "fixture.srt"}}}}}})
 		case "/download":
 			downloads.Add(1)
 			json.NewEncoder(w).Encode(map[string]any{"link": provider.URL + "/file", "remaining": 99})
@@ -97,6 +103,14 @@ func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol) {
 	rules.SubtitleMode = "always"
 	rules.SubtitleLanguages = []string{"nl", "de"}
 	rules.AudioLanguages = []string{"en"}
+	wantSecondary := protocol != "plex"
+	if !wantSecondary {
+		rules.SubtitleLanguages = []string{"de", "nl"}
+		remembered := core.StreamInfo{Type: "subtitle", Language: "nl", Codec: "srt"}
+		if err = a.trackprefs.Remember(ctx, viewer.ID, title.Key, "subtitle", &remembered); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err = a.trackprefs.PutRules(ctx, viewer.ID, rules); err != nil {
 		t.Fatal(err)
 	}
@@ -131,12 +145,16 @@ func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol) {
 	}
 	ledger := subtitles.NewAutomaticBudget(a.db)
 	for {
-		status, _ := ledger.Status(ctx, viewer.ID, title.Key)
-		if status.Status == "attached" {
+		primary, _ := ledger.Status(ctx, viewer.ID, title.Key, "nl")
+		status, _ := ledger.Status(ctx, viewer.ID, title.Key, "de")
+		if primary.Status == "attached" && (!wantSecondary || status.Status == "attached") {
 			break
 		}
-		if status.Status == "error" || status.Status == "cancelled" || status.Status == "no_match" {
-			t.Fatalf("worker status %+v", status)
+		for _, result := range []subtitles.AutomaticStatus{primary, status} {
+			switch result.Status {
+			case "error", "cancelled", "no_match":
+				t.Fatalf("worker status %+v", result)
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -153,13 +171,17 @@ func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol) {
 		t.Fatal("source absent")
 	}
 	index := -1
+	secondary := false
 	for _, st := range source.Info.Streams {
 		if st.External && st.Language == "nl" {
 			index = st.Index
 		}
+		if st.External && st.Language == "de" {
+			secondary = true
+		}
 	}
-	if index < 0 {
-		t.Fatal("download absent from live source")
+	if index < 0 || secondary != wantSecondary {
+		t.Fatalf("preferred subtitles: Dutch index %d, German attached %t (want %t)", index, secondary, wantSecondary)
 	}
 	if protocol == "plex" {
 		// A normal Plex metadata read must expose the downloaded sidecar as selected,
@@ -210,7 +232,11 @@ func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol) {
 	if err = b.Report(ctx, access, session.ID, frontend.Timeline{State: "playing", Position: 2 * time.Second, Duration: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	if searches.Load() != 1 || downloads.Load() != 1 || encoder.starts() != 0 {
+	wantDownloads := int32(1)
+	if wantSecondary {
+		wantDownloads++
+	}
+	if searches.Load() != wantDownloads || downloads.Load() != wantDownloads || encoder.starts() != 0 {
 		t.Fatal("counts", searches.Load(), downloads.Load(), encoder.starts())
 	}
 	if protocol == "plex" {

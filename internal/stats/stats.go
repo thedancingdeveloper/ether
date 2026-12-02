@@ -104,16 +104,17 @@ type Options struct {
 	// do not send a timeline. The callback must return without blocking.
 	DeliveredVOD func(id string, viewerID int64, key core.RatingKey, app core.Protocol, started time.Time)
 
-	Newsletter    func(context.Context, string) error
-	StopSession   func(string) error
-	SessionExists func(string) bool
-	Session       func(string) (*core.PlaySession, bool)
-	LiveSessions  func() []*core.PlaySession
-	Playback      core.Playback
-	Providers     func() []usenet.ProviderStats
-	Indexers      func(context.Context) ([]newznab.Remaining, error)
-	Logger        *slog.Logger
-	Now           func() time.Time
+	Newsletter     func(context.Context, string) error
+	StopSession    func(string) error
+	SessionExists  func(string) bool
+	Session        func(string) (*core.PlaySession, bool)
+	LiveSessions   func() []*core.PlaySession
+	LocalityReason func(ip string, remote bool) string
+	Playback       core.Playback
+	Providers      func() []usenet.ProviderStats
+	Indexers       func(context.Context) ([]newznab.Remaining, error)
+	Logger         *slog.Logger
+	Now            func() time.Time
 	// NodeID identifies this node in a cluster. Plays are tagged with it and
 	// New closes only this node's unfinished plays. Empty for a standalone
 	// server, which therefore closes every unfinished play as before.

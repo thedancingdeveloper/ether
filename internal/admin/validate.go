@@ -10,6 +10,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
 	"github.com/braedonsaunders/ether/internal/identity"
 	"github.com/braedonsaunders/ether/internal/releasepolicy"
 	"github.com/braedonsaunders/ether/internal/remote"
@@ -214,6 +215,15 @@ func ValidateConfig(cfg config.Config) []FieldError {
 		}
 		if err := identity.ValidateProxyEntry(raw); err != nil {
 			v.add("server.trustedProxyCIDRs", "%s", err)
+			break
+		}
+	}
+	for _, raw := range cfg.Server.HomeNetworks {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		if err := clientnet.ValidateHomeEntry(raw); err != nil {
+			v.add("server.homeNetworks", "%s", err)
 			break
 		}
 	}

@@ -134,3 +134,14 @@ func TestHasForeignTags(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderVTTBoundedCountsEscapingAndFraming(t *testing.T) {
+	cues := []Cue{{Text: "Tea & coffee"}, {Text: "<i>Hello</i>"}}
+	want := RenderVTT(cues)
+	if got, ok := RenderVTTBounded(cues, len(want)); !ok || got != want {
+		t.Fatalf("exact bound: got %q, ok %v", got, ok)
+	}
+	if got, ok := RenderVTTBounded(cues, len(want)-1); ok || got != "" {
+		t.Fatalf("over limit: got %q, ok %v", got, ok)
+	}
+}

@@ -840,12 +840,25 @@ func (m *Manager) Install(ctx context.Context, p *Preview, opts InstallOptions) 
 	if p.source.LAN {
 		g.LAN = true
 	}
-	row, _ := m.store.settings(ctx, man.ID)
-	if opts.Settings != nil {
-		row.Settings = opts.Settings
+	row, err := m.store.settings(ctx, man.ID)
+	if err != nil {
+		return Record{}, err
+	}
+	if existing {
+		if _, err := m.store.sealSettings(cur, row); err != nil {
+			return Record{}, err
+		}
 	}
 	row.Strings = p.resolvedStrings
 	row.Schema = p.resolvedSettings
+	if _, err := m.store.sealSettings(r, row); err != nil {
+		return Record{}, err
+	}
+	if opts.Settings != nil {
+		if err := m.store.applySettings(r, &row, opts.Settings); err != nil {
+			return Record{}, err
+		}
+	}
 	if err := m.store.putSettings(ctx, man.ID, row); err != nil {
 		return Record{}, err
 	}
@@ -1063,9 +1076,6 @@ func (m *Manager) Rollback(ctx context.Context, id string) (Record, error) {
 	}
 	r.PrevVersion = ""
 	r.UpdateVersion, r.updateManifest, r.updateFiles = "", "", ""
-	if err := m.store.upsert(ctx, r); err != nil {
-		return Record{}, err
-	}
 	// Strings and schema come from the rolled-back package files.
 	p := &Preview{Manifest: man, RuntimeLimits: m.grantedRuntimeLimits(man), files: map[string][]byte{}, source: Source{Kind: r.SourceKind}}
 	// Reload known files for the target version so resolution works.
@@ -1075,9 +1085,20 @@ func (m *Manager) Rollback(ctx context.Context, id string) (Record, error) {
 		}
 	}
 	if err := p.resolve(); err == nil {
-		row, _ := m.store.settings(ctx, id)
+		row, err := m.store.settings(ctx, id)
+		if err != nil {
+			return Record{}, err
+		}
 		row.Strings, row.Schema = p.resolvedStrings, p.resolvedSettings
-		_ = m.store.putSettings(ctx, id, row)
+		if _, err := m.store.sealSettings(r, row); err != nil {
+			return Record{}, err
+		}
+		if err := m.store.putSettings(ctx, id, row); err != nil {
+			return Record{}, err
+		}
+	}
+	if err := m.store.upsert(ctx, r); err != nil {
+		return Record{}, err
 	}
 	m.closeRuntime(id)
 	// Rollback is one step: the version rolled back from is no longer
@@ -1123,10 +1144,11 @@ const savedSecret = "Saved"
 
 // SettingsSchema returns the resolved settings schema for a plugin.
 func (m *Manager) SettingsSchema(ctx context.Context, id string) (json.RawMessage, error) {
-	if _, err := m.store.record(ctx, id); err != nil {
+	rec, err := m.store.record(ctx, id)
+	if err != nil {
 		return nil, err
 	}
-	row, err := m.store.settings(ctx, id)
+	row, err := m.ownerSettings(ctx, rec)
 	if err != nil {
 		return nil, err
 	}
@@ -1134,34 +1156,6 @@ func (m *Manager) SettingsSchema(ctx context.Context, id string) (json.RawMessag
 		return json.RawMessage("{}"), nil
 	}
 	return row.Schema, nil
-}
-
-// secretFieldNames walks a settings schema for secret-kind field names.
-func secretFieldNames(schema json.RawMessage) map[string]bool {
-	out := map[string]bool{}
-	var walk func(any)
-	walk = func(n any) {
-		switch t := n.(type) {
-		case map[string]any:
-			if t["kind"] == "secret" {
-				if name, ok := firstString(t, "key", "name", "id", "field"); ok {
-					out[name] = true
-				}
-			}
-			for _, v := range t {
-				walk(v)
-			}
-		case []any:
-			for _, v := range t {
-				walk(v)
-			}
-		}
-	}
-	var doc any
-	if json.Unmarshal(schema, &doc) == nil {
-		walk(doc)
-	}
-	return out
 }
 
 func firstString(m map[string]any, keys ...string) (string, bool) {
@@ -1179,7 +1173,7 @@ func (m *Manager) GetSettings(ctx context.Context, id string) (map[string]any, j
 	if err != nil {
 		return nil, nil, err
 	}
-	row, err := m.store.settings(ctx, id)
+	row, err := m.ownerSettings(ctx, rec)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1195,6 +1189,9 @@ func (m *Manager) GetSettings(ctx context.Context, id string) (map[string]any, j
 // mergedSettings returns the full settings document (secrets opened) for
 // delivery to the plugin through /ether/configure. Never logged.
 func (m *Manager) mergedSettings(ctx context.Context, id string) (map[string]any, error) {
+	if m.settingsQuarantined(id) {
+		return nil, ErrDisabled
+	}
 	rec, err := m.store.record(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1214,6 +1211,32 @@ func (m *Manager) mergedSettings(ctx context.Context, id string) (map[string]any
 	return out, nil
 }
 
+// applySettings replaces the public document and updates explicitly supplied credentials.
+func (s *storage) applySettings(rec Record, row *settingsRow, incoming map[string]any) error {
+	secretNames := secretFieldNames(row.Schema, settingsSecrets(rec))
+	row.Settings = make(map[string]any, len(incoming))
+	for name, value := range incoming {
+		if !secretNames[name] {
+			row.Settings[name] = value
+			continue
+		}
+		plain, _ := value.(string)
+		switch plain {
+		case savedSecret:
+			continue
+		case "":
+			delete(row.Secrets, name)
+		default:
+			sealed, err := s.sealSecret(rec.ID, name, plain)
+			if err != nil {
+				return err
+			}
+			row.Secrets[name] = sealed
+		}
+	}
+	return nil
+}
+
 // Configure validates incoming settings against the schema, stores them
 // (secrets sealed per plugin; a "Saved" value keeps the stored secret),
 // then calls the plugin's /ether/configure and surfaces its field errors.
@@ -1225,7 +1248,7 @@ func (m *Manager) Configure(ctx context.Context, id string, incoming map[string]
 	if err != nil {
 		return nil, err
 	}
-	row, err := m.store.settings(ctx, id)
+	row, err := m.ownerSettings(ctx, r)
 	if err != nil {
 		return nil, err
 	}
@@ -1237,42 +1260,22 @@ func (m *Manager) Configure(ctx context.Context, id string, incoming map[string]
 	if err := validateSettingsValues(row.Schema, incoming); err != nil {
 		return nil, err
 	}
-	secretNames := secretFieldNames(row.Schema)
-	if r.Manifest.Ether != nil {
-		for _, s := range r.Manifest.Ether.Permissions.Secrets {
-			secretNames[s] = true
-		}
+	if _, err := m.store.sealSettings(r, row); err != nil {
+		return nil, err
 	}
-	settings := map[string]any{}
-	secrets := map[string]string{}
-	for k, v := range row.Secrets {
-		secrets[k] = v
+	if err := m.store.applySettings(r, &row, incoming); err != nil {
+		return nil, err
 	}
-	for k, v := range incoming {
-		if secretNames[k] {
-			s, _ := v.(string)
-			if s == savedSecret {
-				continue
-			}
-			sealed, err := m.store.sealSecret(id, k, s)
-			if err != nil {
-				return nil, err
-			}
-			if s == "" {
-				delete(secrets, k)
-			} else {
-				secrets[k] = sealed
-			}
-			continue
-		}
-		settings[k] = v
-	}
-	row.Settings, row.Secrets = settings, secrets
 	if err := m.store.putSettings(ctx, id, row); err != nil {
 		return nil, err
 	}
-	for k := range secrets {
+	for k := range row.Secrets {
 		_ = m.store.deleteDerivedSecret(ctx, id, k)
+	}
+	if m.settingsQuarantined(id) {
+		m.settingsQuarantine.Delete(id)
+		m.syncDescriptors(ctx, r)
+		m.broadcast(ctx)
 	}
 	// Deliver to the plugin. No runtime yet (WS8) is not an error: the
 	// settings are stored and will be delivered on first start.
@@ -1421,6 +1424,9 @@ func (m *Manager) Options(ctx context.Context, id, field string, query ...map[st
 // A failing call feeds the failure policy through Call already; a plugin
 // reporting attention or error is recorded without counting as a crash.
 func (m *Manager) CheckHealth(ctx context.Context, id string) (Health, error) {
+	if m.settingsQuarantined(id) {
+		return m.HealthOf(ctx, id)
+	}
 	if m.stremioOnly(ctx, id) {
 		if err := m.stremioProbe(ctx, id); err == nil {
 			m.recordOK(ctx, id)

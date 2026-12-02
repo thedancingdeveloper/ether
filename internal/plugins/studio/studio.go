@@ -246,11 +246,11 @@ func (s *Studio) freshPluginID(ctx context.Context, name string, tpl Template) s
 	return id
 }
 
-// CreateProject scaffolds a new Studio project from one of the 8 templates.
+// CreateProject scaffolds a new Studio project from a starter template.
 func (s *Studio) CreateProject(ctx context.Context, opts CreateProjectOptions) (*Project, error) {
 	tplID := strings.TrimSpace(opts.Template)
 	if tplID == "" {
-		tplID = "channels"
+		tplID = "list"
 	}
 	tpl, ok := LookupTemplate(tplID)
 	if !ok {

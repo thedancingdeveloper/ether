@@ -303,7 +303,7 @@ func (rc *recovery) open(r *http.Request, f nodeFacts) bool {
 	if _, ok := readOwnerMirror(rc.dataDir); ok {
 		return false
 	}
-	return admin.SetupOpen(false, r, identity.ProxyPrefixes(f.Server.TrustedProxyCIDRs)...)
+	return admin.SetupOpen(false, r, identity.ProxyPrefixes(f.Server.EffectiveTrustedProxyCIDRs())...)
 }
 
 // authed admits a valid recovery token, or an open setup.
@@ -433,7 +433,7 @@ func (rc *recovery) clientKey(r *http.Request, f nodeFacts) string {
 		return "unknown"
 	}
 	addr = addr.Unmap()
-	if trusted := identity.ProxyPrefixes(f.Server.TrustedProxyCIDRs); len(trusted) > 0 {
+	if trusted := identity.ProxyPrefixes(f.Server.EffectiveTrustedProxyCIDRs()); len(trusted) > 0 {
 		for _, p := range trusted {
 			if p.Contains(addr) {
 				if ip, _ := identity.ClientNet(r, trusted...); ip.IsValid() {

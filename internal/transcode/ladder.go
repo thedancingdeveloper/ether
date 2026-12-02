@@ -85,7 +85,8 @@ func rungCodecs(info core.MediaInfo, d core.Decision, outHeight int) string {
 			c = "avc1.640033"
 		}
 	}
-	if audio := segmentedAudioCodecs(info, d); audio != "" {
+	// Rung codecs feed HLS masters; DASH takes only the video part.
+	if audio := hlsAudioCodecs(segmentedAudioCodecs(info, d)); audio != "" {
 		c += "," + audio
 	}
 	return c

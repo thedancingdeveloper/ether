@@ -310,7 +310,8 @@ func TestEventAddonImportGuideAndTune(t *testing.T) {
 	var hitsMu sync.Mutex
 	var mediaHits []string
 	var sawReferer string
-	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		hitsMu.Lock()
 		mediaHits = append(mediaHits, r.URL.Path)
 		if r.URL.Path == "/event1-s2.m3u8" {
@@ -338,12 +339,12 @@ func TestEventAddonImportGuideAndTune(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer media.Close()
+	})
 
 	var catalogHits atomic.Int32
 	var metaHits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/key/", func(w http.ResponseWriter, r *http.Request) {
+		mediaURL := "http://" + r.Host
 		switch r.URL.Path {
 		case "/key/manifest.json":
 			fmt.Fprint(w, `{
@@ -387,11 +388,11 @@ func TestEventAddonImportGuideAndTune(t *testing.T) {
 			fmt.Fprintf(w, `{"streams":[
 				{"name":"HD 1","url":"%s/event1-s1.m3u8"},
 				{"name":"HD 2","url":"%s/event1-s2.m3u8","behaviorHints":{"proxyHeaders":{"request":{"Referer":"https://sports.example/"}}}}
-			]}`, media.URL, media.URL)
+			]}`, mediaURL, mediaURL)
 		case "/key/stream/sport/streamed:madrid-barca.json":
-			fmt.Fprintf(w, `{"streams":[{"name":"Main Feed","url":"%s/event2-s1.m3u8"}]}`, media.URL)
+			fmt.Fprintf(w, `{"streams":[{"name":"Main Feed","url":"%s/event2-s1.m3u8"}]}`, mediaURL)
 		case "/key/stream/sport/streamed:main-event.json":
-			fmt.Fprintf(w, `{"streams":[{"name":"Live Feed","url":"%s/livenow-s1.m3u8"}]}`, media.URL)
+			fmt.Fprintf(w, `{"streams":[{"name":"Live Feed","url":"%s/livenow-s1.m3u8"}]}`, mediaURL)
 		default:
 			if strings.Contains(r.URL.Path, "skip=") {
 				fmt.Fprint(w, `{"metas":[]}`)
@@ -399,11 +400,12 @@ func TestEventAddonImportGuideAndTune(t *testing.T) {
 			}
 			http.NotFound(w, r)
 		}
-	}))
+	})
+	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
 	db := store.OpenTest(t)
-	tv, err := livetv.New(livetv.Options{DB: db, Now: clock.Now, HTTPClient: media.Client()})
+	tv, err := livetv.New(livetv.Options{DB: db, Now: clock.Now, HTTPClient: srv.Client()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,8 +505,11 @@ func TestEventAddonImportGuideAndTune(t *testing.T) {
 	if info1.Programme == nil || info1.Programme.Item.Title != "Arsenal vs Chelsea" {
 		t.Fatalf("tune 1 programme = %+v", info1.Programme)
 	}
-	if sawReferer != "https://sports.example/" {
-		t.Fatalf("proxy header Referer = %q", sawReferer)
+	hitsMu.Lock()
+	referer := sawReferer
+	hitsMu.Unlock()
+	if referer != "https://sports.example/" {
+		t.Fatalf("proxy header Referer = %q", referer)
 	}
 	// While watching, the source IS in use and schedules the short 5m refresh.
 	srcs, err = tv.Sources(ctx)

@@ -211,6 +211,8 @@ export interface DebridProvider {
   /** Lower is tried first. */
   priority: number;
   enabled: boolean;
+  /** Fixed account capacity in Mbps. 0 uses automatic measurement. */
+  throughputMbps?: number;
 }
 
 export interface DebridConfig {
@@ -248,7 +250,7 @@ export interface UploadBudgetExternalServer {
 /** GET /status/upload-budget. */
 export interface UploadBudgetStatus {
   enabled: boolean;
-  source: "override" | "measured" | "learning";
+  source: "override" | "learning";
   overrideKbps: number;
   measuredKbps: number;
   measuredSamples: number;
@@ -382,6 +384,7 @@ export interface EtherConfig {
     clusterWeight?: number;
     /** Reverse proxies (IP, CIDR or host/container name) whose forwarded client address is trusted. */
     trustedProxyCIDRs?: string[] | null;
+    homeNetworks?: string[] | null;
   };
   plex: {
     token: string;
@@ -571,6 +574,7 @@ export interface EtherConfig {
   };
   liveTV?: {
     timeshiftMinutes?: number;
+    offerToApps?: boolean;
     latencyProfile?: "auto" | "low" | "stable";
     logoIndexUrl?: string;
     healthSweepMinutes?: number;
@@ -823,6 +827,7 @@ export interface Bootstrap {
   setupComplete: boolean;
   ownerConfigured?: boolean;
   signInMethods?: ("local" | "plex")[];
+  viewerSignInMethods?: ("local" | "plex")[];
   authenticated: boolean;
   authRequired: boolean;
   serverName: string;
@@ -888,6 +893,7 @@ export interface UpdateNotes {
   version: string;
   markdown?: string;
   notesUrl?: string;
+  published?: string;
   unseen?: boolean;
   installed?: UpdateStatus["installed"];
 }

@@ -262,6 +262,13 @@ func buildTimeline(span, steady time.Duration, o timelineOptions) *Timeline {
 // more likely an index that lists only some keyframes, or stops early,
 // than a GOP that long: the nominal boundary is kept and chunk regrouping
 // cuts at the source's real keyframe nearest after it.
+//
+// The bound counts DefaultSegmentDuration segments at least. A GOP is a
+// property of the source, not of the plan: a copy with transcoded audio
+// plans 2s segments (remuxOpenSegment), and three of those gave up on the
+// x264/x265 default 10.4s GOP (keyint 250 at 23.976 fps). Its mid-GOP
+// boundaries became empty fMP4 fragments whose decode time steps back
+// into the GOP the previous segment carried; AVPlayer stopped there.
 const snapDriftSegments = 3
 
 // snapBoundary moves a nominal boundary to the first indexed keyframe at
@@ -271,7 +278,7 @@ const snapDriftSegments = 3
 // makes. Past the last indexed keyframe the rest of the span is one
 // segment when it is short (the source's last GOP), nominal otherwise.
 func snapBoundary(kfs []time.Duration, next, steady, span time.Duration) time.Duration {
-	limit := snapDriftSegments * steady
+	limit := snapDriftSegments * max(steady, DefaultSegmentDuration)
 	i := sort.Search(len(kfs), func(i int) bool { return kfs[i] >= next })
 	if i >= len(kfs) {
 		if len(kfs) > 0 && span-kfs[len(kfs)-1] <= limit {

@@ -1307,3 +1307,20 @@ func TestWidgetStatusWithoutProvider(t *testing.T) {
 		t.Fatalf("widget status: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestLiveTVOfferToAppsConfig(t *testing.T) {
+	store := newStore(t, seededConfig)
+	h := admin.NewHandler(admin.Deps{Config: store, IsOwnerToken: storedOwner(store)})
+	if !store.Get().LiveTV.AppsOffered() {
+		t.Fatal("legacy config should offer Live TV")
+	}
+	const section = "/ether/api/config/livetv"
+	rec := serve(h, req(http.MethodPut, section, `{"offerToApps":false}`))
+	if rec.Code != http.StatusOK || store.Get().LiveTV.AppsOffered() {
+		t.Fatalf("disabling Live TV failed: %d %s", rec.Code, rec.Body)
+	}
+	rec = serve(h, req(http.MethodPut, section, `{"offerToApps":"true"}`))
+	if rec.Code != http.StatusBadRequest || store.Get().LiveTV.AppsOffered() {
+		t.Fatalf("invalid value changed config: %d %s", rec.Code, rec.Body)
+	}
+}

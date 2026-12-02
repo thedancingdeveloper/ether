@@ -104,7 +104,7 @@ func (b *Broker) qualityBitrateCap(ctx context.Context, s *brokerSession, viewer
 		}
 	}
 	if s.caps.Remote && b.deps.RemoteUploadCap != nil {
-		if limit, fromBudget := b.deps.RemoteUploadCap(ctx, s.playID, true, true, kbps, demand); fromBudget && limit > 0 && (kbps == 0 || limit < kbps) {
+		if limit, fromBudget := b.deps.RemoteUploadCap(ctx, s.playID, s.caps, true, kbps, demand); fromBudget && limit > 0 && (kbps == 0 || limit < kbps) {
 			kbps = limit
 		}
 	}

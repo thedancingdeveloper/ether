@@ -1435,13 +1435,12 @@ func (s *Server) sectionList(w http.ResponseWriter, r *http.Request, sec Section
 		s.writeErr(w, r, err)
 		return
 	}
-	storedOnly := t == frontend.TypeSeason || t == frontend.TypeEpisode
 	sqlAvailability, _ := s.catalog().(frontend.SQLAvailabilityCatalog)
 	mc.Metadata = s.renderTitles(ctx, pr, items, renderOpts{
 		media:             true,
 		inSection:         true,
 		guids:             q.Get("includeGuids") == "1",
-		storedOnly:        storedOnly,
+		storedOnly:        true,
 		availabilityInSQL: sqlAvailability != nil && sqlAvailability.BrowseAvailabilityInSQL(),
 	})
 	if sub == "unwatched" {

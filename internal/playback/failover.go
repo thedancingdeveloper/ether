@@ -1205,6 +1205,7 @@ func (m *Manager) startGenerationFills(g *generation) {
 // loopback URL. A native probe costs no process and, for a validated Usenet
 // source, usually no network read: the first article is already cached.
 func (m *Manager) probeMedia(ctx context.Context, g *generation, src core.MediaSource) (*core.MediaInfo, string, error) {
+	ctx = core.WithPlaybackProbe(ctx)
 	if g.res != nil && g.res.Release.IsAddonHTTPStream() {
 		// The source is already open. Read its track table before optional
 		// Matroska statistics near the tail or a process-based probe.
@@ -1229,7 +1230,7 @@ func (m *Manager) probeMedia(ctx context.Context, g *generation, src core.MediaS
 		}
 		m.log.Debug("native probe deferred to ffprobe", "release", g.releaseID(), "took", time.Since(started), "err", err)
 	}
-	info, err := m.deps.Transcoder.Probe(ctx, m.urlFor(g))
+	info, err := m.deps.Transcoder.Probe(ctx, m.urlFor(g)+"?probe=1")
 	return info, "ffprobe", err
 }
 
@@ -1729,7 +1730,7 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 	maxSourceBps := fo.sourceBps * 0.8
 	maxOutputBps := maxSourceBps
 	if fo.down {
-		// Last-mile throughput can cap the encoder without constraining
+		// Stall-backed last-mile evidence can cap the encoder without constraining
 		// which replacement file the server can read.
 		if budget := float64(m.clientDeliveryBudget(s)) * (1000.0 / 8); budget > 0 && (maxOutputBps == 0 || budget < maxOutputBps) {
 			maxOutputBps = budget

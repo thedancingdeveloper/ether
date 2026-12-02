@@ -12,5 +12,6 @@ helper that installs them as globals, both in New_QJSContext and in its
 inlined copy in New_QJS. `patch-wasm.py` reproduces it from the pinned upstream
 binary (also retained as a test fixture), verifying input and output hashes.
 Upgrading qjs requires revisiting this patch and the sandbox regression tests;
-function numbers are specific to this exact upstream binary. The upstream binary
+function numbers are specific to this exact upstream binary. The same patch
+exports a non-executing pending-job check using the pinned runtime's queue layout. The upstream binary
 is used only in tests to verify the no-filesystem boundary independently.

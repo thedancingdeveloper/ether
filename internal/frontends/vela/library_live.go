@@ -318,7 +318,7 @@ func (i *instance) libraryLivePlay(w http.ResponseWriter, r *http.Request) {
 		Device:   requestDevice(r),
 	})
 	if err != nil {
-		detail := frontend.DiagnoseLiveTV("tune", err)
+		detail := frontend.DiagnoseLiveTV("tune", err, r.Header.Get("Accept-Language"))
 		send(w, 503, object{"error": object{"class": "source", "code": detail.Code, "message": detail.Message, "retry": object{"allowed": false}}})
 		return
 	}

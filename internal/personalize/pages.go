@@ -34,6 +34,8 @@ func init() {
 	store.Register("personalize", 6, `
 INSERT INTO personalize_meta(k, v) SELECT 'rows-pages-v1-backup', document FROM personalize_home_layout WHERE id = 1;
 DROP TABLE personalize_home_layout;`)
+	store.Register("personalize", 9, `SELECT 1;`)
+	store.RegisterApply("personalize", 9, migrateAvailabilityRows)
 }
 
 // MigrationState reads a one-time migration's state ("" not run).
@@ -73,7 +75,7 @@ func (s *sqlStore) loadPages(ctx context.Context) (map[core.PageKey]core.RowPage
 			return nil, fmt.Errorf("personalize: page %s: %w", key, err)
 		}
 		p.Key, p.Revision = core.PageKey(key), rev
-		out[p.Key] = p
+		out[p.Key], _ = splitAvailabilityRows(p)
 	}
 	return out, rows.Err()
 }
@@ -270,6 +272,7 @@ func (e *Engine) NormalizePage(ctx context.Context, p core.RowPage) (core.RowPag
 	}
 	// No two rows that show together share a pinned position, however the
 	// page arrived (a stale draft, an import, an app over MCP).
+	p, _ = splitAvailabilityRows(p)
 	p.NormalizePins()
 	if err := p.ValidateStructure(); err != nil {
 		return p, &ValidationError{Problems: []Problem{{"page", err.Error()}}}

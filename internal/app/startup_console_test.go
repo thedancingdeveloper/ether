@@ -2,6 +2,8 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/braedonsaunders/ether/internal/plugins"
 	"github.com/braedonsaunders/ether/internal/startup"
 )
 
@@ -97,5 +100,63 @@ func TestStartupConsoleNetworkPolicy(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestStartupQuarantinesDamagedPluginSettings(t *testing.T) {
+	ctx := t.Context()
+	first := setupTestApp(t, true)
+	opts := first.opts
+	for _, id := range []string{"org.example.damaged", "org.example.healthy"} {
+		manifest := fmt.Appendf(nil, `{"id":%q,"version":"1.0.0","name":%q,"ether":{
+			"protocol":1,"kind":"extension","summary":"Startup fixture","runtime":{"kind":"hosted","entry":"plugin.js"},
+			"permissions":{"secrets":["key"]},"settings":{"fields":[{"key":"key","kind":"secret","label":"Key"}]}
+		}}`, id, id)
+		preview, err := first.pluginsRT.mgr.PreviewInstall(ctx, plugins.Source{
+			Kind: "studio", Manifest: manifest,
+			Files: map[string][]byte{"plugin.js": []byte(`function handle() { return { status: 200, body: { status: "ok" } }; }`)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := first.pluginsRT.mgr.Install(ctx, preview, plugins.InstallOptions{AcceptAddedPermissions: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const damaged = "org.example.damaged"
+	if _, err := first.db.ExecContext(ctx, `UPDATE plugins_settings SET settings=? WHERE plugin=?`, "{", damaged); err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+
+	app, err := New(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	mgr := app.pluginsRT.mgr
+	req := plugins.Request{Method: http.MethodGet, Path: "/ether/health"}
+	if resp, err := mgr.Call(ctx, "org.example.healthy", req); err != nil || resp.Status != http.StatusOK {
+		t.Fatalf("healthy plugin unavailable: %d %v", resp.Status, err)
+	}
+	if _, err := mgr.Call(ctx, damaged, req); !errors.Is(err, plugins.ErrDisabled) {
+		t.Fatalf("damaged plugin was not quarantined: %v", err)
+	}
+	if _, err := mgr.PluginSettings(ctx, damaged); !errors.Is(err, plugins.ErrDisabled) {
+		t.Fatalf("quarantined settings available to runtime: %v", err)
+	}
+	w := httptest.NewRecorder()
+	mgr.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+damaged, nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"healthReason":"settings_quarantined"`) {
+		t.Fatalf("quarantine status missing from Plugins: %d", w.Code)
+	}
+	if _, _, err := mgr.GetSettings(ctx, damaged); err != nil {
+		t.Fatal(err)
+	}
+	if fields, err := mgr.Configure(ctx, damaged, map[string]any{"key": "fixture"}); err != nil || len(fields) != 0 {
+		t.Fatalf("could not re-save settings: %v %v", err, fields)
+	}
+	if resp, err := mgr.Call(ctx, damaged, req); err != nil || resp.Status != http.StatusOK {
+		t.Fatalf("repaired plugin unavailable: %d %v", resp.Status, err)
 	}
 }

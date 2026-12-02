@@ -226,6 +226,7 @@ func (x *Indexer) filterControlledSearch(ctx context.Context, res core.IndexerSe
 // The resolver targets and validates speculative torrents before selecting one.
 func (x *Indexer) SearchWith(ctx context.Context, req core.SearchRequest, arrived func([]core.Release)) ([]core.Release, error) {
 	started := time.Now()
+	purpose, cacheOnly := core.IndexerPurpose(ctx), core.IndexerSearchCacheOnly(ctx, req.Fresh)
 	early := x.earlyCacheChecks(ctx, arrived)
 	if early != nil {
 		defer func() { early.cancel(); early.wg.Wait() }()
@@ -256,7 +257,7 @@ func (x *Indexer) SearchWith(ctx context.Context, req core.SearchRequest, arrive
 	var cacheDuration time.Duration
 	var hashCount int
 	defer func() {
-		x.svc.log.Info("source search completed", "indexers", searchDuration,
+		x.svc.log.Info("source search completed", "purpose", purpose, "cacheOnly", cacheOnly, "indexers", searchDuration,
 			"cacheDiscovery", cacheDuration, "torrentHashes", hashCount,
 			"results", len(results), "took", time.Since(started), "success", err == nil)
 	}()
@@ -828,24 +829,31 @@ func hashOnly(hashes []string) []core.Release {
 	return out
 }
 
-// RecentSourceThroughput uses only account measurements already collected by
-// active streams. An unmeasured eligible account leaves selection unrestricted.
+// RecentSourceThroughput returns the best eligible account's configured or
+// observed rate in bytes per second for ranking. An unknown account rate
+// leaves the estimate unknown.
 func (x *Indexer) RecentSourceThroughput(r core.Release) float64 {
 	if x.svc == nil || r.Protocol != core.ProtocolTorrent {
 		return 0
 	}
 	var best float64
+	now := x.svc.now()
 	for _, e := range x.svc.active() {
-		if len(r.DebridCached) > 0 && !slices.Contains(r.DebridCached, e.config().Kind) {
+		cfg := e.config()
+		if len(r.DebridCached) > 0 && !slices.Contains(r.DebridCached, cfg.Kind) {
+			continue
+		}
+		if cfg.ThroughputMbps > 0 {
+			best = max(best, float64(cfg.ThroughputMbps)*1e6/8)
 			continue
 		}
 		e.mu.Lock()
-		l := e.stats.Latency
+		rate := e.stats.Latency.recentThroughput(now)
 		e.mu.Unlock()
-		if l.ThroughputBps <= 0 || x.svc.now().Sub(l.ThroughputAt) > 2*time.Minute {
+		if rate <= 0 {
 			return 0
 		}
-		best = max(best, l.ThroughputBps)
+		best = max(best, rate)
 	}
 	return best
 }

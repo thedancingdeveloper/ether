@@ -30,6 +30,7 @@ func (a *App) runPublicRole(ctx context.Context) error {
 	defer background.Wait()
 	defer cancel()
 	background.start(func() { a.runNodeControl(ctx) })
+	background.start(func() { a.refreshHomeNetworks(ctx) })
 	if a.certs != nil {
 		background.start(func() { a.certs.RunSharedSync(ctx, plextv.DefaultCertSyncInterval) })
 	}

@@ -30,6 +30,12 @@ interface UntrustedProxy {
   lastSeen: string;
 }
 
+/** ETHER_TRUSTED_PROXIES, when set, replaces the saved trusted-proxy list. */
+interface ProxyEnvironment {
+  variable: string;
+  entries: string[];
+}
+
 function group(id: string) {
   const found = schema.AWAY.find((item) => item.id === id);
   if (!found) throw new Error(`missing away settings group ${id}`);
@@ -49,7 +55,10 @@ export function AwayFromHome() {
     () => [...(address.more ?? []), ...(certificate.more ?? [])].map((f) => f.key),
     [address, certificate],
   );
-  const serverKeys = useMemo(() => (proxy.more ?? []).map((f) => f.key), [proxy]);
+  const serverKeys = useMemo(
+    () => [...proxy.fields, ...(proxy.more ?? [])].map((f) => f.key),
+    [proxy],
+  );
   const saved = useMemo<AwayDraft | null>(() => {
     const plex = config.data?.plex as Obj | undefined;
     if (!plex) return null;
@@ -63,7 +72,10 @@ export function AwayFromHome() {
   const hint = useAsync(
     (signal) =>
       config.data
-        ? apiFetch<{ proxies: UntrustedProxy[] }>("/server/proxy-hint", { signal })
+        ? apiFetch<{ proxies: UntrustedProxy[]; environment?: ProxyEnvironment }>(
+            "/server/proxy-hint",
+            { signal },
+          )
         : Promise.resolve({ proxies: [] }),
     [config.data],
   );
@@ -112,20 +124,30 @@ export function AwayFromHome() {
         <Spinner size={18} label={t("Loading settings")} />
       </div>
     );
+  const proxyEnvironment = hint.data?.environment;
   const fields = (list: FieldDef[] | undefined, section: "plex" | "server") =>
-    (list ?? []).map((field) => (
-      <SchemaField
-        key={`${section}.${field.key}`}
-        def={field}
-        value={draft[section][field.key]}
-        path={`${section}.${field.key}`}
-        error={shown[`${section}.${field.key}`]}
-        errors={shown}
-        onChange={(next) =>
-          setDraft({ ...draft, [section]: { ...draft[section], [field.key]: next } })
-        }
-      />
-    ));
+    (list ?? []).map((field) =>
+      section === "server" && field.key === "trustedProxyCIDRs" && proxyEnvironment ? (
+        <p key="server.trustedProxyCIDRs" className="text-sm text-fg-muted">
+          {t(
+            "Set by the {name} environment variable, which replaces the list saved here: {entries}",
+            { name: proxyEnvironment.variable, entries: proxyEnvironment.entries.join(", ") },
+          )}
+        </p>
+      ) : (
+        <SchemaField
+          key={`${section}.${field.key}`}
+          def={field}
+          value={draft[section][field.key]}
+          path={`${section}.${field.key}`}
+          error={shown[`${section}.${field.key}`]}
+          errors={shown}
+          onChange={(next) =>
+            setDraft({ ...draft, [section]: { ...draft[section], [field.key]: next } })
+          }
+        />
+      ),
+    );
   const hasError = (list: FieldDef[] | undefined, section: "plex" | "server") =>
     (list ?? []).some((f) => Boolean(shown[`${section}.${f.key}`]));
   const trustedList = Array.isArray(draft.server.trustedProxyCIDRs)
@@ -162,23 +184,26 @@ export function AwayFromHome() {
                       { address: p.address },
                     )}
               </p>
-              <Button
-                type="button"
-                size="sm"
-                className="mt-2"
-                onClick={() =>
-                  setDraft({
-                    ...draft,
-                    server: { ...draft.server, trustedProxyCIDRs: [...trustedList, entry] },
-                  })
-                }
-              >
-                {t("Trust {entry}", { entry })}
-              </Button>
+              {proxyEnvironment ? null : (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="mt-2"
+                  onClick={() =>
+                    setDraft({
+                      ...draft,
+                      server: { ...draft.server, trustedProxyCIDRs: [...trustedList, entry] },
+                    })
+                  }
+                >
+                  {t("Trust {entry}", { entry })}
+                </Button>
+              )}
             </AlertDescription>
           </Alert>
         );
       })}
+      {fields(proxy.fields, "server")}
       <MoreOptions
         setting={proxy.id}
         label={t("Reverse proxy")}

@@ -257,9 +257,8 @@ type ProviderStats struct {
 	Latency         Latency    `json:"latency"`
 }
 
-// Latency holds exponentially weighted averages of a provider's timings:
-// API resolution (add/select/poll), link generation, CDN connect (TCP+TLS)
-// and time to first byte of a range request, plus read throughput.
+// Latency holds exponentially weighted averages of provider timings and
+// the recent peak rate of sustained playback reads in bytes per second.
 type Latency struct {
 	ResolveMs     float64   `json:"resolveMs"`
 	LinkMs        float64   `json:"linkMs"`
@@ -271,6 +270,18 @@ type Latency struct {
 }
 
 const ewmaAlpha = 0.3
+
+const (
+	minAccountSampleBytes = 2 << 20
+	accountThroughputTTL  = 2 * time.Minute
+)
+
+func (l Latency) recentThroughput(now time.Time) float64 {
+	if now.Sub(l.ThroughputAt) > accountThroughputTTL {
+		return 0
+	}
+	return l.ThroughputBps
+}
 
 func ewma(cur, x float64, first bool) float64 {
 	if first || cur == 0 {
@@ -608,9 +619,9 @@ func (s *Service) noteLatency(providerID string, fn func(*Latency)) {
 	}
 }
 
-// RecordStream feeds CDN timings observed by the engine into the provider's
-// EWMAs (connect and ttfb may be zero when unknown).
-func (s *Service) RecordStream(providerID string, connect, ttfb time.Duration, bytes int64, elapsed time.Duration) {
+// recordStream tracks CDN timings. bodyElapsed is set only for complete
+// sustained playback runs and excludes startup and block publication.
+func (s *Service) recordStream(providerID string, connect, ttfb time.Duration, bytes int64, bodyElapsed time.Duration) {
 	s.noteLatency(providerID, func(l *Latency) {
 		first := l.Samples == 0
 		if connect > 0 {
@@ -619,9 +630,13 @@ func (s *Service) RecordStream(providerID string, connect, ttfb time.Duration, b
 		if ttfb > 0 {
 			l.TTFBMs = ewma(l.TTFBMs, ms(ttfb), first)
 		}
-		if bytes >= 256<<10 && elapsed > 0 {
-			l.ThroughputBps = ewma(l.ThroughputBps, float64(bytes)/elapsed.Seconds(), first)
-			l.ThroughputAt = s.now()
+		if bytes >= minAccountSampleBytes && bodyElapsed > 0 {
+			now := s.now()
+			rate := float64(bytes-1) / bodyElapsed.Seconds()
+			if rate >= l.recentThroughput(now) {
+				l.ThroughputBps = rate
+				l.ThroughputAt = now
+			}
 		}
 		l.Samples++
 	})

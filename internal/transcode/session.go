@@ -210,6 +210,12 @@ type sessionEncoding struct {
 	// stop. They are read only when ETHER_TRACE_PLAYBACK is on.
 	traceCause string
 	traceStop  string
+	// subtitleWant is the furthest segment a text subtitle request waited
+	// for on video rendition subtitleTrack, last asked at subtitleWantAt
+	// (text_subtitle_delivery.go).
+	subtitleWant   int
+	subtitleTrack  int
+	subtitleWantAt time.Time
 }
 
 // sessionDelivery owns one aspect of the session. Fields are guarded by Session.mu.

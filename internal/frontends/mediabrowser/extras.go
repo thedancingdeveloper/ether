@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strconv"
@@ -388,7 +389,14 @@ func (i *instance) away(r *http.Request) bool {
 	if !ok {
 		return true
 	}
-	return !clientnet.LAN(ip)
+	return !i.playbackLAN(ip)
+}
+
+func (i *instance) playbackLAN(ip netip.Addr) bool {
+	if i.host.HostConfig == nil {
+		return clientnet.LAN(ip)
+	}
+	return clientnet.PlaybackLAN(ip, i.host.HostConfig().Server.HomeNetworks)
 }
 
 // prerollPlayback answers PlaybackInfo for a pre-roll: a direct-play MP4.

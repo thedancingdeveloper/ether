@@ -206,6 +206,12 @@ func (c *librariesConsole) decorate(ctx context.Context, lib core.Library) libra
 				decl := rec.Decl
 				decl.Label = c.catalogueLabel(ctx, lib.PluginID, decl.Label, lib.Name)
 				decl.Library.Name = c.catalogueLabel(ctx, lib.PluginID, decl.Library.Name, lib.Name)
+				decl.Fields = slices.Clone(decl.Fields)
+				for i, field := range decl.Fields {
+					if slices.Contains(decl.Browse.Sorts, "field:"+field.Key) {
+						decl.Fields[i].Label = c.catalogueLabel(ctx, lib.PluginID, field.Label, field.Key)
+					}
+				}
 				dto.Kind = &decl
 				if tally, err := items.LibraryTally(ctx, lib.ID); err == nil {
 					stored := 0

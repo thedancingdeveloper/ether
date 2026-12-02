@@ -690,11 +690,12 @@ func (s *Server) parsePlayRequest(r *http.Request) (playRequest, error) {
 	}
 	if caps.Remote && s.host.RemoteUploadCap != nil {
 		allowTC := !s.cfg().Transcode.VideoTranscodingOff() && !caps.NoVideoTranscode
-		if limit, fromBudget := s.host.RemoteUploadCap(r.Context(), sessionID, caps.Remote, allowTC, caps.MaxBitrateKbps, 0); fromBudget && limit > 0 && (caps.MaxBitrateKbps == 0 || limit < caps.MaxBitrateKbps) {
+		if limit, fromBudget := s.host.RemoteUploadCap(r.Context(), sessionID, caps, allowTC, caps.MaxBitrateKbps, 0); fromBudget && limit > 0 && (caps.MaxBitrateKbps == 0 || limit < caps.MaxBitrateKbps) {
 			if caps.MaxBitrateKbps == 0 {
 				caps.DefaultRemoteBitrate = true
 			}
 			caps.MaxBitrateKbps = limit
+			caps.UploadBudgetCapKbps = limit
 		}
 	}
 	p := playRequest{client: requestClientFrom(capsPR), copyTimestamps: q.Get("copyts") == "1", key: key, caps: caps, sourceLimits: &sourceLimits, sessionID: sessionID, audioSel: -1, subSel: -1, protocol: q.Get("protocol"), mde: q.Get("hasMDE") == "1", partReleaseID: partReleaseID}

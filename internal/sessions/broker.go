@@ -95,7 +95,7 @@ type BrokerDeps struct {
 	ApplyRuleLimits     func(ctx context.Context, caps core.ClientCaps, viewer *core.Viewer, title *core.Title) core.ClientCaps
 	StreamLimit         func(*core.Viewer) int
 	RemoteBitrateLimit  func() int
-	RemoteUploadCap     func(ctx context.Context, sessionID string, remote bool, allowTranscoding bool, existingCapKbps int, demandKbps int) (capKbps int, fromBudget bool)
+	RemoteUploadCap     func(ctx context.Context, sessionID string, caps core.ClientCaps, allowTranscoding bool, existingCapKbps int, demandKbps int) (capKbps int, fromBudget bool)
 	RecordUploadCap     func(sessionID string, capKbps int, fromBudget bool)
 	VideoTranscodingOff func() bool
 	// ViewerVideoTranscodingOff is the per-viewer form of VideoTranscodingOff.
@@ -642,12 +642,10 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	if req.Caps.Remote && !req.Intent.Estimate && b.deps.RemoteUploadCap != nil {
 		allowTC := (req.Channel != "" || req.DirectLive != nil || !b.videoOff(req.Caps)) &&
 			(req.Intent.AllowTranscoding == nil || *req.Intent.AllowTranscoding)
-		existing := req.Caps.MaxBitrateKbps
-		if req.Intent.Options.MaxBitrateKbps > 0 && (existing == 0 || req.Intent.Options.MaxBitrateKbps < existing) {
-			existing = req.Intent.Options.MaxBitrateKbps
-		}
-		if capKbps, fromBudget := b.deps.RemoteUploadCap(ctx, req.Intent.ClientSessionID, req.Caps.Remote, allowTC, existing, 0); fromBudget && capKbps > 0 {
+		existing := stricterLimit(stricterLimit(req.Caps.MaxBitrateKbps, req.Intent.Options.MaxBitrateKbps), clientCap.ownerKbps)
+		if capKbps, fromBudget := b.deps.RemoteUploadCap(ctx, req.Intent.ClientSessionID, req.Caps, allowTC, existing, 0); fromBudget && capKbps > 0 {
 			budgetCapKbps = capKbps
+			req.Caps.UploadBudgetCapKbps = capKbps
 			clientCap.ownerKbps = stricterLimit(clientCap.ownerKbps, capKbps)
 			if req.Caps.MaxBitrateKbps == 0 || capKbps < req.Caps.MaxBitrateKbps {
 				req.Caps.MaxBitrateKbps = capKbps
@@ -1032,7 +1030,8 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	}
 	b.plans[id] = brokerPlan{versionAdmission: admission, request: req, source: ps, decision: dec, created: b.deps.Now(), requested: requested, etag: etag, exactRelease: exactRelease, autoRelease: autoRelease, versionHandle: versionHandle, pinned: pinned, budgetCapKbps: budgetCapKbps, clientCap: clientCap}
 	if budgetCapKbps > 0 && b.deps.RecordUploadCap != nil && ps != nil && ps.ID != "" {
-		constrained := ps.Info.BitrateKbps <= 0 || ps.Info.BitrateKbps > budgetCapKbps || dec.Kind == core.DecisionTranscode
+		constrained := req.Caps.MaxBitrateKbps == budgetCapKbps && req.Intent.Options.MaxBitrateKbps == budgetCapKbps &&
+			(ps.Info.BitrateKbps <= 0 || ps.Info.BitrateKbps > budgetCapKbps)
 		b.deps.RecordUploadCap(ps.ID, budgetCapKbps, constrained)
 	}
 	stored = true
@@ -1040,10 +1039,11 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	direct, remux, transcoding := b.planAlternatives(ps, req)
 	hls, hlsContainer := b.hlsPlanOutput(ps, req, dec)
 	httpOK, httpContainer := b.httpPlanOutput(ps, req, dec)
-	relID := ""
+	var relID, releaseName string
 	var autoReason core.AutoSelectionReason
 	if ps.Resolution != nil {
 		relID = ps.Resolution.Release.ID
+		releaseName = frontend.ReleaseDisplayName(ps.Resolution.Release)
 		if req.Protocol == "vela" && !pinned && automatic {
 			switch {
 			case rememberedFallback && relID == release:
@@ -1053,7 +1053,7 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 			}
 		}
 	}
-	return frontend.PlayPlan{AutoSelectionReason: autoReason, SourceChosenAt: sourceChosenAt, DecisionAt: decisionAt, ID: id, Media: publicMedia(ps.Info), Decision: dec, SelectedSubtitle: sideSubtitleStream(ps, req, dec), DirectPlay: direct, DirectStream: remux, Transcoding: transcoding, VideoTranscodingOff: req.Channel == "" && b.videoOff(req.Caps), HLS: hls, HLSContainer: hlsContainer, HTTP: httpOK, HTTPContainer: httpContainer, ETag: etag, VersionHandle: versionHandle, ReleaseID: relID, OriginalOverClientCap: originalChoice}, nil
+	return frontend.PlayPlan{AutoSelectionReason: autoReason, SourceChosenAt: sourceChosenAt, DecisionAt: decisionAt, ID: id, Media: publicMedia(ps.Info), Decision: dec, SelectedSubtitle: sideSubtitleStream(ps, req, dec), DirectPlay: direct, DirectStream: remux, Transcoding: transcoding, VideoTranscodingOff: req.Channel == "" && b.videoOff(req.Caps), HLS: hls, HLSContainer: hlsContainer, HTTP: httpOK, HTTPContainer: httpContainer, ETag: etag, VersionHandle: versionHandle, ReleaseID: relID, ReleaseName: releaseName, OriginalOverClientCap: originalChoice}, nil
 }
 func (b *Broker) Open(ctx context.Context, req frontend.OpenRequest) (frontend.Session, error) {
 	opened := b.deps.Now()

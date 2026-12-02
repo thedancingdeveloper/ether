@@ -220,7 +220,11 @@ func TestPluginSourceEnvelopes(t *testing.T) {
 	if _, ok := got["$script"]; ok {
 		t.Fatal("unknown $ key survived")
 	}
-	story, _ := json.Marshal(res.Records["p:story:s1"].Value)
+	const storyKey = "p:org.example.news:story:s1"
+	if ref, _ := got["story"].(map[string]any); ref["$record"] != storyKey {
+		t.Fatalf("story reference = %v", ref)
+	}
+	story, _ := json.Marshal(res.Records[storyKey].Value)
 	if !strings.Contains(string(story), `"thumb":"/vela/v0/images/signed"`) {
 		t.Fatalf("record = %s", story)
 	}
@@ -336,5 +340,43 @@ func TestItemsSourceAndItemEnvelope(t *testing.T) {
 	}
 	if _, ok := res.Records["channel:ch-1"]; !ok {
 		t.Fatalf("channels source records = %v", res.Records)
+	}
+}
+
+func TestPluginRecordPushKeepsPluginNamespace(t *testing.T) {
+	ctx := context.Background()
+	const first, second = "org.example.first", "org.example.second"
+	reg := NewDocRegistry(DocRegistryOptions{})
+	for _, id := range []string{first, second} {
+		reg.byID[id] = &docPlugin{pluginID: id}
+	}
+	svc := NewService(ServiceOptions{Documents: reg})
+	signals, unwatch := svc.watchPlugins([]string{first, second}, 1)
+	defer unwatch()
+
+	source := &readCtx{s: svc, t: target{plugin: reg.byID[first]}, records: map[string]any{}}
+	val := json.RawMessage(`{"$record":{"type":"story","id":"one:two"}}`)
+	records := []pluginRecord{{Type: "story", ID: "one:two", Value: json.RawMessage(`"first"`)}}
+	ref, err := source.rewriteAnswer(ctx, val, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstKey := ref.(map[string]string)["$record"]
+	if source.records[firstKey] != "first" {
+		t.Fatalf("reference %q did not match source records %v", firstKey, source.records)
+	}
+	for _, id := range []string{second, first} {
+		if n, err := svc.PutRecords(ctx, id, []PutRecord{{Type: "story", ID: "one:two", Value: id}}); err != nil || n != 1 {
+			t.Fatalf("push from %s = %d, %v", id, n, err)
+		}
+		pushed := <-signals
+		for key, entry := range pushed.records {
+			if (key == firstKey) != (id == first) || entry.Value != id {
+				t.Fatalf("push from %s used key %q and value %v", id, key, entry.Value)
+			}
+		}
+		if len(pushed.records) != 1 {
+			t.Fatalf("push records = %v", pushed.records)
+		}
 	}
 }

@@ -181,6 +181,19 @@ export function createPlugin(host?: EtherHost) {
         scan(ctx);
         return { ok: true };
       },
+      fileCoverage({ root, paths }, ctx) {
+        const matched = new Map<string, boolean>();
+        const covered = paths.filter((path) => {
+          const head = path.split("/", 1)[0];
+          let found = matched.get(head);
+          if (found === undefined) {
+            found = read<string | null>(ctx.ether.kv.get(matchedKey(root, head))) !== null;
+            matched.set(head, found);
+          }
+          return found;
+        });
+        return { covered };
+      },
       stream(req, ctx) {
         const parts = req.id.match(/^tmdb:(\d+)(?::(\d+):(\d+))?$/);
         if (!parts) return { streams: [] };

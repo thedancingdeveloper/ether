@@ -1154,7 +1154,7 @@ func (i *instance) quickConnectApprovalAvailable(v *frontend.Viewer) bool {
 	return auth.QuickConnect && i.signInMethods().QuickConnect
 }
 
-func (i *instance) capabilities() object {
+func (i *instance) capabilitiesForLive(live bool) object {
 	f := func(v bool) object { return object{"available": v} }
 	s := i.host.ServerIdentity
 	descriptive := false
@@ -1162,7 +1162,6 @@ func (i *instance) capabilities() object {
 		descriptive = source.DescriptiveSearchAvailable() && i.aiSearchAvailable()
 	}
 	_, unified := i.host.Experience.(frontend.UnifiedSearcher)
-	_, live := i.host.LiveTV.(frontend.LiveGuidePager)
 	_, trackChanges := i.host.Sessions.(frontend.StreamDecisionReader)
 	auth := frontend.AuthenticationFeatures{}
 	if source, ok := i.host.Identity.(frontend.AuthenticationFeatureSource); ok {
@@ -1174,7 +1173,7 @@ func (i *instance) capabilities() object {
 	quickAvail := auth.QuickConnect && methods.QuickConnect
 	trailerMode := i.trailerPlaybackMode()
 	trailerEmbed := object{"available": trailerMode == trailerPlaybackClient, "mode": trailerMode}
-	caps := object{"protocolVersion": 0, "revision": i.capabilitiesRevision(), "compatibleClientBuilds": object{"minInclusive": "0.1.0", "maxExclusive": "0.3.0"}, "server": object{"id": s.MachineID, "name": s.FriendlyName, "version": cmp.Or(s.EtherVersion, s.Version)}, "features": object{"versions": f(i.versionsAvailable()), "passwordSignIn": f(passwordAvail), "deviceGrant": f(quickAvail && i.host.ViewerPortalURL != nil), "quickConnect": f(quickAvail), "descriptiveSearch": f(descriptive), "unifiedSearch": f(unified), "aiSearch": f(i.aiSearchAvailable()), "proactiveFallback": f(i.proactiveFallbackAvailable()), "liveTV": f(live), "liveEvents": f(i.liveEventsAvailable()), "multiview": object{"available": i.multiviewAvailable(), "maxTiles": frontend.MaxMultiviewTiles}, "livePreview": object{"available": true, "mode": i.livePreviewMode()}, "libraryLive": f(i.host.LibraryLive != nil && i.host.Sessions != nil), "extras": f(i.extrasAvailable()), "initialTrackSelection": f(true), "audioFallback": f(i.audioFallbackAvailable()), "sessionTrackChanges": f(trackChanges), "extraPlayback": f(i.extraPlaybackAvailable()), "trailerPreview": f(i.previewAvailable()), "trailerEmbed": trailerEmbed, "themeMusic": f(i.themeAvailable()), "playlists": object{"available": i.playlistsAvailable(), "maxEntries": frontend.MaxPlaylistEntries}, "removeFromContinue": f(true), "favoritesList": f(i.favoritesListAvailable()), "lyrics": object{"available": i.lyricsAvailable(), "words": i.lyricsAvailable(), "romanization": i.lyricsAvailable(), "translation": false}, "playContexts": f(i.playContextsAvailable()), "queuedPlayback": object{"available": true, "handoverSeconds": int(frontend.QueuedHandover.Seconds())}, "continuation": f(i.continuationAvailable()), "libraryExperiences": object{"available": true, "experiences": frontend.LibraryExperiences}, "loudness": object{"available": i.host.Loudness != nil, "album": i.host.Loudness != nil, "fades": i.host.Loudness != nil}, "audioQuality": f(true), "historyRecap": object{"available": i.recapAvailable(), "periods": frontend.RecapPeriods}, "duplicates": f(i.duplicatesAvailable()), "playlistImport": i.playlistImportFeature(context.Background()), "mediaClasses": object{"available": true, "classes": []string{string(frontend.MediaClassVideo), string(frontend.MediaClassMusic), string(frontend.MediaClassAudiobook), string(frontend.MediaClassBook), string(frontend.MediaClassPodcast), string(frontend.MediaClassPhoto)}}, "audioPlayback": f(true), "reading": object{"available": i.readingAvailable(), "formats": readingFormats}, "pluginLevels": object{"available": true, "tabRows": true, "childRoles": true, "expandOnOpen": true}}, "searchSorts": []object{{"id": "relevance", "directions": []string{"asc"}}, {"id": "title", "directions": []string{"asc", "desc"}}, {"id": "released", "directions": []string{"asc", "desc"}}, {"id": "added", "directions": []string{"asc", "desc"}}, {"id": "rating", "directions": []string{"asc", "desc"}}, {"id": "popularity", "directions": []string{"asc", "desc"}}}, "searchKinds": []object{{"id": "movie", "label": "Movies"}, {"id": "show", "label": "Shows"}}, "searchLibraries": true, "skins": []object{{"id": "cinematic", "name": "Cinematic"}}, "defaultSkinId": i.appearanceDocument().skinID}
+	caps := object{"protocolVersion": 0, "revision": i.capabilitiesRevision(), "compatibleClientBuilds": object{"minInclusive": "0.1.0", "maxExclusive": "0.3.0"}, "server": object{"id": s.MachineID, "name": s.FriendlyName, "version": cmp.Or(s.EtherVersion, s.Version)}, "features": object{"versions": f(i.versionsAvailable()), "passwordSignIn": f(passwordAvail), "deviceGrant": f(quickAvail && i.host.ViewerPortalURL != nil), "quickConnect": f(quickAvail), "descriptiveSearch": f(descriptive), "unifiedSearch": f(unified), "aiSearch": f(i.aiSearchAvailable()), "proactiveFallback": f(i.proactiveFallbackAvailable()), "liveTV": f(live), "liveEvents": f(i.liveEventsAvailable()), "multiview": object{"available": live && i.multiviewAvailable(), "maxTiles": frontend.MaxMultiviewTiles}, "livePreview": object{"available": live, "mode": i.livePreviewMode()}, "libraryLive": f(i.host.LibraryLive != nil && i.host.Sessions != nil), "extras": f(i.extrasAvailable()), "initialTrackSelection": f(true), "audioFallback": f(i.audioFallbackAvailable()), "sessionTrackChanges": f(trackChanges), "extraPlayback": f(i.extraPlaybackAvailable()), "trailerPreview": f(i.previewAvailable()), "trailerEmbed": trailerEmbed, "themeMusic": f(i.themeAvailable()), "playlists": object{"available": i.playlistsAvailable(), "maxEntries": frontend.MaxPlaylistEntries}, "removeFromContinue": f(true), "favoritesList": f(i.favoritesListAvailable()), "lyrics": object{"available": i.lyricsAvailable(), "words": i.lyricsAvailable(), "romanization": i.lyricsAvailable(), "translation": false}, "playContexts": f(i.playContextsAvailable()), "queuedPlayback": object{"available": true, "handoverSeconds": int(frontend.QueuedHandover.Seconds())}, "continuation": f(i.continuationAvailable()), "libraryExperiences": object{"available": true, "experiences": frontend.LibraryExperiences}, "loudness": object{"available": i.host.Loudness != nil, "album": i.host.Loudness != nil, "fades": i.host.Loudness != nil}, "audioQuality": f(true), "historyRecap": object{"available": i.recapAvailable(), "periods": frontend.RecapPeriods}, "duplicates": f(i.duplicatesAvailable()), "playlistImport": i.playlistImportFeature(context.Background()), "mediaClasses": object{"available": true, "classes": []string{string(frontend.MediaClassVideo), string(frontend.MediaClassMusic), string(frontend.MediaClassAudiobook), string(frontend.MediaClassBook), string(frontend.MediaClassPodcast), string(frontend.MediaClassPhoto)}}, "audioPlayback": f(true), "reading": object{"available": i.readingAvailable(), "formats": readingFormats}, "pluginLevels": object{"available": true, "tabRows": true, "childRoles": true, "expandOnOpen": true}}, "searchSorts": []object{{"id": "relevance", "directions": []string{"asc"}}, {"id": "title", "directions": []string{"asc", "desc"}}, {"id": "released", "directions": []string{"asc", "desc"}}, {"id": "added", "directions": []string{"asc", "desc"}}, {"id": "rating", "directions": []string{"asc", "desc"}}, {"id": "popularity", "directions": []string{"asc", "desc"}}}, "searchKinds": []object{{"id": "movie", "label": "Movies"}, {"id": "show", "label": "Shows"}}, "searchLibraries": true, "skins": []object{{"id": "cinematic", "name": "Cinematic"}}, "defaultSkinId": i.appearanceDocument().skinID}
 	preferencesAvailable := i.host.Experience != nil
 	adaptive := i.proactiveFallbackAvailable()
 	caps["features"].(object)["adaptiveHLS"] = object{"available": adaptive, "serverHandoff": adaptive}
@@ -1245,15 +1244,24 @@ func (i *instance) plexHomeSwitchAllowed(v *frontend.Viewer) bool {
 	return true
 }
 
-// requestCapabilitiesFor builds capabilities for an already resolved viewer
-// (nil for none): a signed-in viewer also sees the plugin kinds they can
-// open, and a request without a viewer never learns plugin library names.
+type liveTVCapabilityKey struct{}
+
+func (i *instance) liveTVAvailable(ctx context.Context, v *frontend.Viewer) bool {
+	_, pager := i.host.LiveTV.(frontend.LiveGuidePager)
+	return pager && v != nil && i.host.LiveTV.VisibleTo(ctx, v)
+}
+
+// requestCapabilitiesFor adds features and search kinds for the resolved viewer.
 func (i *instance) requestCapabilitiesFor(r *http.Request, v *frontend.Viewer, plexHomeSwitchAllowed bool) object {
-	c := i.capabilities()
+	live, ok := r.Context().Value(liveTVCapabilityKey{}).(bool)
+	if !ok {
+		live = i.liveTVAvailable(r.Context(), v)
+	}
+	c := i.capabilitiesForLive(live)
 	if !plexHomeSwitchAllowed {
 		delete(c, "plexHomeProfiles")
 	}
-	c["features"].(object)["liveCatchUp"] = i.catchUpFeature(r, v)
+	c["features"].(object)["liveCatchUp"] = i.catchUpFeature(r, v, live)
 	downloads, ok := r.Context().Value(downloadCapabilityKey{}).(downloadCapability)
 	if !ok {
 		downloads = i.downloadsFeature(r.Context(), v)

@@ -213,17 +213,22 @@ func (h *Handler) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	if plex {
 		signInMethods = append(signInMethods, "plex")
 	}
+	viewerSignInMethods := signInMethods
+	if !plex && h.deps.SignIn != nil && h.deps.PlexOwnerConfigured != nil && h.deps.PlexOwnerConfigured() {
+		signInMethods = append(signInMethods, "plex")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":               true,
-		"version":          h.version,
-		"setupComplete":    cfg.SetupComplete,
-		"ownerConfigured":  h.deps.OwnerConfigured != nil && h.deps.OwnerConfigured(r.Context()),
-		"authenticated":    authed,
-		"authRequired":     authRequired,
-		"signInMethods":    signInMethods,
-		"serverName":       cfg.Server.FriendlyName,
-		"startupAnimation": cfg.Server.StartupAnimation,
-		"plexEnabled":      cfg.Frontends == nil || cfg.Frontends["plex"].Enabled,
+		"ok":                  true,
+		"version":             h.version,
+		"setupComplete":       cfg.SetupComplete,
+		"ownerConfigured":     h.deps.OwnerConfigured != nil && h.deps.OwnerConfigured(r.Context()),
+		"authenticated":       authed,
+		"authRequired":        authRequired,
+		"signInMethods":       signInMethods,
+		"viewerSignInMethods": viewerSignInMethods,
+		"serverName":          cfg.Server.FriendlyName,
+		"startupAnimation":    cfg.Server.StartupAnimation,
+		"plexEnabled":         cfg.Frontends == nil || cfg.Frontends["plex"].Enabled,
 	})
 }
 

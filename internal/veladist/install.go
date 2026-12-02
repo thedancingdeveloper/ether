@@ -55,6 +55,8 @@ type Manager struct {
 	client     *http.Client
 	state      Status
 	release    *Release
+	notes      map[string]Notes
+	notesURL   func(string) string
 }
 
 func New(dir, ether string, channel func() string) *Manager {

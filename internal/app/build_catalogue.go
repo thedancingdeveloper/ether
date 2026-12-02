@@ -80,7 +80,7 @@ func (a *App) buildCatalogue(ctx context.Context, cfg config.Config) error {
 	a.metadataSources = a.catalog.MetadataSources() // Catalog registers the TMDB adapter.
 	a.metadataSources.Register(tvdb.NewSource(filepath.Join(a.opts.DataDir, "cache", "tvdb"), func() (string, string) {
 		cfg := a.cfg.Read().Catalog
-		return cfg.TVDBKey, cfg.Language
+		return tvdb.ResolveKey(cfg.TVDBKey), cfg.Language
 	}))
 	a.catalog.SetEpisodeOrderDefault(a.libraryEpisodeOrder)
 	a.catalog.SetEpisodeOrderBatchDefault(a.libraryEpisodeOrders)

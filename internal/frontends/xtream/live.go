@@ -149,7 +149,7 @@ func (i *instance) live(w http.ResponseWriter, r *http.Request, l login, action 
 		out := []map[string]any{}
 		seen := map[string]bool{}
 		var ownerGroups []frontend.LiveGroup
-		if lg, ok := i.host.LiveTV.(frontend.LiveTVGroups); ok {
+		if lg, ok := i.host.LiveTV.(frontend.LiveTVGroups); ok && len(channels) > 0 {
 			ownerGroups, err = lg.Groups(r.Context(), l.viewer)
 			if err != nil {
 				http.Error(w, "Unavailable", 503)

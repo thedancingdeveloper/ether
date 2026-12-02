@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { systemMessageKey, type MessageCatalog } from "@braedonsaunders/appkit-i18n";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -1014,6 +1014,38 @@ describe("setup wizard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Get started" }));
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: "Overview" }).length).toBeGreaterThan(0);
+  });
+
+  it("uses environment metadata keys without asking for keys during setup", async () => {
+    sessionStorage.setItem(SETUP_STEP_KEY, "6");
+    const fake = renderApp(
+      "/setup",
+      {
+        bootstrap: { setupComplete: false, ownerConfigured: true, authenticated: true },
+        envMetadataKeys: ["tmdb", "tvdb"],
+      },
+      (f) => {
+        f.state.config.setupComplete = false;
+        f.state.config.catalog.tmdbKey = "";
+        f.state.config.catalog.tvdbKey = "";
+      },
+    );
+    for (const [name, id, variable] of [
+      ["TMDB", "tmdb", "ETHER_TMDB_API_KEY"],
+      ["TheTVDB", "tvdb", "ETHER_TVDB_API_KEY"],
+    ]) {
+      expect(
+        await screen.findByText(new RegExp(`Set by the ${variable} environment variable`)),
+      ).toBeVisible();
+      const field = screen.getByLabelText(`${name} API key`);
+      expect(field).toBeDisabled();
+      const card = field.closest("section")!;
+      fireEvent.click(within(card).getByRole("button", { name: "Test" }));
+      await waitFor(() => {
+        expect(calls(fake.fake, "POST", `/test/${id}`).at(-1)?.body).toEqual({ key: "" });
+      });
+    }
+    expect(screen.getByRole("button", { name: "Finish setup" })).toBeEnabled();
   });
 
   it("deep-links Choose playback quality from the ready screen to Releases › Profiles", async () => {

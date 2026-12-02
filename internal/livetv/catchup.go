@@ -154,8 +154,9 @@ func (s *Service) StartCatchUp(ctx context.Context, u *core.User, req CatchUpReq
 	c.Transcode = c.Transcode || policy.Transcode
 	info.ID = liveSessionID()
 	if caps.Remote && s.o.RemoteUploadCap != nil {
-		if limit, fromBudget := s.o.RemoteUploadCap(ctx, info.ID, true, true, caps.MaxBitrateKbps, 0); fromBudget && limit > 0 && (caps.MaxBitrateKbps == 0 || limit < caps.MaxBitrateKbps) {
+		if limit, fromBudget := s.o.RemoteUploadCap(ctx, info.ID, caps, true, caps.MaxBitrateKbps, 0); fromBudget && limit > 0 && (caps.MaxBitrateKbps == 0 || limit < caps.MaxBitrateKbps) {
 			caps.MaxBitrateKbps = limit
+			caps.UploadBudgetCapKbps = limit
 		}
 	}
 	if clientSessionID == "" {

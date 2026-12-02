@@ -667,6 +667,20 @@ describe("Settings", () => {
     });
   });
 
+  it("saves and reloads Home networks from Away from home", async () => {
+    const { fake } = renderApp("/apps/overview");
+    const input = await screen.findByLabelText("Home networks", {}, WAIT);
+    fireEvent.change(input, { target: { value: "203.0.113.8, home.example.com" } });
+    expect(calls(fake, "PUT", "/config/server")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+    await waitFor(() => {
+      expect(calls(fake, "PUT", "/config/server")[0]?.body).toMatchObject({
+        homeNetworks: ["203.0.113.8", "home.example.com"],
+      });
+      expect(fake.state.config.server.homeNetworks).toEqual(["203.0.113.8", "home.example.com"]);
+    }, WAIT);
+  });
+
   it("rejects non-URL junk in Custom server URLs with a translated message while accepting Tailscale CGNAT URLs", async () => {
     const { fake } = renderApp("/apps/overview");
     fireEvent.click(

@@ -488,7 +488,8 @@ func (r *HTTPReaderAt) readAtCtx(ctx context.Context, p []byte, off int64) (int,
 
 func rangeValidator(h http.Header) (string, string) {
 	etag := strings.TrimSpace(h.Get("ETag"))
-	if len(etag) >= 2 && etag[0] == '"' && etag[len(etag)-1] == '"' {
+	if len(etag) >= 2 && etag[0] == '"' && etag[len(etag)-1] == '"' &&
+		strings.IndexFunc(etag[1:len(etag)-1], func(c rune) bool { return c <= ' ' || c == '"' || c == 0x7f }) == -1 {
 		return "ETag", etag
 	}
 	modified, merr := http.ParseTime(h.Get("Last-Modified"))
@@ -521,10 +522,19 @@ func (r *HTTPReaderAt) readRange(ctx context.Context, p []byte, start int64, ded
 		return 0, fmt.Errorf("kindstream: range read [%d-%d] unexpected HTTP %d", start, end, resp.StatusCode)
 	}
 
-	if r.validator != "" && (!exactRange(resp, start, end, r.size) ||
-		resp.Header.Get(r.validatorHeader) != r.validator ||
-		resp.Request == nil || resp.Request.URL == nil || resp.Request.URL.String() != r.resourceURL) {
-		return 0, errors.New("kindstream: range representation changed or incorrect interval")
+	if r.validator != "" {
+		if !exactRange(resp, start, end, r.size) {
+			return 0, errors.New("kindstream: incorrect range interval, size, or encoding")
+		}
+		if strings.TrimSpace(resp.Header.Get(r.validatorHeader)) != r.validator {
+			return 0, errors.New("kindstream: range validator changed")
+		}
+		// A matching strong ETag and exact range allow another replica of
+		// the same source. A date validator is tied to the probed URL.
+		if resp.Request == nil || resp.Request.URL == nil ||
+			(r.validatorHeader != "ETag" && resp.Request.URL.String() != r.resourceURL) {
+			return 0, errors.New("kindstream: range response URL could not be validated")
+		}
 	}
 	n, err := io.ReadFull(io.LimitReader(resp.Body, want), p[:want])
 	if err != nil {

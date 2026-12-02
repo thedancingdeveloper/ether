@@ -309,9 +309,10 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 		}
 	}
 
-	relID := ""
+	var relID, releaseName string
 	if ps.Resolution != nil {
 		relID = ps.Resolution.Release.ID
+		releaseName = frontend.ReleaseDisplayName(ps.Resolution.Release)
 	}
 	normHandle := normalizeVersionHandle(versionHandle)
 
@@ -431,6 +432,7 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 		ETag:                  etag,
 		VersionHandle:         normHandle,
 		ReleaseID:             relID,
+		ReleaseName:           releaseName,
 		OriginalOverClientCap: originalChoice,
 	}, nil
 }

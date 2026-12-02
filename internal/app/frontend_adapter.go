@@ -457,7 +457,11 @@ func (a *App) adapterKindBrowse() func(ctx context.Context, pluginID string, vie
 				return &plugins.ValidationError{Fields: []plugins.FieldError{{Field: "cursor", Message: "invalid cursor"}}}
 			}
 			if errors.Is(err, pluginitems.ErrInvalidBrowseField) {
-				return &plugins.ValidationError{Fields: []plugins.FieldError{{Field: "empty", Message: err.Error()}}}
+				field := "empty"
+				if strings.HasPrefix(err.Error(), "sort: ") {
+					field = "sort"
+				}
+				return &plugins.ValidationError{Fields: []plugins.FieldError{{Field: field, Message: err.Error()}}}
 			}
 			return err
 		}
@@ -845,22 +849,20 @@ func (m adapterManager) ServeFrontendArt(ctx context.Context, w http.ResponseWri
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	data, ct, err := fetch.GetUntrustedURL(ctx, rawURL)
+	data, _, err := fetch.GetUntrustedURL(ctx, rawURL)
+	frontendadapter.SetSandboxHeaders(w.Header())
 	if err != nil || len(data) == 0 {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
+	ct := http.DetectContentType(data)
 	if !strings.HasPrefix(ct, "image/") {
-		ct = http.DetectContentType(data)
-		if !strings.HasPrefix(ct, "image/") {
-			http.Error(w, "not found", http.StatusNotFound)
-			return
-		}
+		http.Error(w, "not found", http.StatusNotFound)
+		return
 	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Header().Set("Cache-Control", "private, max-age=86400")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(data)

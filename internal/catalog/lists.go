@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,8 +27,8 @@ func (c *Catalog) upsertSummaryBatch(ctx context.Context, titles []core.Title, b
 	if browsable {
 		return c.upsertMany(ctx, titles, upsertOpts{browsable: true, preserveDetailed: preserveDetailed})
 	}
-	// One transaction for the list, while retaining each title's threshold.
-	// A transaction per summary adds two network round trips per tile in HA.
+	// Retain each title's threshold. Keep a single transaction in HA to
+	// avoid extra network round trips per tile.
 	if len(titles) == 0 {
 		return nil
 	}
@@ -35,22 +36,35 @@ func (c *Catalog) upsertSummaryBatch(ctx context.Context, titles []core.Title, b
 	// Take row locks in key order, while the caller retains its display order.
 	titles = append([]core.Title(nil), titles...)
 	sort.SliceStable(titles, func(i, j int) bool { return titles[i].Key < titles[j].Key })
-	tx, err := c.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := c.now().Unix()
-	for _, t := range titles {
-		if err := upsertOne(ctx, tx, t, upsertOpts{browsable: c.meetsThreshold(t), preserveDetailed: preserveDetailed, postgres: store.DialectOf(c.db) == store.Postgres}, now); err != nil {
-			return err
+	postgres := store.DialectOf(c.db) == store.Postgres
+	write := func(start, end int) (time.Duration, error) {
+		now := c.now().Unix()
+		items := make([]upsertItem, end-start)
+		for i, t := range titles[start:end] {
+			items[i] = upsertItem{t: t, o: upsertOpts{browsable: c.meetsThreshold(t), preserveDetailed: preserveDetailed, postgres: postgres}}
 		}
+		var budget time.Duration
+		if !postgres && len(items) > 1 {
+			budget = catalogWriteChunkBudget
+		}
+		held, err := c.runWriteChunk(ctx, budget, func(ctx context.Context, tx *sql.Tx) error {
+			for _, item := range items {
+				if err := upsertOne(ctx, tx, item.t, item.o, now); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err == nil {
+			c.writeGen.Add(1)
+		}
+		return held, err
 	}
-	if err := tx.Commit(); err != nil {
+	if postgres {
+		_, err := write(0, len(titles))
 		return err
 	}
-	c.writeGen.Add(1)
-	return nil
+	return c.writeSummaryChunks(ctx, len(titles), write)
 }
 
 func limitTitles(items []core.Title, limit int) []core.Title {

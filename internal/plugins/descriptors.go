@@ -177,6 +177,7 @@ func ToolName(plugin, name string) string {
 // syncDescriptors replaces a plugin's registry descriptors and tools to
 // match its record: none while disabled.
 func (m *Manager) syncDescriptors(ctx context.Context, r Record) {
+	r = m.effectiveRecord(r)
 	if !r.Enabled {
 		m.deps.OnAirContent.RemovePlugin(r.ID)
 	} else {

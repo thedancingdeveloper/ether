@@ -774,7 +774,8 @@ export default function Setup() {
     [stepId],
   );
   const tmdb = metadata.data?.find((source) => source.id === "tmdb");
-  const tvdbConfigured = Boolean(cfg?.catalog.tvdbKey?.trim());
+  const tvdb = metadata.data?.find((source) => source.id === "tvdb");
+  const tvdbConfigured = Boolean(tvdb?.configured || cfg?.catalog.tvdbKey?.trim());
   const advanceOk = useMemo(
     () =>
       cfg
@@ -956,6 +957,8 @@ export default function Setup() {
         const catalog = { ...cfg.catalog };
         if (tmdbEnabled !== null) catalog.tmdbDisabled = !tmdbEnabled;
         for (const source of opts?.skipMetadata ? [] : SETUP_METADATA_SOURCES) {
+          if (metadata.data?.some((item) => item.id === source && item.keySource === "environment"))
+            continue;
           const key = metadataKeys[source]?.trim();
           if (key && optTests[source]?.status === "ok") {
             catalog[builtinMetadataSources[source].key] = key;
@@ -1948,6 +1951,8 @@ export default function Setup() {
           <div className="grid gap-3 sm:grid-cols-2">
             {SETUP_METADATA_SOURCES.map((source) => {
               const provider = builtinMetadataSources[source];
+              const fromEnvironment =
+                (source === "tmdb" ? tmdb : tvdb)?.keySource === "environment";
               const value = metadataKeys[source] ?? cfg.catalog[provider.key];
               return (
                 <section
@@ -1969,21 +1974,35 @@ export default function Setup() {
                       />
                     </div>
                   ) : null}
+                  {fromEnvironment ? (
+                    <p className="text-sm text-fg-muted">
+                      {t(
+                        "Set by the {name} environment variable, which takes precedence over a key saved here.",
+                        { name: provider.environment },
+                      )}
+                    </p>
+                  ) : null}
                   <MetadataKeyFields
                     source={source}
                     value={value}
                     test={optTests[source] ?? { status: "idle" }}
-                    disabled={saving}
+                    disabled={saving || metadata.loading}
+                    readOnly={fromEnvironment}
                     allowEmptyTest={
-                      source === "tmdb" &&
-                      tmdb?.keySource === "built-in" &&
-                      (tmdbEnabled ?? tmdb.enabled)
+                      fromEnvironment ||
+                      (source === "tmdb" &&
+                        tmdb?.keySource === "built-in" &&
+                        (tmdbEnabled ?? tmdb.enabled))
                     }
                     onChange={(key) => {
                       setMetadataKeys((current) => ({ ...current, [source]: key }));
                       setOptTests((current) => ({ ...current, [source]: { status: "idle" } }));
                     }}
-                    onTest={() => void runTest("opt", source, () => provider.test(value.trim()))}
+                    onTest={() =>
+                      void runTest("opt", source, () =>
+                        provider.test(fromEnvironment ? "" : value.trim()),
+                      )
+                    }
                   />
                 </section>
               );

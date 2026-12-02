@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/frontend/kit/subtext"
 	"github.com/braedonsaunders/ether/internal/subtitles"
 )
 
@@ -50,8 +52,10 @@ const (
 	subtitleIndexMaxLines = 40000
 	// subtitleIndexMaxCues bounds the Cues element read.
 	subtitleIndexMaxCues = 64 << 20
-	subtitleBlockRead    = 4 << 10
-	subtitleBlockMax     = 256 << 10
+	// subtitleIndexDecodedBytes bounds the payloads retained across workers.
+	subtitleIndexDecodedBytes = 2 * subtitleEntryMax
+	subtitleBlockRead         = 4 << 10
+	subtitleBlockMax          = 256 << 10
 )
 
 const (
@@ -91,7 +95,10 @@ func indexedSubtitleVTT(ctx context.Context, src io.ReaderAt, size int64, stream
 		return nil, errNoSubtitleIndex
 	}
 	id, _, end, err := s.header(0, size)
-	if err != nil || id != mkvEBML {
+	if err != nil {
+		return nil, err
+	}
+	if id != mkvEBML {
 		return nil, errNoSubtitleIndex
 	}
 	var segStart, segEnd int64
@@ -163,7 +170,10 @@ func indexedSubtitleVTT(ctx context.Context, src io.ReaderAt, size int64, stream
 			return nil, errNoSubtitleIndex
 		}
 		id, start, stop, err := s.header(off, segEnd)
-		if err != nil || id != want.id {
+		if err != nil {
+			return nil, err
+		}
+		if id != want.id {
 			return nil, errNoSubtitleIndex
 		}
 		if *want.dst, err = load(start, stop, want.limit); err != nil {
@@ -197,13 +207,15 @@ func indexedSubtitleVTT(ctx context.Context, src io.ReaderAt, size int64, stream
 			}
 		}
 	}
-	r := &blockReader{ctx: ctx, src: src, size: size, segStart: segStart, track: track.number, frame: frame}
-	out, err := r.readAll(lines)
+	r := &blockReader{ctx: ctx, src: src, size: size, head: s.head, segStart: segStart, track: track.number, frame: frame}
+	// Block reads share the budget already charged for header and index reads.
+	out, err := r.readAll(lines, int64(s.left), subtitleIndexDecodedBytes)
 	if err != nil {
 		return nil, err
 	}
 	cuesOut := make([]subtitles.Cue, 0, len(out))
 	ass := isASSCodecID(track.codecID)
+	cleanedBytes := 0
 	for i, line := range lines {
 		text, ok := out[i], out[i] != nil
 		if !ok {
@@ -216,6 +228,10 @@ func indexedSubtitleVTT(ctx context.Context, src io.ReaderAt, size int64, stream
 		body = strings.TrimSpace(subtitles.CleanCueText(body))
 		if body == "" {
 			continue
+		}
+		cleanedBytes += len(body)
+		if cleanedBytes > subtitleIndexDecodedBytes {
+			return nil, errNoSubtitleIndex
 		}
 		start := time.Duration(line.at * scale)
 		dur := time.Duration(r.durations[i] * scale)
@@ -231,7 +247,11 @@ func indexedSubtitleVTT(ctx context.Context, src io.ReaderAt, size int64, stream
 		return nil, errNoSubtitleIndex
 	}
 	sort.SliceStable(cuesOut, func(i, j int) bool { return cuesOut[i].Start < cuesOut[j].Start })
-	return []byte(subtitles.RenderVTT(cuesOut)), nil
+	vtt, ok := subtext.RenderVTTBounded(cuesOut, subtitleEntryMax)
+	if !ok {
+		return nil, errNoSubtitleIndex
+	}
+	return []byte(vtt), nil
 }
 
 // frameDecoding undoes a track's frame ContentEncoding: header stripping
@@ -434,21 +454,33 @@ type blockReader struct {
 	ctx      context.Context
 	src      io.ReaderAt
 	size     int64
+	head     []byte
 	segStart int64
 	track    uint64
 	frame    frameDecoding
 
 	mu        sync.Mutex
-	headers   map[int64]int64 // cluster position -> header length
-	guess     int64           // the header length clusters usually have
+	headers   map[int64]int64    // cluster position -> header length
+	guess     int64              // first verified cluster header length
+	seen      map[int64]struct{} // resolved block offsets
+	rawLeft   atomic.Int64
 	durations []uint64
 }
 
 func (r *blockReader) read(off int64, n int) ([]byte, error) {
+	if err := r.ctx.Err(); err != nil {
+		return nil, err
+	}
 	if off < 0 || n <= 0 || off >= r.size {
 		return nil, errNoSubtitleIndex
 	}
 	n = int(min(int64(n), r.size-off))
+	if end := off + int64(n); end <= int64(len(r.head)) {
+		return r.head[off:end], nil
+	}
+	if r.rawLeft.Add(-int64(n)) < 0 {
+		return nil, errNoSubtitleIndex
+	}
 	b := make([]byte, n)
 	var got int
 	var err error
@@ -457,18 +489,23 @@ func (r *blockReader) read(off int64, n int) ([]byte, error) {
 	} else {
 		got, err = r.src.ReadAt(b, off)
 	}
-	if got != n && err != nil && !errors.Is(err, io.EOF) {
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	return b[:got], nil
+	if got != n {
+		return nil, io.ErrUnexpectedEOF
+	}
+	return b, nil
 }
 
 // readAll reads every line's block concurrently. A block that cannot be read
 // fails the whole track, so a partial track is never cached as complete.
-func (r *blockReader) readAll(lines []indexedLine) ([][]byte, error) {
+func (r *blockReader) readAll(lines []indexedLine, rawLimit, decodedLimit int64) ([][]byte, error) {
 	out := make([][]byte, len(lines))
 	r.durations = make([]uint64, len(lines))
 	r.headers = map[int64]int64{}
+	r.seen = make(map[int64]struct{}, len(lines))
+	r.rawLeft.Store(rawLimit)
 	ctx, cancel := context.WithCancel(r.ctx)
 	defer cancel()
 	r.ctx = ctx
@@ -477,6 +514,7 @@ func (r *blockReader) readAll(lines []indexedLine) ([][]byte, error) {
 		wg       sync.WaitGroup
 		errOnce  sync.Once
 		firstErr error
+		decoded  atomic.Int64
 	)
 	for range min(subtitleIndexReaders, len(lines)) {
 		wg.Add(1)
@@ -484,6 +522,9 @@ func (r *blockReader) readAll(lines []indexedLine) ([][]byte, error) {
 			defer wg.Done()
 			for i := range next {
 				text, dur, err := r.line(lines[i])
+				if err == nil && decoded.Add(int64(len(text))) > decodedLimit {
+					err = errNoSubtitleIndex
+				}
 				if err != nil {
 					errOnce.Do(func() { firstErr = err; cancel() })
 					continue
@@ -514,74 +555,97 @@ feed:
 // line reads one indexed block: its payload and its BlockDuration (0 when
 // the block has none).
 func (r *blockReader) line(l indexedLine) ([]byte, uint64, error) {
+	if l.cluster >= r.size-r.segStart {
+		return nil, 0, errNoSubtitleIndex
+	}
 	cluster := r.segStart + l.cluster
 	r.mu.Lock()
-	header, known := r.headers[cluster]
-	if !known {
-		header = r.guess
+	header := r.headers[cluster]
+	guess := r.guess
+	guessOff := int64(0)
+	probe := false
+	if header == 0 && guess > 0 && l.rel < r.size-cluster-guess {
+		guessOff = cluster + guess + l.rel
+		_, duplicate := r.seen[guessOff]
+		probe = !duplicate
 	}
 	r.mu.Unlock()
-	if header > 0 {
-		if text, dur, ok, err := r.block(cluster+header+l.rel, l); err != nil || ok {
-			return text, dur, err
+	if probe {
+		text, dur, err := r.block(guessOff)
+		if err == nil {
+			if !r.claimBlock(guessOff, cluster, 0) {
+				return nil, 0, errNoSubtitleIndex
+			}
+			return text, dur, nil
 		}
-		if known {
+		if !errors.Is(err, errNoSubtitleIndex) {
+			return nil, 0, err
+		}
+	}
+	if header == 0 {
+		b, err := r.read(cluster, 12)
+		if err != nil {
+			return nil, 0, err
+		}
+		id, ni, ok := mkvVint(b, true)
+		if !ok || id != mkvCluster {
 			return nil, 0, errNoSubtitleIndex
 		}
+		_, ns, ok := mkvVint(b[ni:], false)
+		if !ok {
+			return nil, 0, errNoSubtitleIndex
+		}
+		header = int64(ni + ns)
 	}
-	// Learn this cluster's header length, then read the block at its exact
-	// position.
-	b, err := r.read(cluster, 12)
-	if err != nil {
-		return nil, 0, err
-	}
-	id, ni, ok := mkvVint(b, true)
-	if !ok || id != mkvCluster {
+	if l.rel >= r.size-cluster-header {
 		return nil, 0, errNoSubtitleIndex
 	}
-	_, ns, ok := mkvVint(b[ni:], false)
-	if !ok {
+	off := cluster + header + l.rel
+	if !r.claimBlock(off, cluster, header) {
 		return nil, 0, errNoSubtitleIndex
 	}
-	header = int64(ni + ns)
-	r.mu.Lock()
-	r.headers[cluster] = header
-	if r.guess == 0 {
-		r.guess = header
-	}
-	r.mu.Unlock()
-	text, dur, ok, err := r.block(cluster+header+l.rel, l)
-	if err != nil {
-		return nil, 0, err
-	}
-	if !ok {
-		return nil, 0, errNoSubtitleIndex
-	}
-	return text, dur, nil
+	return r.block(off)
 }
 
-// block reads a BlockGroup or SimpleBlock at off. ok is false when off does
-// not hold a block of this track (a wrong guess of the cluster header).
-func (r *blockReader) block(off int64, l indexedLine) ([]byte, uint64, bool, error) {
+// claimBlock publishes a verified header together with its first claimed
+// offset so other workers can skip speculative reads of that block.
+func (r *blockReader) claimBlock(off, cluster, header int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, duplicate := r.seen[off]; duplicate {
+		return false
+	}
+	r.seen[off] = struct{}{}
+	if header > 0 {
+		r.headers[cluster] = header
+		if r.guess == 0 {
+			r.guess = header
+		}
+	}
+	return true
+}
+
+// block reads a BlockGroup or SimpleBlock of this track at the resolved offset.
+func (r *blockReader) block(off int64) ([]byte, uint64, error) {
 	b, err := r.read(off, subtitleBlockRead)
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, err
 	}
 	id, ni, ok := mkvVint(b, true)
 	if !ok || (id != mkvBlockGroup && id != mkvSimpleBlock) {
-		return nil, 0, false, nil
+		return nil, 0, errNoSubtitleIndex
 	}
 	size, ns, ok := mkvVint(b[ni:], false)
 	if !ok || size == 0 || size > subtitleBlockMax {
-		return nil, 0, false, nil
+		return nil, 0, errNoSubtitleIndex
 	}
 	total := ni + ns + int(size)
+	if int64(total) > r.size-off {
+		return nil, 0, errNoSubtitleIndex
+	}
 	if total > len(b) {
 		if b, err = r.read(off, total); err != nil {
-			return nil, 0, false, err
-		}
-		if len(b) < total {
-			return nil, 0, false, nil
+			return nil, 0, err
 		}
 	}
 	body := b[ni+ns : total]
@@ -589,7 +653,7 @@ func (r *blockReader) block(off int64, l indexedLine) ([]byte, uint64, bool, err
 	if id == mkvBlockGroup {
 		fields, ok := mkvNodes(body)
 		if !ok {
-			return nil, 0, false, nil
+			return nil, 0, errNoSubtitleIndex
 		}
 		payload = nil
 		for _, f := range fields {
@@ -601,32 +665,39 @@ func (r *blockReader) block(off int64, l indexedLine) ([]byte, uint64, bool, err
 			}
 		}
 		if payload == nil {
-			return nil, 0, false, nil
+			return nil, 0, errNoSubtitleIndex
 		}
 	}
 	number, nt, ok := mkvVint(payload, false)
 	if !ok || number != r.track || len(payload) < nt+3 {
-		return nil, 0, false, nil
+		return nil, 0, errNoSubtitleIndex
 	}
 	if payload[nt+2]&0x06 != 0 {
-		return nil, 0, false, errNoSubtitleIndex // laced subtitle frames
+		return nil, 0, errNoSubtitleIndex // laced subtitle frames
 	}
 	data := payload[nt+3:]
 	switch {
 	case r.frame.zlib:
 		zr, err := zlib.NewReader(bytes.NewReader(data))
 		if err != nil {
-			return nil, 0, false, errNoSubtitleIndex
+			return nil, 0, errNoSubtitleIndex
 		}
 		inflated, err := io.ReadAll(io.LimitReader(zr, subtitleBlockMax+1))
+		_ = zr.Close()
 		if err != nil || len(inflated) > subtitleBlockMax {
-			return nil, 0, false, errNoSubtitleIndex
+			return nil, 0, errNoSubtitleIndex
 		}
-		data = inflated
+		return inflated, dur, nil
 	case len(r.frame.prefix) > 0:
-		data = append(append([]byte(nil), r.frame.prefix...), data...)
+		if len(r.frame.prefix) > subtitleBlockMax-len(data) {
+			return nil, 0, errNoSubtitleIndex
+		}
+		decoded := make([]byte, len(r.frame.prefix)+len(data))
+		copy(decoded, r.frame.prefix)
+		copy(decoded[len(r.frame.prefix):], data)
+		return decoded, dur, nil
 	}
-	return append([]byte(nil), data...), dur, true, nil
+	return append([]byte(nil), data...), dur, nil
 }
 
 func isASSCodecID(id string) bool {

@@ -1174,7 +1174,7 @@ func (p *pool) failed(err error, reused bool, ctx context.Context) error {
 		// not clear a cooldown earned by failed BODY commands.
 		p.misses.Add(1)
 		p.brk.connectOK()
-	case errors.Is(err, ErrInvalidMessageID):
+	case errors.Is(err, ErrInvalidMessageID), errors.Is(err, core.ErrBudgetExhausted):
 	default:
 		// EOF or a reset on a connection that had been idle means the
 		// server dropped it, and very likely its idle siblings with it.

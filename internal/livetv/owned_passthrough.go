@@ -186,6 +186,7 @@ func (s *Service) acquirePassthrough(ss *session) *ownedLease {
 // providerOrigin reads a provider's media playlist and resources with the
 // channel's headers (origin-scoped) and media identity (every hop).
 type providerOrigin struct {
+	policy   streamURLPolicy
 	s        *Service
 	mediaURL string
 	source   string
@@ -217,7 +218,7 @@ func (o *providerOrigin) fetch(ctx context.Context, raw string, n, off int64, li
 	if n > 0 {
 		in.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
 	}
-	res, err := o.s.upstreamWithHeaders(ctx, raw, in, o.headers, o.source, o.public)
+	res, err := o.s.upstreamWithHeaders(ctx, raw, in, o.headers, o.source, o.policy, o.public)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -397,11 +398,17 @@ func (p *passthroughProducer) open(ctx context.Context, src StreamSource, raw st
 }
 
 func (p *passthroughProducer) openAttempt(ctx context.Context, src StreamSource, raw string, headers http.Header, keep, refreshed bool) error {
-	o := &providerOrigin{s: p.s, mediaURL: raw, source: raw, headers: headers, public: redirectMediaHeaders(src.Headers), name: "provider:" + src.ID}
+	policy, err := p.s.streamPolicy(ctx, p.c, src)
+	if err != nil {
+		return err
+	}
+	if err := policy.checkRaw(ctx, raw); err != nil {
+		return err
+	}
+	o := &providerOrigin{policy: policy, s: p.s, mediaURL: raw, source: raw, headers: headers, public: redirectMediaHeaders(src.Headers), name: "provider:" + src.ID}
 	var (
 		body []byte
 		base *url.URL
-		err  error
 	)
 	if cm := p.manifestFor(raw); cm != nil && cm.hls {
 		if !cm.isMaster {
@@ -509,7 +516,7 @@ func (p *passthroughProducer) run(ctx context.Context) {
 			p.tl.fail(Diagnose("source_open", err))
 		}
 	}
-	warmed := false
+	warmed, networkDenialLogged := false, false
 	backoff := 250 * time.Millisecond
 	defer p.reportHistory()
 	defer p.closeSteady()
@@ -558,6 +565,10 @@ func (p *passthroughProducer) run(ctx context.Context) {
 		}
 		if err != nil {
 			p.errs++
+			if !networkDenialLogged && errors.Is(err, errStreamDestination) {
+				networkDenialLogged = true
+				p.log.Warn("live input destination blocked", Diagnose("media_fetch", err).LogAttrs()...)
+			}
 		}
 		td := p.tl.targetDuration()
 		if td <= 0 {
@@ -684,11 +695,12 @@ func (p *passthroughProducer) reresolve(ctx context.Context) error {
 		}
 		return p.open(rctx, src, raw, headers, true)
 	}
-	raw, headers, err := p.s.ResolveStreamSource(rctx, p.c, p.src)
+	src := p.src
+	raw, headers, err := p.s.resolveStreamSource(rctx, p.c, &src)
 	if err != nil {
 		return err
 	}
-	return p.open(rctx, p.src, raw, headers, true)
+	return p.open(rctx, src, raw, headers, true)
 }
 
 // failover tries every other enabled source in health order, then the
@@ -719,7 +731,7 @@ func (p *passthroughProducer) failover(ctx context.Context) bool {
 			return false
 		}
 		rctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		raw, headers, err := p.s.ResolveStreamSource(rctx, p.c, src)
+		raw, headers, err := p.s.resolveStreamSource(rctx, p.c, &src)
 		if err == nil {
 			err = p.open(rctx, src, raw, headers, src.ID == failed.ID)
 		}

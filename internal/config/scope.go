@@ -68,6 +68,7 @@ var sectionScopes = map[string]Scope{
 var mixedSections = map[string]map[string]Scope{
 	"server": {
 		"trustedProxyCIDRs":        Local,
+		"homeNetworks":             Local,
 		"port":                     Local,
 		"consolePort":              Local,
 		"disableConsoleOnMainPort": Local,

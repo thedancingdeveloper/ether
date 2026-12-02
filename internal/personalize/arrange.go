@@ -49,12 +49,13 @@ func arrangePage(rows []core.HomeRow, pl *pagePlan, user int64, hc core.HubConte
 	// Rows no page rule covers get the engine's defaults: Continue Watching
 	// first, then top picks, new releases and trending discovery.
 	_, defaults := leadDefaults(activeRows, pl, maxRows)
+	availableWatchlists := visibleWatchlistCompanions(activeRows)
 	var pool []arrangeCandidate
 	hidden := []core.HomeRow{}
 	counts := map[string]int{}
 	for _, row := range rows {
 		row = resetPlacement(row)
-		p := pl.match(row)
+		p := matchPlacement(pl, row, availableWatchlists)
 		if p == nil && pl.suppressed(row) {
 			continue
 		}
@@ -292,6 +293,29 @@ func arrangeCurated(rows []core.HomeRow, pl *pagePlan, user int64, hc core.HubCo
 	return append(out, hidden...)
 }
 
+// A split watchlist occupies two slots only when both shelves have titles.
+func visibleWatchlistCompanions(rows []core.HomeRow) map[string]struct{} {
+	available := make(map[string]struct{})
+	for _, row := range rows {
+		if core.WatchlistHubAvailable(row.HubID) && !row.Hidden && rowHasItems(row) {
+			available[strings.TrimSuffix(row.HubID, ".available")] = struct{}{}
+		}
+	}
+	return available
+}
+
+func matchPlacement(pl *pagePlan, row core.HomeRow, availableWatchlists map[string]struct{}) *rule {
+	p := pl.match(row)
+	if p != nil && p.Slot > 0 && core.WatchlistHubComing(row.HubID) {
+		if _, ok := availableWatchlists[strings.TrimSuffix(row.HubID, ".coming")]; ok {
+			coming := *p
+			coming.Slot++
+			return &coming
+		}
+	}
+	return p
+}
+
 // pinToPositions moves the rows pinned to a position onto it, counting every
 // row shown (plugin surface rows too), lowest position first; the other
 // rows keep their order around them.
@@ -301,6 +325,7 @@ func pinToPositions(rows []core.HomeRow, pl *pagePlan) []core.HomeRow {
 		at  int
 	}
 	var pins []pin
+	availableWatchlists := visibleWatchlistCompanions(rows)
 	rest := make([]core.HomeRow, 0, len(rows))
 	for _, r := range rows {
 		at := 0
@@ -308,7 +333,7 @@ func pinToPositions(rows []core.HomeRow, pl *pagePlan) []core.HomeRow {
 			if p := pl.byRow[r.RowID]; p != nil && p.Mode == core.PlacementPinned {
 				at = p.Slot
 			}
-		} else if p := pl.match(r); p != nil && p.Mode == core.PlacementPinned && !r.Hidden {
+		} else if p := matchPlacement(pl, r, availableWatchlists); p != nil && p.Mode == core.PlacementPinned && !r.Hidden {
 			at = p.Slot
 		}
 		if at > 0 {

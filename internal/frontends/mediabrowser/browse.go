@@ -302,6 +302,21 @@ func (i *instance) collectionFolder(r *http.Request, v *frontend.Viewer, view fr
 	if i.protocol == "emby" {
 		i.embyViewDTO(item)
 	}
+	if view.PluginID != "" || view.KindKey != "" {
+		switch {
+		case i.protocol == "emby" && kind == "books":
+			// Emby enables its recursive Book list from the view's subviews.
+			item["Subviews"] = []string{"books", "folders"}
+		case i.protocol == "emby" && kind == "audiobooks":
+			// Emby's audiobook route requests MusicAlbum. The generic mixed
+			// list can browse the plugin's AudioBook leaves directly.
+			item["CollectionType"] = "mixed"
+		case i.protocol == "jellyfin" && (kind == "books" || kind == "audiobooks") && frontend.JellyfinAndroidTVClient(device(r).Client):
+			// Android TV hides Books views. An untyped collection opens its
+			// generic library browser without an item type filter.
+			delete(item, "CollectionType")
+		}
+	}
 	if i.protocol == "jellyfin" {
 		i.jellyfinCollectionFolder(item, viewID)
 		// Every library sits under the same user root. The id is stable so
@@ -346,7 +361,7 @@ func (i *instance) writeCollectionFolder(w http.ResponseWriter, r *http.Request,
 		i.writePersonalFolder(w, r, v, viewNum)
 		return
 	}
-	if viewNum == liveTVViewNumber && i.liveTVEnabled() {
+	if viewNum == liveTVViewNumber && i.liveTVEnabled(r.Context(), v) {
 		item, ok := i.collectionFolder(r, v, frontend.View{ID: ids.Decimal(liveTVViewNumber), Name: "Live TV", Type: "livetv"})
 		if !ok {
 			http.NotFound(w, r)
@@ -407,7 +422,7 @@ func (i *instance) browseRoutes() error {
 			}
 			items = append(items, item)
 		}
-		if i.liveTVEnabled() {
+		if i.liveTVEnabled(r.Context(), v) {
 			if item, ok := i.collectionFolder(r, v, frontend.View{ID: ids.Decimal(liveTVViewNumber), Name: "Live TV", Type: "livetv"}); ok {
 				items = append(items, item)
 			}
@@ -1441,7 +1456,7 @@ func (i *instance) items(w http.ResponseWriter, r *http.Request) {
 	if i.writeLiveItemsByID(w, r, v) {
 		return
 	}
-	if parent := route.Query(r.URL.Query(), "ParentId"); len(parent) == 1 && i.liveTVEnabled() {
+	if parent := route.Query(r.URL.Query(), "ParentId"); len(parent) == 1 && i.liveTVEnabled(r.Context(), v) {
 		// Opening the Live TV folder (Jellyfin Web's Live TV library) browses
 		// its channels; without this the folder 404'd while /LiveTv/Channels
 		// worked. Answer the same channel list.
@@ -1737,7 +1752,7 @@ func (i *instance) ancestors(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unauthorized", 401)
 		return
 	}
-	if _, err := ids.ParseGUID(ids.Channel, r.PathValue("id")); err == nil && i.liveTVEnabled() {
+	if _, err := ids.ParseGUID(ids.Channel, r.PathValue("id")); err == nil && i.liveTVEnabled(r.Context(), v) {
 		if _, err := i.host.LiveTV.ResolveChannelGUID(r.Context(), v, r.PathValue("id")); err != nil {
 			http.NotFound(w, r)
 			return
@@ -1800,26 +1815,33 @@ func (i *instance) selectSeasonID(r *http.Request, viewer *frontend.Viewer, show
 		return nil, frontend.ErrNotFound
 	}
 	title, ok := i.storedListTitle(r, viewer, key)
-	if !ok || title.Type != frontend.TypeSeason || parentShowKey(title) != show {
+	// Swiftfin sends the season id as the path id too
+	// (/Shows/{seasonId}/Episodes?seasonId={seasonId}); Jellyfin answers from
+	// SeasonId alone, so accept the season itself in place of its series.
+	if !ok || title.Type != frontend.TypeSeason || (parentShowKey(title) != show && key != show) {
 		return nil, frontend.ErrNotFound
 	}
 	return &title, nil
 }
 
-// pluginSeason resolves the season container a client asked for under a plugin
-// show. asked is false when the request names no season. A zero key with
-// asked true means the season does not exist under this show.
-func (i *instance) pluginSeason(r *http.Request, v *frontend.Viewer, show frontend.RatingKey, number *int) (season frontend.RatingKey, asked bool) {
+// pluginSeason resolves a season container for a plugin show or season path.
+// asked is false when the request names no season. A zero key with asked true
+// means the season could not be resolved for the path.
+func (i *instance) pluginSeason(r *http.Request, v *frontend.Viewer, parent frontend.RatingKey, number *int) (season frontend.RatingKey, asked bool) {
 	if values := route.Query(r.URL.Query(), "SeasonId"); len(values) > 0 && !(len(values) == 1 && values[0] == "") {
 		if len(values) != 1 {
 			return 0, true
 		}
 		key, err := ids.ParseRatingKeyGUID(values[0])
-		if err != nil || !key.IsPluginKey() || key == show {
+		if err != nil || !key.IsPluginKey() {
 			return 0, true
 		}
-		detail, err := i.host.Experience.Item(r.Context(), frontend.ItemRequest{Viewer: v, Device: device(r), Key: key})
-		if err != nil || detail.Title.Type != "season" || (detail.Title.ShowKey != show && detail.Title.ParentKey != show) {
+		title, ok := i.storedListTitle(r, v, key)
+		if !ok || title.Type != frontend.TypeSeason {
+			return 0, true
+		}
+		// Swiftfin can put the same season ID in both the path and query.
+		if key != parent && title.ShowKey != parent && title.ParentKey != parent {
 			return 0, true
 		}
 		return key, true
@@ -1827,7 +1849,7 @@ func (i *instance) pluginSeason(r *http.Request, v *frontend.Viewer, show fronte
 	if number == nil {
 		return 0, false
 	}
-	seasons, err := i.host.Experience.Children(r.Context(), v, device(r), show, frontend.ItemQuery{Limit: showChildPageMax})
+	seasons, err := i.host.Experience.Children(r.Context(), v, device(r), parent, frontend.ItemQuery{Limit: showChildPageMax})
 	if err != nil {
 		return 0, true
 	}
@@ -1936,6 +1958,7 @@ func (i *instance) episodes(w http.ResponseWriter, r *http.Request) {
 	if season != nil {
 		requested = season.Key
 		q.Season = &season.Season
+		key = parentShowKey(*season)
 	}
 	page, err := i.host.Experience.Children(frontend.WithColdDetail(r.Context(), requested), v, device(r), key, q)
 	if err != nil {

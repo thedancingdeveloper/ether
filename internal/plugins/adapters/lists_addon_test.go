@@ -22,7 +22,7 @@ func installCatalogAddon(t *testing.T, h *listTestHarness) plugins.Record {
 		"id": "org.example.catalogs", "name": "Example catalogs", "version": "1.0.0",
 		"resources": ["catalog"], "types": ["movie", "series"],
 		"catalogs": [
-			{"type": "movie", "id": "top", "name": "Popular Movies", "extra": [{"name": "genre", "options": ["Action", "Sci-Fi"]}]},
+			{"type": "movie", "id": "top", "name": "Popular Movies", "extra": [{"name": "genre", "options": ["Action", "Sci-Fi"]}, {"options": ["Unused"]}, {"name": " ", "isRequired": true}]},
 			{"type": "series", "id": "top", "name": "Popular Series", "extra": [{"name": "skip"}]}
 		]
 	}`)
@@ -40,6 +40,18 @@ func installCatalogAddon(t *testing.T, h *listTestHarness) plugins.Record {
 
 func addonCatalogKind(rec plugins.Record, typ, id string) string {
 	return extend.PluginID(rec.ID, plugins.StremioCatalogKey(stremio.Catalog{Type: typ, ID: id}))
+}
+
+func TestAddonCatalogRegistersRowsWithUnnamedExtras(t *testing.T) {
+	h := newListTestHarness(t)
+	rec := installCatalogAddon(t, h)
+	if err := h.mgr.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	info, ok := h.pers.RowKindRegistry().Source(addonCatalogKind(rec, "movie", "top"))
+	if !ok || len(info.Params) != 1 || info.Params[0].Key != "genre" {
+		t.Fatalf("row source = %+v, registered = %t", info, ok)
+	}
 }
 
 func TestAddonCatalogMatchesByIDAndCountsUnmatched(t *testing.T) {

@@ -161,7 +161,7 @@ export function TmdbCatalogueSettings({
           <p className="text-sm text-fg-muted">
             {t(
               "Set by the {name} environment variable, which takes precedence over a key saved here.",
-              { name: "ETHER_TMDB_API_KEY" },
+              { name: builtinMetadataSources.tmdb.environment },
             )}
           </p>
         ) : bundled ? (
@@ -185,7 +185,7 @@ export function TmdbCatalogueSettings({
               message: t("Could not verify the API key."),
             };
             try {
-              const r = await builtinMetadataSources.tmdb.test(key.trim());
+              const r = await builtinMetadataSources.tmdb.test(fromEnvironment ? "" : key.trim());
               setTest(r.ok ? { status: "ok", durationMs: r.durationMs } : failed);
             } catch {
               setTest(failed);

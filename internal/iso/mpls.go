@@ -69,16 +69,21 @@ func ParseMPLS(data []byte) (*MPLSPlayList, error) {
 	// PlayList header: length(4) + reserved(2) + numPlayItems(2) + numSubPaths(2)
 	pl := data[playListOff:]
 	playListLen := binary.BigEndian.Uint32(pl[0:4])
-	if int(playListOff)+4+int(playListLen) > len(data) {
+	if uint64(playListLen) > uint64(len(pl)-4) {
 		return nil, fmt.Errorf("mpls: PlayList length %d exceeds file size", playListLen)
 	}
-	numPlayItems := binary.BigEndian.Uint16(pl[6:8])
+	numPlayItems := int(binary.BigEndian.Uint16(pl[6:8]))
+	// The header after the length field is six bytes and every PlayItem
+	// takes at least 22 bytes, including its own length field.
+	if int(playListLen) < 6+22*numPlayItems {
+		return nil, errors.New("mpls: PlayItems exceed PlayList length")
+	}
 
 	items := make([]MPLSPlayItem, 0, numPlayItems)
 	// PlayItems start after the 10-byte PlayList header.
 	cursor := 10
 	plBody := pl[:4+int(playListLen)]
-	for i := range int(numPlayItems) {
+	for i := range numPlayItems {
 		if cursor+2 > len(plBody) {
 			return nil, fmt.Errorf("mpls: PlayItem %d header out of range", i)
 		}

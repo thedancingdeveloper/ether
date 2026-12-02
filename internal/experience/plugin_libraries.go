@@ -99,7 +99,9 @@ type PluginPresentation struct {
 	Experience   string // declared library experience (empty: the class default)
 	Tabs         []frontend.ViewTab
 	Sorts        []string
+	SortLabels   map[string]string
 	Facets       []frontend.ViewFacet
+	HiddenFacets map[string]bool // omitted from picker metadata but accepted by queries
 	Shelves      []PluginShelf
 	TabShelves   map[string][]PluginShelf // per-tab shelves keyed by recommended tab key
 	ListLevels   []string
@@ -328,8 +330,8 @@ func libraryTabsToViewTabs(tabs []core.LibraryTab, sorts []string, isCatalogue b
 				}
 				effDir := vt.Direction
 				if effDir == "" {
-					switch effSort {
-					case "server", "title", "index":
+					switch {
+					case effSort == "server", effSort == "title", effSort == "index", strings.HasPrefix(effSort, "field:"):
 						effDir = "asc"
 					default:
 						effDir = "desc"
@@ -401,7 +403,13 @@ func (s *Service) storedViews(ctx context.Context, v *core.User) ([]frontend.Vie
 					view.Experience = core.EffectiveLibraryExperience(p.Experience, p.Media)
 					view.Tabs = p.Tabs
 					view.Sorts = p.Sorts
+					view.SortLabels = p.SortLabels
 					view.Facets = p.Facets
+					if len(p.HiddenFacets) > 0 {
+						view.Facets = slices.DeleteFunc(slices.Clone(p.Facets), func(f frontend.ViewFacet) bool {
+							return p.HiddenFacets[f.ID]
+						})
+					}
 					view.ListLevels = p.ListLevels
 				}
 			}

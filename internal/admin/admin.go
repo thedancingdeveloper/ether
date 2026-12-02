@@ -200,6 +200,9 @@ type Deps struct {
 
 	// SignIn powers "Sign in with Plex" on the admin login screen.
 	SignIn SignIn
+	// PlexOwnerConfigured reports whether the active owner has a Plex identity
+	// even when Ether is no longer claimed.
+	PlexOwnerConfigured func() bool
 
 	// IsOwnerToken reports whether a bearer token (an owner credential or
 	// a console session) belongs to the owner.

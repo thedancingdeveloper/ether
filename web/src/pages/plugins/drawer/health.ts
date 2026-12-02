@@ -9,6 +9,8 @@ import { pluginHealthLevel, type PluginDetail, type PluginFeedOverview } from ".
  * from here, so they can never disagree. Plain words only; the raw error
  * lives in Activity.
  */
+export const settingsQuarantineReason = "settings_quarantined";
+
 export interface HealthSummary {
   level: HealthLevel;
   /** One or two words for the header and the tile. */
@@ -48,6 +50,9 @@ export function healthHeadline(p: {
   word: string;
   slow: boolean;
 } {
+  if (p.healthReason === settingsQuarantineReason) {
+    return { level: "error", word: t("Settings paused"), slow: false };
+  }
   const level = pluginHealthLevel(p.health, p.enabled);
   const slow = level === "warn" && /slow/i.test(p.healthReason ?? "");
   const waiting = level === "warn" && p.healthSidecar === "waiting";
@@ -80,6 +85,20 @@ export function healthSummary(
     healthSidecar: h.sidecar,
     enabled: detail.enabled,
   });
+  if (h.reason === settingsQuarantineReason) {
+    return {
+      level,
+      word,
+      tile: word,
+      card: {
+        title: word,
+        line: t(
+          "Ether paused this plugin because it could not prepare its saved settings. Save its settings again or remove the plugin.",
+        ),
+        retry: false,
+      },
+    };
+  }
   const calls = im.calls;
   const seconds = Math.round(im.p50Ms / 1000);
   const failures = t("{errors} of {calls} recent calls failed", {

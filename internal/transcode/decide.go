@@ -512,7 +512,7 @@ func collectIssues(info core.MediaInfo, v, a, sub *core.StreamInfo, ctx issueCon
 		audioIssues = append(audioIssues, "audio processing requested")
 	}
 	if ctx.bitrateCap > 0 && info.BitrateKbps > ctx.bitrateCap {
-		otherIssues = append(otherIssues, fmt.Sprintf("bitrate %d kbps exceeds %d kbps limit", info.BitrateKbps, ctx.bitrateCap))
+		otherIssues = append(otherIssues, ctx.caps.BitrateLimitReason(info.BitrateKbps, ctx.bitrateCap))
 	}
 	if ctx.burn {
 		otherIssues = append(otherIssues, fmt.Sprintf("%s subtitles must be burned in", sub.Codec))
@@ -544,7 +544,10 @@ func planAudio(a *core.StreamInfo, caps core.ClientCaps, audioIssues []string, b
 		(caps.SupportsAudio("aac") || len(caps.AudioCodecs) == 0) {
 		audioCopy, audioCodec = false, "aac"
 		audioKbps = audioBitrateKbps(audioCodec, 2)
-		audioNote = "audio converted to stereo AAC to fit connection bitrate"
+		audioNote = "audio converted to stereo AAC to fit the bitrate limit"
+		if caps.UploadBudgetCapKbps == bitrateCap {
+			audioNote = "audio converted to stereo AAC to fit " + core.UploadBudgetReason(bitrateCap)
+		}
 	}
 	return audioCopy, audioCodec, audioKbps, audioNote
 }
@@ -736,6 +739,9 @@ func Decide(info core.MediaInfo, caps core.ClientCaps, opts core.DecideOptions, 
 		remoteCap = pol.RemoteMaxBitrateKbps
 	}
 	bitrateCap := minPositive(opts.MaxBitrateKbps, caps.MaxBitrateKbps, remoteCap)
+	if remoteCap > 0 && remoteCap == bitrateCap {
+		caps.QualityRuleMaxBitrateKbps = remoteCap
+	}
 	heightCap := minPositive(caps.MaxHeight, opts.MaxHeight)
 	if opts.MaxWidth > 0 && v != nil && v.Width > opts.MaxWidth && v.Height > 0 {
 		heightCap = minPositive(heightCap, max(2, (v.Height*opts.MaxWidth/v.Width)/2*2))

@@ -51,9 +51,10 @@ import { channelLabel, isPausedSession, type HealthItem, type NowPlaying } from 
 import { useAsync, useInterval } from "../lib/hooks";
 import { fetchLiveSessions, useLiveSessionsRefresh, useSessionsChanged } from "../lib/sessions";
 import { useTitle } from "../lib/titles";
-import type { EtherConfig } from "../lib/types";
+import type { EtherConfig, UploadBudgetStatus } from "../lib/types";
 import { useLocale } from "../i18n/react";
 import { PlayDrawer, usePlayParam } from "./activity/PlayDrawer";
+import { UploadBudgetPanel } from "./activity/UploadBudget";
 import { hoursOf } from "./activity/types";
 import { connectDevicePath } from "./setup/connect-path";
 
@@ -217,6 +218,9 @@ export default function Home() {
                 onRetry={() => void live.reload()}
                 sessions={sessions}
                 onSelect={openPlay}
+              />
+              <UploadBudgetPanel
+                status={dashboard?.sections["upload-budget"] as UploadBudgetStatus | undefined}
               />
               <ActivityPanel state={activity} className="@5xl:min-h-72 @5xl:flex-1 @5xl:basis-0" />
             </div>

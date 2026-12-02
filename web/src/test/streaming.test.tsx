@@ -930,6 +930,15 @@ describe("Release traces", () => {
     expect(decisionErrorSummary(joined)).toBe(
       "Background check skipped live-only sources · Search budget saved for playback",
     );
+    expect(decisionErrorSummary("speculative search skipped after a recent empty answer")).toBe(
+      "Skipped — recently checked and unavailable",
+    );
+    expect(decisionErrorSummary("speculative search paused after a budget refusal")).toBe(
+      "Search budget saved for playback",
+    );
+    expect(decisionErrorSummary("indexer daily budget exhausted")).toBe(
+      "Daily indexer search limit reached",
+    );
     expect(decisionErrorSummary("context canceled")).toBe("Cancelled before finishing");
     expect(decisionErrorSummary(`"All Her Fault — S01E05": not available yet`)).toBe(
       "No playable release available yet",

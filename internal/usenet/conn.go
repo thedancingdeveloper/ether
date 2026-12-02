@@ -92,6 +92,7 @@ type Conn struct {
 	uses      int           // requests served (maintained by the pool)
 	lastRTT   time.Duration // command-to-status-line latency of the last command
 	wire      *atomic.Int64 // bytes read off this socket, including TLS framing
+	wireConn  *countingConn
 }
 
 // aLongTimeAgo is a deadline in the past, used to interrupt blocked I/O.
@@ -185,7 +186,8 @@ func Dial(ctx context.Context, o DialOptions) (*Conn, error) {
 		}
 	}
 	wire := new(atomic.Int64)
-	var nc net.Conn = &countingConn{Conn: raw, n: o.BytesRead, own: wire}
+	wireConn := &countingConn{Conn: raw, n: o.BytesRead, own: wire}
+	var nc net.Conn = wireConn
 	if o.TLS {
 		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
 		if o.TLSConfig != nil {
@@ -233,8 +235,9 @@ func Dial(ctx context.Context, o DialOptions) (*Conn, error) {
 		onCommand:       o.OnCommand,
 		remoteIP:        remoteIP,
 
-		used: now,
-		wire: wire,
+		used:     now,
+		wire:     wire,
+		wireConn: wireConn,
 	}
 	if err := c.handshake(dctx, o.Username, o.Password); err != nil {
 		c.Close()
@@ -790,11 +793,19 @@ func (c *Conn) wireBytes() int64 { return c.wire.Load() }
 // for this connection alone (own).
 type countingConn struct {
 	net.Conn
-	n   *atomic.Int64
-	own *atomic.Int64
+	n         *atomic.Int64
+	own       *atomic.Int64
+	readLimit func(int) (int, error) // set only while one bounded BODY owns the socket
 }
 
 func (c *countingConn) Read(p []byte) (int, error) {
+	if c.readLimit != nil && len(p) > 0 {
+		size, err := c.readLimit(len(p))
+		if err != nil {
+			return 0, err
+		}
+		p = p[:size]
+	}
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		if c.n != nil {

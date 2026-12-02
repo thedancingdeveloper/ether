@@ -122,7 +122,7 @@ func (s *Service) previewRoutes(r chi.Router, owner *core.User) {
 		caps.ClientID = "ether-preview-" + randomID()[:12]
 		info, err := s.TuneWithSession(r.Context(), viewer, chi.URLParam(r, "id"), caps, caps.ClientID)
 		if err != nil {
-			ownerResult(w, nil, err)
+			ownerResult(w, nil, err, r.Header.Get("Accept-Language"))
 			return
 		}
 		out := PreviewSession{

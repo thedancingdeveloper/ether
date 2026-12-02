@@ -329,13 +329,26 @@ func writeResponse(w http.ResponseWriter, resp plugins.Response) {
 	_, _ = w.Write(resp.Body)
 }
 
-// copyResponseHeaders copies the allowlisted plugin response headers.
+// copyResponseHeaders applies the host policy and copies allowlisted plugin headers.
 func copyResponseHeaders(w http.ResponseWriter, headers map[string]string) {
+	SetSandboxHeaders(w.Header())
+	// Adapters can opt into scripting on an opaque origin. The host owns
+	// the policy and never forwards a plugin-supplied CSP verbatim.
+	const interactiveSandbox = "sandbox allow-scripts allow-forms"
+	if headerValue(headers, "Content-Security-Policy") == interactiveSandbox {
+		w.Header().Set("Content-Security-Policy", interactiveSandbox)
+	}
 	for _, name := range forwardedResponseHeaders {
 		if v := headerValue(headers, name); v != "" {
 			w.Header().Set(name, v)
 		}
 	}
+}
+
+// SetSandboxHeaders confines documents served from the shared adapter origin.
+func SetSandboxHeaders(headers http.Header) {
+	headers.Set("Content-Security-Policy", "sandbox")
+	headers.Set("X-Content-Type-Options", "nosniff")
 }
 
 // headerValue looks up a header case-insensitively.

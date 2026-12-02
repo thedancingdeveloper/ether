@@ -65,3 +65,15 @@ func BenchmarkArchiveLayoutLargePack(b *testing.B) {
 		}
 	}
 }
+
+func TestLayoutPiecesUpTo(t *testing.T) {
+	l := layout{size: 30, ext: []extent{
+		{inner: 0, size: 10, vol: 0},
+		{inner: 10, size: 10, vol: 1},
+		{inner: 20, size: 10, vol: 2},
+	}}
+	p := l.piecesUpTo(5, 25, 2)
+	if len(p) != 2 || p[0].n != 5 || p[1].n != 10 || p[1].vol != 1 {
+		t.Fatalf("bounded layout pieces: %+v", p)
+	}
+}

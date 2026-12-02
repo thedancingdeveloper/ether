@@ -25,6 +25,9 @@ type sessionLive struct {
 }
 
 func (l sessionLive) Allowed(ctx context.Context, viewer *core.Viewer, id string) error {
+	if l.app != nil && !l.app.cfg.Read().LiveTV.AppsOffered() {
+		return core.ErrNotAvailable
+	}
 	return l.service.AllowedChannelCached(ctx, viewer, id, l.cached)
 }
 func (l sessionLive) DirectAllowed(ctx context.Context, viewer *core.Viewer, target *frontend.DirectLiveTarget) error {

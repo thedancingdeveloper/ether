@@ -901,6 +901,10 @@ func (m *Manager) serveLoopback(w http.ResponseWriter, r *http.Request) {
 		contentType: contentTypeForInfo(g.infoSnapshot(), g.src.Name(), sourceMIME(g.src)),
 	}
 	background := r.URL.Query().Get("background") == "1"
+	readCtx := r.Context()
+	if r.URL.Query().Get("probe") == "1" {
+		readCtx = core.WithPlaybackProbe(readCtx)
+	}
 	if background {
 		g.backgroundRequests.Add(1)
 		defer g.backgroundRequests.Add(-1)
@@ -925,7 +929,7 @@ func (m *Manager) serveLoopback(w http.ResponseWriter, r *http.Request) {
 			}
 			count(n)
 		}
-		n, rerr, werr := m.copyFrom(r.Context(), w, g, start, length, timed, background)
+		n, rerr, werr := m.copyFrom(readCtx, w, g, start, length, timed, background)
 		if m.opts.TracePlayback {
 			m.log.Info("loopback read", "session", s.id, "offset", start, "length", length, "written", n,
 				"took", time.Since(began), "background", background, "err", errors.Join(rerr, werr))

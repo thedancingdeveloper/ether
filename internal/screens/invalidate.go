@@ -149,7 +149,7 @@ func (s *Service) PutRecords(ctx context.Context, pluginID string, recs []PutRec
 		if !recordTypeRe.MatchString(r.Type) || !recordIDRe.MatchString(r.ID) {
 			return 0, fmt.Errorf("screens: record type and id must be slugs")
 		}
-		out["p:"+r.Type+":"+r.ID] = env.walk(normalize(r.Value))
+		out[pluginRecordKey(pluginID, r.Type, r.ID)] = env.walk(normalize(r.Value))
 	}
 	// Events and entities need a viewer to be filtered; a push only carries
 	// the plugin's own records.

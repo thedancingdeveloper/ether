@@ -39,6 +39,7 @@ type LiveChannelSelection interface {
 
 type LiveChannelRevision struct {
 	Policy, Lineup int64
+	Hidden         bool
 }
 
 // LiveChannel contains public metadata, never provider URLs or credentials.
@@ -162,6 +163,7 @@ type LiveTVItem struct {
 
 // LiveTVChannel is the frontend boundary representation of a Live TV channel.
 type LiveTVChannel struct {
+	Health        string
 	ID            string
 	Number        string
 	Name          string
@@ -203,6 +205,7 @@ type LiveTVSessionInfo struct {
 
 // LiveTVTuneDiagnosis is a structured classification of a Live TV tune or playback error.
 type LiveTVTuneDiagnosis struct {
+	BlockedHost    string
 	Code           string
 	Stage          string
 	UpstreamStatus int
@@ -270,9 +273,13 @@ func RegisterLiveTVHelpers(
 }
 
 // DiagnoseLiveTV classifies a Live TV tune or guide error.
-func DiagnoseLiveTV(stage string, err error) LiveTVTuneDiagnosis {
+func DiagnoseLiveTV(stage string, err error, languages ...string) LiveTVTuneDiagnosis {
 	if diagnoseLiveTVFunc != nil {
-		return diagnoseLiveTVFunc(stage, err)
+		detail := diagnoseLiveTVFunc(stage, err)
+		if detail.Code == "plugin_network_denied" {
+			detail.Message = LiveTVNetworkDeniedMessage(detail.BlockedHost, languages...)
+		}
+		return detail
 	}
 	if err != nil {
 		return LiveTVTuneDiagnosis{Code: "livetv_unavailable", Stage: stage, Message: err.Error()}

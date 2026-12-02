@@ -636,3 +636,18 @@ func TestArchiveHLSRoutesPartsOnTheSameSession(t *testing.T) {
 		t.Fatalf("segment status after revocation = %d", w.Code)
 	}
 }
+
+func TestEmptyLiveLineupSkipsGroupDiscovery(t *testing.T) {
+	host, _ := testHost(t)
+	host.LiveTV = frontendtest.LiveTV{GroupsFunc: func(context.Context, *frontend.Viewer) ([]frontend.LiveGroup, error) {
+		t.Fatal("looked up groups for an empty lineup")
+		return nil, nil
+	}}
+	h := mount(t, host)
+	for _, action := range []string{"get_live_categories", "get_live_streams"} {
+		w := request(h, "/player_api.php?"+authQuery()+"&action="+action)
+		if w.Code != 200 || strings.TrimSpace(w.Body.String()) != "[]" {
+			t.Fatalf("%s returned %d %s", action, w.Code, w.Body)
+		}
+	}
+}

@@ -392,14 +392,18 @@ func (s *Service) upsertKindLocked(ctx context.Context, pluginID string, library
 // indexShapeChanged reports whether the parts of a kind declaration that
 // extractIndexData reads (declared fields and search fields) differ.
 func indexShapeChanged(oldDecl, newDecl plugins.MediaKindMeta) bool {
-	o, err1 := json.Marshal(struct {
-		F any
-		S any
-	}{oldDecl.Fields, oldDecl.Browse.SearchFields})
-	n, err2 := json.Marshal(struct {
-		F any
-		S any
-	}{newDecl.Fields, newDecl.Browse.SearchFields})
+	indexShape := func(decl plugins.MediaKindMeta) ([]byte, error) {
+		fields := slices.Clone(decl.Fields)
+		for i := range fields {
+			fields[i].Rules = nil
+		}
+		return json.Marshal(struct {
+			Fields       []plugins.KindField
+			SearchFields []string
+		}{fields, decl.Browse.SearchFields})
+	}
+	o, err1 := indexShape(oldDecl)
+	n, err2 := indexShape(newDecl)
 	return err1 != nil || err2 != nil || string(o) != string(n)
 }
 

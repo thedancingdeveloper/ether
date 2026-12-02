@@ -345,6 +345,35 @@ func (e *Engine) Open(ctx context.Context, releaseID string, nzbData []byte) (co
 	return e.openRelease(ctx, releaseID, releaseID, rel)
 }
 
+type probeOpenKey struct{}
+
+// OpenForProbe opens the selected stream on the background lane without
+// playback warm-up, repair or layout publication. The caller meters BODY
+// reads via the background budget and closes the source after probing.
+func (e *Engine) OpenForProbe(ctx context.Context, releaseID string, data []byte) (core.MediaSource, error) {
+	if err := e.ctx.Err(); err != nil {
+		return nil, ErrClosed
+	}
+	rel, err := e.acquire(data)
+	if err != nil {
+		return nil, err
+	}
+	ctx = context.WithValue(ctx, healthWorkKey{}, true)
+	p, err := rel.ensurePlan(context.WithValue(ctx, probeOpenKey{}, true), core.PriorityPrefetch, releaseID)
+	if err != nil {
+		e.release(rel)
+		return nil, err
+	}
+	if p.kind == kindArchiveRaw {
+		e.release(rel)
+		return nil, core.ErrNotAvailable
+	}
+	src := newSource(e, rel, p, releaseID)
+	src.fo.noRepair = true
+	src.bulk.fo.noRepair = true
+	return &probeSource{source: src, ctx: ctx}, nil
+}
+
 func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, rel *release) (core.MediaSource, error) {
 	openStart := time.Now()
 	liveStart, missingStart := rel.liveArticles.Load(), rel.missingEpoch.Load()

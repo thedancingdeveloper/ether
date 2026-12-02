@@ -109,7 +109,7 @@ type KindBrowseRequest struct {
 	Level    string `json:"level,omitempty"`
 	Cursor   string `json:"cursor,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
-	Sort     string `json:"sort,omitempty"`
+	Sort     string `json:"sort,omitempty"` // declared sort, including field:<key>; optional :asc or :desc suffix
 	Desc     bool   `json:"desc,omitempty"`
 	// Facets requires any of the listed values per field; AllFacets
 	// requires every listed value, ExcludeFacets drops items having any
@@ -240,6 +240,9 @@ type SourceQuery struct {
 	// Candidate carries an indexer_search candidate back for release_files
 	// or usenet_check.
 	Candidate *SourceCandidate `json:"candidate,omitempty"`
+	// Probe asks usenet_check to read container facts after the article check
+	// passes, using the candidate's fileIndex when present.
+	Probe bool `json:"probe,omitempty"`
 	// FileCount optionally hints how many files a torrent contains when passing
 	// a magnet or infoHash without a file list (e.g. large collection torrents
 	// held as zip-only caches on TorBox).
@@ -412,6 +415,11 @@ type UsenetCheckResult struct {
 	// CheckedAt is the Unix timestamp (seconds) when this verdict or
 	// playback failure was recorded.
 	CheckedAt int64 `json:"checkedAt,omitempty"`
+	// Probe contains the measured container facts when requested and available.
+	Probe *MediaProbeResult `json:"probe,omitempty"`
+	// ProbeError reports "budget_exhausted", "timeout", or "unavailable"
+	// when a requested probe could not complete after an available verdict.
+	ProbeError string `json:"probeError,omitempty"`
 }
 
 // ReleaseFile is one file inside a candidate release (release_files).
@@ -536,6 +544,7 @@ type KindMatchResponse struct {
 	Pending   bool             `json:"pending,omitempty"`
 	RetryInMS int64            `json:"retryInMs,omitempty"`
 	Job       string           `json:"job,omitempty"`
+	Label     string           `json:"label,omitempty"` // Optional job title, plain text or "$t:key".
 	Matches   []KindMatchScore `json:"matches"`
 }
 
@@ -678,6 +687,7 @@ type KindResolveResponse struct {
 	Pending   bool             `json:"pending,omitempty"`
 	RetryInMS int64            `json:"retryInMs,omitempty"`
 	Job       string           `json:"job,omitempty"`
+	Label     string           `json:"label,omitempty"` // Optional job title, plain text or "$t:key".
 	Sources   []PlayableSource `json:"sources"`
 	Parts     []KindItemPart   `json:"parts,omitempty"`
 	TTLSec    int              `json:"ttlSec,omitempty"`

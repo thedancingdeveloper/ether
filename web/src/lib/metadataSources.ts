@@ -33,6 +33,7 @@ export const builtinMetadataSources = {
   tmdb: {
     name: "TMDB",
     key: "tmdbKey",
+    environment: "ETHER_TMDB_API_KEY",
     label: () => t("TMDB API key"),
     description: () => t("Movie and TV details, artwork and people."),
     keyURL: "https://www.themoviedb.org/settings/api",
@@ -41,6 +42,7 @@ export const builtinMetadataSources = {
   tvdb: {
     name: "TheTVDB",
     key: "tvdbKey",
+    environment: "ETHER_TVDB_API_KEY",
     label: () => t("TheTVDB API key"),
     description: () => t("Movie and TV details, artwork and people."),
     keyURL: "https://www.thetvdb.com/api-information/signup",

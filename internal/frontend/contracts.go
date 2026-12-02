@@ -73,14 +73,15 @@ type View struct {
 	// with rules, visibility defaults, narrower sources, or a collection.
 	Subset bool
 	// Plugin library presentation metadata (optional; populated for plugin libraries).
-	Media       core.MediaClass `json:"media,omitempty"`
-	Card        string          `json:"card,omitempty"`
-	DateDisplay string          `json:"dateDisplay,omitempty"`
-	Experience  string          `json:"experience,omitempty"` // watch|listen|read|gallery|live… (core.LibraryExperience*)
-	Tabs        []ViewTab       `json:"tabs,omitempty"`
-	Sorts       []string        `json:"sorts,omitempty"`
-	Facets      []ViewFacet     `json:"facets,omitempty"`
-	ListLevels  []string        `json:"-"`
+	Media       core.MediaClass   `json:"media,omitempty"`
+	Card        string            `json:"card,omitempty"`
+	DateDisplay string            `json:"dateDisplay,omitempty"`
+	Experience  string            `json:"experience,omitempty"` // watch|listen|read|gallery|live… (core.LibraryExperience*)
+	Tabs        []ViewTab         `json:"tabs,omitempty"`
+	Sorts       []string          `json:"sorts,omitempty"`
+	SortLabels  map[string]string `json:"sortLabels,omitempty"`
+	Facets      []ViewFacet       `json:"facets,omitempty"`
+	ListLevels  []string          `json:"-"`
 	// TabsCustomized distinguishes owner tab lists from protocol defaults.
 	TabsCustomized bool `json:"-"`
 	// HiddenBrowseTabs retain the query settings for direct links to hidden grids.
@@ -1334,6 +1335,8 @@ type PlayPlan struct {
 	// to correlate the admitted source with offered VersionSlots (never
 	// exposed directly on external APIs).
 	ReleaseID string
+	// ReleaseName is the viewer-facing display name of the admitted source.
+	ReleaseName string
 	// OriginalOverClientCap is the direct-play decision for this source that
 	// only the client's own streaming cap (Vela client.maxBitrate) ruled out;
 	// owner caps still admit it. Frontends offer it as an explicit, unselected
@@ -1654,6 +1657,7 @@ type OriginalPlaybackReader interface {
 type OriginalPlaybackState struct {
 	Unavailable                      bool
 	Revision, URL, ReleaseID, Origin string
+	ReleaseName                      string
 	Media                            core.MediaInfo
 	Decision                         core.Decision
 	Position                         time.Duration

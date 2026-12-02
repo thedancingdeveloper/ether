@@ -711,6 +711,9 @@ describe("Apps connection hub", () => {
       }),
     );
 
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Unsaved changes" })).not.toBeInTheDocument(),
+    );
     fireEvent.click(screen.getByLabelText("Remove dark wordmark"));
     expect(within(darkPreview).getByRole("img", { name: "Rialto House" })).toHaveAttribute(
       "src",

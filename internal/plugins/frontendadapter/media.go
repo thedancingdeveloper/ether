@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/rangefile"
 	"github.com/braedonsaunders/ether/internal/kindstream"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/plugins"
 )
 
@@ -44,7 +46,7 @@ type MediaDeps struct {
 	OpenSource func(ctx context.Context, viewer *core.Viewer, itemRef string, partIndex *int, source string, fallback bool, accept []string) (*frontend.KindMedia, error)
 	// TrackWait adds an active preparation wait to plugin diagnostics.
 	TrackWait func(pluginID string, budget time.Duration, cancel context.CancelFunc) func()
-	// Log records each refused request with its cause (optional).
+	// Log records refusals and stream read failures (optional).
 	Log *slog.Logger
 }
 
@@ -163,7 +165,7 @@ func (h *MediaHandler) ServeGrant(w http.ResponseWriter, r *http.Request, grant 
 		return
 	}
 	defer media.Closer.Close()
-	h.serve(w, r, media)
+	h.serve(w, r, media, grant.ItemID)
 }
 
 // refuse answers a failed kind-media request in the API's error shape, with
@@ -210,14 +212,22 @@ func openFailure(err error) (int, string, string) {
 // serve streams the media with Range support. ServeContent needs an
 // io.ReadSeeker, so the ReaderAt is wrapped in a SectionReader over the
 // whole object.
-func (h *MediaHandler) serve(w http.ResponseWriter, r *http.Request, media *frontend.KindMedia) {
+func (h *MediaHandler) serve(w http.ResponseWriter, r *http.Request, media *frontend.KindMedia, item string) {
+	SetSandboxHeaders(w.Header())
 	mimeType := strings.TrimSpace(media.MIME)
-	if mimeType == "" {
+	base, _, err := mime.ParseMediaType(mimeType)
+	if err != nil {
 		mimeType = "application/octet-stream"
 	}
+	switch base {
+	case "text/html", "application/xhtml+xml", "image/svg+xml",
+		"application/javascript", "text/javascript", "application/ecmascript", "text/ecmascript":
+		mimeType = "application/octet-stream"
+		w.Header().Set("Content-Disposition", "attachment")
+	}
+	w.Header().Set("Content-Type", mimeType)
 	if media.Size <= 0 {
 		// Unknown size: stream once, no Range.
-		w.Header().Set("Content-Type", mimeType)
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.Copy(w, io.NewSectionReader(media.ReaderAt, 0, 1<<62))
 		return
@@ -226,12 +236,32 @@ func (h *MediaHandler) serve(w http.ResponseWriter, r *http.Request, media *fron
 	if name == "" {
 		name = "media"
 	}
-	w.Header().Set("Content-Type", mimeType)
 	// One read-ahead buffer per response: ServeContent copies 32 KiB at a
 	// time, and a range source would otherwise make one upstream request
 	// per copy (#666).
 	ra := kindstream.ReadAhead(r.Context(), media.ReaderAt, media.Size)
+	if h.deps.Log != nil {
+		ra = mediaReadLogger{ReaderAt: ra, ctx: r.Context(), log: h.deps.Log, item: item}
+	}
 	rangefile.Serve(w, r, name, cmp.Or(media.Release.ID, name), media.Size, media.Release.PubDate, io.NewSectionReader(ra, 0, media.Size))
+}
+
+// ServeContent discards copy errors. Observe source read failures while
+// preserving the response's range and conditional request semantics.
+type mediaReadLogger struct {
+	io.ReaderAt
+	ctx  context.Context
+	log  *slog.Logger
+	item string
+}
+
+func (r mediaReadLogger) ReadAt(p []byte, off int64) (int, error) {
+	n, err := r.ReaderAt.ReadAt(p, off)
+	if err != nil && r.ctx.Err() == nil {
+		r.log.WarnContext(r.ctx, "kind media read failed", "item", logredact.Source(r.item),
+			"offset", off+int64(n), "err", logredact.SourceError(err))
+	}
+	return n, err
 }
 
 // parseAccept splits an Accept header into media types, lowercased and

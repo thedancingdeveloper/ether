@@ -284,13 +284,12 @@ func hasASSRecordPrefix(line, prefix string) bool {
 
 func assInlineFontOverrides(line string) []string {
 	var families []string
-	lower := strings.ToLower(line)
-	for offset := 0; offset < len(lower); {
-		idx := strings.Index(lower[offset:], `\fn`)
-		if idx < 0 {
-			break
+	for offset := 0; offset+3 <= len(line); {
+		if line[offset] != '\\' || line[offset+1]|0x20 != 'f' || line[offset+2]|0x20 != 'n' {
+			offset++
+			continue
 		}
-		start := offset + idx + len(`\fn`)
+		start := offset + 3
 		end := start
 		for end < len(line) && line[end] != '\\' && line[end] != '}' {
 			end++

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/admin"
@@ -101,7 +102,12 @@ func (a *App) buildLiveTV() error {
 	svc.SetOnChange(func() {
 		a.frontends.notifyLiveLineup(0)
 	})
-	a.cfg.Subscribe(func(config.Config) {
+	var offered atomic.Bool
+	offered.Store(a.cfg.Read().LiveTV.AppsOffered())
+	a.cfg.Subscribe(func(cfg config.Config) {
+		if next := cfg.LiveTV.AppsOffered(); offered.Swap(next) != next {
+			a.frontends.notifyLiveLineup(0)
+		}
 		if err := svc.RefreshGuide(context.Background()); err != nil {
 			a.log.Warn("live guide configuration refresh failed", "error", err)
 		}

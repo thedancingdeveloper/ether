@@ -45,20 +45,17 @@ func addArchiveFlags(wire object, days int, start, end, now time.Time) {
 	}
 }
 
-func (i *instance) catchUpFeature(r *http.Request, v *frontend.Viewer) object {
+func (i *instance) catchUpFeature(r *http.Request, v *frontend.Viewer, live bool) object {
 	days, minutes := 0, 60
 	if i.host.HostConfig != nil {
 		minutes = i.host.HostConfig().LiveTV.EffectiveTimeshiftMinutes()
 	}
-	if reader, ok := i.host.LiveTV.(frontend.LiveCatchUpCapability); ok && v != nil {
-		days, _ = reader.LiveCatchUpMaxDays(r.Context(), v)
-	} else if v != nil && i.host.LiveTV != nil {
-		channels, err := i.host.LiveTV.Channels(r.Context(), v)
-		if err == nil {
-			for _, ch := range channels {
-				days = max(days, ch.ArchiveDays)
-			}
+	if live {
+		if reader, ok := i.host.LiveTV.(frontend.LiveCatchUpCapability); ok {
+			days, _ = reader.LiveCatchUpMaxDays(r.Context(), v)
 		}
+	} else {
+		minutes = 0
 	}
 	return object{"available": days > 0, "maxDays": days, "timeshift": object{"available": minutes > 0, "maxMinutes": minutes}}
 }

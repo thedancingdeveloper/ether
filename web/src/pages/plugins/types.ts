@@ -965,7 +965,7 @@ function toFieldDef(
   const label = raw.label ?? raw.title ?? humanizeKey(key);
   const help = raw.hint ?? raw.help ?? raw.description;
   const kind =
-    raw.kind ??
+    (raw.type === "secret" ? "secret" : raw.kind) ??
     (raw.type === "boolean"
       ? "bool"
       : raw.type === "number" || raw.type === "integer"

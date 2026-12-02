@@ -476,6 +476,7 @@ type jsInstance struct {
 	instanceCaps caps
 	hot          bool
 	cs           *callState // set for the duration of one call
+	pendingJobs  bool
 }
 
 func newJSArrayBuffer(qc *qjs.Context, data []byte) (*qjs.Value, error) {
@@ -862,13 +863,17 @@ func newJSInstance(ctx context.Context, source string, lim *Limits, hot bool, lo
 	} else {
 		v.Free()
 	}
-	if v, err := qc.Eval("plugin.js", qjs.Code(source)); err != nil {
+	if v, err := qc.EvalScript("plugin.js", source); err != nil {
 		in.closeInstance()
 		return nil, &Error{Status: StatusError, Message: "load plugin: " + firstLine(err.Error()), Trap: false}
 	} else {
 		v.Free()
 	}
-	v, err := qc.Eval("ether-probe.js", qjs.Code(exportProbe))
+	if qc.HasPendingJobs() {
+		in.closeInstance()
+		return nil, pendingInitJobsError()
+	}
+	v, err := qc.EvalScript("ether-probe.js", exportProbe)
 	if err != nil {
 		in.closeInstance()
 		return nil, &Error{Status: StatusError, Message: "probe exports: " + err.Error(), Trap: true}
@@ -884,8 +889,16 @@ func newJSInstance(ctx context.Context, source string, lim *Limits, hot bool, lo
 		in.closeInstance()
 		return nil, &Error{Status: StatusError, Message: "probe exports: " + err.Error(), Trap: true}
 	}
+	if qc.HasPendingJobs() {
+		in.closeInstance()
+		return nil, pendingInitJobsError()
+	}
 	in.instanceCaps = caps{Handle: found.Handle, RankKey: found.RankKey, CondMatch: found.CondMatch}
 	return in, nil
+}
+
+func pendingInitJobsError() *Error {
+	return &Error{Status: StatusError, Message: "plugin initialization left pending jobs", Trap: true}
 }
 
 func firstLine(s string) string {
@@ -902,27 +915,50 @@ func (in *jsInstance) closeInstance() {
 	in.rt.Close()
 }
 
-// jsCall runs fn with the call context installed, converting qjs panics
-// (it panics when a deadline closes the module mid-call) into *Error.
-func (in *jsInstance) jsCall(ctx context.Context, cs *callState, fn func() (*qjs.Value, error)) (val *qjs.Value, callErr *Error) {
-	in.cs = cs
-	in.swap.set(ctx)
+// finishJSCall checks for queued work before clearing the call context.
+func (in *jsInstance) finishJSCall(ctx context.Context, cs *callState, callErr **Error, clearResult func()) {
 	defer func() {
 		in.cs = nil
 		in.swap.reset()
+	}()
+	in.pendingJobs = true
+	if r := recover(); r != nil {
+		clearResult()
+		*callErr = jsPanicError(ctx, cs, r)
+		return
+	}
+	if ctx.Err() != nil || (*callErr != nil && (*callErr).Trap) {
+		return
+	}
+	defer func() {
 		if r := recover(); r != nil {
-			val = nil
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				callErr = &Error{Status: StatusTimeout, Message: cs.timeoutMessage(), Trap: true}
-				return
-			}
-			if errors.Is(ctx.Err(), context.Canceled) {
-				callErr = &Error{Status: StatusError, Message: context.Canceled.Error(), Err: context.Canceled, Trap: true}
-				return
-			}
-			callErr = &Error{Status: StatusError, Message: fmt.Sprintf("%v", r), Trap: true}
+			clearResult()
+			*callErr = jsPanicError(ctx, cs, r)
 		}
 	}()
+	in.pendingJobs = in.qc.HasPendingJobs()
+}
+
+func jsPanicError(ctx context.Context, cs *callState, r any) *Error {
+	switch ctx.Err() {
+	case context.DeadlineExceeded:
+		return &Error{Status: StatusTimeout, Message: cs.timeoutMessage(), Trap: true}
+	case context.Canceled:
+		return &Error{Status: StatusError, Message: context.Canceled.Error(), Err: context.Canceled, Trap: true}
+	default:
+		return &Error{Status: StatusError, Message: fmt.Sprintf("%v", r), Trap: true}
+	}
+}
+
+// jsCall runs fn with the call context installed, converting qjs panics
+// (it panics when a deadline closes the module mid-call) into *Error.
+func (in *jsInstance) jsCall(ctx context.Context, cs *callState, fn func() (*qjs.Value, error)) (val *qjs.Value, callErr *Error) {
+	if in.pendingJobs {
+		return nil, &Error{Status: StatusError, Message: "plugin instance has pending jobs", Trap: true}
+	}
+	in.cs = cs
+	in.swap.set(ctx)
+	defer in.finishJSCall(ctx, cs, &callErr, func() { val = nil })
 	v, err := fn()
 	if err != nil {
 		return nil, classifyJSError(ctx, cs, err)
@@ -959,24 +995,12 @@ func (in *jsInstance) globalFn(name string) *qjs.Value {
 }
 
 func (in *jsInstance) handle(ctx context.Context, cs *callState, reqJSON []byte) (out []byte, callErr *Error) {
+	if in.pendingJobs {
+		return nil, &Error{Status: StatusError, Message: "plugin instance has pending jobs", Trap: true}
+	}
 	in.cs = cs
 	in.swap.set(ctx)
-	defer func() {
-		in.cs = nil
-		in.swap.reset()
-		if r := recover(); r != nil {
-			out = nil
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				callErr = &Error{Status: StatusTimeout, Message: cs.timeoutMessage(), Trap: true}
-				return
-			}
-			if errors.Is(ctx.Err(), context.Canceled) {
-				callErr = &Error{Status: StatusError, Message: context.Canceled.Error(), Err: context.Canceled, Trap: true}
-				return
-			}
-			callErr = &Error{Status: StatusError, Message: fmt.Sprintf("%v", r), Trap: true}
-		}
-	}()
+	defer in.finishJSCall(ctx, cs, &callErr, func() { out = nil })
 	g := in.qc.Global()
 	fn := in.globalFn("__ether_dispatch_handle")
 	reqVal := in.qc.NewString(string(reqJSON))
@@ -1194,15 +1218,18 @@ func (in *jsInstance) installDispatch() (err error) {
 			err = &Error{Status: StatusError, Message: fmt.Sprintf("install dispatch: %v", r), Trap: true}
 		}
 	}()
-	v, err2 := in.qc.Eval("ether-dispatch.js", qjs.Code(`
+	v, err2 := in.qc.EvalScript("ether-dispatch.js", `
 globalThis.__ether_dispatch_handle = (reqJson) => {
   const res = handle(JSON.parse(reqJson));
   if (res && typeof res.then === "function") return res.then((r) => JSON.stringify(r == null ? {} : r));
   return JSON.stringify(res == null ? {} : res);
-};`))
+};`)
 	if err2 != nil {
 		return &Error{Status: StatusError, Message: "install dispatch: " + err2.Error(), Trap: true}
 	}
 	v.Free()
+	if in.qc.HasPendingJobs() {
+		return pendingInitJobsError()
+	}
 	return nil
 }

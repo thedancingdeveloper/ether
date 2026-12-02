@@ -196,6 +196,7 @@ type Server struct {
 	versionFlows      *versionFlowStore
 	variantWatch      variantWatches
 	plezyReasks       plezyReaskStore
+	queueProbeWaits   queueProbeWaits
 	downloads         frontend.DownloadQueueStore
 	queues            frontend.PlayQueues
 	sessions          *sessionActivities

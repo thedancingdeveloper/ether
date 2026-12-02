@@ -248,7 +248,8 @@ func traceSecretQuery(k string) bool {
 // parse attaches the parsed request context.
 func (s *Server) parse(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		pr := ParseRequest(r, clientnet.ProxyPrefixes(s.cfg().Server.TrustedProxyCIDRs)...)
+		server := s.cfg().Server
+		pr := parseRequest(r, clientnet.ProxyPrefixes(server.EffectiveTrustedProxyCIDRs()), server.HomeNetworks)
 		if pr.pagingInvalid {
 			writeHTTPError(w, http.StatusInternalServerError)
 			return

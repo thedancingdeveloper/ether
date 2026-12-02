@@ -812,7 +812,7 @@ func (s *Service) linkSteadySourceWithState(ctx context.Context, c Channel, src 
 	} else {
 		attempt, cancelAttempt := context.WithTimeout(ctx, steadyOpenResolveTimeout)
 		var rerr error
-		resolved, headers, rerr = s.ResolveStreamSource(attempt, c, src)
+		resolved, headers, rerr = s.resolveStreamSource(attempt, c, &src)
 		cancelAttempt()
 		if rerr != nil {
 			return nil, rerr

@@ -76,11 +76,11 @@ func (a *App) authorizeDeliveryPlex(ctx context.Context, r *http.Request, _ stri
 	if err != nil || fresh == nil || fresh.ID != user.ID {
 		return core.ErrUnauthorized
 	}
-	ip, lan := identity.ClientNet(r, a.trustedProxyPrefixes()...)
+	ip, _ := identity.ClientNet(r, a.trustedProxyPrefixes()...)
 	if !ip.IsValid() || ip.IsUnspecified() || ip.IsMulticast() {
 		return core.ErrUnauthorized
 	}
-	if _, err := a.safety.ConfirmPlayback(ctx, fresh, !lan, time.Now()); err != nil {
+	if _, err := a.safety.ConfirmPlayback(ctx, fresh, !a.playbackLAN(ip), time.Now()); err != nil {
 		return core.ErrUnauthorized
 	}
 	// The owner receives the ORIGINAL credential and repeats the complete public

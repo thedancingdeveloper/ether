@@ -16,6 +16,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/contentrating"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/libraryfilter"
+	"github.com/braedonsaunders/ether/internal/plugins"
 	"github.com/braedonsaunders/ether/internal/store"
 )
 
@@ -148,18 +149,18 @@ func normalizeSortField(sortName string) (col string, kind string, defaultDesc b
 }
 
 func parseBrowseSort(q BrowseQuery) (col, kind string, desc, defaultDesc bool) {
-	col, kind, defaultDesc = normalizeSortField(q.Sort)
-	desc = defaultDesc
-	if q.Desc {
-		desc = !defaultDesc
+	if key, direction, ok := plugins.ParseKindFieldSort(q.Sort); ok {
+		return "field:" + key, "field", direction == "desc" || (direction == "" && q.Desc), false
 	}
-	lower := strings.ToLower(strings.TrimSpace(q.Sort))
-	if strings.HasSuffix(lower, ":desc") {
-		col, kind, defaultDesc = normalizeSortField(strings.TrimSuffix(lower, ":desc"))
-		desc = true
-	} else if strings.HasSuffix(lower, ":asc") {
-		col, kind, defaultDesc = normalizeSortField(strings.TrimSuffix(lower, ":asc"))
-		desc = false
+	name := strings.ToLower(strings.TrimSpace(q.Sort))
+	hasAsc, hasDesc := strings.HasSuffix(name, ":asc"), strings.HasSuffix(name, ":desc")
+	if hasAsc || hasDesc {
+		name = name[:strings.LastIndexByte(name, ':')]
+	}
+	col, kind, defaultDesc = normalizeSortField(name)
+	desc = defaultDesc != q.Desc
+	if hasAsc || hasDesc {
+		desc = hasDesc
 	}
 	return col, kind, desc, defaultDesc
 }
@@ -173,6 +174,7 @@ type browseDriver struct {
 	cteArgs    []any
 	existsSQL  string // correlated EXISTS predicate on alias `i`, for last_viewed Phase 0 and legacy callers
 	existsArgs []any
+	estCount   int
 }
 
 type browseQueryPlan struct {
@@ -372,6 +374,7 @@ func (s *Service) buildBrowsePlan(
 					cteArgs:    cteArgs,
 					existsSQL:  exBuf.String(),
 					existsArgs: exArgs,
+					estCount:   dc.estCount,
 				}
 				driveFromFields = true
 			}
@@ -392,10 +395,26 @@ func (s *Service) buildBrowsePlan(
 		viewerID = core.CatalogViewerID(ctx)
 	}
 
+	seqSQL, seqArgs := q.TabPolicy.PluginRatingCandidateSeqs(viewerID)
+	if seqSQL == "" && !q.Hidden {
+		seqSQL, seqArgs = q.Policy.PluginRatingCandidateSeqs(viewerID)
+	}
+	if seqSQL != "" {
+		if driver != nil {
+			filterWhere.WriteString(driver.existsSQL)
+			filterArgs = append(filterArgs, driver.existsArgs...)
+		}
+		// Probe the unique seq index once per viewer-state candidate.
+		driver = &browseDriver{
+			cteSQL:  "SELECT (SELECT p.item_ref FROM plugin_items p WHERE p.seq = candidates.seq) AS item_ref FROM (" + seqSQL + ") AS candidates",
+			cteArgs: seqArgs,
+		}
+	}
+
 	// Base filter predicate.
 	var bw strings.Builder
 	baseArgs := []any{int64(q.LibraryID)}
-	if driveFromFields && parentRef == "" && !isPG {
+	if driveFromFields && parentRef == "" && !isPG && kind != "field" {
 		bw.WriteString(`i.library_id + 0 = ?`)
 	} else {
 		bw.WriteString(`i.library_id = ?`)
@@ -406,7 +425,7 @@ func (s *Service) buildBrowsePlan(
 	// On a single-level library where every item already belongs to the requested
 	// level, omit the redundant level/parent_ref check so SQLite can scan the
 	// sort index as a covering index until EXISTS matches.
-	omitSingleLevel := tally.singleLevel && parentRef == "" && col != "sort_title"
+	omitSingleLevel := tally.singleLevel && parentRef == "" && col != "sort_title" && kind != "field"
 	sqliteSortIndexHint := driveFacetFromSort && col != "sort_title" && !isPG
 	if parentRef != "" {
 		bw.WriteString(` AND i.parent_ref = ?`)
@@ -535,6 +554,14 @@ func (s *Service) Browse(ctx context.Context, q BrowseQuery) (BrowsePage, error)
 	}
 
 	col, kind, desc, defaultDesc := parseBrowseSort(q)
+	var fieldSort indexedBrowseSort
+	if kind == "field" {
+		var err error
+		fieldSort, err = s.resolveIndexedBrowseSort(ctx, q.LibraryID, col)
+		if err != nil {
+			return BrowsePage{}, err
+		}
+	}
 
 	level := strings.TrimSpace(q.Level)
 	parentRef := strings.TrimSpace(string(q.ParentRef))
@@ -548,6 +575,10 @@ func (s *Service) Browse(ctx context.Context, q BrowseQuery) (BrowsePage, error)
 		parsedCursor, err = decodeBrowseCursor(q.Cursor)
 		if err != nil {
 			return BrowsePage{}, err
+		}
+		if kind == "field" && (parsedCursor.Sort != col || parsedCursor.Desc != desc ||
+			parsedCursor.Phase < 0 || parsedCursor.Phase > 1 || (parsedCursor.StartPhase && parsedCursor.Phase != 1)) {
+			return BrowsePage{}, fmt.Errorf("pluginitems: invalid cursor for sort %q", col)
 		}
 	}
 	hasFacets := hasActiveFacets(q.Facets) || hasActiveFacets(q.AllFacets) || hasActiveFacets(q.ExcludeFacets) || hasActiveAnyGroups(q.AnyGroups) || len(q.Empty) > 0 || hasActiveExcludeQuery(q.ExcludeQuery) || !q.Policy.Passive() || !q.TabPolicy.Passive() || q.Hidden || q.PersonID > 0 || len(q.Levels) > 0 || q.AnyLevel || q.Watched != nil || q.MaxContentRating != "" || len(q.ExcludeKeys) > 0 || q.ReleaseFrom != nil
@@ -569,6 +600,10 @@ func (s *Service) Browse(ctx context.Context, q BrowseQuery) (BrowsePage, error)
 		tally.totalExact = false
 	}
 
+	if kind == "field" {
+		// Field-led pages probe the item predicates per candidate.
+		tally.emptyMatchFirst = nil
+	}
 	plan, err := s.buildBrowsePlan(ctx, q, parentRef, level, col, kind, desc, defaultDesc, limit, tally)
 	if err != nil {
 		return BrowsePage{}, err
@@ -582,6 +617,10 @@ func (s *Service) Browse(ctx context.Context, q BrowseQuery) (BrowsePage, error)
 
 	if kind == "last_viewed" {
 		return s.browseLastViewed(ctx, q, plan, hasFacets, parentRef, level, tally, desc, limit)
+	}
+
+	if kind == "field" {
+		return s.browseIndexedField(ctx, q, plan, tally, fieldSort, parsedCursor, hasFacets, parentRef, level, desc, limit)
 	}
 
 	pageWhere := plan.baseWhere
@@ -720,7 +759,7 @@ func isSingleValuedTextType(ftype string) bool {
 }
 
 func shouldDriveFacetFromSortIndex(tally browseTallyInfo, col, kind string, desc, defaultDesc bool, level string, levels []string, anyLevel bool, limit int) bool {
-	if tally.positiveTextField == "" || kind == "last_viewed" {
+	if tally.positiveTextField == "" || kind == "last_viewed" || kind == "field" {
 		return false
 	}
 	var m int64

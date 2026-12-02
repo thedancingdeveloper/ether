@@ -501,10 +501,25 @@ func validateArticleSlot(ctx context.Context, part *yenc.Part) error {
 func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, prio core.Priority, serving *atomic.Pointer[pool]) (*yenc.Part, error) {
 	var part *yenc.Part
 	rprio := routePriority(ctx, prio)
-	req := routeReq{prio: rprio, joinable: func(p *pool) bool { return p.joinable(id, groups, rprio) }}
+	req := routeReq{prio: rprio}
+	metered := core.MeteredUsenetBody(ctx)
+	if !metered {
+		req.joinable = func(p *pool) bool { return p.joinable(id, groups, rprio) }
+	}
 	err := f.each(ctx, id, "fetch-body", req, func(ctx context.Context, p *pool) error {
 		if core.IsBackgroundCheck(ctx) {
 			prio = core.PriorityPrefetch
+		}
+		if metered {
+			if serving != nil {
+				serving.Store(p)
+			}
+			var err error
+			part, err = p.meteredBody(ctx, id, groups, prio)
+			if err != nil {
+				return err
+			}
+			return validateArticleSlot(ctx, part)
 		}
 		settle, e := p.reserveBackgroundBody(ctx)
 		if e != nil {
@@ -539,6 +554,58 @@ func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, pri
 		}
 		return e
 	})
+	return part, err
+}
+
+// meteredBody uses the same provider pool and priorities as the check. Own
+// the connection until this BODY finishes so no adjacent pipeline reply can
+// spend the probe's allowance or be interrupted by its byte limit.
+func (p *pool) meteredBody(ctx context.Context, id string, groups []string, prio core.Priority) (*yenc.Part, error) {
+	var part *yenc.Part
+	err := p.withConn(ctx, prio, func(c *Conn) error {
+		const chunk = 256 << 10
+		if err := core.SpendBackground(ctx, "bytes", "usenet", chunk); err != nil {
+			return err
+		}
+		reserved := int64(chunk)
+		before := c.wireBytes()
+		var spendErr error
+		c.wireConn.readLimit = func(want int) (int, error) {
+			left := reserved - (c.wireBytes() - before)
+			if left == 0 {
+				spendErr = core.SpendBackground(ctx, "bytes", "usenet", chunk)
+				if spendErr != nil {
+					return 0, spendErr
+				}
+				reserved += chunk
+				left = chunk
+			}
+			return min(want, int(left)), nil
+		}
+		defer func() {
+			c.wireConn.readLimit = nil
+			core.SettleBackground(ctx, "bytes", "usenet", reserved, c.wireBytes()-before)
+		}()
+		if p.o.UseGroup && len(groups) > 0 && !slices.Contains(groups, c.CurrentGroup()) {
+			if err := c.Group(ctx, groups[0]); err != nil && !errors.Is(err, ErrNoSuchGroup) {
+				if spendErr != nil {
+					_ = c.Close()
+					return spendErr
+				}
+				return err
+			}
+		}
+		var err error
+		part, err = c.BodyDecode(ctx, id, &yenc.DecodeOptions{MaxSize: p.o.MaxArticleSize})
+		if spendErr != nil {
+			_ = c.Close()
+			return spendErr
+		}
+		return err
+	})
+	if err == nil {
+		p.brk.success()
+	}
 	return part, err
 }
 

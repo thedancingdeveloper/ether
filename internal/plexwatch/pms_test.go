@@ -656,6 +656,15 @@ func TestPMSRateLimitAndNewerServer(t *testing.T) {
 func TestPMSServerValidation(t *testing.T) {
 	h := newPMSHarness(t)
 	_, srv := h.server("server-a", 100, 0)
+	if srv.SharesUplink {
+		t.Fatal("new Plex links must default to a separate uplink")
+	}
+	if updated, err := h.svc.SetSharesUplink(h.ctx, srv.ID, true); err != nil || !updated.SharesUplink {
+		t.Fatalf("enable shared uplink: shared=%v, err=%v", updated.SharesUplink, err)
+	}
+	if links, err := h.svc.LinkedServers(h.ctx); err != nil || len(links) != 1 || !links[0].SharesUplink {
+		t.Fatalf("the shared-uplink setting did not reach the linked server reader: %v", err)
+	}
 	var stored string
 	if err := h.svc.db.QueryRow(`SELECT token FROM plexwatch_pms WHERE id=?`, srv.ID).Scan(&stored); err != nil {
 		t.Fatal(err)

@@ -508,6 +508,8 @@ type KindField struct {
 	Indexed bool     `json:"indexed,omitempty"`
 	Enum    []string `json:"enum,omitempty"`
 	Values  []string `json:"values,omitempty"`
+	// Rules opts a field out of rule and facet pickers when false.
+	Rules *bool `json:"rules,omitempty"`
 }
 
 // KindArt declares one artwork role beyond poster/backdrop/thumb/logo.
@@ -531,6 +533,7 @@ type KindBrowseExpand struct {
 
 // KindBrowseDecl is how a kind library is browsed.
 type KindBrowseDecl struct {
+	// Sorts includes built-in sort names or field:<key> for indexed int, float, date and duration fields.
 	Sorts        []string `json:"sorts,omitempty"`
 	Facets       []string `json:"facets,omitempty"`
 	Search       bool     `json:"search"`
@@ -639,6 +642,20 @@ type SourceMeta struct {
 	// asks GET /ether/search (Routes.SourceSearch) for the declared Newznab
 	// categories, such as 3000 (audio) or 7000 (books).
 	Search *SourceSearchMeta `json:"search,omitempty"`
+	// FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage.
+	FileCoverage bool `json:"fileCoverage,omitempty"`
+}
+
+// FileCoverageRequest asks which entries are already matched. Paths are up to
+// 32 slash-separated paths relative to the owner-granted root, including directories.
+type FileCoverageRequest struct {
+	Root  string   `json:"root"`
+	Paths []string `json:"paths"`
+}
+
+// FileCoverageResponse lists the exact requested paths already covered by the plugin.
+type FileCoverageResponse struct {
+	Covered []string `json:"covered"`
 }
 
 // SourceSearchMeta declares the category searches a source plugin answers.
@@ -1200,6 +1217,8 @@ type ActionRequest struct {
 
 // ActionResponse is returned by an Action route handler.
 type ActionResponse struct {
+	Job      string          `json:"job,omitempty"`
+	Label    string          `json:"label,omitempty"` // Optional job title, plain text or "$t:key".
 	Toast    string          `json:"toast,omitempty"`
 	Refresh  bool            `json:"refresh,omitempty"`
 	Open     string          `json:"open,omitempty"`

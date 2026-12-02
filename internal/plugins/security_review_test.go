@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -392,4 +393,116 @@ func TestPackageRejectsOversizedEntry(t *testing.T) {
 	if _, _, err = readPkg(pkg); err == nil {
 		t.Fatal("accepted oversized entry")
 	}
+}
+
+func TestLiveStreamAuthorizationUsesInstalledPluginKind(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := t.Context()
+	target, err := url.Parse("https://video.example.net/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	man := baseManifest()
+	man.Ether.Stremio = true
+	man.Ether.Permissions.Network = []string{"allowed.example.net"}
+	raw, err := json.Marshal(man)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := env.m.PreviewInstall(ctx, Source{Kind: "studio", Manifest: raw, Files: map[string][]byte{"dist/plugin.js": []byte("// example")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	native, err := env.m.Install(ctx, p, InstallOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, guarded, err := env.m.AuthorizeLiveStreamURL(ctx, native.ID, target); guarded || !errors.Is(err, ErrPermissionDenied) {
+		t.Fatal("native playback should require a matching network grant")
+	}
+	allowed := *target
+	allowed.Host = "allowed.example.net"
+	if _, guarded, err := env.m.AuthorizeLiveStreamURL(ctx, native.ID, &allowed); !guarded || err != nil {
+		t.Fatal("a native playback grant must still use guarded egress")
+	}
+	p, err = env.m.PreviewInstall(ctx, Source{Kind: "url", URL: "https://addon.example.net/manifest.json",
+		Manifest: []byte(`{"id":"test.addon","version":"1.0.0","name":"Test add-on","resources":["stream"],"types":["tv"]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addon, err := env.m.Install(ctx, p, InstallOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, guarded, err := env.m.AuthorizeLiveStreamURL(ctx, addon.ID, target); !guarded || err != nil {
+		t.Fatal("plain add-on playback must use guarded egress")
+	}
+}
+
+func TestPlutoLiveStreamAuthorizationAfterPluginUpdate(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := t.Context()
+	const example = "../../sdk/examples/pluto-tv"
+	raw, err := os.ReadFile(filepath.Join(example, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var current Manifest
+	if err := json.Unmarshal(raw, &current); err != nil {
+		t.Fatal(err)
+	}
+	const stitcher = "https://cfd-v4-service-channel-stitcher-use1-1.prd.pluto.tv"
+	check := func(target string, wantAllowed bool) {
+		t.Helper()
+		u, err := url.Parse(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, guarded, err := env.m.AuthorizeLiveStreamURL(ctx, current.ID, u)
+		if wantAllowed {
+			if err != nil || !guarded {
+				t.Fatalf("expected guarded playback for %s, got %v", target, err)
+			}
+		} else if guarded || !errors.Is(err, ErrPermissionDenied) {
+			t.Fatalf("expected playback to be denied for %s, got %v", target, err)
+		}
+	}
+
+	legacy := current
+	legacy.Version = "1.0.2"
+	legacy.Ether.Permissions.Network = []string{"api.pluto.tv", "boot.pluto.tv"}
+	legacyRaw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{current.Ether.Runtime.Entry: []byte("// authorization fixture")}
+	for _, name := range []string{"i18n/en.json", "i18n/fr.json", "assets/icon.svg"} {
+		files[name], err = os.ReadFile(filepath.Join(example, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	preview, err := env.m.PreviewInstall(ctx, Source{Kind: "studio", Manifest: legacyRaw, Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.Install(ctx, preview, InstallOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	check(stitcher, false)
+
+	preview, err = env.m.PreviewInstall(ctx, Source{Kind: "studio", Manifest: raw, Files: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var increase *PermissionIncreaseError
+	if _, err := env.m.Install(ctx, preview, InstallOptions{}); !errors.As(err, &increase) {
+		t.Fatalf("expected the update to require permission approval, got %v", err)
+	}
+	if _, err := env.m.Install(ctx, preview, InstallOptions{AcceptAddedPermissions: true}); err != nil {
+		t.Fatal(err)
+	}
+	check(stitcher, true)
+	check("https://siloh-ns1.plutotv.net", true)
+	check("https://pluto.tv.example.net", false)
 }

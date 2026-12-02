@@ -233,6 +233,8 @@ func (i *instance) userDTO(r *http.Request, v *frontend.Viewer) map[string]any {
 		}
 	}
 	i.applyOrderedViews(r, v, configuration)
+	liveAccess := i.liveTVEnabled(r.Context(), v)
+	policy["EnableLiveTvAccess"] = liveAccess
 	if i.protocol == "emby" && !v.CreatedAt.IsZero() {
 		result["DateCreated"] = wireTime(v.CreatedAt)
 	}
@@ -257,7 +259,7 @@ func (i *instance) userDTO(r *http.Request, v *frontend.Viewer) map[string]any {
 		policy["EnableMediaPlayback"] = *caps.CanPlay
 	}
 	if caps.CanUseLiveTV != nil {
-		policy["EnableLiveTvAccess"] = *caps.CanUseLiveTV
+		policy["EnableLiveTvAccess"] = *caps.CanUseLiveTV && (i.host.LiveTV == nil || liveAccess)
 	}
 	if caps.CanTranscode != nil {
 		policy["EnableVideoPlaybackTranscoding"] = *caps.CanTranscode

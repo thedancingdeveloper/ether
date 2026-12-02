@@ -79,6 +79,17 @@ func TestManifestValidate(t *testing.T) {
 			m.Ether.Capabilities = []Capability{CapStreamSource}
 			m.Ether.Contributes.Source = &SourceMeta{Class: "smoke-signals"}
 		}, "ether.contributes.source.class"},
+		{"file coverage source", func(m *Manifest) {
+			m.Ether.Kind = KindSource
+			m.Ether.Capabilities = []Capability{CapStreamSource}
+			m.Ether.Permissions.Folders = "read"
+			m.Ether.Contributes.Source = &SourceMeta{Class: "direct", FileCoverage: true}
+		}, ""},
+		{"file coverage needs folder read", func(m *Manifest) {
+			m.Ether.Kind = KindSource
+			m.Ether.Capabilities = []Capability{CapStreamSource}
+			m.Ether.Contributes.Source = &SourceMeta{Class: "direct", FileCoverage: true}
+		}, "ether.contributes.source.fileCoverage"},
 		{"livetv needs test", func(m *Manifest) {
 			m.Ether.Kind = KindLiveTVSource
 			m.Ether.Capabilities = []Capability{CapLiveTV}

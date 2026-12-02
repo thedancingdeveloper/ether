@@ -75,12 +75,25 @@ func ForegroundReserve(ctx context.Context) int {
 	return min(100, max(0, n))
 }
 
+type meteredUsenetBodyKey struct{}
+
+// WithMeteredUsenetBody requests incremental wire-byte admission for full
+// Usenet BODY reads, for probes with a smaller cap than the maximum article.
+func WithMeteredUsenetBody(ctx context.Context) context.Context {
+	return context.WithValue(ctx, meteredUsenetBodyKey{}, true)
+}
+
+func MeteredUsenetBody(ctx context.Context) bool { return ctx.Value(meteredUsenetBodyKey{}) == true }
+
 // InheritBackground carries admission policy into a shared worker whose lifetime
 // belongs to the engine, without tying that worker to one waiter's cancellation.
 func InheritBackground(dst, src context.Context) context.Context {
 	if b, ok := src.Value(backgroundBudgetKey{}).(BackgroundBudget); ok {
 		dst = WithBackgroundBudget(dst, b)
 		dst = WithForegroundReserve(dst, ForegroundReserve(src))
+		if MeteredUsenetBody(src) {
+			dst = WithMeteredUsenetBody(dst)
+		}
 	}
 	return dst
 }

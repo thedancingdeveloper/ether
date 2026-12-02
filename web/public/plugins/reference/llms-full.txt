@@ -915,6 +915,34 @@ envelope names (`id`, `title`, …); declarations are **additive across
 versions** — removing or retyping a field/level is refused at upgrade
 unless the owner agrees to replace the library's contents.
 
+Set `rules: false` on a field to hide it from new Rules conditions and
+library facet pickers. Existing rules, stored values, and indexed lookups
+through `kinds.browse` still work. Add this flag on an update to keep a
+retired field declared while the plugin stops writing it, or set it on an
+internal lookup field the plugin continues to populate.
+
+### Sort by an indexed field
+
+Starting in Ether v0.3.28, declare a numeric ordering in `browse.sorts` with
+`"sorts": ["released", "field:performerCount"]`. The field key is case-sensitive.
+Declare the field with `"indexed": true` and type `int`, `float`, `date`, or
+`duration`.
+
+Call `kinds.browse` with `sort: "field:performerCount"` for ascending order.
+Use `desc: true` or `sort: "field:performerCount:desc"` for descending order.
+An explicit `:asc` or `:desc` suffix takes precedence over `desc`.
+Items with equal values are ordered by item ref in the same direction. Items
+without a value come last in either direction, ordered by title and then item
+ref, both ascending. Use `empty: {performerCount: false}` to return only items
+with a value. Stored zeros participate in numeric ordering.
+
+Pass `nextCursor` back with the same sort, direction, and filters. The server
+uses the existing numeric field index for the ordered browse. Use
+`total: "cheap"` (the default) or `total: "none"` for paging without an exact
+filtered count. Field sorts are available to frontend adapters, the console,
+and Vela. Text search uses relevance order, and Plex clients continue to use
+their existing sort options.
+
 ### Library presentation, sub-tabs, sorts and facets in Vela
 
 `library` and `browse` shape how Vela renders the library without per-plugin client logic:
@@ -927,7 +955,7 @@ unless the owner agrees to replace the library's contents.
 - `library.tabs`: up to 50 entries of `{key, label, kind, level?, facet?, order?, card?, layout?, search?, searchPlaceholder?, sort?, direction?, filters?}` where `kind` is `"recommended"`, `"library"`, `"collections"`, `"people"`, `"view"`, or `"live"`. Keys match `^[a-z][a-z0-9-]{0,31}$` and are unique within the library; labels support `$t:` keys and follow copy rules (≤40 characters). Omitting `tabs` defaults to `Recommended` (`recommended`) and `Library` (`library`). `library`, `view`, `collections`, and `people` tabs may set optional `level` (naming a declared `levels[].key`) to scope browsing, facets, facet collections, and people lists to a non-root hierarchy level (for example an `Albums` or `Tracks` tab on an `artist -> album -> track` kind). Vela exposes `level` on each tab and accepts `?level=<key>` on `/items` and `/facets/{field}` (or inherits the tab's `level` from `?tab=<key>`); Plex `?type=8/9/10` and Jellyfin `IncludeItemTypes=MusicArtist/MusicAlbum/Audio` resolve to matching declared levels on the indexed SQL path.
   - **`"collections"` tabs**: may set `facet` (one of `browse.facets`), `order` (`"count"` default, or `"name"` for case-insensitive alphabetical ordering), `search` (`true` by default; set `false` to hide in-tab search), `searchPlaceholder` (optional localizable `$t:` or literal copy, ≤60 characters, when `search` is enabled), `sort` (one of `browse.sorts` or `"lastViewed"`), and `direction` (`"asc"` or `"desc"`, defaulting to `released` `desc` when `released` is declared). `GET /vela/v0/libraries/{id}/collections?tab=<tabKey>&query=<text>` pages those facet buckets (optionally filtered by case- and diacritic-insensitive word prefix on `query`, 1–100 characters after trimming) with the newest item's artwork, and opening one navigates to `/vela/v0/libraries/{id}/items?facet.<field>=<valueId>&sort=&direction=` (or `?collectionId=facet:<field>:<valueId>`).
   - **`"people"` tabs**: require `facet` referencing a declared `browse.facets` entry whose field has `type: "people"`, and accept `order` (`"name"` case-insensitive alphabetical by default, or `"count"`), `search` (`true` by default), and `searchPlaceholder` (optional localizable `$t:` or literal copy, ≤60 characters, when `search` is enabled). `sort` and `direction` are not used on `"people"` tabs. `GET /vela/v0/libraries/{id}/collections?tab=<tabKey>&query=<text>` pages the distinct root-level people in that field (with the same `query` word-prefix filter when `search` is enabled) as `{"id":"person:<personId>","kind":"person","person":{"id":"<personId>","name":"…","photo":…},"itemCount":N,"receiptToken":""}`, with portraits resolved in one batch per page; `<personId>` opens `GET /vela/v0/people/{id}` and `/vela/v0/people/{id}/titles`.
-  - **`"view"` tabs (Smart Views)**: define filtered, sorted sub-views inside the library — including per-viewer History, Watchlist, Favorites, Unwatched, or field-filtered tabs. Accepts optional `layout` (`"grid"` default, `"list"`, or `"timeline"`), `sort` (one of `browse.sorts` or `"lastViewed"`), `direction` (`"asc"` or `"desc"`, defaulting to `"desc"` for `"lastViewed"`), `search` (`true` by default), `searchPlaceholder` (≤60 characters when `search` is enabled), and `filters` (`{match?: "all"|"any", rules: [...], exclude?: [...]}`). Filter rules may target declared indexed fields (`"browse:<field>"`, `"year"`, `"rating"`, or mapped indexed facts) and per-viewer state (`{"field":"viewer","op":"is","value":{...}}` supporting `history`, `watched`, `unwatched`, `inProgress`, `favorite`, `watchlist`, `lastViewedAfter`, and `lastViewedBefore`, evaluated strictly for the requesting viewer). Vela reads items via `GET /vela/v0/libraries/{id}/items?tab=<tabKey>` and receives `title.watch.lastViewedAt` (RFC3339 UTC) on viewed items.
+  - **`"view"` tabs (Smart Views)**: define filtered, sorted sub-views inside the library — including per-viewer History, Watchlist, Favorites, Unwatched, or field-filtered tabs. Accepts optional `layout` (`"grid"` default, `"list"`, or `"timeline"`), `sort` (one of `browse.sorts` or `"lastViewed"`), `direction` (`"asc"` or `"desc"`, defaulting to `"desc"` for `"lastViewed"`), `search` (`true` by default), `searchPlaceholder` (≤60 characters when `search` is enabled), and `filters` (`{match?: "all"|"any", rules: [...], exclude?: [...]}`). Filter rules may target declared indexed fields (`"browse:<field>"`, `"year"`, `"rating"`, or mapped indexed facts) and per-viewer state (`{"field":"viewer","op":"is","value":{...}}` supporting `history`, `watched`, `unwatched`, `inProgress`, `favorite`, `ratingAtLeast`, `watchlist`, `lastViewedAfter`, and `lastViewedBefore`, evaluated strictly for the requesting viewer). Vela reads items via `GET /vela/v0/libraries/{id}/items?tab=<tabKey>` and receives `title.watch.lastViewedAt` (RFC3339 UTC) on viewed items.
   - **`"live"` tabs**: surface ephemeral currently-live streams inside the library without registering Live TV channels or requiring Live TV setup. Accepts optional `card` (`"landscape"` default, `"poster"`, or `"square"`), `search` (`true` by default), and `searchPlaceholder` (≤60 characters when `search` is enabled); `facet`, `order`, `sort`, and `direction` are not used. Vela lists items via `GET /vela/v0/libraries/{id}/live?tab=&query=&filter=&cursor=&limit=` and starts playback via `POST /vela/v0/libraries/{id}/live/play` (returning a standard Vela `PlaybackPlan` and session). Thumbnails are proxied and signed by Ether — upstream URLs never reach clients.
   - For example, a documentary & broadcasts library can combine dated items (`dateDisplay: "date"`), a searchable `"live"` tab, tournament collections, and a per-viewer `"view"` History tab:
     ```json
@@ -980,6 +1008,7 @@ unless the owner agrees to replace the library's contents.
     - `direction` (optional, default `"desc"`): `"desc"` or `"asc"`.
     - Optional filtering: either `facet` plus `value` or `values` (OR), or `filters` as either a legacy facet map (`{ "<facet>": ["..."] }`, AND across facets, OR within each facet), a `TabFilter` object (`{ match?, rules, exclude? }`), a single rule object, or a list of rules (`[{ "field": "viewer", "value": { "history": true } }]`; omitted `"op"` on `"viewer"` rules defaults to `"is"`). Every referenced field must be a declared indexed field (or `people` field, or envelope facet `year`/`released`/`rating`, or `"viewer"`). Viewer history filters and `lastViewed` ordering roll descendant playback up to ancestor containers (so playing a track surfaces its album on an `album`-level `lastViewed` shelf without ever leaking unviewed items).
     - `purpose` (optional): what the shelf is for, so apps can draw it their own way and keep its titles out of other rows: `recentContexts` (a "Jump back in" of albums, playlists and artists the viewer played) or `liked` (the viewer's liked items, such as Liked songs with `filters: [{ "field": "viewer", "value": { "favorite": true } }]`). Omitted, the shelf is a plain recommendation.
+    - Use separate `viewer` rules with `{"favorite":true}` and `{"ratingAtLeast":8}` in a filter with `"match":"any"` to include favourites and tracks rated 4 or 5 stars. `ratingAtLeast` compares the viewer's own rating on the 0–10 scale and requires a threshold greater than 0 and at most 10.
     - `layout` (optional): the shelf's default look, `standard`, `hero`, `wide`, `tiles` or `tracks` (a track list, for track-level shelves in listening libraries). An owner's look for the row on a Recommendations page wins.
 
 ## The item envelope
@@ -1551,7 +1580,7 @@ plugin that declares `source.search`.
 `ResolveSources({kind: "usenet_check", candidate})` (or `nzbRef`) checks an
 NZB's article availability before your resolver offers it, returning a single
 candidate with `usenetCheck: {available, checked, missing, cached?,
-playbackFailed?, reason?, checkedAt?}`:
+playbackFailed?, reason?, checkedAt?, probe?, probeError?}`:
 
 - **Bounded & playback-safe:** runs Ether's sampled, bounded STAT/BODY check
   (capped at 32 articles per NZB, regardless of file or segment count) at
@@ -1570,8 +1599,21 @@ playbackFailed?, reason?, checkedAt?}`:
   record `playbackFailed: true` and `available: false` and are never
   overwritten by a sampled check while live. Transient provider or indexer
   errors are not cached as unavailable.
+- **Optional container facts (`probe: true`):** after a passing check, Ether
+  uses the same NZB and background NNTP pool to read the selected file's
+  container metadata. Pass `candidate.fileIndex` to select a file, or omit it
+  to probe the default playable file. Use the same selection on the
+  playable source to reuse the durable `release_probes` entry during duration
+  verification. The verdict's `probe` object contains `durationSec`,
+  `container`, `width`, `height`, and `sizeBytes`. Ether bounds the
+  probe at 10 seconds and 32 MiB of NNTP downloads, including file layout
+  reads. Background reads share the daily verification byte allowance.
+  If a passing check leaves too little allowance, `probeError` is
+  `budget_exhausted` and `available` stays true. Other probe failures report
+  `timeout` or `unavailable`. A cached article verdict and cached probe
+  facts can be returned without spending allowance.
 - **On-demand viewer calls (`permissions.sources: "search"` or `"acquire"`):**
-  never count against the daily background allowance; bounded only by the
+  never count against the daily background allowance. Calls are subject to the
   per-plugin burst limit (`20` checks per minute; excess calls fail with
   `rate_limited` / HTTP 429 carrying `retryAfterSec` / `retryAt` /
   `Retry-After`).
@@ -1583,8 +1625,8 @@ playbackFailed?, reason?, checkedAt?}`:
   candidate checks per UTC day per plugin, configurable under
   **Sources › Indexers › Daily budgets**; `0` disables background checks) using
   Ether's `availability` admission machinery and foreground indexer reserve.
-  Cached verdict hits do not consume the daily allowance. Once spent, further
-  uncached background checks answer `rate_limited` (HTTP 429) with
+  Cached verdict hits skip admission unless a requested probe still needs to
+  run. Once spent, further uncached background checks answer `rate_limited` (HTTP 429) with
   `retryAfterSec`, `retryAt` (next UTC midnight), and `Retry-After`.
 
 ### Multi-file items (`hints.parts` and resolve-time `parts`)
@@ -3131,7 +3173,7 @@ func (g KindBrowseFacetGroup) Alternatives() []KindBrowseFacetAlt {
 | `level` | `string` | may be omitted (see validation for conditions) |  |
 | `cursor` | `string` | may be omitted (see validation for conditions) |  |
 | `limit` | `int` | may be omitted (see validation for conditions) |  |
-| `sort` | `string` | may be omitted (see validation for conditions) |  |
+| `sort` | `string` | may be omitted (see validation for conditions) | declared sort, including field:<key>; optional :asc or :desc suffix |
 | `desc` | `bool` | may be omitted (see validation for conditions) |  |
 | `facets` | `map[string][]string` | may be omitted (see validation for conditions) | Facets requires any of the listed values per field (OR within a field, AND across fields). AllFacets requires every listed value per field, ExcludeFacets drops items having any listed value, and AnyGroups adds one OR-group per entry — either a single {field, values} list or {any: [{field, values}, ...]} ORed across fields (#767, #807). All four combine with AND and accept the same per-type values (including lo..hi ranges and people names). |
 | `allFacets` | `map[string][]string` | may be omitted (see validation for conditions) |  |
@@ -3154,7 +3196,7 @@ type KindBrowseRequest struct {
 	Level    string `json:"level,omitempty"`
 	Cursor   string `json:"cursor,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
-	Sort     string `json:"sort,omitempty"`
+	Sort     string `json:"sort,omitempty"` // declared sort, including field:<key>; optional :asc or :desc suffix
 	Desc     bool   `json:"desc,omitempty"`
 	// Facets requires any of the listed values per field (OR within a
 	// field, AND across fields). AllFacets requires every listed value
@@ -3354,6 +3396,7 @@ type KindMatchResponse struct {
 | `nzbRef` | `string` | may be omitted (see validation for conditions) |  |
 | `nzbIdentity` | `*NZBIdentity` | may be omitted (see validation for conditions) |  |
 | `candidate` | `*SourceCandidate` | may be omitted (see validation for conditions) | Candidate carries a candidate previously returned by indexer_search back for release_files or usenet_check, so an NZB or torrent link is resolved through its originating indexer. |
+| `probe` | `bool` | may be omitted (see validation for conditions) | Probe asks usenet_check to read container facts after the article check passes, using the candidate's fileIndex when present. |
 | `fileCount` | `int` | may be omitted (see validation for conditions) | FileCount optionally hints how many files a torrent contains when Ether has not seen its file list yet (e.g. a magnet for a large collection), so zip-only debrid caches are checked via cached-only add. |
 | `stream` | `bool` | may be omitted (see validation for conditions) | Stream, when true on indexer_search, starts the indexer fan-out and returns immediately with a searchId handle to poll via indexer_search_results or stop via indexer_search_cancel. |
 | `searchId` | `string` | may be omitted (see validation for conditions) | SearchID identifies a streaming search started by indexer_search with stream:true; required on indexer_search_results and indexer_search_cancel. |
@@ -3400,6 +3443,9 @@ type SourceQuery struct {
 	// back for release_files or usenet_check, so an NZB or torrent link is
 	// resolved through its originating indexer.
 	Candidate *SourceCandidate `json:"candidate,omitempty"`
+	// Probe asks usenet_check to read container facts after the article check
+	// passes, using the candidate's fileIndex when present.
+	Probe bool `json:"probe,omitempty"`
 	// FileCount optionally hints how many files a torrent contains when Ether
 	// has not seen its file list yet (e.g. a magnet for a large collection),
 	// so zip-only debrid caches are checked via cached-only add.
@@ -3698,6 +3744,8 @@ type ReleaseMember struct {
 | `playbackFailed` | `bool` | may be omitted (see validation for conditions) | PlaybackFailed is true when a previous real playback attempt against this NZB failed with an article or release error (such as missing or corrupt articles), overriding or pre-empting any sampled check. |
 | `reason` | `string` | may be omitted (see validation for conditions) | Reason carries a short diagnostic code when Available is false (e.g. "articles_missing", "playback_article_missing", "playback_article_corrupt", "playback_release_rejected"). |
 | `checkedAt` | `int64` | may be omitted (see validation for conditions) | CheckedAt is the Unix timestamp (seconds) when this verdict or playback failure was recorded. |
+| `probe` | `*MediaProbeResult` | may be omitted (see validation for conditions) | Probe contains the measured container facts when requested and available. |
+| `probeError` | `string` | may be omitted (see validation for conditions) | ProbeError reports "budget_exhausted", "timeout", or "unavailable" when a requested probe could not complete after an available verdict. |
 
 
 ## Source: internal/core/kinditem.go#UsenetCheckResult
@@ -3724,6 +3772,11 @@ type UsenetCheckResult struct {
 	// CheckedAt is the Unix timestamp (seconds) when this verdict or
 	// playback failure was recorded.
 	CheckedAt int64 `json:"checkedAt,omitempty"`
+	// Probe contains the measured container facts when requested and available.
+	Probe *MediaProbeResult `json:"probe,omitempty"`
+	// ProbeError reports "budget_exhausted", "timeout", or "unavailable"
+	// when a requested probe could not complete after an available verdict.
+	ProbeError string `json:"probeError,omitempty"`
 }
 ``````
 
@@ -5276,6 +5329,8 @@ const (
 	ResolverJobConcurrency = 4
 	actionJobMinDelay      = 100 * time.Millisecond
 	jobErrorBodyLimit      = 300
+	jobHistoryLimit        = 16
+	jobLabelLimit          = 1024
 )
 ``````
 
@@ -5441,27 +5496,7 @@ func (m *Manager) BeginHostJob(pluginID, dedupKey, routePath, label, kind string
 	key := pluginID + "|host|" + dedupKey
 	m.jobsMu.Lock()
 	defer m.jobsMu.Unlock()
-	count := 0
-	oldestKey := ""
-	var oldest time.Time
-	m.jobs.Range(func(k, v any) bool {
-		ks := k.(string)
-		if !strings.HasPrefix(ks, pluginID+"|") {
-			return true
-		}
-		s := v.(*actionJob).snapshot()
-		if s.Code == frontendPreparationWaitCode {
-			return true
-		}
-		count++
-		if s.State != "running" && (oldestKey == "" || s.Started.Before(oldest)) {
-			oldestKey, oldest = ks, s.Started
-		}
-		return true
-	})
-	if _, exists := m.jobs.Load(key); !exists && count >= 16 && oldestKey != "" {
-		m.jobs.Delete(oldestKey)
-	}
+	m.pruneJobHistory(pluginID, key, routePath)
 	started := time.Now().UTC()
 	if m.now != nil {
 		started = m.now()
@@ -5481,6 +5516,64 @@ func (m *Manager) BeginHostJob(pluginID, dedupKey, routePath, label, kind string
 	}
 	m.jobs.Store(key, j)
 	return &HostJobHandle{m: m, pluginID: pluginID, job: j}
+}
+``````
+
+## Source: internal/plugins/action_jobs.go#*Manager.pruneJobHistory
+
+``````
+// pruneJobHistory makes room for a new snapshot under jobsMu. Prefer evicting
+// a finished run whose route has another finished run or is about to run again.
+func (m *Manager) pruneJobHistory(pluginID, key, path string) {
+	if _, exists := m.jobs.Load(key); exists {
+		return
+	}
+	type candidate struct {
+		key     string
+		started time.Time
+	}
+	older := func(a, b candidate) bool {
+		return b.key == "" || a.started.Before(b.started) || (a.started.Equal(b.started) && a.key < b.key)
+	}
+	latest := make(map[string]candidate)
+	count := 0
+	var oldest, repeated candidate
+	prefix := pluginID + "|"
+	m.jobs.Range(func(k, v any) bool {
+		ks := k.(string)
+		if !strings.HasPrefix(ks, prefix) {
+			return true
+		}
+		s := v.(*actionJob).snapshot()
+		if s.Code == frontendPreparationWaitCode {
+			return true
+		}
+		count++
+		if s.State == "running" {
+			return true
+		}
+		current := candidate{key: ks, started: s.Started}
+		if older(current, oldest) {
+			oldest = current
+		}
+		if s.Path != path {
+			previous, ok := latest[s.Path]
+			if !ok || older(previous, current) {
+				latest[s.Path] = current
+				current = previous
+			}
+		}
+		if current.key != "" && older(current, repeated) {
+			repeated = current
+		}
+		return true
+	})
+	if repeated.key != "" {
+		oldest = repeated
+	}
+	if count >= jobHistoryLimit && oldest.key != "" {
+		m.jobs.Delete(oldest.key)
+	}
 }
 ``````
 
@@ -5689,9 +5782,7 @@ func (m *Manager) StartExpandJobPriority(pluginID, routePath, dedupKey string, i
 	}
 	resolverPrefix := pluginID + "|resolver|"
 	hostPrefix := pluginID + "|host|"
-	activeAction, count := 0, 0
-	oldestKey := ""
-	var oldest time.Time
+	activeAction := 0
 	m.jobs.Range(func(k, v any) bool {
 		ks := k.(string)
 		if !strings.HasPrefix(ks, pluginID+"|") {
@@ -5701,13 +5792,10 @@ func (m *Manager) StartExpandJobPriority(pluginID, routePath, dedupKey string, i
 		if s.Code == frontendPreparationWaitCode {
 			return true
 		}
-		count++
 		if s.State == "running" {
 			if !strings.HasPrefix(ks, resolverPrefix) && !strings.HasPrefix(ks, hostPrefix) {
 				activeAction++
 			}
-		} else if oldestKey == "" || s.Started.Before(oldest) {
-			oldestKey, oldest = ks, s.Started
 		}
 		return true
 	})
@@ -5718,9 +5806,7 @@ func (m *Manager) StartExpandJobPriority(pluginID, routePath, dedupKey string, i
 	if activeAction >= limit {
 		return false, &core.JobsBusyError{Message: "Two background jobs are already running; wait for one to finish."}
 	}
-	if _, exists := m.jobs.Load(key); !exists && count >= 16 && oldestKey != "" {
-		m.jobs.Delete(oldestKey)
-	}
+	m.pruneJobHistory(pluginID, key, routePath)
 	started := time.Now().UTC()
 	if m.now != nil {
 		started = m.now()
@@ -5795,7 +5881,8 @@ func (m *Manager) startActionJob(pluginID string, body json.RawMessage) error {
 ``````
 func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessage, suffix string) (*actionJob, error) {
 	var out struct {
-		Job string `json:"job"`
+		Job   string          `json:"job"`
+		Label json.RawMessage `json:"label"`
 	}
 	if json.Unmarshal(body, &out) != nil || out.Job == "" {
 		return nil, nil
@@ -5806,6 +5893,12 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 	}
 	if len(path) > 256 || strings.Contains(path, "..") || strings.ContainsAny(path, "?#\\") {
 		return nil, nil
+	}
+	var label string
+	_ = json.Unmarshal(out.Label, &label)
+	label = strings.TrimSpace(label)
+	if len(label) > jobLabelLimit {
+		label = ""
 	}
 	key := pluginID + "|" + path
 	if suffix != "" {
@@ -5819,9 +5912,7 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 	isResolver := suffix != ""
 	resolverPrefix := pluginID + "|resolver|"
 	hostPrefix := pluginID + "|host|"
-	activeAction, activeResolver, count := 0, 0, 0
-	oldestKey := ""
-	var oldest time.Time
+	activeAction, activeResolver := 0, 0
 	m.jobs.Range(func(k, v any) bool {
 		ks := k.(string)
 		if !strings.HasPrefix(ks, pluginID+"|") {
@@ -5831,15 +5922,12 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 		if s.Code == frontendPreparationWaitCode {
 			return true
 		}
-		count++
 		if s.State == "running" {
 			if strings.HasPrefix(ks, resolverPrefix) {
 				activeResolver++
 			} else if !strings.HasPrefix(ks, hostPrefix) {
 				activeAction++
 			}
-		} else if oldestKey == "" || s.Started.Before(oldest) {
-			oldestKey, oldest = ks, s.Started
 		}
 		return true
 	})
@@ -5849,9 +5937,7 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 	if isResolver && activeResolver >= ResolverJobConcurrency {
 		msg := "Four playback preparation jobs are already running; wait for one to finish."
 		refusedKey := pluginID + "|resolver:refused|" + path
-		if _, exists := m.jobs.Load(refusedKey); !exists && count >= 16 && oldestKey != "" {
-			m.jobs.Delete(oldestKey)
-		}
+		m.pruneJobHistory(pluginID, refusedKey, path)
 		done := make(chan struct{})
 		close(done)
 		started := time.Now().UTC()
@@ -5863,6 +5949,7 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 			done:   done,
 			status: ActionJobStatus{
 				Path:         path,
+				Label:        label,
 				State:        "error",
 				Error:        msg,
 				Started:      started,
@@ -5873,11 +5960,9 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 		m.log.Warn("plugins: resolver job refused", "plugin", pluginID, "job", path, "err", msg)
 		return nil, &core.JobsBusyError{Message: msg}
 	}
-	if _, exists := m.jobs.Load(key); !exists && count >= 16 && oldestKey != "" {
-		m.jobs.Delete(oldestKey)
-	}
+	m.pruneJobHistory(pluginID, key, path)
 	ctx, cancel := context.WithTimeout(context.Background(), m.runtimeCeilings(pluginID).deadline)
-	j := &actionJob{cancel: cancel, done: make(chan struct{}), status: ActionJobStatus{Path: path, State: "running", Started: time.Now().UTC(), TotalLimitMS: m.runtimeCeilings(pluginID).deadline.Milliseconds(), AttemptLimit: ActionJobAttempts}}
+	j := &actionJob{cancel: cancel, done: make(chan struct{}), status: ActionJobStatus{Path: path, Label: label, State: "running", Started: time.Now().UTC(), TotalLimitMS: m.runtimeCeilings(pluginID).deadline.Milliseconds(), AttemptLimit: ActionJobAttempts}}
 	m.jobs.Store(key, j)
 	go func() {
 		runtime.LockOSThread() // Do not unlock: this lowered-priority thread is discarded on return.
@@ -6149,11 +6234,19 @@ func (m *Manager) handleActionJobs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jobs := []ActionJobStatus{}
+	resolveLabel := sync.OnceValue(func() func(string) (string, bool) {
+		return m.ResolveTextFunc(r.Context(), id, r.URL.Query().Get("locale"))
+	})
 	m.jobs.Range(func(k, v any) bool {
 		if strings.HasPrefix(k.(string), id+"|") {
 			s := v.(*actionJob).snapshot()
 			if s.Code == frontendPreparationWaitCode {
 				s.Label = frontend.PluginPreparationLabel(r.Header.Get("Accept-Language"))
+			} else {
+				if strings.HasPrefix(s.Label, "$t:") {
+					s.Label = ResolveTextValue(s.Label, s.Path, resolveLabel())
+				}
+				s.Label = truncate(m.store.redactKnown(r.Context(), id, s.Label), jobLabelLimit)
 			}
 			s.Progress = m.store.redactKnown(r.Context(), id, s.Progress)
 			s.Outcome = m.store.redactKnown(r.Context(), id, s.Outcome)
@@ -6833,6 +6926,7 @@ type PosterBadgeSetMeta struct {
 | `abilities` | `[]string` | may be omitted (see validation for conditions) |  |
 | `limits` | `json.RawMessage` | may be omitted (see validation for conditions) |  |
 | `search` | `*SourceSearchMeta` | may be omitted (see validation for conditions) | Search opts a stream_source plugin in to category searches (#792). Without it the plugin is asked by title id only and category searches refuse it. |
+| `fileCoverage` | `bool` | may be omitted (see validation for conditions) | FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage. |
 
 
 ## Source: internal/plugins/contract.go#SourceMeta
@@ -6847,6 +6941,43 @@ type SourceMeta struct {
 	// Without it the plugin is asked by title id only and category
 	// searches refuse it.
 	Search *SourceSearchMeta `json:"search,omitempty"`
+	// FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage.
+	FileCoverage bool `json:"fileCoverage,omitempty"`
+}
+``````
+
+## Source: internal/plugins/contract.go#FileCoverageRequest.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+| `root` | `string` | emitted (validation may require a value) |  |
+| `paths` | `[]string` | emitted (validation may require a value) |  |
+
+
+## Source: internal/plugins/contract.go#FileCoverageRequest
+
+``````
+// FileCoverageRequest asks which entries are already matched. Paths are up to
+// 32 slash-separated paths relative to the owner-granted root, including directories.
+type FileCoverageRequest struct {
+	Root  string   `json:"root"`
+	Paths []string `json:"paths"`
+}
+``````
+
+## Source: internal/plugins/contract.go#FileCoverageResponse.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+| `covered` | `[]string` | emitted (validation may require a value) |  |
+
+
+## Source: internal/plugins/contract.go#FileCoverageResponse
+
+``````
+// FileCoverageResponse lists the exact requested paths already covered by the plugin.
+type FileCoverageResponse struct {
+	Covered []string `json:"covered"`
 }
 ``````
 
@@ -7794,7 +7925,10 @@ const MaxKindLibraryShelves = 40
 //  3. A single rule object: {"field":"viewer","value":{"history":true}}
 //  4. An array of rules: [{"field":"viewer","value":{"history":true}}]
 //
-// Omitted "op" on a "viewer" rule defaults to "is".
+// Omitted "op" on a "viewer" rule defaults to "is". A viewer rule with
+// {"ratingAtLeast":8} includes items the viewer rated 8 or higher on the 0–10
+// scale. The threshold must be greater than 0. To include favourites as well,
+// use a separate {"favorite":true} rule and set "match" to "any".
 type KindLibraryShelfFilters struct {
 	Facets map[string][]string
 	Tab    *core.TabFilter
@@ -8154,6 +8288,7 @@ type KindLevel struct {
 | `enum` | `[]string` | may be omitted (see validation for conditions) |  |
 | `values` | `[]string` | may be omitted (see validation for conditions) | Values optionally declares a known vocabulary for a "strings" field so the rules editor can offer those values before any item uses them. |
 | `fact` | `*bool` | may be omitted (see validation for conditions) | Fact controls whether this field is surfaced in TitleMedia.facts. Nil follows the default rule (non-structural fields appear as facts); explicit true/false overrides it. |
+| `rules` | `*bool` | may be omitted (see validation for conditions) | Rules opts a field out of rule and facet pickers when false. Omitted or true keeps the default visibility for the field type. |
 
 
 ## Source: internal/plugins/contract.go#KindField
@@ -8173,6 +8308,18 @@ type KindField struct {
 	// Nil follows the default rule (non-structural fields appear as facts);
 	// explicit true/false overrides it.
 	Fact *bool `json:"fact,omitempty"`
+	// Rules opts a field out of rule and facet pickers when false.
+	// Omitted or true keeps the default visibility for the field type.
+	Rules *bool `json:"rules,omitempty"`
+}
+``````
+
+## Source: internal/plugins/contract.go#KindField.RulesVisible
+
+``````
+// RulesVisible reports whether the field can appear in rule and facet pickers.
+func (f KindField) RulesVisible() bool {
+	return f.Rules == nil || *f.Rules
 }
 ``````
 
@@ -8323,7 +8470,7 @@ func (d *KindRelatedDecl) Answers(purpose string) bool {
 
 | Field | Go type | Wire presence | Description |
 |---|---|---|---|
-| `sorts` | `[]string` | may be omitted (see validation for conditions) | subset of title\|added\|released\|year\|rating\|index |
+| `sorts` | `[]string` | may be omitted (see validation for conditions) | title\|added\|released\|year\|rating\|index\|lastViewed or field:<indexed number field> |
 | `facets` | `[]string` | may be omitted (see validation for conditions) | field keys; each must be indexed |
 | `search` | `bool` | emitted (validation may require a value) | full-text over the title plus SearchFields |
 | `searchFields` | `[]string` | may be omitted (see validation for conditions) | declared text fields included in search |
@@ -8336,7 +8483,7 @@ func (d *KindRelatedDecl) Answers(purpose string) bool {
 ``````
 // KindBrowseDecl is how a kind library is browsed.
 type KindBrowseDecl struct {
-	Sorts        []string          `json:"sorts,omitempty"`        // subset of title|added|released|year|rating|index
+	Sorts        []string          `json:"sorts,omitempty"`        // title|added|released|year|rating|index|lastViewed or field:<indexed number field>
 	Facets       []string          `json:"facets,omitempty"`       // field keys; each must be indexed
 	Search       bool              `json:"search"`                 // full-text over the title plus SearchFields
 	SearchFields []string          `json:"searchFields,omitempty"` // declared text fields included in search
@@ -10023,6 +10170,7 @@ func ToolName(plugin, name string) string {
 // syncDescriptors replaces a plugin's registry descriptors and tools to
 // match its record: none while disabled.
 func (m *Manager) syncDescriptors(ctx context.Context, r Record) {
+	r = m.effectiveRecord(r)
 	if !r.Enabled {
 		m.deps.OnAirContent.RemovePlugin(r.ID)
 	} else {
@@ -11257,6 +11405,17 @@ func (m *Manager) runOnce(ctx context.Context, lastHealth map[string]time.Time) 
 		return
 	}
 	now := m.now()
+	// Share the migration budget across the pass so a batch of quarantined
+	// plugins cannot each delay inspector flushes and scheduled work.
+	retryCtx, cancelRetries := context.WithTimeout(ctx, settingsRetryPassTimeout)
+	for i, r := range recs {
+		if migrated, ok := m.retryPluginSettings(retryCtx, r.ID, true); ok {
+			r = migrated
+			m.syncDescriptors(ctx, r)
+		}
+		recs[i] = m.effectiveRecord(r)
+	}
+	cancelRetries()
 	m.refreshOnAir(ctx, recs, now)
 	for _, r := range recs {
 		if r.Enabled && r.Manifest.IsStremioOnly() && r.SourceKind == "url" && m.isLeader() {
@@ -12386,6 +12545,9 @@ func (h *host) requireWritableToolContext(ctx context.Context) error {
 
 ``````
 func (h *host) record(ctx context.Context) (Record, Grants, error) {
+	if h.m.settingsQuarantined(h.plugin) {
+		return Record{}, Grants{}, ErrDisabled
+	}
 	return h.m.store.hostAccess(ctx, h.plugin)
 }
 ``````
@@ -12601,7 +12763,7 @@ func (h *host) SecretSet(ctx context.Context, name, value string, ttlSec int64) 
 	if err != nil {
 		return err
 	}
-	if secretFieldNames(row.Schema)[name] || row.Secrets[name] != "" {
+	if secretFieldNames(row.Schema, nil)[name] || row.Secrets[name] != "" {
 		return fmt.Errorf("%w: secret %s is owner-configured and cannot be modified by the plugin", ErrPermissionDenied, name)
 	}
 	if value == "" {
@@ -12648,7 +12810,7 @@ func (h *host) SecretDelete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if secretFieldNames(row.Schema)[name] || row.Secrets[name] != "" {
+	if secretFieldNames(row.Schema, nil)[name] || row.Secrets[name] != "" {
 		return fmt.Errorf("%w: secret %s is owner-configured and cannot be modified by the plugin", ErrPermissionDenied, name)
 	}
 	return h.m.store.deleteDerivedSecret(ctx, h.plugin, name)
@@ -12706,6 +12868,85 @@ func (m *Manager) AllowNetworkHost(ctx context.Context, pluginID, hostName strin
 	}
 	h.noteDenied("network")
 	return false
+}
+``````
+
+## Source: internal/plugins/host.go#liveStreamNetworkError.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+
+
+## Source: internal/plugins/host.go#liveStreamNetworkError
+
+``````
+type liveStreamNetworkError struct {
+	Host string
+}
+``````
+
+## Source: internal/plugins/host.go#*liveStreamNetworkError.BlockedHost
+
+``````
+func (e *liveStreamNetworkError) BlockedHost() string { return e.Host }
+``````
+
+## Source: internal/plugins/host.go#*liveStreamNetworkError.Error
+
+``````
+func (e *liveStreamNetworkError) Error() string       { return ErrPermissionDenied.Error() }
+``````
+
+## Source: internal/plugins/host.go#*liveStreamNetworkError.Unwrap
+
+``````
+func (e *liveStreamNetworkError) Unwrap() error       { return ErrPermissionDenied }
+``````
+
+## Source: internal/plugins/host.go#*Manager.AuthorizeLiveStreamURL
+
+``````
+// AuthorizeLiveStreamURL checks current grants for each plugin playback request.
+func (m *Manager) AuthorizeLiveStreamURL(ctx context.Context, pluginID string, u *url.URL) (context.Context, bool, error) {
+	h := &host{m: m, plugin: pluginID}
+	r, g, err := h.record(ctx)
+	if err != nil {
+		return ctx, false, err
+	}
+	if u == nil || u.User != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		m.CheckIndexerNetwork(u.Hostname()) != nil {
+		return ctx, false, ErrPermissionDenied
+	}
+	blocked := &liveStreamNetworkError{Host: u.Hostname()}
+	if g.revoked("network") {
+		h.noteDenied("network")
+		return ctx, false, blocked
+	}
+	ctx = safefetch.WithTrustedOriginFor(ctx, "", u.String())
+	if r.Manifest.IsStremioOnly() {
+		if r.SourceKind != "url" || r.SourceURL == "" {
+			return ctx, false, ErrPermissionDenied
+		}
+		ctx = safefetch.WithTrustedHosts(ctx, nil)
+		if g.LAN {
+			ctx = safefetch.WithTrustedOriginFor(ctx, r.SourceURL, u.String())
+		}
+		return ctx, true, nil
+	}
+	operator := DeclaresOperatorHosts(r.Manifest)
+	if networkAllowedURL(r.Manifest.Ether.Permissions.Network, u) || g.allowsLocalURL(u) ||
+		(operator && g.allowsOperatorURL(u)) {
+		return safefetch.WithTrustedHosts(ctx, trustedFetchHosts(r.Manifest, g)), true, nil
+	}
+	switch {
+	case operator:
+		m.noteBlockedOperatorHost(ctx, pluginID, urlHostPortDisplay(u))
+	case IsLocalNetworkHost(u.Hostname()):
+		m.noteBlockedLocalHost(ctx, pluginID, urlHostPortDisplay(u))
+	default:
+		h.noteDenied("network")
+	}
+	return ctx, false, blocked
 }
 ``````
 
@@ -17176,6 +17417,45 @@ func openDataZIP(ctx context.Context, rc io.ReadSeeker, grants ...RuntimeLimits)
 }
 ``````
 
+## Source: internal/plugins/host_data.go#zipDirectoryReader.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+
+
+## Source: internal/plugins/host_data.go#zipDirectoryReader
+
+``````
+// zipDirectoryReader presents only the validated directory and its end
+// records during zip.NewReader. Member reads then use the original archive.
+type zipDirectoryReader struct {
+	source    io.ReaderAt
+	directory []byte
+	offset    int64
+}
+``````
+
+## Source: internal/plugins/host_data.go#*zipDirectoryReader.ReadAt
+
+``````
+func (r *zipDirectoryReader) ReadAt(p []byte, off int64) (int, error) {
+	if r.directory == nil {
+		return r.source.ReadAt(p, off)
+	}
+	if off < 0 || off >= r.offset+int64(len(r.directory)) {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), r.offset+int64(len(r.directory))-off))
+	prefix := int(min(int64(n), max(0, r.offset-off)))
+	clear(p[:prefix])
+	copy(p[prefix:n], r.directory[max(0, off-r.offset):])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+``````
+
 ## Source: internal/plugins/host_data.go#parseDataZIP
 
 ``````
@@ -17196,7 +17476,8 @@ func parseDataZIP(rc io.ReadSeeker, ra *archiveIOBudget, limits RuntimeLimits) (
 	}
 	// Inspect classic/ZIP64 EOCD before zip.NewReader allocates the directory.
 	// Split archives are refused; counts and bytes use owner ceilings.
-	found := false
+	reader := &zipDirectoryReader{source: ra}
+	var comment string
 	for i := len(tail) - 22; i >= 0; i-- {
 		if binary.LittleEndian.Uint32(tail[i:]) != 0x06054b50 || i+22+int(binary.LittleEndian.Uint16(tail[i+20:])) != len(tail) {
 			continue
@@ -17206,6 +17487,7 @@ func parseDataZIP(rc io.ReadSeeker, ra *archiveIOBudget, limits RuntimeLimits) (
 		directory := uint64(binary.LittleEndian.Uint32(e[12:]))
 		offset := uint64(binary.LittleEndian.Uint32(e[16:]))
 		directoryEnd := size - tailSize + int64(i)
+		var zip64End []byte
 		if binary.LittleEndian.Uint16(e[4:]) != 0 || binary.LittleEndian.Uint16(e[6:]) != 0 || uint64(binary.LittleEndian.Uint16(e[8:])) != count {
 			return nil, fmt.Errorf("plugins: split ZIP archives are unsupported")
 		}
@@ -17236,11 +17518,14 @@ func parseDataZIP(rc io.ReadSeeker, ra *archiveIOBudget, limits RuntimeLimits) (
 			directory = binary.LittleEndian.Uint64(record[40:])
 			offset = binary.LittleEndian.Uint64(record[48:])
 			directoryEnd = int64(recordAt)
+			// Keep the fixed fields and omit the ZIP64 extensible data sector.
+			binary.LittleEndian.PutUint64(record[4:], 44)
+			zip64End = append(record, locator...)
 		}
 		if count > uint64(limits.ArchiveMembers) || count > uint64(archiveMemory(limits)/1024) || directory > uint64(directoryCap) || offset > uint64(directoryEnd) || directory > uint64(directoryEnd)-offset || offset+directory != uint64(directoryEnd) {
 			return nil, fmt.Errorf("plugins: ZIP directory exceeds owner limits or has unsupported layout")
 		}
-		raw := make([]byte, int(directory))
+		raw := make([]byte, int(directory), int(directory)+len(zip64End)+22)
 		if _, err := ra.ReadAt(raw, int64(offset)); err != nil {
 			return nil, err
 		}
@@ -17258,18 +17543,26 @@ func parseDataZIP(rc io.ReadSeeker, ra *archiveIOBudget, limits RuntimeLimits) (
 		if pos != len(raw) {
 			return nil, fmt.Errorf("plugins: ZIP directory count mismatch")
 		}
-		found = true
+		// End the parser's view immediately after the selected EOCD.
+		// Archive comments are opaque bytes and may contain ZIP signatures.
+		comment = string(e[22:])
+		raw = append(raw, zip64End...)
+		raw = append(raw, e[:20]...)
+		raw = append(raw, 0, 0)
+		reader.directory, reader.offset = raw, int64(offset)
 		break
 	}
-	if !found {
+	if reader.directory == nil {
 		return nil, fmt.Errorf("plugins: ZIP directory not found")
 	}
-	z, err := zip.NewReader(ra, size)
+	z, err := zip.NewReader(reader, reader.offset+int64(len(reader.directory)))
+	reader.directory = nil
 	// With zipinsecurepath=0, Go still returns the directory alongside this
 	// warning. Names are identifiers here; the per-member guard controls opens.
 	if err != nil && err != zip.ErrInsecurePath {
 		return nil, err
 	}
+	z.Comment = comment
 	if len(z.File) > limits.ArchiveMembers {
 		return nil, fmt.Errorf("plugins: ZIP has too many members")
 	}
@@ -19279,7 +19572,7 @@ type KindBackends struct {
 
 	// PeekUsenetCheck returns a cached shared Usenet verdict by keyless NZB URL
 	// before admitting a background check against the plugin's daily allowance.
-	PeekUsenetCheck func(q core.SourceQuery) (core.SourceCandidate, bool)
+	PeekUsenetCheck func(pluginID string, q core.SourceQuery) (core.SourceCandidate, bool)
 	// AdmitBackgroundUsenetCheck reserves one background usenet_check candidate
 	// check against the plugin's daily allowance in availability_budget.
 	AdmitBackgroundUsenetCheck func(ctx context.Context, pluginID string) (outCtx context.Context, refund func(), resetAt time.Time, err error)
@@ -19877,6 +20170,13 @@ func (h *host) KindBrowse(ctx context.Context, kindKey string, q core.KindBrowse
 			Message: "parentId must be a valid external id",
 		}}}
 	}
+	if key, _, fieldSort := ParseKindFieldSort(q.Sort); fieldSort {
+		if _, ok := decl.IndexedSortField(key); !ok {
+			return core.KindPage{}, &ValidationError{Fields: []FieldError{{
+				Field: "sort", Message: "must name a field sort declared in browse.sorts",
+			}}}
+		}
+	}
 	switch q.Total {
 	case "", "cheap", "none", "exact":
 	default:
@@ -20296,7 +20596,7 @@ func (h *host) ResolveSourcesWithResult(ctx context.Context, q core.SourceQuery)
 			// Reuse a live verdict from the shared cache before spending the
 			// plugin's daily background allowance.
 			if q.Kind == "usenet_check" && backends.PeekUsenetCheck != nil {
-				if cand, ok := backends.PeekUsenetCheck(q); ok {
+				if cand, ok := backends.PeekUsenetCheck(h.plugin, q); ok {
 					return core.SourceResolveResult{Candidates: []core.SourceCandidate{pluginSourceCandidate(cand)}}, nil
 				}
 			}
@@ -20307,6 +20607,17 @@ func (h *host) ResolveSourcesWithResult(ctx context.Context, q core.SourceQuery)
 			callCtx, refundCheck, resetAt, admitErr = backends.AdmitBackgroundUsenetCheck(ctx, h.plugin)
 			if admitErr != nil {
 				if errors.Is(admitErr, core.ErrBudgetExhausted) {
+					if q.Kind == "usenet_check" && q.Probe && backends.PeekUsenetCheck != nil {
+						q.Probe = false
+						if cand, ok := backends.PeekUsenetCheck(h.plugin, q); ok && cand.UsenetCheck != nil {
+							verdict := *cand.UsenetCheck
+							if verdict.Available {
+								verdict.ProbeError = "budget_exhausted"
+							}
+							cand.UsenetCheck = &verdict
+							return core.SourceResolveResult{Candidates: []core.SourceCandidate{pluginSourceCandidate(cand)}}, nil
+						}
+					}
 					return core.SourceResolveResult{}, h.m.rateLimitError(
 						"background usenet_check daily allowance exhausted",
 						resetAt,
@@ -27709,6 +28020,10 @@ func validateContributes(m Manifest, add func(string, string)) {
 	if c.Source != nil && c.Source.Search != nil {
 		validateSourceSearch(c.Source.Search, m.HasCapability(CapStreamSource), e.Stremio, add)
 	}
+	if c.Source != nil && c.Source.FileCoverage &&
+		(!m.HasCapability(CapStreamSource) || !declaresFolderRead(m)) {
+		add("ether.contributes.source.fileCoverage", "needs a hosted stream_source with folders: read")
+	}
 	if m.HasCapability(CapDebridProvider) && (c.Source == nil || c.Source.Class != "debrid") {
 		add("ether.contributes.source.class", "must be debrid for debrid_provider")
 	}
@@ -28296,6 +28611,56 @@ var kindFieldTypes = map[string]bool{
 }
 ``````
 
+## Source: internal/plugins/manifest_kinds.go#KindField.CanSort
+
+``````
+// CanSort reports whether a field supports indexed numeric browse ordering.
+func (f KindField) CanSort() bool {
+	switch f.Type {
+	case "int", "float", "date", "duration":
+		return f.Indexed
+	default:
+		return false
+	}
+}
+``````
+
+## Source: internal/plugins/manifest_kinds.go#ParseKindFieldSort
+
+``````
+// ParseKindFieldSort parses a browse request's case-sensitive field key and optional direction.
+func ParseKindFieldSort(sort string) (key, direction string, ok bool) {
+	sort = strings.TrimSpace(sort)
+	if !strings.HasPrefix(strings.ToLower(sort), "field:") {
+		return "", "", false
+	}
+	key = sort[len("field:"):]
+	if field, suffix, found := strings.Cut(key, ":"); found {
+		switch strings.ToLower(suffix) {
+		case "asc", "desc":
+			key, direction = field, strings.ToLower(suffix)
+		}
+	}
+	return key, direction, true
+}
+``````
+
+## Source: internal/plugins/manifest_kinds.go#MediaKindMeta.IndexedSortField
+
+``````
+// IndexedSortField resolves a field sort declared by this kind.
+func (k MediaKindMeta) IndexedSortField(key string) (KindField, bool) {
+	if slices.Contains(k.Browse.Sorts, "field:"+key) {
+		for _, field := range k.Fields {
+			if field.Key == key && field.CanSort() {
+				return field, true
+			}
+		}
+	}
+	return KindField{}, false
+}
+``````
+
 ## Source: internal/plugins/manifest_kinds.go#kindSorts
 
 ``````
@@ -28616,8 +28981,14 @@ func validateMediaKind(m Manifest, k MediaKindMeta, base string, hasProvider boo
 
 	seenSort := map[string]bool{}
 	for j, s := range k.Browse.Sorts {
-		if !kindSorts[s] || seenSort[s] {
-			add(fmt.Sprintf("%s.browse.sorts[%d]", base, j), "must be title, added, released, year, rating, index or lastViewed, listed once")
+		key, fieldSort := strings.CutPrefix(s, "field:")
+		switch path := fmt.Sprintf("%s.browse.sorts[%d]", base, j); {
+		case seenSort[s]:
+			add(path, "is listed twice")
+		case fieldSort && !fields[key].CanSort():
+			add(path, "must name an indexed int, float, date or duration field")
+		case !fieldSort && !kindSorts[s]:
+			add(path, "must be title, added, released, year, rating, index, lastViewed or field:<key>")
 		}
 		seenSort[s] = true
 	}
@@ -32706,18 +33077,10 @@ func (h *host) DataLimits(ctx context.Context) RuntimeLimits {
 // Explicit zero, false, empty and null values take precedence over defaults.
 // Studio uses the same secret field classifier as installed settings storage.
 func NonSecretSettings(settings map[string]any, schema json.RawMessage, declaredSecrets []string) map[string]any {
-	secretNames := secretFieldNames(schema)
-	for _, key := range declaredSecrets {
-		secretNames[key] = true
-	}
+	secretNames := secretFieldNames(schema, declaredSecrets)
 	out := make(map[string]any, len(settings))
 	var doc map[string]any
 	if json.Unmarshal(schema, &doc) == nil {
-		visitSettingsFields(doc, func(key string, field map[string]any) {
-			if field["kind"] == "secret" || field["type"] == "secret" {
-				secretNames[key] = true
-			}
-		})
 		visitSettingsFields(doc, func(key string, field map[string]any) {
 			if value, exists := field["default"]; exists && !secretNames[key] {
 				out[key] = value
@@ -32730,6 +33093,26 @@ func NonSecretSettings(settings map[string]any, schema json.RawMessage, declared
 		}
 	}
 	return out
+}
+``````
+
+## Source: internal/plugins/settings_public.go#secretFieldNames
+
+``````
+func secretFieldNames(schema json.RawMessage, declaredSecrets []string) map[string]bool {
+	names := make(map[string]bool, len(declaredSecrets))
+	for _, key := range declaredSecrets {
+		names[key] = true
+	}
+	var doc map[string]any
+	if json.Unmarshal(schema, &doc) == nil {
+		visitSettingsFields(doc, func(key string, field map[string]any) {
+			if field["kind"] == "secret" || field["type"] == "secret" {
+				names[key] = true
+			}
+		})
+	}
+	return names
 }
 ``````
 
@@ -34514,7 +34897,6 @@ func plainContributions(m plugins.Manifest) string {
 | `defaultName` | `string` | emitted (validation may require a value) |  |
 | `defaultRoute` | `string` | emitted (validation may require a value) |  |
 | `defaultPage` | `string` | may be omitted (see validation for conditions) |  |
-| `supportsStremio` | `bool` | may be omitted (see validation for conditions) |  |
 | `supportsSlot` | `bool` | may be omitted (see validation for conditions) |  |
 | `files` | `map[string]string` | emitted (validation may require a value) |  |
 
@@ -34533,7 +34915,6 @@ type Template struct {
 	DefaultName     string               `json:"defaultName"`
 	DefaultRoute    string               `json:"defaultRoute"`
 	DefaultPage     string               `json:"defaultPage,omitempty"`
-	SupportsStremio bool                 `json:"supportsStremio,omitempty"`
 	SupportsSlot    bool                 `json:"supportsSlot,omitempty"`
 	Files           map[string]string    `json:"files"`
 }
@@ -34547,7 +34928,6 @@ type Template struct {
 | `pluginId` | `string` | may be omitted (see validation for conditions) |  |
 | `name` | `string` | may be omitted (see validation for conditions) |  |
 | `slot` | `string` | may be omitted (see validation for conditions) |  |
-| `stremioUrl` | `string` | may be omitted (see validation for conditions) |  |
 | `liveSearch` | `*bool` | may be omitted (see validation for conditions) | LiveSearch, when set, writes browse.liveSearch on every declared media kind: client searches also ask the plugin live (§15.4). |
 
 
@@ -34556,11 +34936,10 @@ type Template struct {
 ``````
 // CreateProjectOptions customizes a project scaffolded from a template.
 type CreateProjectOptions struct {
-	Template   string `json:"template"`
-	PluginID   string `json:"pluginId,omitempty"`
-	Name       string `json:"name,omitempty"`
-	Slot       string `json:"slot,omitempty"`
-	StremioURL string `json:"stremioUrl,omitempty"`
+	Template string `json:"template"`
+	PluginID string `json:"pluginId,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Slot     string `json:"slot,omitempty"`
 	// LiveSearch, when set, writes browse.liveSearch on every declared
 	// media kind: client searches also ask the plugin live (§15.4).
 	LiveSearch *bool `json:"liveSearch,omitempty"`
@@ -34574,9 +34953,6 @@ type CreateProjectOptions struct {
 func Templates() []Template {
 	return []Template{
 		templateContentKind(),
-		templateChannels(),
-		templateVideoSource(),
-		templateStremioRemix(),
 		templateLocalFiles(),
 		templateList(),
 		templateNotification(),
@@ -34610,184 +34986,6 @@ func prettyJSON(v any) string {
 		return "{}"
 	}
 	return string(b) + "\n"
-}
-``````
-
-## Source: internal/plugins/studio/templates.go#templateStremioRemix
-
-``````
-func templateStremioRemix() Template {
-	manifest := map[string]any{
-		"id":          "community.studio.remix",
-		"version":     "0.1.0",
-		"name":        "Stremio remix",
-		"description": "Adds settings, channel numbers and a console page to a Stremio add-on.",
-		"types":       []string{"movie", "series"},
-		"resources":   []string{"catalog", "stream"},
-		"catalogs": []map[string]any{
-			{"type": "movie", "id": "remix_top", "name": "Remixed shelf"},
-		},
-		"ether": map[string]any{
-			"protocol":     1,
-			"kind":         "extension",
-			"capabilities": []string{"list_source", "ui"},
-			"summary":      "$t:summary",
-			"author":       map[string]any{"name": "Server owner"},
-			"license":      "MIT",
-			"runtime":      map[string]any{"kind": "hosted", "entry": "src/plugin.ts"},
-			"permissions": map[string]any{
-				"network": []string{"v3-cinemeta.strem.io"},
-				"catalog": "read",
-			},
-			"settings": map[string]any{"$ref": "settings.schema.json"},
-			"strings":  map[string]any{"en": "i18n/en.json"},
-			"contributes": map[string]any{
-				"listSources": []map[string]any{
-					{
-						"key":      "remix_top",
-						"label":    "$t:list_label",
-						"hint":     "$t:list_hint",
-						"catalog":  "remix_top",
-						"maxItems": 100,
-						"refresh":  "6h",
-					},
-				},
-				"pages": []map[string]any{
-					{
-						"key":   "remix",
-						"label": "$t:page_label",
-						"route": "/ether/view/remix",
-					},
-				},
-			},
-		},
-	}
-	settings := map[string]any{
-		"fields": []map[string]any{
-			{
-				"key":   "upstreamUrl",
-				"kind":  "url",
-				"label": "Upstream manifest link",
-				"hint":  "Paste the Stremio add-on manifest link this remix wraps.",
-			},
-			{
-				"key":   "region",
-				"kind":  "select",
-				"label": "Region filter",
-				"hint":  "Keep items matching your preferred region.",
-			},
-		},
-	}
-	stringsEN := map[string]string{
-		"summary":        "Wraps a Stremio add-on with settings and a native status page.",
-		"list_label":     "Remixed catalogue shelf",
-		"list_hint":      "Curated titles pulled and filtered from the upstream add-on.",
-		"page_label":     "Remix overview",
-		"matched_titles": "Matched titles",
-		"remixed_items":  "Remixed items",
-	}
-	code := `// Stremio remix plugin: wraps an upstream Stremio add-on with settings and a page.
-type Request = {
-  method: string;
-  path: string;
-  query?: Record<string, string[]>;
-  headers?: Record<string, string>;
-  body?: unknown;
-};
-
-const UPSTREAM_ITEMS = [
-  { id: "tt0133093", type: "movie", name: "The Matrix", year: 1999 },
-  { id: "tt0816692", type: "movie", name: "Interstellar", year: 2014 },
-  { id: "tt0111161", type: "movie", name: "The Shawshank Redemption", year: 1994 },
-];
-
-export function handle(req: Request) {
-  if (req.path === "/ether/health") {
-    return { status: 200, body: { status: "ok", reason: "" } };
-  }
-  if (req.path === "/ether/test") {
-    return {
-      status: 200,
-      body: {
-        ok: true,
-        message: "Upstream Stremio catalog responded.",
-        details: ["Matched 3 catalogue items with IMDb ids."],
-      },
-    };
-  }
-  if (req.path === "/ether/configure") {
-    return { status: 200, body: { errors: {} } };
-  }
-  if (req.path.startsWith("/catalog/")) {
-    return { status: 200, body: { metas: UPSTREAM_ITEMS } };
-  }
-  if (req.path === "/ether/view/remix") {
-    return {
-      status: 200,
-      body: {
-        title: "Remix overview",
-        spec: {
-          specVersion: 1,
-          layout: "detail",
-          header: [
-            {
-              kind: "page-header",
-              title: { $: "title" },
-              description: { $: "subtitle" },
-            },
-          ],
-          body: [
-            {
-              kind: "stat-tile",
-              iconKey: "layers",
-              accent: "primary",
-              label: "$t:matched_titles",
-              value: { $: "matchedCount" },
-            },
-            {
-              kind: "panel",
-              title: "$t:remixed_items",
-              blocks: [
-                {
-                  kind: "text",
-                  content: { $: "note" },
-                },
-              ],
-            },
-          ],
-        },
-        data: {
-          title: "Remix overview",
-          subtitle: "Filtered Stremio add-on items ready for collections and Home rows.",
-          matchedCount: "3",
-          note: "All 3 upstream items carry valid IMDb ids.",
-        },
-      },
-    };
-  }
-  return { status: 404, body: { error: { code: "not_found", message: "Route not found." } } };
-}
-
-(globalThis as any).handle = handle;
-`
-	return Template{
-		ID:              "stremio_remix",
-		Label:           "From a Stremio add-on link",
-		Summary:         "Install a Stremio add-on directly, or create a remix with settings and a page.",
-		Kind:            plugins.KindExtension,
-		Capabilities:    []plugins.Capability{plugins.CapListSource, plugins.CapUI},
-		DefaultPluginID: "community.studio.remix",
-		DefaultName:     "Stremio remix",
-		DefaultRoute:    "/catalog/movie/remix_top.json",
-		DefaultPage:     "remix",
-		SupportsStremio: true,
-		Files: map[string]string{
-			"manifest.json":        prettyJSON(manifest),
-			"settings.schema.json": prettyJSON(settings),
-			"i18n/en.json":         prettyJSON(stringsEN),
-			"src/plugin.ts":        code,
-		},
-	}
 }
 ``````
 
@@ -35557,7 +35755,7 @@ export function handle(req: Request) {
 ## Source: internal/plugins/studio/templates.go#applyProjectOptions
 
 ``````
-// applyProjectOptions customizes a template's files for the given PluginID, Name, Slot, or StremioURL.
+// applyProjectOptions customizes a template's files for the given PluginID, Name, Slot, or LiveSearch.
 func applyProjectOptions(tpl Template, opts CreateProjectOptions) (pluginID, name string, files map[string]string) {
 	files = make(map[string]string, len(tpl.Files))
 	for k, v := range tpl.Files {
@@ -35623,14 +35821,6 @@ func applyProjectOptions(tpl Template, opts CreateProjectOptions) (pluginID, nam
 				entry["route"] = "/ether/view/overview"
 			}
 			contributes["slots"] = []map[string]any{entry}
-		}
-	}
-
-	// Add-on links often carry a debrid key in the path, so only the host is
-	// written into source; the link itself is never stored with the draft.
-	if u, err := url.Parse(strings.TrimSpace(opts.StremioURL)); err == nil && u.Host != "" {
-		if src, ok := files["src/plugin.ts"]; ok {
-			files["src/plugin.ts"] = fmt.Sprintf("// Upstream Stremio add-on host: %s\n", u.Host) + src
 		}
 	}
 
@@ -36513,6 +36703,7 @@ type jsInstance struct {
 	instanceCaps caps
 	hot          bool
 	cs           *callState // set for the duration of one call
+	pendingJobs  bool
 }
 ``````
 
@@ -36923,13 +37114,17 @@ func newJSInstance(ctx context.Context, source string, lim *Limits, hot bool, lo
 	} else {
 		v.Free()
 	}
-	if v, err := qc.Eval("plugin.js", qjs.Code(source)); err != nil {
+	if v, err := qc.EvalScript("plugin.js", source); err != nil {
 		in.closeInstance()
 		return nil, &Error{Status: StatusError, Message: "load plugin: " + firstLine(err.Error()), Trap: false}
 	} else {
 		v.Free()
 	}
-	v, err := qc.Eval("ether-probe.js", qjs.Code(exportProbe))
+	if qc.HasPendingJobs() {
+		in.closeInstance()
+		return nil, pendingInitJobsError()
+	}
+	v, err := qc.EvalScript("ether-probe.js", exportProbe)
 	if err != nil {
 		in.closeInstance()
 		return nil, &Error{Status: StatusError, Message: "probe exports: " + err.Error(), Trap: true}
@@ -36945,8 +37140,20 @@ func newJSInstance(ctx context.Context, source string, lim *Limits, hot bool, lo
 		in.closeInstance()
 		return nil, &Error{Status: StatusError, Message: "probe exports: " + err.Error(), Trap: true}
 	}
+	if qc.HasPendingJobs() {
+		in.closeInstance()
+		return nil, pendingInitJobsError()
+	}
 	in.instanceCaps = caps{Handle: found.Handle, RankKey: found.RankKey, CondMatch: found.CondMatch}
 	return in, nil
+}
+``````
+
+## Source: internal/plugins/wasm/js.go#pendingInitJobsError
+
+``````
+func pendingInitJobsError() *Error {
+	return &Error{Status: StatusError, Message: "plugin initialization left pending jobs", Trap: true}
 }
 ``````
 
@@ -36976,30 +37183,61 @@ func (in *jsInstance) closeInstance() {
 }
 ``````
 
+## Source: internal/plugins/wasm/js.go#*jsInstance.finishJSCall
+
+``````
+// finishJSCall checks for queued work before clearing the call context.
+func (in *jsInstance) finishJSCall(ctx context.Context, cs *callState, callErr **Error, clearResult func()) {
+	defer func() {
+		in.cs = nil
+		in.swap.reset()
+	}()
+	in.pendingJobs = true
+	if r := recover(); r != nil {
+		clearResult()
+		*callErr = jsPanicError(ctx, cs, r)
+		return
+	}
+	if ctx.Err() != nil || (*callErr != nil && (*callErr).Trap) {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			clearResult()
+			*callErr = jsPanicError(ctx, cs, r)
+		}
+	}()
+	in.pendingJobs = in.qc.HasPendingJobs()
+}
+``````
+
+## Source: internal/plugins/wasm/js.go#jsPanicError
+
+``````
+func jsPanicError(ctx context.Context, cs *callState, r any) *Error {
+	switch ctx.Err() {
+	case context.DeadlineExceeded:
+		return &Error{Status: StatusTimeout, Message: cs.timeoutMessage(), Trap: true}
+	case context.Canceled:
+		return &Error{Status: StatusError, Message: context.Canceled.Error(), Err: context.Canceled, Trap: true}
+	default:
+		return &Error{Status: StatusError, Message: fmt.Sprintf("%v", r), Trap: true}
+	}
+}
+``````
+
 ## Source: internal/plugins/wasm/js.go#*jsInstance.jsCall
 
 ``````
 // jsCall runs fn with the call context installed, converting qjs panics
 // (it panics when a deadline closes the module mid-call) into *Error.
 func (in *jsInstance) jsCall(ctx context.Context, cs *callState, fn func() (*qjs.Value, error)) (val *qjs.Value, callErr *Error) {
+	if in.pendingJobs {
+		return nil, &Error{Status: StatusError, Message: "plugin instance has pending jobs", Trap: true}
+	}
 	in.cs = cs
 	in.swap.set(ctx)
-	defer func() {
-		in.cs = nil
-		in.swap.reset()
-		if r := recover(); r != nil {
-			val = nil
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				callErr = &Error{Status: StatusTimeout, Message: cs.timeoutMessage(), Trap: true}
-				return
-			}
-			if errors.Is(ctx.Err(), context.Canceled) {
-				callErr = &Error{Status: StatusError, Message: context.Canceled.Error(), Err: context.Canceled, Trap: true}
-				return
-			}
-			callErr = &Error{Status: StatusError, Message: fmt.Sprintf("%v", r), Trap: true}
-		}
-	}()
+	defer in.finishJSCall(ctx, cs, &callErr, func() { val = nil })
 	v, err := fn()
 	if err != nil {
 		return nil, classifyJSError(ctx, cs, err)
@@ -37048,24 +37286,12 @@ func (in *jsInstance) globalFn(name string) *qjs.Value {
 
 ``````
 func (in *jsInstance) handle(ctx context.Context, cs *callState, reqJSON []byte) (out []byte, callErr *Error) {
+	if in.pendingJobs {
+		return nil, &Error{Status: StatusError, Message: "plugin instance has pending jobs", Trap: true}
+	}
 	in.cs = cs
 	in.swap.set(ctx)
-	defer func() {
-		in.cs = nil
-		in.swap.reset()
-		if r := recover(); r != nil {
-			out = nil
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				callErr = &Error{Status: StatusTimeout, Message: cs.timeoutMessage(), Trap: true}
-				return
-			}
-			if errors.Is(ctx.Err(), context.Canceled) {
-				callErr = &Error{Status: StatusError, Message: context.Canceled.Error(), Err: context.Canceled, Trap: true}
-				return
-			}
-			callErr = &Error{Status: StatusError, Message: fmt.Sprintf("%v", r), Trap: true}
-		}
-	}()
+	defer in.finishJSCall(ctx, cs, &callErr, func() { out = nil })
 	g := in.qc.Global()
 	fn := in.globalFn("__ether_dispatch_handle")
 	reqVal := in.qc.NewString(string(reqJSON))
@@ -37319,16 +37545,19 @@ func (in *jsInstance) installDispatch() (err error) {
 			err = &Error{Status: StatusError, Message: fmt.Sprintf("install dispatch: %v", r), Trap: true}
 		}
 	}()
-	v, err2 := in.qc.Eval("ether-dispatch.js", qjs.Code(`
+	v, err2 := in.qc.EvalScript("ether-dispatch.js", `
 globalThis.__ether_dispatch_handle = (reqJson) => {
   const res = handle(JSON.parse(reqJson));
   if (res && typeof res.then === "function") return res.then((r) => JSON.stringify(r == null ? {} : r));
   return JSON.stringify(res == null ? {} : res);
-};`))
+};`)
 	if err2 != nil {
 		return &Error{Status: StatusError, Message: "install dispatch: " + err2.Error(), Trap: true}
 	}
 	v.Free()
+	if in.qc.HasPendingJobs() {
+		return pendingInitJobsError()
+	}
 	return nil
 }
 ``````
@@ -38911,6 +39140,9 @@ func (p *pool) put(in instance, healthy bool) {
 
 ``````
 func (p *pool) putLease(in instance, leaseID uint64, healthy bool) {
+	if js, ok := in.(*jsInstance); ok && js.pendingJobs {
+		healthy = false
+	}
 	p.mu.Lock()
 	p.releaseLeaseLocked(leaseID)
 	if !healthy {
@@ -39634,6 +39866,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.contributes.mediaKinds[].fields[].indexed` | `boolean` | false | {} |
 | `ether.contributes.mediaKinds[].fields[].key` | `string` | false | {} |
 | `ether.contributes.mediaKinds[].fields[].label` | `string` | false | {} |
+| `ether.contributes.mediaKinds[].fields[].rules` | `boolean` | false | {} |
 | `ether.contributes.mediaKinds[].fields[].type` | `any` | false | {"enum":["string","int","float","bool","date","duration","enum","strings","people"]} |
 | `ether.contributes.mediaKinds[].fields[].values` | `array` | false | {} |
 | `ether.contributes.mediaKinds[].import` | `object` | false | {} |
@@ -39719,7 +39952,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.contributes.mediaKinds[].library.tabs[].shelves[].sort` | `any` | false | {"enum":["title","added","released","year","rating","index","lastViewed"]} |
 | `ether.contributes.mediaKinds[].library.tabs[].shelves[].value` | `string` | false | {} |
 | `ether.contributes.mediaKinds[].library.tabs[].shelves[].values` | `array` | false | {} |
-| `ether.contributes.mediaKinds[].library.tabs[].sort` | `any` | false | {"enum":["title","added","released","year","rating","index","lastViewed"]} |
+| `ether.contributes.mediaKinds[].library.tabs[].sort` | `any` | false | {"anyOf":[{"enum":["title","added","released","year","rating","index","lastViewed"]},{"pattern":"^field:[a-z][a-zA-Z0-9_]{0,39}$","type":"string"}]} |
 | `ether.contributes.mediaKinds[].lyrics` | `boolean` | false | {} |
 | `ether.contributes.mediaKinds[].match` | `object` | false | {} |
 | `ether.contributes.mediaKinds[].match.thresholdDefault` | `number` | false | {} |
@@ -39806,6 +40039,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.contributes.source` | `object` | false | {"required":["class"]} |
 | `ether.contributes.source.abilities` | `array` | false | {} |
 | `ether.contributes.source.class` | `any` | true | {"enum":["debrid","usenet","indexer","direct"]} |
+| `ether.contributes.source.fileCoverage` | `boolean` | false | {"description":"Opt a hosted stream_source with folders read permission in to POST /ether/source/file-coverage. Ether sends {root, paths} with up to 32 slash-relative paths, including directories. Return {covered} with the exact requested paths already matched by the plugin. Ether keeps entries visible if the callback fails."} |
 | `ether.contributes.source.search` | `object` | false | {"additionalProperties":false,"description":"Opt a stream_source plugin in to category searches (GET /ether/search). Ether routes an indexer_search with a category only to source plugins that declared one of the requested Newznab categories; a top category (3000) covers its subcategories (3010, 3040). Answers use the stream route's shape: lazy releases are listed on GET /ether/files/{id} and opened on GET /ether/open/{id}?file=\u0026fileIndex=; the bytes stream as a Range source on the plugin's permissions.network hosts.","required":["categories"]} |
 | `ether.contributes.source.search.categories` | `array` | true | {"maxItems":16,"minItems":1,"uniqueItems":true} |
 | `ether.contributes.source.search.lookups` | `array` | false | {"description":"Typed lookups the plugin answers (for example album or book); a caller's lookup fields reach the plugin as lookup.\u003cfield\u003e query parameters.","maxItems":8,"uniqueItems":true} |
@@ -40551,7 +40785,23 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                       },
                       "sorts": {
                         "items": {
-                          "type": "string"
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "title",
+                                "added",
+                                "released",
+                                "year",
+                                "rating",
+                                "index",
+                                "lastViewed"
+                              ]
+                            },
+                            {
+                              "pattern": "^field:[a-z][a-zA-Z0-9_]{0,39}$",
+                              "type": "string"
+                            }
+                          ]
                         },
                         "type": "array"
                       }
@@ -40589,6 +40839,9 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                         },
                         "label": {
                           "type": "string"
+                        },
+                        "rules": {
+                          "type": "boolean"
                         },
                         "type": {
                           "enum": [
@@ -41294,14 +41547,22 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                               "type": "array"
                             },
                             "sort": {
-                              "enum": [
-                                "title",
-                                "added",
-                                "released",
-                                "year",
-                                "rating",
-                                "index",
-                                "lastViewed"
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "title",
+                                    "added",
+                                    "released",
+                                    "year",
+                                    "rating",
+                                    "index",
+                                    "lastViewed"
+                                  ]
+                                },
+                                {
+                                  "pattern": "^field:[a-z][a-zA-Z0-9_]{0,39}$",
+                                  "type": "string"
+                                }
                               ]
                             }
                           },
@@ -41808,6 +42069,10 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                     "indexer",
                     "direct"
                   ]
+                },
+                "fileCoverage": {
+                  "type": "boolean",
+                  "description": "Opt a hosted stream_source with folders read permission in to POST /ether/source/file-coverage. Ether sends {root, paths} with up to 32 slash-relative paths, including directories. Return {covered} with the exact requested paths already matched by the plugin. Ether keeps entries visible if the callback fails."
                 },
                 "limits": true,
                 "search": {
@@ -50781,11 +51046,11 @@ Only files under the granted roots are indexed. The scanner recognizes MKV, MP4,
 
 ``````
 {
- "id":"tv.ether.examples.local-folders", "version":"1.2.0", "name":"Local folders", "description":"Match local video files to catalogue titles.", "types":["movie","series"], "idPrefixes":["tmdb"], "resources":["stream"],
+ "id":"tv.ether.examples.local-folders", "version":"1.3.0", "name":"Local folders", "description":"Match local video files to catalogue titles.", "types":["movie","series"], "idPrefixes":["tmdb"], "resources":["stream"],
  "ether":{"protocol":1,"kind":"source","capabilities":["stream_source","ui"],"summary":"$t:summary","icon":"assets/icon.svg", "runtime":{"kind":"hosted","entry":"plugin.ts"}, "permissions":{"folders":"read","catalog":"read"},
  "strings":{"en":"i18n/en.json","fr":"i18n/fr.json"},
  "schedule":[{"every":"1h","call":"/ether/job/scan"}],
- "contributes":{"source":{"class":"direct","abilities":["file"]},"pages":[{"key":"matches","label":"$t:page","route":"/ether/view/matches"}]}}
+ "contributes":{"source":{"class":"direct","abilities":["file"],"fileCoverage":true},"pages":[{"key":"matches","label":"$t:page","route":"/ether/view/matches"}]}}
 }
 
 ``````
@@ -50975,6 +51240,19 @@ export function createPlugin(host?: EtherHost) {
       job(_req, ctx) {
         scan(ctx);
         return { ok: true };
+      },
+      fileCoverage({ root, paths }, ctx) {
+        const matched = new Map<string, boolean>();
+        const covered = paths.filter((path) => {
+          const head = path.split("/", 1)[0];
+          let found = matched.get(head);
+          if (found === undefined) {
+            found = read<string | null>(ctx.ether.kv.get(matchedKey(root, head))) !== null;
+            matched.set(head, found);
+          }
+          return found;
+        });
+        return { covered };
       },
       stream(req, ctx) {
         const parts = req.id.match(/^tmdb:(\d+)(?::(\d+):(\d+))?$/);
@@ -51516,12 +51794,12 @@ Pluto determines the actual lineup from the server's public IP; the region setti
 
 ``````
 {
-  "id": "tv.ether.examples.pluto", "version": "1.0.2", "name": "Pluto TV", "description": "Live channels and guide from Pluto TV.",
+  "id": "tv.ether.examples.pluto", "version": "1.0.4", "name": "Pluto TV", "description": "Live channels and guide from Pluto TV.",
   "types": ["tv"], "resources": ["stream"],
   "ether": {
     "protocol": 1, "kind": "livetv_source", "capabilities": ["livetv_channels"],
     "summary": "$t:summary", "icon": "assets/icon.svg", "runtime": {"kind":"hosted", "entry":"plugin.ts"},
-    "permissions": {"network":["api.pluto.tv","boot.pluto.tv"]},
+    "permissions": {"network":["*.pluto.tv","*.plutotv.net"]},
     "strings": {"en":"i18n/en.json", "fr":"i18n/fr.json"},
     "settings": {"fields":[{"key":"region", "kind":"select", "label":"$t:region", "hint":"$t:regionHint", "default":"auto", "options":[{"value":"auto","label":"$t:auto"},{"value":"us","label":"United States"},{"value":"ca","label":"Canada"},{"value":"gb","label":"United Kingdom"}]}]},
     "contributes": {"channels":{"refresh":"1h","test":true}}
@@ -52482,7 +52760,7 @@ Follow this recipe to open, inspect, customize, and install `org.ether.sports` i
 ``````
 {
   "id": "org.ether.sports",
-  "version": "2.0.0",
+  "version": "2.0.4",
   "name": "Sports",
   "description": "Live scores, standings and schedules across 17 leagues from ESPN.",
   "ether": {
@@ -53725,6 +54003,7 @@ import {
   type ProviderRuntime,
   type SportsProvider,
 } from "./providers/types.ts";
+import { link } from "./sdk/screens.ts";
 
 export interface SportsSettings {
   leagues: string[];
@@ -53738,6 +54017,8 @@ export interface SportsHandlerOptions {
 }
 
 const FEED_PREFIX = "/ether/v1/live/sports";
+const GAME_LINKS_SOURCE = "/ether/v1/screens/sports/sources/game-links";
+const GAME_EVENT_PREFIX = "event:org.ether.sports:sports:";
 
 function defaultGetEther(): HostedEtherGlobal {
   const g = globalThis as unknown as { ether?: HostedEtherGlobal };
@@ -54021,14 +54302,22 @@ export function createSportsHandler(
         return jsonResponse(200, result);
       }
 
-      // GET /ether/v1/live/sports/events/{id}
-      if (path.startsWith(`${FEED_PREFIX}/events/`) && method === "GET") {
-        const rawSeg = decodeSegment(path.slice(`${FEED_PREFIX}/events/`.length));
-        if (!rawSeg || rawSeg.includes("/")) {
-          return errorResponse(404, "not_found", "Event not found");
+      const wantsGameLinks = path === GAME_LINKS_SOURCE && method === "POST";
+      if (wantsGameLinks || (path.startsWith(`${FEED_PREFIX}/events/`) && method === "GET")) {
+        let localId: string;
+        if (wantsGameLinks) {
+          const event = (req.body as { args?: { event?: unknown } } | null)?.args?.event;
+          if (typeof event !== "string" || !event.startsWith(GAME_EVENT_PREFIX)) {
+            return errorResponse(404, "not_found", "Event not found");
+          }
+          localId = event.slice(GAME_EVENT_PREFIX.length);
+        } else {
+          const rawSeg = decodeSegment(path.slice(`${FEED_PREFIX}/events/`.length));
+          if (rawSeg.includes("/")) {
+            return errorResponse(404, "not_found", "Event not found");
+          }
+          localId = rawSeg.slice(rawSeg.lastIndexOf(":") + 1);
         }
-        const colon = rawSeg.lastIndexOf(":");
-        const localId = colon >= 0 ? rawSeg.slice(colon + 1) : rawSeg;
         const parsed = parseEventId(localId);
         if (!parsed) {
           return errorResponse(404, "not_found", "Event not found");
@@ -54041,6 +54330,13 @@ export function createSportsHandler(
         );
         if (!detail) {
           return errorResponse(404, "not_found", "Event not found");
+        }
+        if (wantsGameLinks) {
+          const links = (detail.links ?? []).map(({ label, url }) => ({
+            label,
+            url: link(url),
+          }));
+          return jsonResponse(200, { value: { links } });
         }
         return jsonResponse(200, detail);
       }
@@ -56916,6 +57212,19 @@ export function fetchManyBounded(
     }
   }
   return results;
+}
+
+``````
+
+## Source: sdk/examples/sports/src/sdk/screens.ts
+
+``````
+// Vendored from sdk/typescript/src/screens.ts for the hosted plugin compiler.
+export interface LinkEnvelope { $link: string }
+
+/** An https page; Vela offers it on phones and the web, never on TV. */
+export function link(url: string): LinkEnvelope {
+  return { $link: url };
 }
 
 ``````
@@ -60378,7 +60687,7 @@ type KindBrowseFacetGroup struct {
 | `level` | `string` | may be omitted (see validation for conditions) |  |
 | `cursor` | `string` | may be omitted (see validation for conditions) |  |
 | `limit` | `int` | may be omitted (see validation for conditions) |  |
-| `sort` | `string` | may be omitted (see validation for conditions) |  |
+| `sort` | `string` | may be omitted (see validation for conditions) | declared sort, including field:<key>; optional :asc or :desc suffix |
 | `desc` | `bool` | may be omitted (see validation for conditions) |  |
 | `facets` | `map[string][]string` | may be omitted (see validation for conditions) | Facets requires any of the listed values per field; AllFacets requires every listed value, ExcludeFacets drops items having any listed value, and AnyGroups adds one OR-group per entry — either a single {field, values} list or {any: [{field, values}, ...]} ORed across fields (#767, #807). All four combine with AND. |
 | `allFacets` | `map[string][]string` | may be omitted (see validation for conditions) |  |
@@ -60400,7 +60709,7 @@ type KindBrowseRequest struct {
 	Level    string `json:"level,omitempty"`
 	Cursor   string `json:"cursor,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
-	Sort     string `json:"sort,omitempty"`
+	Sort     string `json:"sort,omitempty"` // declared sort, including field:<key>; optional :asc or :desc suffix
 	Desc     bool   `json:"desc,omitempty"`
 	// Facets requires any of the listed values per field; AllFacets
 	// requires every listed value, ExcludeFacets drops items having any
@@ -60557,6 +60866,7 @@ type KindChangesRequest struct {
 | `torrentRef` | `string` | may be omitted (see validation for conditions) |  |
 | `nzbIdentity` | `*NZBIdentity` | may be omitted (see validation for conditions) |  |
 | `candidate` | `*SourceCandidate` | may be omitted (see validation for conditions) | Candidate carries an indexer_search candidate back for release_files or usenet_check. |
+| `probe` | `bool` | may be omitted (see validation for conditions) | Probe asks usenet_check to read container facts after the article check passes, using the candidate's fileIndex when present. |
 | `fileCount` | `int` | may be omitted (see validation for conditions) | FileCount optionally hints how many files a torrent contains when passing a magnet or infoHash without a file list (e.g. large collection torrents held as zip-only caches on TorBox). |
 
 
@@ -60626,6 +60936,9 @@ type SourceQuery struct {
 	// Candidate carries an indexer_search candidate back for release_files
 	// or usenet_check.
 	Candidate *SourceCandidate `json:"candidate,omitempty"`
+	// Probe asks usenet_check to read container facts after the article check
+	// passes, using the candidate's fileIndex when present.
+	Probe bool `json:"probe,omitempty"`
 	// FileCount optionally hints how many files a torrent contains when passing
 	// a magnet or infoHash without a file list (e.g. large collection torrents
 	// held as zip-only caches on TorBox).
@@ -60872,6 +61185,8 @@ type ReleaseMember struct {
 | `playbackFailed` | `bool` | may be omitted (see validation for conditions) | PlaybackFailed is true when a prior real playback attempt against this NZB failed with an article or release error. |
 | `reason` | `string` | may be omitted (see validation for conditions) | Reason carries a short diagnostic code when Available is false. |
 | `checkedAt` | `int64` | may be omitted (see validation for conditions) | CheckedAt is the Unix timestamp (seconds) when this verdict or playback failure was recorded. |
+| `probe` | `*MediaProbeResult` | may be omitted (see validation for conditions) | Probe contains the measured container facts when requested and available. |
+| `probeError` | `string` | may be omitted (see validation for conditions) | ProbeError reports "budget_exhausted", "timeout", or "unavailable" when a requested probe could not complete after an available verdict. |
 
 
 ## Source: sdk/go/kinds.go#UsenetCheckResult
@@ -60895,6 +61210,11 @@ type UsenetCheckResult struct {
 	// CheckedAt is the Unix timestamp (seconds) when this verdict or
 	// playback failure was recorded.
 	CheckedAt int64 `json:"checkedAt,omitempty"`
+	// Probe contains the measured container facts when requested and available.
+	Probe *MediaProbeResult `json:"probe,omitempty"`
+	// ProbeError reports "budget_exhausted", "timeout", or "unavailable"
+	// when a requested probe could not complete after an available verdict.
+	ProbeError string `json:"probeError,omitempty"`
 }
 ``````
 
@@ -61135,6 +61455,7 @@ type KindMatchScore struct {
 | `pending` | `bool` | may be omitted (see validation for conditions) |  |
 | `retryInMs` | `int64` | may be omitted (see validation for conditions) |  |
 | `job` | `string` | may be omitted (see validation for conditions) |  |
+| `label` | `string` | may be omitted (see validation for conditions) | Optional job title, plain text or "$t:key". |
 | `matches` | `[]KindMatchScore` | emitted (validation may require a value) |  |
 
 
@@ -61146,6 +61467,7 @@ type KindMatchResponse struct {
 	Pending   bool             `json:"pending,omitempty"`
 	RetryInMS int64            `json:"retryInMs,omitempty"`
 	Job       string           `json:"job,omitempty"`
+	Label     string           `json:"label,omitempty"` // Optional job title, plain text or "$t:key".
 	Matches   []KindMatchScore `json:"matches"`
 }
 ``````
@@ -61446,6 +61768,7 @@ type StreamWaitPolicy struct {
 | `pending` | `bool` | may be omitted (see validation for conditions) | With sources, Pending is a fallback if cache policy blocks every source. |
 | `retryInMs` | `int64` | may be omitted (see validation for conditions) |  |
 | `job` | `string` | may be omitted (see validation for conditions) |  |
+| `label` | `string` | may be omitted (see validation for conditions) | Optional job title, plain text or "$t:key". |
 | `sources` | `[]PlayableSource` | emitted (validation may require a value) |  |
 | `parts` | `[]KindItemPart` | may be omitted (see validation for conditions) |  |
 | `ttlSec` | `int` | may be omitted (see validation for conditions) |  |
@@ -61460,6 +61783,7 @@ type KindResolveResponse struct {
 	Pending   bool             `json:"pending,omitempty"`
 	RetryInMS int64            `json:"retryInMs,omitempty"`
 	Job       string           `json:"job,omitempty"`
+	Label     string           `json:"label,omitempty"` // Optional job title, plain text or "$t:key".
 	Sources   []PlayableSource `json:"sources"`
 	Parts     []KindItemPart   `json:"parts,omitempty"`
 	TTLSec    int              `json:"ttlSec,omitempty"`
@@ -64805,6 +65129,7 @@ type Routes struct {
 	Meta             func(ctx *Context, req MetaRequest) (MetaResponse, error)
 	Stream           func(ctx *Context, req StreamRequest) (StreamResponse, error)
 	OpenStream       func(ctx *Context, req OpenStreamRequest) (OpenStreamResponse, error)
+	FileCoverage     func(ctx *Context, req FileCoverageRequest) (FileCoverageResponse, error)
 	SourceSearch     func(ctx *Context, req SourceSearchRequest) (SourceSearchResponse, error)
 	ReleaseFiles     func(ctx *Context, req ReleaseFilesRequest) (ReleaseFilesResponse, error)
 	Subtitles        func(ctx *Context, req SubtitlesRequest) (SubtitlesResponse, error)
@@ -65415,6 +65740,24 @@ func (p *Plugin) Dispatch(ctx context.Context, req RawRequest) RawResponse {
 		res, err := p.routes.OpenStream(pctx, open)
 		if err != nil {
 			return toRouteErrorResponse(err)
+		}
+		return okJSON(res, http.StatusOK)
+	}
+
+	if method == http.MethodPost && path == "/ether/source/file-coverage" {
+		if p.routes.FileCoverage == nil {
+			return errorJSON(http.StatusNotFound, "not_found", "File coverage handler is not registered.")
+		}
+		var input FileCoverageRequest
+		if err := json.Unmarshal(req.Body, &input); err != nil || input.Root == "" || input.Paths == nil || len(input.Paths) > 32 {
+			return errorJSON(http.StatusBadRequest, "invalid_request", "File coverage requires a root and up to 32 paths.")
+		}
+		res, err := p.routes.FileCoverage(pctx, input)
+		if err != nil {
+			return toRouteErrorResponse(err)
+		}
+		if res.Covered == nil {
+			res.Covered = []string{}
 		}
 		return okJSON(res, http.StatusOK)
 	}
@@ -68525,6 +68868,7 @@ type KindLevel struct {
 | `indexed` | `bool` | may be omitted (see validation for conditions) |  |
 | `enum` | `[]string` | may be omitted (see validation for conditions) |  |
 | `values` | `[]string` | may be omitted (see validation for conditions) |  |
+| `rules` | `*bool` | may be omitted (see validation for conditions) | Rules opts a field out of rule and facet pickers when false. |
 
 
 ## Source: sdk/go/types.go#KindField
@@ -68538,6 +68882,8 @@ type KindField struct {
 	Indexed bool     `json:"indexed,omitempty"`
 	Enum    []string `json:"enum,omitempty"`
 	Values  []string `json:"values,omitempty"`
+	// Rules opts a field out of rule and facet pickers when false.
+	Rules *bool `json:"rules,omitempty"`
 }
 ``````
 
@@ -68593,7 +68939,7 @@ type KindBrowseExpand struct {
 
 | Field | Go type | Wire presence | Description |
 |---|---|---|---|
-| `sorts` | `[]string` | may be omitted (see validation for conditions) |  |
+| `sorts` | `[]string` | may be omitted (see validation for conditions) | Sorts includes built-in sort names or field:<key> for indexed int, float, date and duration fields. |
 | `facets` | `[]string` | may be omitted (see validation for conditions) |  |
 | `search` | `bool` | emitted (validation may require a value) |  |
 | `searchFields` | `[]string` | may be omitted (see validation for conditions) |  |
@@ -68606,6 +68952,7 @@ type KindBrowseExpand struct {
 ``````
 // KindBrowseDecl is how a kind library is browsed.
 type KindBrowseDecl struct {
+	// Sorts includes built-in sort names or field:<key> for indexed int, float, date and duration fields.
 	Sorts        []string `json:"sorts,omitempty"`
 	Facets       []string `json:"facets,omitempty"`
 	Search       bool     `json:"search"`
@@ -68851,6 +69198,7 @@ type SetupStep struct {
 | `abilities` | `[]string` | may be omitted (see validation for conditions) |  |
 | `limits` | `map[string]any` | may be omitted (see validation for conditions) |  |
 | `search` | `*SourceSearchMeta` | may be omitted (see validation for conditions) | Search opts a stream_source plugin in to category searches: Ether asks GET /ether/search (Routes.SourceSearch) for the declared Newznab categories, such as 3000 (audio) or 7000 (books). |
+| `fileCoverage` | `bool` | may be omitted (see validation for conditions) | FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage. |
 
 
 ## Source: sdk/go/types.go#SourceMeta
@@ -68865,6 +69213,43 @@ type SourceMeta struct {
 	// asks GET /ether/search (Routes.SourceSearch) for the declared Newznab
 	// categories, such as 3000 (audio) or 7000 (books).
 	Search *SourceSearchMeta `json:"search,omitempty"`
+	// FileCoverage opts a hosted folder stream source in to POST /ether/source/file-coverage.
+	FileCoverage bool `json:"fileCoverage,omitempty"`
+}
+``````
+
+## Source: sdk/go/types.go#FileCoverageRequest.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+| `root` | `string` | emitted (validation may require a value) |  |
+| `paths` | `[]string` | emitted (validation may require a value) |  |
+
+
+## Source: sdk/go/types.go#FileCoverageRequest
+
+``````
+// FileCoverageRequest asks which entries are already matched. Paths are up to
+// 32 slash-separated paths relative to the owner-granted root, including directories.
+type FileCoverageRequest struct {
+	Root  string   `json:"root"`
+	Paths []string `json:"paths"`
+}
+``````
+
+## Source: sdk/go/types.go#FileCoverageResponse.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+| `covered` | `[]string` | emitted (validation may require a value) |  |
+
+
+## Source: sdk/go/types.go#FileCoverageResponse
+
+``````
+// FileCoverageResponse lists the exact requested paths already covered by the plugin.
+type FileCoverageResponse struct {
+	Covered []string `json:"covered"`
 }
 ``````
 
@@ -70345,6 +70730,8 @@ type ActionRequest struct {
 
 | Field | Go type | Wire presence | Description |
 |---|---|---|---|
+| `job` | `string` | may be omitted (see validation for conditions) |  |
+| `label` | `string` | may be omitted (see validation for conditions) | Optional job title, plain text or "$t:key". |
 | `toast` | `string` | may be omitted (see validation for conditions) |  |
 | `refresh` | `bool` | may be omitted (see validation for conditions) |  |
 | `open` | `string` | may be omitted (see validation for conditions) |  |
@@ -70356,6 +70743,8 @@ type ActionRequest struct {
 ``````
 // ActionResponse is returned by an Action route handler.
 type ActionResponse struct {
+	Job      string          `json:"job,omitempty"`
+	Label    string          `json:"label,omitempty"` // Optional job title, plain text or "$t:key".
 	Toast    string          `json:"toast,omitempty"`
 	Refresh  bool            `json:"refresh,omitempty"`
 	Open     string          `json:"open,omitempty"`
@@ -72829,6 +73218,16 @@ class PluginInstance:
                 open_req["fileIndex"] = int(raw_index)
             return _ok_response(fn(open_req, ctx))
 
+        if method == "POST" and path == "/ether/source/file-coverage":
+            fn = self.routes.get("file_coverage") or self.routes.get("fileCoverage")
+            if not fn:
+                return _error_response(404, "not_found", "File coverage handler is not registered.")
+            body = _parse_json_body(req.get("body"))
+            root, paths = body.get("root"), body.get("paths")
+            if not isinstance(root, str) or not root or not isinstance(paths, list) or len(paths) > 32 or not all(isinstance(path, str) for path in paths):
+                return _error_response(400, "invalid_request", "File coverage requires a root and up to 32 paths.")
+            return _ok_response(fn({"root": root, "paths": paths}, ctx))
+
         if method == "GET" and path == "/ether/search":
             fn = self.routes.get("source_search") or self.routes.get("sourceSearch")
             if not fn:
@@ -75009,7 +75408,10 @@ class KindLibraryShelf(TypedDict, total=False):
 
 
 class KindLibraryTab(TypedDict, total=False):
-    """One sub-tab declared on a kind library (up to 50)."""
+    """One sub-tab declared on a kind library (up to 50).
+
+    A view or collections tab can use a sort declared in browse.sorts.
+    """
 
     key: str
     label: str
@@ -75021,7 +75423,7 @@ class KindLibraryTab(TypedDict, total=False):
     layout: Literal["grid", "list", "timeline"]
     search: bool
     searchPlaceholder: str
-    sort: Literal["title", "added", "released", "year", "rating", "index", "lastViewed"]
+    sort: str
     direction: Literal["asc", "desc"]
     filters: Dict[str, Any]
     shelves: List[KindLibraryShelf]
@@ -75036,7 +75438,10 @@ class KindBrowseExpand(TypedDict, total=False):
 
 
 class KindBrowseDecl(TypedDict, total=False):
-    """Browse configuration on a contributed content kind."""
+    """Browse configuration on a contributed content kind.
+
+    Sort IDs include field:<key> for indexed int, float, date and duration fields.
+    """
 
     sorts: List[str]
     facets: List[str]
@@ -75066,7 +75471,10 @@ class KindBrowseFacetGroup(TypedDict, total=False):
 
 
 class KindBrowseQuery(TypedDict, total=False):
-    """Query passed to kinds.browse from a frontend adapter (#615, #767, #807)."""
+    """Query passed to kinds.browse from a frontend adapter.
+
+    Sort IDs include field:<key> and accept :asc or :desc.
+    """
 
     parentId: str
     level: str
@@ -75183,6 +75591,8 @@ class UsenetCheckResult(TypedDict, total=False):
     playbackFailed: bool
     reason: str
     checkedAt: int
+    probe: MediaProbeResult
+    probeError: Literal["budget_exhausted", "timeout", "unavailable"]
 
 
 class ReleaseFile(TypedDict, total=False):
@@ -75308,6 +75718,7 @@ class SourceQuery(TypedDict, total=False):
     torrentRef: str
     nzbIdentity: NZBIdentity
     candidate: SourceCandidate
+    probe: bool
     fileCount: int
 
 
@@ -76296,6 +76707,11 @@ own CPU and memory; owner download/archive ceilings also apply to their host
 services.
 
 An action or scheduled call returning `{job: "build-catalogue"}` starts a background continuation job.
+Add `label` to give the job a title in Background jobs, for example
+`{job: "build-catalogue", label: "$t:build_catalogue"}`. Pending resolve and match
+replies can also include a `label` alongside `job`. Labels may be plain text or
+`$t:key` references into plugin strings. Missing or unresolved labels fall back
+to the route. Labels longer than 1,024 UTF-8 bytes are ignored.
 Return `{continueInMs: 0, continuation: {next: 41}, progress: "Platform 41 of 92"}`
 from its handler to continue. The next `JobRequest.continuation` is that opaque
 JSON token. Return `{done: true, progress: "Ready"}` to finish, or
@@ -76315,8 +76731,9 @@ Tokens are limited to 64 KiB and progress to 1,024 UTF-8 bytes. The drawer shows
 progress and a Cancel button. The owner API provides `GET /api/plugins/{id}/jobs`
 and `POST /api/plugins/{id}/jobs/cancel` with `{"path":"/ether/job/build-catalogue"}`.
 Status includes total-time and attempt caps. Disabling, removing or reloading a
-plugin, or stopping Ether, cancels work. The last sixteen route snapshots per
-plugin are retained in memory. Store durable checkpoints in KV (`ctx.ether.kv.usage()` reports `{bytes, keys, quotaBytes, quotaKeys}`, including the 256-byte charge per key) to recover on a
+plugin, or stopping Ether, cancels work. Job history keeps up to sixteen snapshots per plugin in memory under normal
+load. At capacity it evicts older completed snapshots of repeated routes first,
+then the oldest completed snapshot if needed. Running jobs are kept. Store durable checkpoints in KV (`ctx.ether.kv.usage()` reports `{bytes, keys, quotaBytes, quotaKeys}`, including the 256-byte charge per key) to recover on a
 later owner-started or scheduled run after restart; Ether does not restart interrupted jobs automatically.
 
 Owner policy is persisted in `plugins.runtimeLimits` and
@@ -79344,6 +79761,8 @@ import type {
   OpenStreamResponse,
   ReleaseFilesRequest,
   ReleaseFilesResponse,
+  FileCoverageRequest,
+  FileCoverageResponse,
   SourceSearchRequest,
   SourceSearchResponse,
   RankKeyFn,
@@ -79418,6 +79837,7 @@ export interface PluginRoutes<S = Record<string, unknown>> {
   meta?: (req: MetaRequest, ctx: PluginContext<S>) => MaybePromise<MetaResponse>;
   stream?: (req: StreamRequest, ctx: PluginContext<S>) => MaybePromise<StreamResponse>;
   openStream?: (req: OpenStreamRequest, ctx: PluginContext<S>) => MaybePromise<OpenStreamResponse>;
+  fileCoverage?: (req: FileCoverageRequest, ctx: PluginContext<S>) => MaybePromise<FileCoverageResponse>;
   sourceSearch?: (req: SourceSearchRequest, ctx: PluginContext<S>) => MaybePromise<SourceSearchResponse>;
   releaseFiles?: (req: ReleaseFilesRequest, ctx: PluginContext<S>) => MaybePromise<ReleaseFilesResponse>;
   subtitles?: (req: SubtitlesRequest, ctx: PluginContext<S>) => MaybePromise<SubtitlesResponse>;
@@ -79860,6 +80280,18 @@ export function plugin<S = Record<string, unknown>>(
       const fileIndex = Number.parseInt(query.fileIndex ?? "", 10);
       if (Number.isInteger(fileIndex) && fileIndex >= 0) open.fileIndex = fileIndex;
       return mapResult(routes.openStream(open, ctx));
+    }
+
+    if (method === "POST" && path === "/ether/source/file-coverage") {
+      if (!routes.fileCoverage) {
+        return errorResponse(404, "not_found", "File coverage handler is not registered.");
+      }
+      const body = parseJsonBody(req.body);
+      const { root, paths } = body;
+      if (typeof root !== "string" || !root || !Array.isArray(paths) || paths.length > 32 || paths.some((path) => typeof path !== "string")) {
+        return errorResponse(400, "invalid_request", "File coverage requires a root and up to 32 paths.");
+      }
+      return mapResult(routes.fileCoverage({ root, paths }, ctx));
     }
 
     if (method === "GET" && path === "/ether/search") {
@@ -81382,6 +81814,8 @@ export function createConditionTemplate(opts: TemplateOptions): PluginDefinition
  * Mirrors internal/plugins/contract.go and internal/viewspec.
  */
 
+import type { MediaProbeResult } from "./host.ts";
+
 export type MaybePromise<T> = T | Promise<T>;
 
 export type PluginKind =
@@ -81664,8 +82098,21 @@ export interface SourceMeta {
   class: "debrid" | "usenet" | "indexer" | "direct";
   abilities?: string[];
   limits?: Record<string, unknown>;
+  /** Opts a hosted folder stream source in to POST /ether/source/file-coverage. */
+  fileCoverage?: boolean;
   /** Opts a stream_source plugin in to category searches answered by the `sourceSearch` route (GET /ether/search). */
   search?: SourceSearchMeta;
+}
+
+/** Up to 32 slash-separated paths relative to the owner-granted root, including directories. */
+export interface FileCoverageRequest {
+  root: string;
+  paths: string[];
+}
+
+/** The exact requested paths already covered by the plugin. */
+export interface FileCoverageResponse {
+  covered: string[];
 }
 
 /** Newznab categories (3000 audio, 7000 books; a top category covers its subcategories) and optional typed lookups ("album") a source plugin answers. */
@@ -82154,6 +82601,8 @@ export interface KindField {
   indexed?: boolean;
   enum?: string[];
   values?: string[];
+  /** Set false to hide this field from rule and facet pickers. */
+  rules?: boolean;
 }
 
 export interface KindArt {
@@ -82191,7 +82640,7 @@ export interface KindLibraryTab {
   search?: boolean;
   /** Optional localizable search input placeholder (at most 60 characters; "$t:" supported) when search is enabled. */
   searchPlaceholder?: string;
-  sort?: "title" | "added" | "released" | "year" | "rating" | "index" | "lastViewed";
+  sort?: KindBrowseSort;
   direction?: "asc" | "desc";
   /** Saved filter rules on "view" tabs (indexed fields and/or viewer-state rules). */
   filters?: KindLibraryTabFilter;
@@ -82260,7 +82709,8 @@ export interface MediaKindMeta {
   art?: KindArt[];
   present?: Presentations;
   browse: {
-    sorts?: string[];
+    /** Built-in sort IDs or field:<key> for indexed int, float, date and duration fields. */
+    sorts?: KindBrowseSort[];
     facets?: string[];
     search: boolean;
     searchFields?: string[];
@@ -82449,12 +82899,17 @@ export type KindBrowseFacetGroup =
   | { field: string; values: string[]; any?: KindBrowseFacetAlt[] }
   | { any: KindBrowseFacetAlt[]; field?: string; values?: string[] };
 
+export type KindBrowseSort =
+  | "title" | "added" | "released" | "year" | "rating" | "index" | "lastViewed"
+  | `field:${string}`;
+
 export interface KindBrowseRequest {
   kind: string;
   parentId?: string;
   level?: string;
   cursor?: string;
   limit?: number;
+  /** Declared sort ID, optionally followed by :asc or :desc. */
   sort?: string;
   desc?: boolean;
   /** Any of the listed values per field (OR within a field, AND across fields). */
@@ -82562,6 +83017,8 @@ export interface SourceQuery {
   nzbIdentity?: NZBIdentity;
   /** A candidate from indexer_search handed back for release_files or usenet_check, so an NZB or torrent link is resolved through its indexer. */
   candidate?: SourceCandidate;
+  /** Read container facts after usenet_check passes, using candidate.fileIndex when present. */
+  probe?: boolean;
   /** Optional torrent file count hint for release_files or debrid_acquire when passing a magnet or infoHash without a file list. */
   fileCount?: number;
 }
@@ -82637,6 +83094,10 @@ export interface UsenetCheckResult {
   reason?: string;
   /** Unix timestamp (seconds) when this verdict or playback failure was recorded. */
   checkedAt?: number;
+  /** Measured container facts when requested and available. */
+  probe?: MediaProbeResult;
+  /** Why the requested probe could not complete after a passing article check. */
+  probeError?: "budget_exhausted" | "timeout" | "unavailable";
 }
 
 /** One file inside a candidate release, from a release_files query. Index is the order Ether's file selection counts. */
@@ -82826,6 +83287,8 @@ export interface PendingReply {
   pending: true;
   retryInMs?: number;
   job?: string;
+  /** Optional job title, plain text or "$t:key". */
+  label?: string;
   sources?: never;
   matches?: never;
 }
@@ -82835,6 +83298,8 @@ export interface KindResolveResponse {
   pending?: boolean;
   retryInMs?: number;
   job?: string;
+  /** Optional job title, plain text or "$t:key". */
+  label?: string;
   sources: PlayableSource[];
   parts?: KindItemPart[];
   ttlSec?: number;
@@ -83305,6 +83770,9 @@ export interface ActionRequest<P = Record<string, unknown>> {
 }
 
 export interface ActionResponse {
+  job?: string;
+  /** Optional job title, plain text or "$t:key". */
+  label?: string;
   toast?: string;
   refresh?: boolean;
   open?: string;

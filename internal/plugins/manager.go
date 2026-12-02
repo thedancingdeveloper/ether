@@ -72,7 +72,7 @@ type Backends struct {
 
 	// PeekUsenetCheck returns a cached shared Usenet verdict by keyless NZB URL
 	// before admitting a background check against the plugin's daily allowance.
-	PeekUsenetCheck func(q core.SourceQuery) (core.SourceCandidate, bool)
+	PeekUsenetCheck func(pluginID string, q core.SourceQuery) (core.SourceCandidate, bool)
 	// AdmitBackgroundUsenetCheck admits one background usenet_check candidate
 	// check against the plugin's daily allowance in availability_budget.
 	AdmitBackgroundUsenetCheck func(ctx context.Context, pluginID string) (outCtx context.Context, refund func(), resetAt time.Time, err error)
@@ -171,6 +171,11 @@ type Manager struct {
 	eventSubs    map[string]map[string]Record
 	feedLogs     sync.Map // feed key -> *faillog.Tracker
 	notifyLocks  sync.Map // plugin id -> *sync.Mutex
+
+	settingsPrepareOnce sync.Once
+	settingsPrepareErr  error
+	settingsQuarantine  sync.Map // plugin ID -> settingsRetryState
+
 	// schedule bookkeeping: "plugin|call" -> next run, in-flight call, and continuation job
 	nextRun          map[string]time.Time
 	scheduleInFlight map[string]*scheduleFlight
@@ -300,6 +305,9 @@ func New(deps Deps) (*Manager, error) {
 // Start re-registers descriptors and subscribes to cluster invalidations.
 // Run starts the health, scheduler and outbox loops.
 func (m *Manager) Start(ctx context.Context) error {
+	if err := m.PrepareSettings(ctx); err != nil {
+		return err
+	}
 	recs, err := m.store.list(ctx)
 	if err != nil {
 		return err
@@ -327,7 +335,7 @@ func (m *Manager) OnSync(fn func(ctx context.Context, r Record)) {
 	defer cancel()
 	if recs, err := m.store.list(ctx); err == nil {
 		for _, r := range recs {
-			fn(ctx, r)
+			fn(ctx, m.effectiveRecord(r))
 		}
 	}
 }
@@ -392,6 +400,9 @@ func (m *Manager) SubscribeInvalidations() func() {
 		for _, r := range recs {
 			seen[r.ID] = true
 			m.closeRuntime(r.ID)
+			if migrated, ok := m.retryPluginSettings(ctx, r.ID, false); ok {
+				r = migrated
+			}
 			m.syncDescriptors(ctx, r)
 		}
 		m.mu.Lock()
@@ -445,14 +456,19 @@ func (m *Manager) List(ctx context.Context) ([]Record, error) {
 	records, err := reqmemo.Do(ctx, fmt.Sprintf("plugins:list:%p", m), func() ([]Record, error) {
 		return m.store.list(ctx)
 	})
-	return slices.Clone(records), err
+	records = slices.Clone(records)
+	for i, r := range records {
+		records[i] = m.effectiveRecord(r)
+	}
+	return records, err
 }
 
 // Get returns one installed plugin.
 func (m *Manager) Get(ctx context.Context, id string) (Record, error) {
-	return reqmemo.Do(ctx, fmt.Sprintf("plugins:record:%p:%s", m, id), func() (Record, error) {
+	r, err := reqmemo.Do(ctx, fmt.Sprintf("plugins:record:%p:%s", m, id), func() (Record, error) {
 		return m.store.record(ctx, id)
 	})
+	return m.effectiveRecord(r), err
 }
 
 // HealthOf returns one plugin's health record.
@@ -550,6 +566,9 @@ func (m *Manager) runtimeFor(ctx context.Context, r Record) (Runtime, error) {
 }
 
 func (m *Manager) runtimeForWithEpoch(ctx context.Context, r Record) (Runtime, uint64, error) {
+	if m.settingsQuarantined(r.ID) {
+		return nil, 0, ErrDisabled
+	}
 	m.mu.Lock()
 	rt, ok := m.runtimes[r.ID]
 	epoch := m.runtimeEpoch[r.ID]
@@ -646,7 +665,7 @@ func (m *Manager) CallStream(ctx context.Context, pluginID string, req Request) 
 	if err != nil {
 		return Response{}, nil, err
 	}
-	if !r.Enabled {
+	if !m.effectiveRecord(r).Enabled {
 		return Response{}, nil, ErrDisabled
 	}
 	rt, err := m.runtimeFor(ctx, r)
@@ -773,7 +792,7 @@ func (m *Manager) callOnce(ctx context.Context, pluginID string, req Request) (R
 	if err != nil {
 		return Response{}, err
 	}
-	if !r.Enabled {
+	if !m.effectiveRecord(r).Enabled {
 		return Response{}, ErrDisabled
 	}
 	req.PluginID = pluginID
@@ -845,7 +864,7 @@ func (m *Manager) callOnce(ctx context.Context, pluginID string, req Request) (R
 	resp, err := rt.Call(cctx, req)
 	ms := m.now().Sub(start).Milliseconds()
 	rec := CallRecord{Plugin: pluginID, Route: req.Path, Method: req.Method, Status: resp.Status, MS: ms}
-	private := req.Path == "/ether/notify" || req.Path == "/ether/configure" || strings.HasPrefix(req.Path, "/subtitles/")
+	private := req.Path == "/ether/source/file-coverage" || req.Path == "/ether/notify" || req.Path == "/ether/configure" || strings.HasPrefix(req.Path, "/subtitles/")
 	if !private {
 		rec.Request = redact(redactJSON(req.Body))
 		if len(rec.Request) > diagnosticBodyLimit {
@@ -1256,6 +1275,10 @@ func (m *Manager) PoolStats(pluginID string) (wasm.PoolStats, bool) {
 }
 
 func (m *Manager) liveHealth(r Record, h Health) Health {
+	if m.settingsQuarantined(r.ID) {
+		h.Status, h.Reason, h.LastError = "error", settingsQuarantineReason, ""
+		return h
+	}
 	if m.sidecarWaiting(r) {
 		h.Status, h.Reason, h.Sidecar = "attention", sidecarWaitingReason, "waiting"
 	}
@@ -1573,6 +1596,7 @@ func (m *Manager) Remove(ctx context.Context, id string, undoFirst bool) error {
 	if err != nil {
 		return err
 	}
+	m.settingsQuarantine.Delete(id)
 	m.clearBlockedLocalHosts(id)
 	m.clearBlockedOperatorHosts(id)
 	m.clearAISearchCache(id)

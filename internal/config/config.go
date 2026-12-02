@@ -177,6 +177,8 @@ type Server struct {
 	StartupAnimation bool `json:"startupAnimation"`
 	// TrustedProxyCIDRs are proxy peer networks whose forwarding headers are trusted.
 	TrustedProxyCIDRs []string `json:"trustedProxyCIDRs,omitempty"`
+	// HomeNetworks marks additional client networks as local for playback.
+	HomeNetworks []string `json:"homeNetworks,omitempty"`
 	// AllowRemoteConsole lets the owner console (/ether/) answer clients
 	// outside the home network (through a domain or reverse proxy). Off by
 	// default; sign-in still admits only the owner's Plex account.
@@ -932,7 +934,8 @@ type LiveTVScreens struct {
 }
 
 type LiveTV struct {
-	TimeshiftMinutes *int `json:"timeshiftMinutes,omitempty"` // nil uses 60; zero keeps only the live window
+	OfferToApps      *bool `json:"offerToApps,omitempty"`      // nil offers Live TV by default
+	TimeshiftMinutes *int  `json:"timeshiftMinutes,omitempty"` // nil uses 60; zero keeps only the live window
 	// LatencyProfile is the owner preference for every Live TV client.
 	LatencyProfile string `json:"latencyProfile,omitempty"`
 
@@ -961,6 +964,11 @@ const (
 	DefaultTimeshiftMinutes = 60
 	MaxTimeshiftMinutes     = 240
 )
+
+// AppsOffered reports whether apps may discover and use Live TV.
+func (c LiveTV) AppsOffered() bool {
+	return c.OfferToApps == nil || *c.OfferToApps
+}
 
 // EffectiveTimeshiftMinutes applies the default and the supported range.
 func (c LiveTV) EffectiveTimeshiftMinutes() int {
@@ -1486,12 +1494,13 @@ func (s *Store) AllowRemoteConsole() bool {
 	return s.cfg.Server.AllowRemoteConsole
 }
 
-// TrustedProxyCIDRs is the live trusted-proxy list. The returned slice is a
-// copy, so a caller cannot change the stored configuration.
+// TrustedProxyCIDRs is the live trusted-proxy list, from ETHER_TRUSTED_PROXIES
+// when it is set. The returned slice is a copy, so a caller cannot change the
+// stored configuration.
 func (s *Store) TrustedProxyCIDRs() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]string(nil), s.cfg.Server.TrustedProxyCIDRs...)
+	return s.cfg.Server.EffectiveTrustedProxyCIDRs()
 }
 
 // Read returns the live config without cloning it. Callers must not mutate

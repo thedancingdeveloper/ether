@@ -996,6 +996,31 @@ func openDataZIP(ctx context.Context, rc io.ReadSeeker, grants ...RuntimeLimits)
 	return parseDataZIP(rc, ra, limits)
 }
 
+// zipDirectoryReader presents only the validated directory and its end
+// records during zip.NewReader. Member reads then use the original archive.
+type zipDirectoryReader struct {
+	source    io.ReaderAt
+	directory []byte
+	offset    int64
+}
+
+func (r *zipDirectoryReader) ReadAt(p []byte, off int64) (int, error) {
+	if r.directory == nil {
+		return r.source.ReadAt(p, off)
+	}
+	if off < 0 || off >= r.offset+int64(len(r.directory)) {
+		return 0, io.EOF
+	}
+	n := int(min(int64(len(p)), r.offset+int64(len(r.directory))-off))
+	prefix := int(min(int64(n), max(0, r.offset-off)))
+	clear(p[:prefix])
+	copy(p[prefix:n], r.directory[max(0, off-r.offset):])
+	if n < len(p) {
+		return n, io.EOF
+	}
+	return n, nil
+}
+
 func parseDataZIP(rc io.ReadSeeker, ra *archiveIOBudget, limits RuntimeLimits) (*zip.Reader, error) {
 	directoryCap := archiveDirectoryCap(limits)
 
@@ -1013,7 +1038,8 @@ func parseDataZIP(rc io.ReadSeeker, ra *archiveIOBudget, limits RuntimeLimits) (
 	}
 	// Inspect classic/ZIP64 EOCD before zip.NewReader allocates the directory.
 	// Split archives are refused; counts and bytes use owner ceilings.
-	found := false
+	reader := &zipDirectoryReader{source: ra}
+	var comment string
 	for i := len(tail) - 22; i >= 0; i-- {
 		if binary.LittleEndian.Uint32(tail[i:]) != 0x06054b50 || i+22+int(binary.LittleEndian.Uint16(tail[i+20:])) != len(tail) {
 			continue
@@ -1023,6 +1049,7 @@ func parseDataZIP(rc io.ReadSeeker, ra *archiveIOBudget, limits RuntimeLimits) (
 		directory := uint64(binary.LittleEndian.Uint32(e[12:]))
 		offset := uint64(binary.LittleEndian.Uint32(e[16:]))
 		directoryEnd := size - tailSize + int64(i)
+		var zip64End []byte
 		if binary.LittleEndian.Uint16(e[4:]) != 0 || binary.LittleEndian.Uint16(e[6:]) != 0 || uint64(binary.LittleEndian.Uint16(e[8:])) != count {
 			return nil, fmt.Errorf("plugins: split ZIP archives are unsupported")
 		}
@@ -1053,11 +1080,14 @@ func parseDataZIP(rc io.ReadSeeker, ra *archiveIOBudget, limits RuntimeLimits) (
 			directory = binary.LittleEndian.Uint64(record[40:])
 			offset = binary.LittleEndian.Uint64(record[48:])
 			directoryEnd = int64(recordAt)
+			// Keep the fixed fields and omit the ZIP64 extensible data sector.
+			binary.LittleEndian.PutUint64(record[4:], 44)
+			zip64End = append(record, locator...)
 		}
 		if count > uint64(limits.ArchiveMembers) || count > uint64(archiveMemory(limits)/1024) || directory > uint64(directoryCap) || offset > uint64(directoryEnd) || directory > uint64(directoryEnd)-offset || offset+directory != uint64(directoryEnd) {
 			return nil, fmt.Errorf("plugins: ZIP directory exceeds owner limits or has unsupported layout")
 		}
-		raw := make([]byte, int(directory))
+		raw := make([]byte, int(directory), int(directory)+len(zip64End)+22)
 		if _, err := ra.ReadAt(raw, int64(offset)); err != nil {
 			return nil, err
 		}
@@ -1075,18 +1105,26 @@ func parseDataZIP(rc io.ReadSeeker, ra *archiveIOBudget, limits RuntimeLimits) (
 		if pos != len(raw) {
 			return nil, fmt.Errorf("plugins: ZIP directory count mismatch")
 		}
-		found = true
+		// End the parser's view immediately after the selected EOCD.
+		// Archive comments are opaque bytes and may contain ZIP signatures.
+		comment = string(e[22:])
+		raw = append(raw, zip64End...)
+		raw = append(raw, e[:20]...)
+		raw = append(raw, 0, 0)
+		reader.directory, reader.offset = raw, int64(offset)
 		break
 	}
-	if !found {
+	if reader.directory == nil {
 		return nil, fmt.Errorf("plugins: ZIP directory not found")
 	}
-	z, err := zip.NewReader(ra, size)
+	z, err := zip.NewReader(reader, reader.offset+int64(len(reader.directory)))
+	reader.directory = nil
 	// With zipinsecurepath=0, Go still returns the directory alongside this
 	// warning. Names are identifiers here; the per-member guard controls opens.
 	if err != nil && err != zip.ErrInsecurePath {
 		return nil, err
 	}
+	z.Comment = comment
 	if len(z.File) > limits.ArchiveMembers {
 		return nil, fmt.Errorf("plugins: ZIP has too many members")
 	}

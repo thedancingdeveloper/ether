@@ -272,10 +272,9 @@ func encoderBound(s *session, hls core.HLSSession) bool {
 	return st != nil && !st.Decision.VideoCopy && st.Phase == "running" && st.Speed > 0 && st.Speed < 0.95
 }
 
-// observeTimelineStall feeds resolver stall evidence when client timeline
-// accounting records a non-seek mid-play stall while source delivery is below
-// the media bitrate (excluding client-network stalls with a healthy server
-// buffer and encoder-bound sessions).
+// observeTimelineStall corroborates Vela client throughput with a mid-play
+// stall. For source delivery it also requires a slow source read rate and
+// checks that the server buffer lacks a healthy reserve.
 func (m *Manager) observeTimelineStall(s *session, now time.Time) {
 	if s == nil || s.caps.BroadcastBitrateKbps > 0 {
 		return
@@ -293,11 +292,16 @@ func (m *Manager) observeTimelineStall(s *session, now time.Time) {
 	if !newStall || g == nil || closed || viewerState == "paused" || viewerState == "stopped" {
 		return
 	}
-	observer, yes := m.deps.Resolver.(core.SourceDeliveryObserver)
-	if !yes {
+	if hls, hasHLS := m.deps.HLSLookup(s.id); hasHLS && hls != nil && encoderBound(s, hls) {
 		return
 	}
-	if hls, hasHLS := m.deps.HLSLookup(s.id); hasHLS && hls != nil && encoderBound(s, hls) {
+	if s.caps.Protocol == "vela" {
+		if observer, ok := m.deps.Resolver.(core.ClientDeliveryEstimator); ok {
+			observer.ObserveClientStall(s.ident.userID, s.caps)
+		}
+	}
+	observer, yes := m.deps.Resolver.(core.SourceDeliveryObserver)
+	if !yes {
 		return
 	}
 	if _, buffer, bufferKnown := m.repairHorizon(g, core.RepairEvent{Offset: -1}); bufferKnown && buffer >= 12*time.Second {

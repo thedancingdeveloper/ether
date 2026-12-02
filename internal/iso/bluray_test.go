@@ -43,6 +43,88 @@ func makeImage(t *testing.T, pieces map[uint32][]byte) io.ReadSeeker {
 	return bytes.NewReader(img)
 }
 
+func TestResolveMainFeatureBoundsOverlappingPlaylists(t *testing.T) {
+	const firstSector = 100
+	const pages = maxPlaylistCopyBytes / maxPlaylistBytes
+	pieces := make(map[uint32][]byte)
+	files := []isoFileEntry{
+		mkEntry("BDMV/PLAYLIST/000-alias.MPLS", firstSector, maxPlaylistBytes-1),
+		mkEntry("BDMV/STREAM/00001.M2TS", 1000, 1_000_000),
+		mkEntry("BDMV/STREAM/00002.M2TS", 2000, 2_000_000),
+		mkEntry("BDMV/STREAM/00003.M2TS", 3000, 3_000_000),
+	}
+	for i := range pages + 1 {
+		clip := "00001"
+		switch i {
+		case pages - 1:
+			clip = "00002"
+		case pages:
+			clip = "00003"
+		}
+		// Each playlist has its own body. Their declared trailing ranges
+		// overlap and are backed by one coalesced buffer.
+		sector := uint32(firstSector + i)
+		pieces[sector] = buildMPLS(t, "0200", []MPLSPlayItem{{ClipName: clip, OutTime: 45000}}, nil)
+		files = append(files, mkEntry(fmt.Sprintf("BDMV/PLAYLIST/%05d.MPLS", i), sector, maxPlaylistBytes))
+	}
+	pieces[firstSector+pages+maxPlaylistBytes/iso9660SectorSize-1] = make([]byte, iso9660SectorSize)
+	got := ResolveMainFeature(context.Background(), makeImage(t, pieces), files, nil)
+	want := fmt.Sprintf("BDMV/PLAYLIST/%05d.MPLS", pages-1)
+	if got == nil || got.PlaylistName != want {
+		t.Fatalf("expected best playlist within budget %s, got %+v", want, got)
+	}
+}
+
+type playlistReaderAt func([]byte, int64) (int, error)
+
+func (read playlistReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	return read(p, off)
+}
+
+func TestResolveMainFeatureFragmentedPlaylist(t *testing.T) {
+	const fragments = 8192
+	const fragmentSize = 16
+	const stride = playlistRunGapThreshold + iso9660SectorSize
+
+	path := "BDMV/PLAYLIST/00001.MPLS"
+	data := make([]byte, fragments*fragmentSize)
+	copy(data, buildMPLS(t, "0200", []MPLSPlayItem{{ClipName: "00001", OutTime: 45000}}, nil))
+	extents := make([]isoExtent, fragments)
+	for i := range extents {
+		// Store the playlist in reverse physical order, with each fragment
+		// far enough from its neighbors to require a separate run.
+		extents[i] = isoExtent{lba: uint32((fragments - i) * (stride / iso9660SectorSize)), length: fragmentSize}
+	}
+	files := []isoFileEntry{
+		{path: path, size: uint64(len(data)), extents: extents},
+		mkEntry("BDMV/STREAM/00001.M2TS", 1, 1_000_000),
+	}
+	// Back only the populated portions of the sparse disc image.
+	read := playlistReaderAt(func(p []byte, off int64) (int, error) {
+		start := (fragments - off/stride) * fragmentSize
+		return copy(p, data[start:start+fragmentSize]), nil
+	})
+	const imageSize = fragments*stride + iso9660SectorSize
+	if got := ResolveMainFeature(context.Background(), io.NewSectionReader(read, 0, imageSize), files, nil); got == nil ||
+		got.PlaylistName != path || got.DurationTicks != 45000 {
+		t.Fatalf("fragmented playlist did not resolve correctly: %+v", got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cancelOnRead := playlistReaderAt(func(p []byte, off int64) (int, error) {
+		if ctx.Err() != nil {
+			t.Fatal("started another run after cancellation")
+		}
+		cancel()
+		return read.ReadAt(p, off)
+	})
+	got := ResolveMainFeature(ctx, io.NewSectionReader(cancelOnRead, 0, imageSize), files, nil)
+	if ctx.Err() == nil || got != nil {
+		t.Fatalf("expected cancellation during the run reads and no feature, got %+v", got)
+	}
+}
+
 func TestResolveMainFeature(t *testing.T) {
 	t.Parallel()
 
@@ -125,6 +207,12 @@ func TestResolveMainFeature(t *testing.T) {
 			if u[0] != i+1 || u[1] != 2 {
 				t.Errorf("update %d = %v, want [%d 2]", i, u, i+1)
 			}
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if got := ResolveMainFeature(ctx, rs, files, func(_, _ int) { cancel() }); got != nil {
+			t.Fatal("canceled playlist selection returned a feature")
 		}
 	})
 
@@ -493,7 +581,7 @@ func TestReadPlaylistsCoalesced(t *testing.T) {
 			mkEntry("BDMV/PLAYLIST/00001.MPLS", 10, uint64(len(a))),
 			mkEntry("BDMV/PLAYLIST/00002.MPLS", 11, uint64(len(b))),
 		}
-		got := readPlaylistsCoalesced(rs, entries)
+		got := readPlaylistsCoalesced(context.Background(), rs, entries)
 		if !bytes.Equal(got["BDMV/PLAYLIST/00001.MPLS"], a) {
 			t.Errorf("entry 00001 bytes mismatch")
 		}
@@ -514,7 +602,7 @@ func TestReadPlaylistsCoalesced(t *testing.T) {
 			mkEntry("near.MPLS", 10, uint64(len(a))),
 			mkEntry("far.MPLS", far, uint64(len(b))),
 		}
-		got := readPlaylistsCoalesced(rs, entries)
+		got := readPlaylistsCoalesced(context.Background(), rs, entries)
 		if !bytes.Equal(got["near.MPLS"], a) {
 			t.Errorf("near bytes mismatch")
 		}
@@ -541,7 +629,7 @@ func TestReadPlaylistsCoalesced(t *testing.T) {
 				{lba: 10, length: 100}, // second in file order
 			},
 		}
-		got := readPlaylistsCoalesced(rs, []isoFileEntry{entry})
+		got := readPlaylistsCoalesced(context.Background(), rs, []isoFileEntry{entry})
 		want := append(append([]byte{}, hi...), lo...)
 		if !bytes.Equal(got["multi.MPLS"], want) {
 			t.Errorf("multi-extent concat order wrong")
@@ -557,7 +645,7 @@ func TestReadPlaylistsCoalesced(t *testing.T) {
 		rs := makeImage(t, map[uint32][]byte{10: s10, 11: s11})
 		entryA := isoFileEntry{path: "A", size: 2 * iso9660SectorSize, extents: []isoExtent{{lba: 10, length: 2 * iso9660SectorSize}}}
 		entryB := mkEntry("B", 10, iso9660SectorSize)
-		got := readPlaylistsCoalesced(rs, []isoFileEntry{entryA, entryB})
+		got := readPlaylistsCoalesced(context.Background(), rs, []isoFileEntry{entryA, entryB})
 		wantA := append(append([]byte{}, s10...), s11...)
 		if !bytes.Equal(got["A"], wantA) {
 			t.Errorf("entry A (overlapping span) mismatch")
@@ -576,7 +664,7 @@ func TestReadPlaylistsCoalesced(t *testing.T) {
 			{path: "empty.MPLS", size: 0, extents: nil},
 			{path: "zerolen.MPLS", size: 0, extents: []isoExtent{{lba: 20, length: 0}}},
 		}
-		got := readPlaylistsCoalesced(rs, entries)
+		got := readPlaylistsCoalesced(context.Background(), rs, entries)
 		if _, ok := got["empty.MPLS"]; ok {
 			t.Errorf("empty.MPLS should be absent")
 		}
@@ -599,7 +687,7 @@ func TestReadPlaylistsCoalesced(t *testing.T) {
 			mkEntry("good.MPLS", 10, uint64(len(good))),
 			mkEntry("bad.MPLS", 5000, 4096),
 		}
-		got := readPlaylistsCoalesced(rs, entries)
+		got := readPlaylistsCoalesced(context.Background(), rs, entries)
 		if !bytes.Equal(got["good.MPLS"], good) {
 			t.Errorf("good.MPLS should still be present and correct")
 		}
@@ -621,7 +709,7 @@ func TestReadPlaylistsCoalesced(t *testing.T) {
 			// multi-extent file pulling from sectors 12 and 13
 			{path: "three.MPLS", size: 200, extents: []isoExtent{{lba: 12, length: 100}, {lba: 13, length: 100}}},
 		}
-		got := readPlaylistsCoalesced(rs, entries)
+		got := readPlaylistsCoalesced(context.Background(), rs, entries)
 		for _, e := range entries {
 			want, err := readISOFile(rs, e)
 			if err != nil {
@@ -645,7 +733,7 @@ func TestReadPlaylistsCoalesced(t *testing.T) {
 			entries = append(entries, mkEntry(fmt.Sprintf("BDMV/PLAYLIST/%05d.MPLS", i), sect, uint64(len(data))))
 		}
 		rs := &countingReadSeeker{rs: makeImage(t, pieces)}
-		got := readPlaylistsCoalesced(rs, entries)
+		got := readPlaylistsCoalesced(context.Background(), rs, entries)
 		if len(got) != 50 {
 			t.Fatalf("got %d playlists, want 50", len(got))
 		}
@@ -653,4 +741,43 @@ func TestReadPlaylistsCoalesced(t *testing.T) {
 			t.Errorf("seeks = %d, want 1 (single coalesced run for contiguous playlists)", rs.seeks)
 		}
 	})
+}
+
+func TestResolvePlaylistStreamsBoundsRepeatedClipExtents(t *testing.T) {
+	entries := map[string]isoFileEntry{
+		"00001": {size: 123, extents: make([]isoExtent, maxFileExtents)},
+	}
+	atLimit := MaxPlaybackExtents / maxFileExtents
+	items := make([]MPLSPlayItem, atLimit+1)
+	for i := range items {
+		items[i] = MPLSPlayItem{ClipName: "00001", InTime: uint32(i), OutTime: uint32(i) + 90}
+	}
+	got, ok := resolvePlaylistStreams(context.Background(), &MPLSPlayList{PlayItems: items[:atLimit]}, entries, "m2ts")
+	if !ok || len(got.streams) != atLimit || got.uniqueClipBytes != 123 || got.inTimes[atLimit-1] != int64(atLimit-1) {
+		t.Fatalf("valid repeats: ok=%v streams=%d unique bytes=%d", ok, len(got.streams), got.uniqueClipBytes)
+	}
+	if got, ok := resolvePlaylistStreams(context.Background(), &MPLSPlayList{PlayItems: items}, entries, "m2ts"); ok || len(got.streams) != 0 {
+		t.Fatalf("over limit: ok=%v streams=%d", ok, len(got.streams))
+	}
+}
+
+func TestReconstructPlaylistsBoundsCopiesAndBorrowsSingleExtents(t *testing.T) {
+	buf := make([]byte, iso9660SectorSize+2)
+	copy(buf, "ab")
+	copy(buf[iso9660SectorSize:], "cd")
+	runs := []byteRun{{end: int64(len(buf)), buf: buf}}
+	fragmented := isoFileEntry{
+		path: "first", size: 4,
+		extents: []isoExtent{{lba: 1, length: 2}, {length: 2}},
+	}
+	next := fragmented
+	next.path = "next"
+	single := mkEntry("single", 0, 2)
+	got := reconstructPlaylists(context.Background(), runs, []isoFileEntry{fragmented, next, single}, 4)
+	if string(got["first"]) != "cdab" || len(got) != 2 {
+		t.Fatalf("expected one reconstructed copy and one single extent, got %q", got)
+	}
+	if data := got["single"]; string(data) != "ab" || &data[0] != &buf[0] || cap(data) != len(data) {
+		t.Fatalf("single extent did not borrow a capacity-limited slice: %q", data)
+	}
 }

@@ -423,3 +423,10 @@ func TestReadMKVFontLargerThanIndexRange(t *testing.T) {
 		t.Fatalf("large font extraction returned %d fonts, error %v", len(fonts), err)
 	}
 }
+
+func TestASSInlineFontOverridesUseOriginalTextOffsets(t *testing.T) {
+	got := assInlineFontOverrides(`İ {\FNArial\fnＭＳ ゴシック} K {\fNCalibri}`)
+	if strings.Join(got, "|") != "Arial|ＭＳ ゴシック|Calibri" {
+		t.Fatalf("inline font families = %q", got)
+	}
+}

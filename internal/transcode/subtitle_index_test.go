@@ -9,6 +9,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -199,11 +200,19 @@ func TestExtractIndexedSubtitleCachesAndSkipsFFmpegWhenUnindexed(t *testing.T) {
 	}
 
 	uctx := WithSubtitleSource(context.Background(), "src-unindexed")
+	opened := false
 	uctx = WithSubtitleReader(uctx, func() (io.ReaderAt, int64, func(), bool) {
+		if opened {
+			t.Error("reopened a source with a known index miss")
+		}
+		opened = true
 		return bytes.NewReader(unindexed), int64(len(unindexed)), func() {}, true
 	})
 	if _, ok := m.ExtractIndexedSubtitle(uctx, 1, "subrip"); ok {
 		t.Fatal("unindexed MKV unexpectedly succeeded")
+	}
+	if _, ok := m.ExtractIndexedSubtitle(uctx, 1, "subrip"); ok {
+		t.Fatal("cached index miss unexpectedly succeeded")
 	}
 	if got := r.runs.Load(); got != 0 {
 		t.Fatalf("ExtractIndexedSubtitle invoked ffmpeg %d times, want 0", got)
@@ -229,4 +238,85 @@ func TestSubtitleStreamArgsFormats(t *testing.T) {
 			t.Errorf("format=%s args missing seek/copyts: %q", tc.format, joined)
 		}
 	}
+}
+
+func TestIndexedSubtitleSharesReadAndDecodedBudgets(t *testing.T) {
+	block := func(body string) []byte {
+		return ebmlEl(mkvCluster, 0, ebmlEl(mkvSimpleBlock, 0,
+			[]byte{0x82, 0, 0, 0}, zlibBytes(t, body)))
+	}
+	first, second := block("First cue"), block("Second cue")
+	file := append(first, second...)
+	lines := []indexedLine{{}, {cluster: int64(len(first))}}
+	newReader := func() *blockReader {
+		return &blockReader{
+			ctx: context.Background(), src: bytes.NewReader(file), size: int64(len(file)),
+			track: 2, frame: frameDecoding{zlib: true},
+		}
+	}
+	if got, err := newReader().readAll(lines, nativeReadBudget, 19); err != nil || string(got[0]) != "First cue" || string(got[1]) != "Second cue" {
+		t.Fatalf("within budget: got %q, err %v", got, err)
+	}
+	if got, err := newReader().readAll(lines, nativeReadBudget, 18); !errors.Is(err, errNoSubtitleIndex) || got != nil {
+		t.Fatalf("over budget: got %q, err %v", got, err)
+	}
+	if got, err := newReader().readAll(lines, 12, 19); !errors.Is(err, errNoSubtitleIndex) || got != nil {
+		t.Fatalf("over raw read budget: got %q, err %v", got, err)
+	}
+	if got, err := newReader().readAll([]indexedLine{lines[0], lines[0]}, nativeReadBudget, 19); !errors.Is(err, errNoSubtitleIndex) || got != nil {
+		t.Fatalf("repeated block address: got %q, err %v", got, err)
+	}
+	r := newReader()
+	if _, err := r.readAll(lines[1:], nativeReadBudget, 19); err != nil {
+		t.Fatal(err)
+	}
+	// A cue expressed relative to a different cluster resolves to the
+	// already-claimed block. It should spend at most a header read.
+	r.ctx = context.Background()
+	r.rawLeft.Store(12)
+	if _, _, err := r.line(indexedLine{rel: lines[1].cluster}); !errors.Is(err, errNoSubtitleIndex) || r.rawLeft.Load() < 0 {
+		t.Fatalf("aliased block was not skipped within the header budget: %v", err)
+	}
+}
+
+type countedSubtitleReader struct {
+	*bytes.Reader
+	calls atomic.Int64
+}
+
+func (r *countedSubtitleReader) ReadAt(p []byte, off int64) (int, error) {
+	r.calls.Add(1)
+	return r.Reader.ReadAt(p, off)
+}
+
+func TestIndexedSubtitleClusterReadBudget(t *testing.T) {
+	const clusters = 1000
+	var file []byte
+	lines := make([]indexedLine, 0, clusters)
+	for i := range clusters {
+		width := 8
+		if i == clusters-1 {
+			width = 2 // A different header width exercises the exact lookup.
+		}
+		lines = append(lines, indexedLine{cluster: int64(len(file))})
+		file = append(file, ebmlEl(mkvCluster, width,
+			ebmlEl(mkvSimpleBlock, 0, []byte{0x82, 0, 0, 0, 'x'}))...)
+	}
+	src := &countedSubtitleReader{Reader: bytes.NewReader(file)}
+	// Omit the prefetched head so each cluster models a remote read.
+	r := &blockReader{ctx: context.Background(), src: src, size: int64(len(file)), track: 2}
+	got, err := r.readAll(lines, nativeReadBudget, clusters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range got {
+		if string(line) != "x" {
+			t.Fatalf("line %d = %q, want x", i, line)
+		}
+	}
+	calls := src.calls.Load()
+	if calls > clusters*11/10 {
+		t.Fatalf("%d reads for %d clusters, want about one per cluster", calls, clusters)
+	}
+	t.Logf("%d reads for %d clusters", calls, clusters)
 }

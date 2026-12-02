@@ -23,6 +23,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/egress"
 	"github.com/braedonsaunders/ether/internal/lru"
+	"github.com/braedonsaunders/ether/internal/safefetch"
 	"github.com/braedonsaunders/ether/internal/store"
 	"github.com/braedonsaunders/ether/internal/transcode"
 )
@@ -45,23 +46,29 @@ type Service struct {
 	searchBuilding, searchReady, searchClosed bool
 	searchDone                                chan struct{}
 
-	ownerGroupsMu        sync.Mutex
-	ownerGroupWriteMu    sync.Mutex
-	ownerGroupsIndex     *ownerGroupIndex
-	ownerGroupsIndexRev  int64
-	ownerGroupChoices    []OwnerGroupChoice
-	ownerGroupChoicesRev int64
-	inputMergeMu         sync.Mutex
-	inputMergeIdx        *inputMergeIndex
-	inputMergeRev        int64
-	loginPool            loginPool
-	closeOnce            sync.Once
-	lifetimeStop         chan struct{}
-	lifetimeDone         chan struct{}
-	lifetimeWake         chan struct{}
-	hasChannels          atomic.Bool
-	lifecycleMu          sync.Mutex
-	running              bool
+	pluginStreamClient *http.Client
+
+	ownerGroupsMu          sync.Mutex
+	ownerGroupWriteMu      sync.Mutex
+	ownerGroupsIndex       *ownerGroupIndex
+	ownerGroupsIndexRev    int64
+	ownerGroupChoices      []OwnerGroupChoice
+	ownerGroupChoicesRev   int64
+	inputMergeMu           sync.Mutex
+	inputMergeIdx          *inputMergeIndex
+	inputMergeRev          int64
+	loginPool              loginPool
+	closeOnce              sync.Once
+	appAvailability        appAvailabilityCache
+	appAvailabilityContext context.Context
+	appAvailabilityCancel  context.CancelFunc
+	appAvailabilityDone    chan struct{}
+	lifetimeStop           chan struct{}
+	lifetimeDone           chan struct{}
+	lifetimeWake           chan struct{}
+	hasChannels            atomic.Bool
+	lifecycleMu            sync.Mutex
+	running                bool
 
 	readinessWake         chan struct{}
 	readiness             map[string]channelReadiness
@@ -189,6 +196,7 @@ func New(o Options) (*Service, error) {
 	if o.HTTPClient == nil {
 		o.HTTPClient = egress.Client(egress.CapLiveTV, 20*time.Second)
 	}
+	pluginClient := (&safefetch.Guard{}).Client(o.HTTPClient)
 	o.HTTPClient = sourceHTTPClient(o.HTTPClient)
 	ctx, cancel := context.WithCancel(context.Background())
 	kinds := o.Kinds
@@ -207,6 +215,7 @@ func New(o Options) (*Service, error) {
 		cancel:         cancel,
 		lineupUnix:     o.Now().Unix(),
 	}
+	s.pluginStreamClient = pluginClient
 	// Identity and wake channels stay stable across worker restarts. History
 	// loading and background work remain gated on channel existence.
 	s.history.s = s
@@ -223,6 +232,10 @@ func New(o Options) (*Service, error) {
 	s.sweepWake = make(chan struct{}, 1)
 	s.broadcasts.onAcquire = s.wakeMaintenance
 	s.virtualGuide.wake = make(chan struct{}, 1)
+	s.appAvailability = appAvailabilityCache{entries: make(map[appAudience]*appAvailabilityEntry), work: make(chan func(), 32)}
+	s.appAvailabilityContext, s.appAvailabilityCancel = context.WithCancel(context.Background())
+	s.appAvailabilityDone = make(chan struct{})
+	go s.runAppAvailability()
 	s.lifetimeStop = make(chan struct{})
 	s.lifetimeDone = make(chan struct{})
 	s.lifetimeWake = make(chan struct{}, 1)
@@ -385,6 +398,8 @@ func (s *Service) Close() error {
 		s.searchMu.Lock()
 		s.searchClosed = true
 		s.searchMu.Unlock()
+		s.appAvailabilityCancel()
+		<-s.appAvailabilityDone
 		close(s.lifetimeStop)
 		<-s.lifetimeDone
 		s.cancel()
@@ -399,6 +414,7 @@ func (s *Service) Close() error {
 			ss.close(s)
 		}
 		s.history.close()
+		s.pluginStreamClient.CloseIdleConnections()
 	})
 	return nil
 }
@@ -1166,8 +1182,6 @@ func (s *Service) SaveChannel(ctx context.Context, c Channel) (Channel, error) {
 			old = prev
 			hasOld = true
 			c.ProviderAdult = old.ProviderAdult
-			c.ProviderNumber = old.ProviderNumber
-			c.ProviderGuideID = old.ProviderGuideID
 		}
 		if !hasOld || !old.LogoMatched || old.Logo != c.Logo {
 			c.LogoMatched = false
@@ -1223,6 +1237,9 @@ func (s *Service) DeleteChannel(ctx context.Context, id string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := s.lockChannelWriter(ctx, tx); err != nil {
+		return err
+	}
 	var invalidated []string
 	if _, err = tx.ExecContext(ctx, `DELETE FROM livetv_channels WHERE id=?`, id); err != nil {
 		return err
@@ -1401,17 +1418,10 @@ func (s *Service) withPolicy(ctx context.Context, u *core.User) (context.Context
 }
 
 func (s *Service) allowedWithLookup(ctx context.Context, u *core.User, c Channel, p *Programme, lookup func(context.Context, core.RatingKey) (*core.Title, error), strict bool) bool {
-	return s.allowedWithLookupOpts(ctx, u, c, p, lookup, strict, false)
-}
-
-func (s *Service) allowedWithLookupOpts(ctx context.Context, u *core.User, c Channel, p *Programme, lookup func(context.Context, core.RatingKey) (*core.Title, error), strict, skipSweep bool) bool {
 	if u == nil || !c.Enabled || c.MergedInto != "" {
 		return false
 	}
 	if app := core.LiveApp(ctx); app != "" && slices.Contains(c.HiddenApps, app) {
-		return false
-	}
-	if !skipSweep && !u.IsOwner && s.sweepState(c) == "unavailable" {
 		return false
 	}
 	var pol Policy
@@ -1592,6 +1602,7 @@ func (s *Service) filterAllowedChannels(ctx context.Context, u *core.User, pol P
 			programme = &p
 		}
 		if s.allowedProgrammeWithLookup(ctx, u, c, programme, policy.lookup(c)) {
+			c.Health = s.sweepState(c)
 			c.StreamURL = ""
 			c.redactArchiveSource()
 			c.StreamSources = nil
@@ -1656,6 +1667,7 @@ func (s *Service) allowedChannelRecord(ctx context.Context, u *core.User, c Chan
 	if !s.allowedProgramme(ctx, u, c, current) {
 		return Channel{}, core.ErrNotFound
 	}
+	c.Health = s.sweepState(c)
 	c.StreamURL = ""
 	c.redactArchiveSource()
 	c.StreamSources = nil
@@ -2544,26 +2556,40 @@ func (s *Service) importSourceLogged(ctx context.Context, src Source) (Source, e
 // importSource is ImportSource without the outcome log.
 func (s *Service) importSource(ctx context.Context, src Source) (Source, error) {
 	if old, err := s.storedSourceByID(ctx, src.ID); err == nil && (src.Disabled || old.Disabled != src.Disabled) {
-		old.Disabled = src.Disabled
-		b, err := s.encodeSource(old)
-		if err != nil {
-			return old, err
-		}
 		tx, err := s.o.DB.BeginTx(ctx, nil)
 		if err != nil {
 			return old, err
 		}
 		defer tx.Rollback()
-		if _, err = tx.ExecContext(ctx, `UPDATE livetv_sources SET data=? WHERE id=?`, b, old.ID); err != nil {
+		if err = s.lockChannelWriter(ctx, tx); err != nil {
 			return old, err
 		}
-		autoChanged, autoInv, err := s.reconcileAutoBackupsTx(ctx, tx, 0, nil)
+		if err = s.lockSourceEdits(ctx, tx, []string{src.ID}); err != nil {
+			return old, err
+		}
+		var raw []byte
+		if err = tx.QueryRowContext(ctx, `SELECT data FROM livetv_sources WHERE id=?`, src.ID).Scan(&raw); err != nil {
+			return old, err
+		}
+		current, _, err := s.decodeSource(raw)
 		if err != nil {
 			return old, err
 		}
+		current.Disabled = src.Disabled
+		b, err := s.encodeSource(current)
+		if err != nil {
+			return current, err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE livetv_sources SET data=? WHERE id=?`, b, current.ID); err != nil {
+			return current, err
+		}
+		autoChanged, autoInv, err := s.reconcileAutoBackupsTx(ctx, tx, 0, nil)
+		if err != nil {
+			return current, err
+		}
 		if autoChanged {
 			if _, err = tx.ExecContext(ctx, `UPDATE livetv_channel_epoch SET generation=generation+1 WHERE id=1`); err != nil {
-				return old, err
+				return current, err
 			}
 		}
 		err = tx.Commit()
@@ -2572,14 +2598,14 @@ func (s *Service) importSource(ctx context.Context, src Source) (Source, error) 
 				s.invalidate(cid, "")
 			}
 		}
-		s.forgetSourceAuth(old.ID)
+		s.forgetSourceAuth(current.ID)
 		s.wakeSourceRefresh()
 		s.notifySourcesChanged()
 		// The source's channels leave or rejoin every lineup and guide.
 		s.bumpLineup()
-		old.Playlist, old.Guide = "", ""
-		redactSourceAuth(&old)
-		return old, err
+		current.Playlist, current.Guide = "", ""
+		redactSourceAuth(&current)
+		return current, err
 	}
 	if src.Disabled {
 		return src, core.ErrNotAvailable
@@ -2655,6 +2681,9 @@ func (s *Service) importSource(ctx context.Context, src Source) (Source, error) 
 		return src, err
 	}
 	defer tx.Rollback()
+	if err := s.lockChannelWriter(ctx, tx); err != nil {
+		return src, err
+	}
 	// Bulk edits share this source lock, so refresh cannot restore a stale
 	// enabled/favourite/group snapshot over an edit that already succeeded.
 	if err := s.lockSourceEdits(ctx, tx, []string{src.ID}); err != nil {
@@ -3060,11 +3089,29 @@ func (s *Service) SavePendingSource(ctx context.Context, src Source) (Source, er
 	if err != nil {
 		return src, err
 	}
-	if _, err = s.o.DB.ExecContext(ctx, `INSERT INTO livetv_sources(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`, src.ID, b); err != nil {
+	tx, err := s.o.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return src, err
+	}
+	defer tx.Rollback()
+	if err = s.lockChannelWriter(ctx, tx); err != nil {
+		return src, err
+	}
+	if err = s.lockSourceEdits(ctx, tx, []string{src.ID}); err != nil {
+		return src, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO livetv_sources(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`, src.ID, b); err != nil {
 		return src, err
 	}
 	if renamed {
-		_, _ = s.o.DB.ExecContext(ctx, `UPDATE livetv_channel_epoch SET generation=generation+1 WHERE id=1`)
+		if _, err = tx.ExecContext(ctx, `UPDATE livetv_channel_epoch SET generation=generation+1 WHERE id=1`); err != nil {
+			return src, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return src, err
+	}
+	if renamed {
 		s.bumpLineup()
 	}
 	s.forgetSourceAuth(src.ID)
@@ -3159,6 +3206,9 @@ func (s *Service) DeleteSource(ctx context.Context, id string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err = s.lockChannelWriter(ctx, tx); err != nil {
+		return err
+	}
 	if err = s.lockSourceEdits(ctx, tx, []string{id}); err != nil {
 		return err
 	}

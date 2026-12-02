@@ -82,11 +82,11 @@ func (m *Manager) FetchPickedSubtitle(ctx context.Context, plugin, title, subtit
 		return nil, ErrPermissionDenied
 	}
 	allowed := func(u *url.URL) bool {
-		if (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		if (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || m.CheckIndexerNetwork(u.Hostname()) != nil {
 			return false
 		}
-		if r.Manifest.SpeaksStremio() {
-			return true
+		if r.Manifest.IsStremioOnly() {
+			return r.SourceKind == "url" && r.SourceURL != ""
 		} // safefetch still rejects private destinations on every redirect
 		return networkAllowedURL(r.Manifest.Ether.Permissions.Network, u) ||
 			g.allowsLocalURL(u) ||

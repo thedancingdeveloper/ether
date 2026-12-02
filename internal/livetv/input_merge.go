@@ -744,6 +744,10 @@ func (s *Service) saveChannelWithMerges(ctx context.Context, c *Channel) ([]stri
 	}
 	defer tx.Rollback()
 
+	if err := s.lockChannelWriter(ctx, tx); err != nil {
+		return nil, err
+	}
+
 	all, err := channels(ctx, tx)
 	if err != nil {
 		return nil, err
@@ -758,8 +762,18 @@ func (s *Service) saveChannelWithMerges(ctx context.Context, c *Channel) ([]stri
 			if hasInputMergeRules(all[i]) || all[i].MergedInto != "" || hasMergedStreamSources(all[i]) {
 				needReconcile = true
 			}
-			if c.Kind == "iptv" && c.SourceID == all[i].SourceID {
+			if c.Kind == "iptv" && (c.SourceID == "" || c.SourceID == all[i].SourceID) {
+				if all[i].ProviderNumber != "" && all[i].Number == all[i].ProviderNumber && c.Number == c.ProviderNumber {
+					c.Number = all[i].Number
+				}
+				if all[i].ProviderGuideID != "" && all[i].GuideSourceID == "" && all[i].GuideID == all[i].ProviderGuideID && c.GuideSourceID == "" && c.GuideID == c.ProviderGuideID {
+					c.GuideID = all[i].GuideID
+				}
+				c.SourceID = all[i].SourceID
 				c.Archive = all[i].Archive
+				c.ProviderAdult = all[i].ProviderAdult
+				c.ProviderNumber = all[i].ProviderNumber
+				c.ProviderGuideID = all[i].ProviderGuideID
 			}
 			all[i] = *c
 			replaced = true
@@ -769,6 +783,11 @@ func (s *Service) saveChannelWithMerges(ctx context.Context, c *Channel) ([]stri
 	}
 	if !replaced {
 		all = append(all, *c)
+	}
+	if c.SourceID != "" {
+		if err := s.lockSourceEdits(ctx, tx, []string{c.SourceID}); err != nil {
+			return nil, err
+		}
 	}
 
 	if !needReconcile {
@@ -847,7 +866,21 @@ func (s *Service) SetSourceOrder(ctx context.Context, ids []string) ([]Source, e
 	}
 	defer tx.Rollback()
 
+	if err := s.lockChannelWriter(ctx, tx); err != nil {
+		return nil, err
+	}
+
 	srcs, err := s.sourcesTx(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	allSourceIDs := make([]string, len(srcs))
+	for i, src := range srcs {
+		allSourceIDs[i] = src.ID
+	}
+	if err := s.lockSourceEdits(ctx, tx, allSourceIDs); err != nil {
+		return nil, err
+	}
 	if err != nil {
 		return nil, err
 	}

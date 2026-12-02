@@ -305,7 +305,7 @@ func newFrontendRuntime(a *App, cfg config.Config) (*frontendRuntime, error) {
 				a.log.Error("LAN lazy streams unavailable", "err", err)
 			}
 		}
-		lazy, lazyErr := sessions.NewLazyStreams(a.db, r.broker, id, grants, time.Hour, func(req *http.Request) bool { ip, ok := a.frontendClientIP(req); return !ok || !identity.LAN(ip) })
+		lazy, lazyErr := sessions.NewLazyStreams(a.db, r.broker, id, grants, time.Hour, func(req *http.Request) bool { ip, ok := a.frontendClientIP(req); return !ok || !a.playbackLAN(ip) })
 		if id == "stremio" && lazyErr == nil {
 			lazyErr = sessions.EnableLazyDirectTickets(lazy, a.cfg.DerivedKey("ether-lazy-direct-ticket-v1"))
 			if lazyErr != nil {
@@ -313,9 +313,9 @@ func newFrontendRuntime(a *App, cfg config.Config) (*frontendRuntime, error) {
 			}
 		}
 		if setter, ok := lazy.(interface {
-			SetClientIP(func(*http.Request) (netip.Addr, bool))
+			SetClientIP(func(*http.Request) (netip.Addr, bool), func(netip.Addr) bool)
 		}); ok {
-			setter.SetClientIP(a.frontendClientIP)
+			setter.SetClientIP(a.frontendClientIP, a.playbackLAN)
 		}
 		versionHandles, handleErr := sessions.NewVersionHandles(a.db, r.broker, id, a.cfg.DerivedKey("ether-version-id-v1"))
 		if handleErr != nil {
@@ -554,6 +554,27 @@ func newFrontendRuntime(a *App, cfg config.Config) (*frontendRuntime, error) {
 func (a *App) frontendClientIP(req *http.Request) (netip.Addr, bool) {
 	ip, _ := identity.ClientNet(req, a.trustedProxyPrefixes()...)
 	return ip, ip.IsValid()
+}
+
+func (a *App) playbackLAN(ip netip.Addr) bool {
+	return clientnet.PlaybackLAN(ip, a.cfg.Read().Server.HomeNetworks)
+}
+
+func (a *App) playbackLocalityReason(ip string, remote bool) string {
+	return clientnet.LocalityReason(ip, remote, a.cfg.Read().Server.HomeNetworks...)
+}
+
+func (a *App) refreshHomeNetworks(ctx context.Context) {
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	for {
+		clientnet.HomePrefixes(a.cfg.Read().Server.HomeNetworks)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // trustedProxyPrefixes caches the parsed trusted-proxy list. Reading it

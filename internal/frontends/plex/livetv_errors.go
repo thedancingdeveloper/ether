@@ -15,7 +15,7 @@ func (s *Server) writeLiveTuneError(w http.ResponseWriter, r *http.Request, err 
 	if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
 		return
 	}
-	detail := frontend.DiagnoseLiveTV("tune", err)
+	detail := frontend.DiagnoseLiveTV("tune", err, r.Header.Get("Accept-Language"))
 	status := http.StatusServiceUnavailable
 	if errors.Is(err, frontend.ErrNotFound) {
 		status = http.StatusNotFound

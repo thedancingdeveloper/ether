@@ -6,18 +6,10 @@ import "encoding/json"
 // Explicit zero, false, empty and null values take precedence over defaults.
 // Studio uses the same secret field classifier as installed settings storage.
 func NonSecretSettings(settings map[string]any, schema json.RawMessage, declaredSecrets []string) map[string]any {
-	secretNames := secretFieldNames(schema)
-	for _, key := range declaredSecrets {
-		secretNames[key] = true
-	}
+	secretNames := secretFieldNames(schema, declaredSecrets)
 	out := make(map[string]any, len(settings))
 	var doc map[string]any
 	if json.Unmarshal(schema, &doc) == nil {
-		visitSettingsFields(doc, func(key string, field map[string]any) {
-			if field["kind"] == "secret" || field["type"] == "secret" {
-				secretNames[key] = true
-			}
-		})
 		visitSettingsFields(doc, func(key string, field map[string]any) {
 			if value, exists := field["default"]; exists && !secretNames[key] {
 				out[key] = value
@@ -30,6 +22,22 @@ func NonSecretSettings(settings map[string]any, schema json.RawMessage, declared
 		}
 	}
 	return out
+}
+
+func secretFieldNames(schema json.RawMessage, declaredSecrets []string) map[string]bool {
+	names := make(map[string]bool, len(declaredSecrets))
+	for _, key := range declaredSecrets {
+		names[key] = true
+	}
+	var doc map[string]any
+	if json.Unmarshal(schema, &doc) == nil {
+		visitSettingsFields(doc, func(key string, field map[string]any) {
+			if field["kind"] == "secret" || field["type"] == "secret" {
+				names[key] = true
+			}
+		})
+	}
+	return names
 }
 
 // Only traverse the schema's supported field containers, never default values or

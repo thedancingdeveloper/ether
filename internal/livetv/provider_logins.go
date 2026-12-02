@@ -450,8 +450,19 @@ func (s *Service) failedLogin(l *loginLease) {
 	// simultaneous owner edit or refresh on another node.
 	ctx, cancel := context.WithTimeout(s.serviceContext(), 2*time.Second)
 	defer cancel()
+	tx, err := s.o.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	if err := s.lockChannelWriter(ctx, tx); err != nil {
+		return
+	}
+	if err := s.lockSourceEdits(ctx, tx, []string{l.source}); err != nil {
+		return
+	}
 	var before []byte
-	if err := s.o.DB.QueryRowContext(ctx, `SELECT data FROM livetv_sources WHERE id=?`, l.source).Scan(&before); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT data FROM livetv_sources WHERE id=?`, l.source).Scan(&before); err != nil {
 		return
 	}
 	src, _, err := s.decodeSource(before)
@@ -478,7 +489,12 @@ func (s *Service) failedLogin(l *loginLease) {
 	if err != nil {
 		return
 	}
-	_, _ = s.o.DB.ExecContext(ctx, `UPDATE livetv_sources SET data=? WHERE id=? AND CAST(data AS TEXT)=?`, after, l.source, string(before))
+	if _, err := tx.ExecContext(ctx, `UPDATE livetv_sources SET data=? WHERE id=? AND CAST(data AS TEXT)=?`, after, l.source, string(before)); err != nil {
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		return
+	}
 	s.forgetSourceAuth(l.source)
 }
 

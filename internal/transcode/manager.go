@@ -1811,6 +1811,13 @@ func (m *Manager) indexedSubtitle(ctx context.Context, streamIndex int, codec st
 	if open == nil || !IsTextSubtitle(codec) {
 		return nil, false
 	}
+	var key string
+	if source, _ := ctx.Value(subtitleSourceKey{}).(string); source != "" {
+		key = subtitleCacheKey(source, codec, streamIndex)
+		if m.subtitles.indexUnavailable(key) {
+			return nil, false
+		}
+	}
 	src, size, release, ok := open()
 	if !ok {
 		return nil, false
@@ -1819,6 +1826,9 @@ func (m *Manager) indexedSubtitle(ctx context.Context, streamIndex int, codec st
 	started := time.Now()
 	data, err := indexedSubtitleVTT(ctx, src, size, streamIndex, codec)
 	if err != nil {
+		if key != "" && ctx.Err() == nil && (errors.Is(err, errNoSubtitleIndex) || errors.Is(err, ErrProbeIncomplete)) {
+			m.subtitles.rememberIndexMiss(key)
+		}
 		if m.log != nil && ctx.Err() == nil {
 			m.log.Debug("indexed subtitle read unavailable; extracting with ffmpeg", "stream", streamIndex, "err", err)
 		}

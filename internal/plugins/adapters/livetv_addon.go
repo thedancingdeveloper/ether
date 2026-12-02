@@ -392,17 +392,25 @@ func (k *channelSourceKind) addonXMLTV(ctx context.Context, s *livetv.Service, r
 	if !httpURL(ref.String()) {
 		return livetv.XMLGuide{}, errors.New("the add-on's guide link must use HTTP(S)")
 	}
-	fetchCtx := ctx
-	if base != nil {
-		if g, err := k.mgr.GrantsOf(ctx, rec.ID); err == nil && g.LAN {
-			fetchCtx = safefetch.WithTrustedOriginFor(ctx, base.String(), ref.String())
+	fetchCtx, _, err := k.mgr.AuthorizeLiveStreamURL(ctx, rec.ID, ref)
+	if err != nil {
+		return livetv.XMLGuide{}, err
+	}
+	client := *addonGuideClient()
+	checkRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		hopCtx, _, err := k.mgr.AuthorizeLiveStreamURL(req.Context(), rec.ID, req.URL)
+		if err != nil {
+			return err
 		}
+		*req = *req.WithContext(hopCtx)
+		return checkRedirect(req, via)
 	}
 	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, ref.String(), nil)
 	if err != nil {
 		return livetv.XMLGuide{}, errors.New("the add-on's guide link is not valid")
 	}
-	resp, err := addonGuideClient().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return livetv.XMLGuide{}, ctx.Err()

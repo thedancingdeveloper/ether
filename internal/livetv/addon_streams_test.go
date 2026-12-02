@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -42,9 +43,20 @@ func addonChannel(sourceID, rawID string, urls ...string) Channel {
 	return c
 }
 
+func allowTestAddonStreams(t *testing.T, s *Service) {
+	t.Helper()
+	s.SetPluginStreamURLAuthorizer(func(ctx context.Context, id string, _ *url.URL) (context.Context, bool, error) {
+		if id != "addon.test" {
+			t.Fatalf("unexpected add-on identity %q", id)
+		}
+		return ctx, false, nil
+	})
+}
+
 func TestAddonRefreshKeepsOwnerChoicesAndHeaders(t *testing.T) {
 	ctx := context.Background()
 	s := testService(t, Options{})
+	allowTestAddonStreams(t, s)
 	streams := []string{"https://live.example/a?key=secret", "https://live.example/b?key=secret"}
 	kind := &addonTestKind{}
 	kind.fetch = func() Fetched {
@@ -193,6 +205,7 @@ func TestOwnerChannelReadPreservesPlaybackSnapshot(t *testing.T) {
 		t.Run(route, func(t *testing.T) {
 			ctx := context.Background()
 			s := testService(t, Options{Transcoder: &fixtureLiveProber{}})
+			allowTestAddonStreams(t, s)
 			src := Source{ID: "addon", Name: "Add-on", Kind: "plugin:addon.test/channels"}
 			raw, err := s.encodeSource(src)
 			if err != nil {

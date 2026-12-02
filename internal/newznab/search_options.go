@@ -546,7 +546,7 @@ waitLoop:
 		}
 		wg.Wait()
 		finishBG()
-		m.recordSlotsAfterWait(ctx, slots, parentTimedOut)
+		m.recordSlotsAfterWait(ctx, req, slots, parentTimedOut)
 		if !parentTimedOut {
 			merged, statuses, _, _ = snapshotSearchSlots(slots, searchStart, core.IndexerStatusTimedOut)
 		}
@@ -566,7 +566,7 @@ waitLoop:
 		stateMu.Unlock()
 		wg.Wait()
 		finishBG()
-		m.recordSlotsAfterWait(ctx, slots, false)
+		m.recordSlotsAfterWait(ctx, req, slots, false)
 		if len(merged) == 0 && searchErr != nil && !earlyCut && !timedOutWait {
 			return SearchResult{Indexers: statuses}, searchErr
 		}
@@ -614,7 +614,7 @@ waitLoop:
 				finishBG()
 			}()
 			wg.Wait()
-			m.recordSlotsAfterWait(runCtx, slots, false)
+			m.recordSlotsAfterWait(runCtx, req, slots, false)
 		}(reserved)
 		return result, nil
 	}
@@ -629,7 +629,7 @@ waitLoop:
 	}
 	wg.Wait()
 	finishBG()
-	m.recordSlotsAfterWait(ctx, slots, hitCeiling)
+	m.recordSlotsAfterWait(ctx, req, slots, hitCeiling)
 	if m.log != nil {
 		m.log.Debug("newznab manager search", append([]any{"active", active, "skipped", len(skipIDs), "results", len(merged), "duration_ms", time.Since(searchStart).Milliseconds(), "early_return", earlyReturn, "ceiling_hit", hitCeiling}, safeRequestLogAttrs(req)...)...)
 	}
@@ -773,7 +773,7 @@ func snapshotSearchSlots(slots []searchSlot, searchStart time.Time, unfinishedSt
 	return merged, statuses, pending, nil
 }
 
-func (m *Manager) recordSlotsAfterWait(ctx context.Context, slots []searchSlot, deadlineHit bool) {
+func (m *Manager) recordSlotsAfterWait(ctx context.Context, req core.SearchRequest, slots []searchSlot, deadlineHit bool) {
 	timings := make([]SearchTiming, 0, len(slots))
 	purpose := usagePurpose(ctx)
 	day := time.Now().UTC().Format("2006-01-02")
@@ -789,12 +789,8 @@ func (m *Manager) recordSlotsAfterWait(ctx context.Context, slots []searchSlot, 
 		timings = append(timings, SearchTiming{Indexer: s.name, Duration: s.duration, Err: e})
 		shareKey := s.name + "|" + purpose
 		if s.err != nil {
-			if errors.Is(s.err, errSpeculativeShare) {
-				if m.shouldLogSpeculativeShare(shareKey, day) {
-					m.log.Debug("indexer search failed", "indexer", s.name, "err", s.err)
-				}
-			} else {
-				m.log.Debug("indexer search failed", "indexer", s.name, "err", s.err)
+			if !errors.Is(s.err, errSpeculativeShare) || m.shouldLogSpeculativeShare(shareKey, day) {
+				m.logSearchFailure(ctx, s.client, s.name, req, s.err)
 			}
 		} else {
 			m.clearSpeculativeShareLog(shareKey)

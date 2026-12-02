@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, SettingsSection } from "@braedonsaunders/appkit-ui";
 import { ErrorPanel } from "../../components/feedback";
-import { apiFetch } from "../../lib/api";
+import { UpdateNotesDrawer } from "../../components/UpdateNotesDrawer";
+import { api, apiFetch } from "../../lib/api";
 import { t } from "../../i18n";
 
 export type VelaDistributionStatus = {
@@ -20,6 +21,7 @@ export function VelaDistribution() {
   const [status, setStatus] = useState<VelaDistributionStatus>();
   const [error, setError] = useState<unknown>();
   const [pending, setPending] = useState(false);
+  const [changelog, setChangelog] = useState<{ version: string; available?: boolean } | null>(null);
   const request = useRef<AbortController | null>(null);
   async function action(name: "check" | "install" | "rollback") {
     const controller = new AbortController();
@@ -109,7 +111,28 @@ export function VelaDistribution() {
             </Button>
           ) : null}
           {pending ? <Button onClick={() => request.current?.abort()}>{t("Cancel")}</Button> : null}
+          {status?.availableVersion || status?.installedVersion ? (
+            <Button
+              onClick={() =>
+                setChangelog(
+                  status.availableVersion
+                    ? { version: status.availableVersion, available: true }
+                    : { version: status.installedVersion },
+                )
+              }
+            >
+              {t("Changelog")}
+            </Button>
+          ) : null}
         </div>
+        {changelog ? (
+          <UpdateNotesDrawer
+            key={changelog.version}
+            {...changelog}
+            loadNotes={api.velaNotes}
+            onClose={() => setChangelog(null)}
+          />
+        ) : null}
         {error ? (
           <ErrorPanel error={error} />
         ) : status?.error ? (

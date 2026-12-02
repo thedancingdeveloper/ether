@@ -1093,6 +1093,9 @@ func (p *pool) put(in instance, healthy bool) {
 }
 
 func (p *pool) putLease(in instance, leaseID uint64, healthy bool) {
+	if js, ok := in.(*jsInstance); ok && js.pendingJobs {
+		healthy = false
+	}
 	p.mu.Lock()
 	p.releaseLeaseLocked(leaseID)
 	if !healthy {

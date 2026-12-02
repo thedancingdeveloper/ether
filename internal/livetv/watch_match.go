@@ -628,7 +628,7 @@ func (s *Service) WatchCandidatesQuery(ctx context.Context, u *core.User, q Watc
 			if app != "" && slices.Contains(c.HiddenApps, app) {
 				continue
 			}
-			if !s.audiencePolicyAllowed(ctx, u, c) {
+			if !s.audienceAllowed(ctx, u, c) {
 				continue
 			}
 			health := s.channelWatchHealth(ctx, c, now)
@@ -705,7 +705,7 @@ func (s *Service) WatchCandidatesQuery(ctx context.Context, u *core.User, q Watc
 		if cp.ID == "" {
 			cp.ID = fmt.Sprintf("%s-%d", c.ID, cp.Start.UnixMilli())
 		}
-		if !s.allowedWithLookupOpts(ctx, u, c, &cp, policyCache.lookup(c), false, true) {
+		if !s.allowedWithLookup(ctx, u, c, &cp, policyCache.lookup(c), false) {
 			return
 		}
 		out = append(out, WatchGuideEntry{

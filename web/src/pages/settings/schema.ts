@@ -142,7 +142,13 @@ export const STREAM_LIMITS: FieldGroup[] = localized(() => [
 ]);
 
 /** server.* keys edited on the cluster "This computer" group. */
-const ON_THIS_COMPUTER = new Set(["port", "bindAddress", "machineIdentifier", "trustedProxyCIDRs"]);
+const ON_THIS_COMPUTER = new Set([
+  "port",
+  "bindAddress",
+  "machineIdentifier",
+  "trustedProxyCIDRs",
+  "homeNetworks",
+]);
 
 /**
  * General's server groups on a cluster node. Shared names stay put. The
@@ -274,7 +280,7 @@ export const PLEX_DISCOVER: FieldGroup[] = localized(() => [
   },
 ]);
 
-/** plex.* addresses, certificate, and server.trustedProxyCIDRs (Apps › Overview › Away from home). */
+/** App addresses, certificates and playback networks (Apps › Overview › Away from home). */
 export const AWAY: FieldGroup[] = localized(() => [
   {
     id: "address",
@@ -310,7 +316,17 @@ export const AWAY: FieldGroup[] = localized(() => [
   },
   {
     id: "proxy",
-    fields: [],
+    fields: [
+      {
+        key: "homeNetworks",
+        label: t("Home networks"),
+        kind: "list",
+        placeholder: "203.0.113.10, 2001:db8:1::/56, home.example.com",
+        help: t(
+          "Enter your home’s public IP address, exact subnet, or dynamic DNS name. After an address change, playback may count as away until DNS updates.",
+        ),
+      },
+    ],
     more: [
       {
         key: "trustedProxyCIDRs",
@@ -647,6 +663,17 @@ export const TRANSCODE: FieldGroup[] = localized(() => {
             "How far ahead of the viewer Ether prepares video before it pauses the work, in every app (16–600 seconds; Live TV is unaffected). 0 uses the built-in distance: 16 seconds when converting, two minutes otherwise. A larger number survives short network drops but uses more processor, disk and download quota for video that may never be watched.",
           ),
         },
+        {
+          key: "remoteUploadBudgetKbps",
+          label: t("Internet upload speed"),
+          kind: "number",
+          min: 0,
+          step: 1000,
+          unit: "kbps",
+          help: t(
+            "Total upload speed available to remote streams. Leave at 0 to disable the shared upload budget.",
+          ),
+        },
       ],
     },
     {
@@ -737,7 +764,7 @@ export const OPENSUBTITLES: FieldGroup[] = localized(() => [
         label: t("Download a subtitle automatically when playback starts"),
         kind: "bool",
         help: t(
-          "When a viewer's subtitle setting asks for subtitles and none in their language is available, Ether downloads one once the video starts playing. Uses one OpenSubtitles download per title per viewer, so standard accounts may run out sooner.",
+          "When the viewer's settings call for subtitles, Ether looks for each missing preferred language after playback starts. OpenSubtitles downloads count toward the daily quota.",
         ),
       },
     ],

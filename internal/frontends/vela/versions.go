@@ -191,10 +191,11 @@ type versionsProjection struct {
 // with ("" for Auto) and the release it reads now, which moves on a failover.
 // Release carries at least its ID; Media is the session's media when known.
 type activeVersion struct {
-	autoReason frontend.AutoSelectionReason
-	handle     string
-	release    frontend.Release
-	media      frontend.MediaInfo
+	autoReason  frontend.AutoSelectionReason
+	handle      string
+	release     frontend.Release
+	releaseName string
+	media       frontend.MediaInfo
 }
 
 // versionFactFields describe a version's release; an Auto row that is
@@ -401,6 +402,10 @@ func (i *instance) titleVersionsProjection(ctx context.Context, v *frontend.View
 					delete(auto, field)
 				}
 			}
+			delete(auto, "releaseName")
+			if active.releaseName != "" {
+				auto["releaseName"] = active.releaseName
+			}
 		}
 		auto["label"] = label
 	}
@@ -514,6 +519,11 @@ func formatVersionItem(handle string, v frontend.ReleaseVariant) object {
 		"label":        label,
 		"recommended":  v.Auto && !v.Remembered,
 		"availability": string(avail),
+	}
+	if !placeholder {
+		if name := frontend.ReleaseDisplayName(v.Release); name != "" {
+			item["releaseName"] = name
+		}
 	}
 	if v.Remembered {
 		item["remembered"] = true
@@ -938,7 +948,7 @@ func pickListed(listed []frontend.ReleaseVariant, autoIdx int) bool {
 }
 
 func planActiveVersion(plan frontend.PlayPlan) activeVersion {
-	return activeVersion{autoReason: plan.AutoSelectionReason, handle: plan.VersionHandle, release: frontend.Release{ID: plan.ReleaseID}, media: plan.Media}
+	return activeVersion{autoReason: plan.AutoSelectionReason, handle: plan.VersionHandle, release: frontend.Release{ID: plan.ReleaseID}, releaseName: plan.ReleaseName, media: plan.Media}
 }
 
 // pollPlayingRelease reads the release the session's playback reads now and,
@@ -962,7 +972,7 @@ func (i *instance) pollPlayingRelease(ctx context.Context, viewer *frontend.View
 	if err != nil || rel.ID == "" || rel.ID == before.release.ID {
 		return false
 	}
-	next := activeVersion{handle: before.handle, release: rel, media: media}
+	next := activeVersion{handle: before.handle, release: rel, releaseName: frontend.ReleaseDisplayName(rel), media: media}
 	if before.autoReason != "" {
 		next.autoReason = frontend.AutoSourceSelection
 	}
@@ -974,11 +984,12 @@ func (i *instance) pollPlayingRelease(ctx context.Context, viewer *frontend.View
 		return false // a command or another refresh moved the session meanwhile
 	}
 	s.active = next
-	if _, ok := versionPlan["versions"]; !ok {
+	if _, ok := versionPlan["versions"]; ok {
+		applyVersionPlan(s.plan, versionPlan)
+		s.versionsCold = cold
+	} else if next.releaseName == before.releaseName {
 		return false
 	}
-	applyVersionPlan(s.plan, versionPlan)
-	s.versionsCold = cold
 	s.publish("plan")
 	return true
 }

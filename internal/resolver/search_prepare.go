@@ -47,8 +47,10 @@ type searchPreparation struct {
 const earlyCheckLimit = 32
 
 func newSearchPreparation(ctx context.Context, s *Service, req core.ResolveRequest, search core.SearchRequest, profile core.QualityProfile, pin string) *searchPreparation {
+	// The progressive search detaches from the caller's admission context.
+	// Keep cache-only preparation on that context so it cannot search live.
 	return &searchPreparation{ctx: ctx, svc: s, req: req, search: search, profile: profile,
-		disabled:   pin != "" || req.Prefer != "" || s.resolverCfg().OptimisticStart || usesPluginRanking(profile),
+		disabled:   core.CachedIndexerSearch(ctx) || pin != "" || req.Prefer != "" || s.resolverCfg().OptimisticStart || usesPluginRanking(profile),
 		byID:       map[string]*candidateCheck{},
 		byIdentity: map[string]*candidateCheck{},
 		identities: map[string]bool{},

@@ -1,7 +1,7 @@
 import { SubtabNav } from "../../components/layout";
 import { Button, SettingsSection, buttonVariants, toast } from "@braedonsaunders/appkit-ui";
-import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useApp } from "../../app-context";
 import { ConfigSection } from "../../components/ConfigSection";
 import { DomainPage, useRouteTab } from "../../components/layout";
@@ -144,6 +144,19 @@ const MAINTENANCE_TABS = localized(
 
 function UpdatesTab() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const [params, setParams] = useSearchParams();
+  const openAvailableNotes = params.get("notes") === "available";
+  const closeAvailableNotes = useCallback(() => {
+    setParams(
+      (prev) => {
+        if (!prev.has("notes")) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete("notes");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setParams]);
   const cannotCheck = buildCannotCheckUpdates(status);
   const groups = cannotCheck
     ? S.UPDATES.map((group) => ({
@@ -166,7 +179,13 @@ function UpdatesTab() {
       endpoint="updates"
       groups={groups}
       label={t("Updates")}
-      before={() => <UpdatesStatus onStatus={setStatus} />}
+      before={() => (
+        <UpdatesStatus
+          onStatus={setStatus}
+          openAvailableNotes={openAvailableNotes}
+          onCloseAvailableNotes={closeAvailableNotes}
+        />
+      )}
     />
   );
 }

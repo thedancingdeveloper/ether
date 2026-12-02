@@ -140,7 +140,7 @@ func (f *frontDoor) bind(server config.Server, envPort bool) error {
 	if err != nil {
 		return err
 	}
-	cidrs, remote := server.TrustedProxyCIDRs, server.AllowRemoteConsole
+	cidrs, remote := server.EffectiveTrustedProxyCIDRs(), server.AllowRemoteConsole
 	f.setProxies(func() []string { return cidrs })
 	f.setRemote(func() bool { return remote })
 	f.serve(ln)
@@ -160,7 +160,7 @@ func (f *frontDoor) serve(ln net.Listener) {
 		return nil // no certificates until a server is ready
 	})
 	f.srv = &http.Server{
-		Handler:           f.gate,
+		Handler:           readClosingPOSTBody(f.gate),
 		ConnContext:       sockerr.WithConn,
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       120 * time.Second,
@@ -312,7 +312,7 @@ func (f *frontDoor) reconcileConsole(server config.Server) {
 		errLog = slog.Default()
 	}
 	srv := &http.Server{
-		Handler:           gate,
+		Handler:           readClosingPOSTBody(gate),
 		ConnContext:       sockerr.WithConn,
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       120 * time.Second,

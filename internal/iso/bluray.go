@@ -42,6 +42,8 @@ type MainFeaturePlaylist struct {
 // Failures parsing individual playlists are non-fatal — we skip them and
 // keep evaluating the rest, mirroring how every Blu-ray player tolerates
 // malformed entries in BDMV/PLAYLIST/.
+// If the cumulative parse budget is exhausted, returns the best playlist
+// found so far.
 func ResolveMainFeature(ctx context.Context, rs io.ReadSeeker, files []isoFileEntry, progress func(done, total int)) *MainFeaturePlaylist {
 	// Build per-clip indexes. M2TS streams live at BDMV/STREAM/<NNNNN>.M2TS
 	// and carry the 2D version (or the only version on a 2D disc). SSIF
@@ -55,6 +57,9 @@ func ResolveMainFeature(ctx context.Context, rs io.ReadSeeker, files []isoFileEn
 	ssifByClip := make(map[string]isoFileEntry)
 	var playlistEntries []isoFileEntry
 	for _, f := range files {
+		if ctx.Err() != nil {
+			return nil
+		}
 		up := strings.ToUpper(f.path)
 		switch {
 		case strings.HasPrefix(up, "BDMV/PLAYLIST/") && strings.HasSuffix(up, ".MPLS"):
@@ -75,8 +80,27 @@ func ResolveMainFeature(ctx context.Context, rs io.ReadSeeker, files []isoFileEn
 		return nil
 	}
 
-	// Deterministic order: shorter filenames (and lexicographic ties) win
-	// the tie-break later.
+	byLBA := make(map[uint32]int)
+	unique := playlistEntries[:0]
+	for _, pe := range playlistEntries {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if pe.size > 0 && len(pe.extents) == 1 && pe.extents[0].length == pe.size {
+			lba := pe.extents[0].lba
+			// Aliases start at the same MPLS header. Keep the longest
+			// view so a truncated alias cannot hide a complete playlist.
+			if i, duplicate := byLBA[lba]; duplicate {
+				if old := unique[i]; pe.size > old.size || (pe.size == old.size && pe.path < old.path) {
+					unique[i] = pe
+				}
+				continue
+			}
+			byLBA[lba] = len(unique)
+		}
+		unique = append(unique, pe)
+	}
+	playlistEntries = unique
 	sort.Slice(playlistEntries, func(i, j int) bool {
 		return playlistEntries[i].path < playlistEntries[j].path
 	})
@@ -88,10 +112,21 @@ func ResolveMainFeature(ctx context.Context, rs io.ReadSeeker, files []isoFileEn
 	// BDMV/PLAYLIST/, so coalescing their reads lets the reader prefetch
 	// across the whole directory at once instead of re-fetching overlapping
 	// segments once per file. See readPlaylistsCoalesced.
-	playlistData := readPlaylistsCoalesced(rs, playlistEntries)
+	playlistData := readPlaylistsCoalesced(ctx, rs, playlistEntries)
 
 	var best *MainFeaturePlaylist
+	parseBytesLeft := maxPlaylistCopyBytes
 	for idx, pe := range playlistEntries {
+		if ctx.Err() != nil {
+			return nil
+		}
+		data := playlistData[pe.path]
+		// Borrowed slices can overlap. Charge each parse independently,
+		// including malformed playlists.
+		if len(data) > parseBytesLeft {
+			break
+		}
+		parseBytesLeft -= len(data)
 		// Report progress per playlist examined — the granular signal that
 		// keeps the queue item's bar moving during BD analysis. Network I/O
 		// is now front-loaded into readPlaylistsCoalesced, so this loop only
@@ -99,8 +134,10 @@ func ResolveMainFeature(ctx context.Context, rs io.ReadSeeker, files []isoFileEn
 		if progress != nil {
 			progress(idx+1, len(playlistEntries))
 		}
-		data, ok := playlistData[pe.path]
-		if !ok {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if len(data) == 0 {
 			continue
 		}
 		pl, err := ParseMPLS(data)
@@ -111,9 +148,9 @@ func ResolveMainFeature(ctx context.Context, rs io.ReadSeeker, files []isoFileEn
 		// Resolve every PlayItem against one source family. Do not mix M2TS
 		// and SSIF within one virtual file: Plex accepts the resulting stream
 		// list but can fail once byte ranges and timestamps cross families.
-		resolved, ok := resolvePlaylistStreams(pl, m2tsByClip, "m2ts")
-		if !ok {
-			resolved, ok = resolvePlaylistStreams(pl, ssifByClip, "ssif")
+		resolved, ok := resolvePlaylistStreams(ctx, pl, m2tsByClip, "m2ts")
+		if !ok && ctx.Err() == nil {
+			resolved, ok = resolvePlaylistStreams(ctx, pl, ssifByClip, "ssif")
 		}
 		if !ok {
 			continue
@@ -142,6 +179,9 @@ func ResolveMainFeature(ctx context.Context, rs io.ReadSeeker, files []isoFileEn
 			best = cand
 		}
 	}
+	if ctx.Err() != nil {
+		return nil
+	}
 	if best != nil {
 		slog.InfoContext(ctx, "Blu-ray main feature playlist resolved",
 			"playlist", best.PlaylistName,
@@ -167,23 +207,23 @@ type resolvedPlaylistStreams struct {
 // resolvePlaylistStreams resolves a playlist only if every PlayItem exists in
 // one source family. It preserves playlist order, including legitimate repeats,
 // while deduping only the scoring metrics.
-func resolvePlaylistStreams(pl *MPLSPlayList, byClip map[string]isoFileEntry, sourceKind string) (resolvedPlaylistStreams, bool) {
+func resolvePlaylistStreams(ctx context.Context, pl *MPLSPlayList, byClip map[string]isoFileEntry, sourceKind string) (resolvedPlaylistStreams, bool) {
 	if len(pl.PlayItems) == 0 || len(byClip) == 0 {
 		return resolvedPlaylistStreams{}, false
 	}
-	out := resolvedPlaylistStreams{
-		sourceKind: sourceKind,
-		streams:    make([]isoFileEntry, 0, len(pl.PlayItems)),
-		inTimes:    make([]int64, 0, len(pl.PlayItems)),
-		durations:  make([]int64, 0, len(pl.PlayItems)),
-	}
-	seenClips := make(map[string]struct{}, len(pl.PlayItems))
+	out := resolvedPlaylistStreams{sourceKind: sourceKind}
+	seenClips := make(map[string]struct{})
+	extentsLeft := MaxPlaybackExtents
 	for _, it := range pl.PlayItems {
-		name := strings.ToUpper(it.ClipName)
-		entry, ok := byClip[name]
-		if !ok {
+		if ctx.Err() != nil {
 			return resolvedPlaylistStreams{}, false
 		}
+		name := strings.ToUpper(it.ClipName)
+		entry, ok := byClip[name]
+		if !ok || len(entry.extents) > extentsLeft {
+			return resolvedPlaylistStreams{}, false
+		}
+		extentsLeft -= len(entry.extents)
 		out.streams = append(out.streams, entry)
 		var dur int64
 		if it.OutTime > it.InTime {
@@ -236,26 +276,25 @@ const (
 	maxPlaylistBytes     = 1 << 20
 	maxPlaylists         = 4096
 	maxPlaylistReadBytes = 128 << 20 // all runs together
+	maxPlaylistCopyBytes = 64 << 20  // multi-extent reconstructions
 )
 
-// byteRun is one contiguous span of disc bytes read in a single pass. buf is
-// the span's bytes once read, or nil if the read failed (callers skip any
-// playlist whose extents fall in a failed run).
+// byteRun is one contiguous span of disc bytes read in a single pass. buf holds
+// the span's bytes after a successful read.
 type byteRun struct {
 	start int64 // inclusive byte offset
 	end   int64 // exclusive byte offset
 	buf   []byte
 }
 
-// findRun returns the run fully containing [off, end), or nil. Every extent
-// passed to readPlaylistsCoalesced is contained in exactly one run by
-// construction, so this only returns nil when the matching run's read failed
-// (buf == nil) — which the caller treats the same as "not found".
+// findRun returns the first readable run fully containing [off, end), or nil.
+// Runs are ordered by start and have strictly increasing ends. The first run
+// reaching end is the only candidate needed: any later run starts at least
+// as far into the image.
 func findRun(runs []byteRun, off, end int64) *byteRun {
-	for i := range runs {
-		if runs[i].buf != nil && runs[i].start <= off && end <= runs[i].end {
-			return &runs[i]
-		}
+	i := sort.Search(len(runs), func(i int) bool { return runs[i].end >= end })
+	if i < len(runs) && runs[i].start <= off {
+		return &runs[i]
 	}
 	return nil
 }
@@ -269,7 +308,7 @@ func findRun(runs []byteRun, off, end int64) *byteRun {
 // Reconstruction is byte-identical to readISOFile: each entry's extents are
 // concatenated in disc order, taking each extent's bytes from the run buffer
 // that covers it.
-func readPlaylistsCoalesced(rs io.ReadSeeker, entries []isoFileEntry) map[string][]byte {
+func readPlaylistsCoalesced(ctx context.Context, rs io.ReadSeeker, entries []isoFileEntry) map[string][]byte {
 	// Flatten all non-empty extents and sort by disc offset so we can group
 	// neighbours into runs.
 	type flatExtent struct {
@@ -279,6 +318,9 @@ func readPlaylistsCoalesced(rs io.ReadSeeker, entries []isoFileEntry) map[string
 	var exts []flatExtent
 	for _, e := range entries {
 		for _, x := range e.extents {
+			if ctx.Err() != nil {
+				return nil
+			}
 			if x.length == 0 || x.length > maxPlaylistBytes {
 				continue // an oversized extent leaves its entry unread
 			}
@@ -299,6 +341,9 @@ func readPlaylistsCoalesced(rs io.ReadSeeker, entries []isoFileEntry) map[string
 	var runs []byteRun
 	cur := byteRun{start: exts[0].offset, end: exts[0].offset + exts[0].length}
 	for _, x := range exts[1:] {
+		if ctx.Err() != nil {
+			return nil
+		}
 		xEnd := x.offset + x.length
 		if x.offset-cur.end > playlistRunGapThreshold || xEnd-cur.start > playlistRunSizeCeiling {
 			runs = append(runs, cur)
@@ -311,32 +356,69 @@ func readPlaylistsCoalesced(rs io.ReadSeeker, entries []isoFileEntry) map[string
 	}
 	runs = append(runs, cur)
 
-	// One Seek + one ReadFull per run. A failed run keeps buf == nil, as does
-	// every run past the total budget.
+	// One Seek + one ReadFull per run within the budget. Compact successful
+	// runs in place. A run ending inside an earlier readable run is fully
+	// covered by it, so keeping only increasing ends enables binary search
+	// even when a split at the size ceiling creates overlapping runs.
+	readable := runs[:0]
 	var total int64
 	for i := range runs {
-		r := &runs[i]
+		if ctx.Err() != nil {
+			return nil
+		}
+		r := runs[i]
 		if total += r.end - r.start; total > maxPlaylistReadBytes {
 			break
 		}
 		if _, err := rs.Seek(r.start, io.SeekStart); err != nil {
 			continue
 		}
+		if ctx.Err() != nil {
+			return nil
+		}
 		buf := make([]byte, r.end-r.start)
 		if _, err := io.ReadFull(rs, buf); err != nil {
 			continue
 		}
-		r.buf = buf
+		if len(readable) == 0 || readable[len(readable)-1].end < r.end {
+			r.buf = buf
+			readable = append(readable, r)
+		}
 	}
 
-	// Reconstruct each entry from the run buffers, preserving extent order.
+	return reconstructPlaylists(ctx, readable, entries, maxPlaylistCopyBytes)
+}
+
+// reconstructPlaylists borrows immutable single-extent slices. Fragmented
+// playlists need their own contiguous copies, charged before allocation.
+func reconstructPlaylists(ctx context.Context, runs []byteRun, entries []isoFileEntry, copyBytesLeft uint64) map[string][]byte {
 	out := make(map[string][]byte, len(entries))
 	for _, e := range entries {
-		data := make([]byte, 0, e.size)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if e.size == 0 || e.size > maxPlaylistBytes || len(e.extents) == 0 {
+			continue
+		}
+		var data []byte
+		if len(e.extents) > 1 {
+			if e.size > copyBytesLeft {
+				continue
+			}
+			copyBytesLeft -= e.size
+			data = make([]byte, 0, e.size)
+		}
 		ok := true
 		for _, x := range e.extents {
+			if ctx.Err() != nil {
+				return nil
+			}
 			if x.length == 0 {
 				continue
+			}
+			if x.length > e.size-uint64(len(data)) {
+				ok = false
+				break
 			}
 			off := int64(x.lba) * iso9660SectorSize
 			length := int64(x.length)
@@ -347,13 +429,13 @@ func readPlaylistsCoalesced(rs io.ReadSeeker, entries []isoFileEntry) map[string
 			}
 			lo := off - r.start
 			hi := lo + length
-			if lo < 0 || hi > int64(len(r.buf)) {
-				ok = false
-				break
+			if data == nil {
+				data = r.buf[lo:hi:hi]
+			} else {
+				data = append(data, r.buf[lo:hi]...)
 			}
-			data = append(data, r.buf[lo:hi]...)
 		}
-		if ok && len(data) > 0 {
+		if ok && uint64(len(data)) == e.size {
 			out[e.path] = data
 		}
 	}

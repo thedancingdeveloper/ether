@@ -165,7 +165,7 @@ func (i *instance) catchUpPlaybackInfo(w http.ResponseWriter, r *http.Request, v
 	}
 	info, err := frontend.OpenLibraryCatchUp(r.Context(), live, archive, viewer, req, caps, session, time.Duration(startTicks)*100)
 	if err != nil {
-		i.liveTuneError(w, err)
+		i.liveTuneError(w, r, err)
 		return
 	}
 	query := url.Values{"StartTimeTicks": {strconv.FormatInt(info.Origin.Nanoseconds()/100, 10)}}

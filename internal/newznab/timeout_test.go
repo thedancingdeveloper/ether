@@ -52,8 +52,8 @@ func TestRequestTimeoutResolution(t *testing.T) {
 			if got := c.requestTimeout(); got != tc.want {
 				t.Fatalf("requestTimeout() = %s, want %s", got, tc.want)
 			}
-			if tc.opts.HTTPClient == nil && c.http.Timeout != tc.want {
-				t.Fatalf("c.http.Timeout = %s, want %s", c.http.Timeout, tc.want)
+			if tc.opts.HTTPClient == nil && c.guarded.Timeout != tc.want {
+				t.Fatalf("c.guarded.Timeout = %s, want %s", c.guarded.Timeout, tc.want)
 			}
 		})
 	}

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { RowPage } from "../lib/pages";
-import { calls, renderApp } from "./harness";
+import type { PageDoc, PagePreview, PageRow, RowPage, SourcesDoc } from "../lib/pages";
+import { calls, renderApp, settleUi } from "./harness";
 
 const WAIT = { timeout: 4000 };
 
@@ -193,4 +193,138 @@ describe("Recommendations designer", () => {
       "true",
     );
   });
+});
+
+function automaticHome(
+  kind: string,
+  hubId: string,
+  title: string,
+  viewer?: number,
+  rows: PageRow[] = [],
+) {
+  return renderApp(
+    viewer ? `/recommendations?editing=${viewer}` : "/recommendations",
+    {},
+    (fake) => {
+      const fetch = fake.fetch;
+      fake.fetch = async (input, init) => {
+        const response = await fetch(input, init);
+        const path = String(input);
+        if (path.endsWith("/pages/home") && (!init?.method || init.method === "GET")) {
+          const doc = (await response.json()) as PageDoc;
+          return Response.json({ ...doc, page: { ...doc.page, rows, variants: [] } });
+        }
+        if (path.endsWith("/pages/home/sources")) {
+          const doc = (await response.json()) as SourcesDoc;
+          return Response.json({
+            ...doc,
+            sources: [
+              {
+                kind,
+                title,
+                description: "",
+                group: "new",
+                available: true,
+                used: 0,
+                libraries: [],
+                look: {},
+                personal: false,
+              },
+            ],
+          });
+        }
+        if (!path.endsWith("/pages/home/preview")) return response;
+        const { page } = lastPreview(fake);
+        const row = page?.rows.find(
+          (r) =>
+            r.source.kind === kind &&
+            (r.placement.audience.mode === "everyone" ||
+              (viewer !== undefined && r.placement.audience.viewers?.includes(viewer))),
+        );
+        const placement =
+          page?.variants?.find((v) => v.viewer === viewer)?.rows.find((o) => o.row === row?.id)
+            ?.placement ?? row?.placement;
+        const preview = (await response.json()) as PagePreview;
+        return Response.json({
+          ...preview,
+          picks: [],
+          notShown: [],
+          rows:
+            placement?.mode === "hide"
+              ? []
+              : [
+                  {
+                    hubId,
+                    kind,
+                    title,
+                    rowId: row?.id,
+                    look: {},
+                    present: {},
+                    items: [],
+                    personal: false,
+                  },
+                ],
+        });
+      };
+    },
+  );
+}
+
+async function saveHome(fake: Parameters<typeof calls>[0]): Promise<RowPage> {
+  fireEvent.click(screen.getByRole("button", { name: /Save page/ }));
+  await waitFor(() => expect(calls(fake, "PUT", "/pages/home")).toHaveLength(1), WAIT);
+  return calls(fake, "PUT", "/pages/home")[0]!.body as RowPage;
+}
+
+it("saves a re-added automatic row using the hidden row's ID", async () => {
+  const title = "Newly available movies";
+  const kind = "newly-available-movies";
+  const { fake } = automaticHome(kind, "availability.movies", title);
+  fireEvent.click(await screen.findByLabelText(`Edit ${title}`, {}, WAIT));
+  const drawer = screen.getByRole("dialog");
+  fireEvent.click(within(drawer).getByRole("button", { name: "Remove from page" }));
+  await waitFor(() => expect(lastPreview(fake).page?.rows[0]?.placement.mode).toBe("hide"), WAIT);
+  const hidden = lastPreview(fake).page!.rows[0]!;
+  await settleUi(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(screen.getByLabelText("Add a row at position 1"));
+  fireEvent.click(await screen.findByRole("button", { name: title }, WAIT));
+  fireEvent.click(screen.getByRole("button", { name: "Add to page" }));
+  await settleUi(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  const saved = await saveHome(fake);
+  expect(saved.rows).toHaveLength(1);
+  expect(saved.rows[0]).toMatchObject({
+    id: hidden.id,
+    source: { kind },
+    placement: { mode: "pinned" },
+  });
+});
+
+it("saves a viewer's automatic Watchlist change without adding a row for another viewer", async () => {
+  const other: PageRow = {
+    id: "rwatchlst",
+    source: { kind: "watchlist" },
+    scope: {},
+    look: {},
+    placement: { mode: "show", audience: { mode: "only", viewers: [1] } },
+  };
+  const { fake } = automaticHome("watchlist", "watchlist.saved", "Watchlist", 2, [other]);
+  fireEvent.click(await screen.findByLabelText("Hide Watchlist", {}, WAIT));
+
+  const saved = await saveHome(fake);
+  expect(saved.rows).toHaveLength(2);
+  expect(saved.rows[0]).toEqual(other);
+  const base = saved.rows[1]!;
+  const audience = { mode: "only", viewers: [2] };
+  expect(base).toMatchObject({
+    source: { kind: "watchlist" },
+    placement: { mode: "auto", audience },
+  });
+  expect(saved.variants).toEqual([
+    expect.objectContaining({
+      viewer: 2,
+      rows: [expect.objectContaining({ row: base.id, placement: { mode: "hide", audience } })],
+    }),
+  ]);
 });

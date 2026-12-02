@@ -217,6 +217,7 @@ export interface KindField {
   indexed?: boolean;
   enum?: string[];
   values?: string[];
+  rules?: boolean;
 }
 export interface MediaKind {
   key: string;

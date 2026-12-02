@@ -826,6 +826,10 @@ func searchRequestFor(t *core.Title) core.SearchRequest {
 		}
 		req := core.SearchRequest{Type: core.TypeEpisode, IDs: t.ShowIDs, EpisodeSource: t.EpisodeOrder.Source, Title: title, OriginalTitle: t.ShowOriginalTitle, EnglishTitle: t.ShowEnglishTitle, Year: t.ShowYear, Season: t.Season, Episode: t.Episode, EpisodeTitle: t.Title,
 			AbsoluteEpisode: t.AbsoluteEpisode, Anime: t.IsAnime(), AlternativeTitles: t.ShowAlternativeTitles, Released: cmp.Or(t.EpisodeAirDate, t.Released)}
+		// Some MY5 releases of Surgeons omit "or Death" from the series title (#961).
+		if req.Season > 0 && req.Episode > 0 && (req.IDs.TVDB == 437453 || (req.IDs.TVDB == 0 && req.IDs.TMDB == 231082)) {
+			req.AlternativeTitles = append([]string{"Surgeons A Matter of Life"}, req.AlternativeTitles...)
+		}
 		if t.ManualType == "episode" || t.AttachedSource {
 			req.AttachedKey = t.Key
 		}
@@ -2052,19 +2056,21 @@ func novelReleases(existing, incoming []core.Release) []core.Release {
 func (s *Service) searchCached(ctx context.Context, req core.SearchRequest, fresh bool) (results []core.Release, cached bool, err error) {
 	key := searchCacheKey(req)
 	ls, _ := ctx.Value(liveSearchContextKey{}).(*liveSearch)
+	speculative := core.SpeculativeIndexerWork(ctx)
+	var mark refillMark
 	// A detail search starts before playback preparation. Join it rather
 	// than spending a second set of indexer requests for the same title.
 	if !fresh && ctx.Value(refillSearchContextKey{}) == nil {
 		s.bgMu.Lock()
 		refill := s.refills[key]
-		mark := s.refillRetryAfter[key]
+		mark = s.refillRetryAfter[key]
 		s.bgMu.Unlock()
 		if refill.done != nil {
 			// Source preparation can use live candidates from the refill.
 			// Keep the same bound on waiting before starting its own search.
 			var bound <-chan time.Time
 			var early *searchPreparation
-			if !core.SpeculativeIndexerWork(ctx) {
+			if !speculative {
 				t := time.NewTimer(playStartDeadline)
 				defer t.Stop()
 				bound = t.C
@@ -2074,20 +2080,11 @@ func (s *Service) searchCached(ctx context.Context, req core.SearchRequest, fres
 			if err != nil || len(results) > 0 {
 				return results, false, err
 			}
-			if complete {
-				if results, ok := s.peekSearchCacheFor(req); ok {
-					return results, true, nil
-				}
-				// A failed detail discovery is not a reason for speculative
-				// playback preparation to immediately spend the quota again.
-				if core.SpeculativeIndexerWork(ctx) {
-					return nil, false, core.ErrBudgetExhausted
-				}
+			if complete && speculative {
+				s.bgMu.Lock()
+				mark = s.refillRetryAfter[key]
+				s.bgMu.Unlock()
 			}
-		} else if core.SpeculativeIndexerWork(ctx) && mark.missed && s.now().Before(mark.until) {
-			// Discovery for this title found nothing this cooloff: speculative
-			// playback preparation does not spend the quota asking again.
-			return nil, false, core.ErrBudgetExhausted
 		}
 	}
 	s.mu.RLock()
@@ -2100,11 +2097,18 @@ func (s *Service) searchCached(ctx context.Context, req core.SearchRequest, fres
 		}
 		return cachedRes, true, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if speculative && mark.emptyFor != nil && s.now().Before(mark.until) &&
+		(searchCacheEntry{req: *mark.emptyFor}).serves(req) {
+		return nil, false, errRecentEmptyRefill
+	}
 	if s.speculativeBudgetPaused(ctx) {
 		if ls != nil {
 			s.finishLiveSearch(ls, nil)
 		}
-		return nil, false, core.ErrBudgetExhausted
+		return nil, false, errSpeculativePaused
 	}
 	coverage := core.SearchCoverageFrom(ctx)
 	if coverage == nil {

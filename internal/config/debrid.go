@@ -43,6 +43,8 @@ type DebridProvider struct {
 	APIKey   string `json:"apiKey"`
 	Priority int    `json:"priority"` // lower is tried first
 	Enabled  bool   `json:"enabled"`
+	// ThroughputMbps overrides estimated account capacity (0 measures it).
+	ThroughputMbps uint `json:"throughputMbps,omitempty"`
 }
 
 // EnabledProviders reports whether any provider is enabled with a key.

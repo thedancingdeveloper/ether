@@ -816,14 +816,14 @@ func TestBackgroundUsenetCheckSharedVerdictsAndAllowance(t *testing.T) {
 	// 9. Verify TTLs: after 16 min positive verdict expires while negative (30m)
 	// stays cached; after 31 min negative expires too.
 	now = now.Add(16 * time.Minute)
-	if _, ok := kr.PeekUsenetCheck(core.SourceQuery{Kind: "usenet_check", NZBURL: goodURL}); ok {
+	if _, ok := kr.PeekUsenetCheck("p.music", core.SourceQuery{Kind: "usenet_check", NZBURL: goodURL}); ok {
 		t.Fatal("positive verdict should expire after 15 min")
 	}
-	if cand, ok := kr.PeekUsenetCheck(core.SourceQuery{Kind: "usenet_check", NZBURL: badURL}); !ok || cand.UsenetCheck.Available {
+	if cand, ok := kr.PeekUsenetCheck("p.music", core.SourceQuery{Kind: "usenet_check", NZBURL: badURL}); !ok || cand.UsenetCheck.Available {
 		t.Fatalf("negative verdict should remain cached at 16 min: ok=%v cand=%+v", ok, cand)
 	}
 	now = now.Add(15 * time.Minute)
-	if _, ok := kr.PeekUsenetCheck(core.SourceQuery{Kind: "usenet_check", NZBURL: badURL}); ok {
+	if _, ok := kr.PeekUsenetCheck("p.music", core.SourceQuery{Kind: "usenet_check", NZBURL: badURL}); ok {
 		t.Fatal("negative verdict should expire after 30 min")
 	}
 }

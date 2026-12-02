@@ -2,10 +2,13 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"net/http"
+
+	"github.com/braedonsaunders/ether/internal/veladist"
 )
 
 // VelaWordmark is the response returned when an owner uploads a Vela wordmark image.
@@ -87,6 +90,34 @@ func (h *Handler) velaRoutes(api func(string, http.HandlerFunc)) {
 			writeJSON(w, 200, m.Status())
 		})
 	}
+	api("POST /api/vela/notes", func(w http.ResponseWriter, r *http.Request) {
+		if !h.isOwner(r, tokenFromRequest(r)) {
+			writeError(w, 403, "forbidden", "owner sign-in required")
+			return
+		}
+		m := h.deps.Vela
+		if m == nil {
+			writeError(w, 503, "unavailable", "Vela distribution unavailable")
+			return
+		}
+		var body struct {
+			Version string `json:"version"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+			return
+		}
+		notes, err := m.Notes(r.Context(), body.Version)
+		if errors.Is(err, veladist.ErrNotesNotFound) {
+			writeError(w, http.StatusNotFound, "release_not_found", "release notes not found for this version")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "notes_failed", "could not load release notes")
+			return
+		}
+		writeJSON(w, 200, notes)
+	})
 	api("POST /api/frontends/vela/wordmark", h.handleVelaWordmark)
 	api("POST /api/frontends/vela/icon", h.handleVelaIcon)
 }

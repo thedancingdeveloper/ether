@@ -865,10 +865,10 @@
   },
   {
     "kind": "rowSource",
-    "id": "newly-available",
+    "id": "newly-available-movies",
     "owner": "builtin",
     "label": {
-      "source": "Newly Available"
+      "source": "Newly available movies"
     },
     "hint": {
       "source": "Titles that just became playable here."
@@ -876,8 +876,26 @@
     "group": "new",
     "order": 490,
     "meta": {
-      "hubId": "newly-available",
-      "rowKind": "newly-available",
+      "hubId": "newly-available-movies",
+      "rowKind": "newly-available-movies",
+      "source": "engine"
+    }
+  },
+  {
+    "kind": "rowSource",
+    "id": "newly-available-episodes",
+    "owner": "builtin",
+    "label": {
+      "source": "Newly available episodes"
+    },
+    "hint": {
+      "source": "Titles that just became playable here."
+    },
+    "group": "new",
+    "order": 500,
+    "meta": {
+      "hubId": "newly-available-episodes",
+      "rowKind": "newly-available-episodes",
       "source": "engine"
     }
   },
@@ -892,7 +910,7 @@
       "source": "Favourites the viewer hasn't returned to in a long while."
     },
     "group": "foryou",
-    "order": 500,
+    "order": 510,
     "meta": {
       "hubId": "rediscover",
       "rowKind": "rediscover",
@@ -910,7 +928,7 @@
       "source": "The viewer's year in titles."
     },
     "group": "foryou",
-    "order": 510,
+    "order": 520,
     "meta": {
       "hubId": "year-in-review",
       "rowKind": "year-in-review",
@@ -928,7 +946,7 @@
       "source": "One of your collections."
     },
     "group": "collections",
-    "order": 520,
+    "order": 530,
     "meta": {
       "hubId": "collection",
       "rowKind": "collection",
@@ -946,7 +964,7 @@
       "source": "Show collections as clickable cards."
     },
     "group": "collections",
-    "order": 530,
+    "order": 540,
     "meta": {
       "hubId": "collection-cards",
       "rowKind": "collection-cards",
@@ -964,7 +982,7 @@
       "source": "A row a plugin draws in Vela (Sports Tonight). Only in Vela."
     },
     "group": "plugins",
-    "order": 540,
+    "order": 550,
     "meta": {
       "hubId": "surface",
       "rowKind": "surface",
@@ -982,7 +1000,7 @@
       "source": "A shelf this library's plugin declares."
     },
     "group": "plugins",
-    "order": 550,
+    "order": 560,
     "meta": {
       "hubId": "shelf",
       "rowKind": "shelf",
@@ -1000,7 +1018,7 @@
       "source": "The library's playlists."
     },
     "group": "keep",
-    "order": 560,
+    "order": 570,
     "meta": {
       "hubId": "library-playlists",
       "rowKind": "library-playlists",

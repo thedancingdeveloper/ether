@@ -416,6 +416,7 @@ func ApplyClientRulesForTitle(q config.Quality, caps core.ClientCaps, user *core
 func applyRuleLimits(caps core.ClientCaps, eff *ruleEffect) core.ClientCaps {
 	l := eff.limits
 	caps.QualityRuleMaxHeight = l.maxHeight
+	caps.QualityRuleMaxBitrateKbps = l.maxBitrateKbps
 	if l.maxHeight > 0 && (caps.MaxHeight == 0 || l.maxHeight < caps.MaxHeight) {
 		caps.MaxHeight = l.maxHeight
 		caps.MaxHeightSource = fmt.Sprintf("quality rule (max %dp)", l.maxHeight)

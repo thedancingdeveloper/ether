@@ -125,6 +125,11 @@ func TestForeignSubtitleDownloadRequiresBoundSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The public-host rule is for linked add-ons.
+	rec.SourceKind, rec.SourceURL = "url", server.URL
+	if err := e.m.store.upsert(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
 	token, _ := e.m.MintSubtitlePick(rec.ID, "title", "sub")
 	if _, err = e.m.FetchPickedSubtitle(ctx, rec.ID, "title", "sub", token, server.URL); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("unbound URL authorized: %v", err)
@@ -140,5 +145,33 @@ func TestForeignSubtitleDownloadRequiresBoundSelection(t *testing.T) {
 	}
 	if _, err = e.m.FetchPickedSubtitle(ctx, rec.ID, "title", "sub", token, server.URL); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("pick reused: %v", err)
+	}
+}
+
+func TestSubtitleNetworkPolicyForNativeStremioPlugin(t *testing.T) {
+	ctx := context.Background()
+	e := newTestEnv(t)
+	var manifest Manifest
+	if err := json.Unmarshal(helloManifest("1.0.0"), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.Ether.Stremio = true
+	manifest.Ether.Capabilities = []Capability{CapSubtitles}
+	manifest.Ether.Permissions.Network = nil
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := Record{ID: manifest.ID, Name: manifest.Name, Version: manifest.Version, Kind: string(manifest.Ether.Kind), Manifest: manifest, ManifestRaw: raw, Enabled: true}
+	if err := e.m.store.upsert(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+	const destination = "https://subtitles.example/selected.srt"
+	token, err := e.m.MintSubtitleURLPick(rec.ID, "title", "sub", destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.FetchPickedSubtitle(ctx, rec.ID, "title", "sub", token, destination); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("expected host permission denial, got %v", err)
 	}
 }

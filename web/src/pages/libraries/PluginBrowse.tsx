@@ -58,6 +58,9 @@ export function PluginBrowse({
     for (const f of kind?.browse.facets ?? []) out[f] = params.get(`facet.${f}`) ?? "";
     return out;
   }, [params, kind]);
+  const visibleFacets = (kind?.browse.facets ?? []).filter(
+    (key) => kind?.fields?.find((field) => field.key === key)?.rules !== false,
+  );
   const [extraPages, setExtraPages] = useState<{ key: string; items: KindItem[]; cursor: string }>({
     key: "",
     items: [],
@@ -125,7 +128,7 @@ export function PluginBrowse({
 
   const sorts = (kind?.browse.sorts?.length ? kind.browse.sorts : ["title"]).map((s) => ({
     value: s,
-    label: SORT_LABELS[s]?.() ?? s,
+    label: SORT_LABELS[s]?.() ?? kind?.fields?.find((f) => `field:${f.key}` === s)?.label ?? s,
   }));
 
   return (
@@ -205,7 +208,7 @@ export function PluginBrowse({
                 />
               </label>
             ) : null}
-            {(kind?.browse.facets ?? []).map((field) => (
+            {visibleFacets.map((field) => (
               <FacetPicker
                 key={field}
                 library={library}

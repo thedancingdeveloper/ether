@@ -55,6 +55,7 @@ type DirectStream struct {
 }
 
 type session struct {
+	sweepEvidence       *sweepProbeEvidence
 	archiveInput        bool // staged relay grants have a finite upstream
 	catchUp             *catchUpSession
 	outputProvider      *providerChange // direct DASH or HTTP input
@@ -480,8 +481,9 @@ func (s *Service) TuneWithSession(ctx context.Context, u *core.User, channelID s
 		u = confirmed
 	}
 	if caps.Remote && s.o.RemoteUploadCap != nil {
-		if limit, fromBudget := s.o.RemoteUploadCap(ctx, attemptID, true, true, caps.MaxBitrateKbps, 0); fromBudget && limit > 0 && (caps.MaxBitrateKbps == 0 || limit < caps.MaxBitrateKbps) {
+		if limit, fromBudget := s.o.RemoteUploadCap(ctx, attemptID, caps, true, caps.MaxBitrateKbps, 0); fromBudget && limit > 0 && (caps.MaxBitrateKbps == 0 || limit < caps.MaxBitrateKbps) {
 			caps.MaxBitrateKbps = limit
+			caps.UploadBudgetCapKbps = limit
 		}
 	}
 	ctx, policy, err := s.withPolicy(ctx, u)
@@ -788,8 +790,9 @@ func (s *Service) TuneDirectStream(ctx context.Context, u *core.User, ds DirectS
 		}
 	}
 	if caps.Remote && s.o.RemoteUploadCap != nil {
-		if limit, fromBudget := s.o.RemoteUploadCap(ctx, attemptID, true, true, caps.MaxBitrateKbps, 0); fromBudget && limit > 0 && (caps.MaxBitrateKbps == 0 || limit < caps.MaxBitrateKbps) {
+		if limit, fromBudget := s.o.RemoteUploadCap(ctx, attemptID, caps, true, caps.MaxBitrateKbps, 0); fromBudget && limit > 0 && (caps.MaxBitrateKbps == 0 || limit < caps.MaxBitrateKbps) {
 			caps.MaxBitrateKbps = limit
+			caps.UploadBudgetCapKbps = limit
 		}
 	}
 

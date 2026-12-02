@@ -20,6 +20,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/resolver"
 	"github.com/braedonsaunders/ether/internal/speedtest"
 	"github.com/braedonsaunders/ether/internal/tmdb"
+	"github.com/braedonsaunders/ether/internal/tvdb"
 	"github.com/braedonsaunders/ether/internal/updater"
 )
 
@@ -72,6 +73,9 @@ func supportSecrets(cfg config.Config) []string {
 		out = append(out, v)
 	}
 	if v := tmdb.EnvKey(); v != "" {
+		out = append(out, v)
+	}
+	if v := tvdb.EnvKey(); v != "" {
 		out = append(out, v)
 	}
 	return out

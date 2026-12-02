@@ -482,3 +482,26 @@ func TestLiveChannelItemsDefaultOrderFollowsChannelNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveTVDiscoveryRequiresViewerVisibility(t *testing.T) {
+	viewer := &frontend.Viewer{ID: 1}
+	ident := frontendtest.Identity{ResolveFunc: func(context.Context, string) (*frontend.Viewer, error) { return viewer, nil }}
+	live := frontendtest.LiveTV{VisibleToFunc: func(context.Context, *frontend.User) bool { return false }}
+
+	for _, front := range []frontend.Frontend{Jellyfin{MachineID: "test"}, Emby{MachineID: "test"}} {
+		inst, err := front.Mount(t.Context(), frontend.Host{Identity: ident, Experience: frontendtest.Experience{}, LiveTV: live})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/LiveTv/Info", "/UserViews"} {
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodGet, path, nil)
+			r.Header.Set("X-Emby-Token", "grant")
+			inst.Handler().ServeHTTP(w, r)
+			body := w.Body.String()
+			if w.Code != 200 || strings.Contains(body, `"IsEnabled":true`) || strings.Contains(body, `"CollectionType":"livetv"`) {
+				t.Fatalf("%s %s advertised Live TV to the viewer: %d %s", front.Describe().ID, path, w.Code, body)
+			}
+		}
+	}
+}

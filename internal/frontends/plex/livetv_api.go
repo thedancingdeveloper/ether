@@ -25,6 +25,7 @@ import (
 const liveProviderPath = "/" + frontend.LiveTVProvider
 
 type liveChannel struct {
+	Availability    string           `plex:"availability,omitempty"`
 	ID              string           `plex:"id"`
 	GridKey         string           `plex:"gridKey"`
 	VCN             string           `plex:"vcn"`
@@ -163,7 +164,8 @@ func (s *Server) registerLiveTVRoutes(r chi.Router) {
 	get("/media/grabbers/operations/{operation}", s.handleLiveOperation)
 	r.Delete("/media/grabbers/operations/{operation}", guard(s.handleLiveOperationStop))
 	listDVRs := func(w http.ResponseWriter, r *http.Request) {
-		if s.svc().liveTV == nil || !s.svc().liveTV.Enabled() {
+		if live := s.svc().liveTV; live == nil || !live.Enabled() ||
+			(s.identity().MyPlexSubscription && !live.VisibleTo(r.Context(), FromContext(r.Context()).User)) {
 			s.write(w, r, &liveContainer{Size: 0, Identifier: frontend.LiveTVProvider, DVR: []liveDVR{}})
 			return
 		}
@@ -374,7 +376,7 @@ func (s *Server) requestOrigin(r *http.Request) (string, string) {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	if clientnet.TrustedPeer(r, clientnet.ProxyPrefixes(s.cfg().Server.TrustedProxyCIDRs)...) {
+	if clientnet.TrustedPeer(r, clientnet.ProxyPrefixes(s.cfg().Server.EffectiveTrustedProxyCIDRs())...) {
 		if proto := r.Header.Get("X-Forwarded-Proto"); proto == "http" || proto == "https" {
 			scheme = proto
 		}
@@ -440,7 +442,11 @@ func (s *Server) handleLiveChannels(w http.ResponseWriter, r *http.Request) {
 	out := []liveChannel{}
 	maps := []liveMapping{}
 	for _, c := range cs {
-		out = append(out, liveChannel{ID: c.ID, GridKey: c.ID, VCN: c.Number, Thumb: s.liveGuideLogo(r, c), Title: c.Name, CallSign: c.Name, Language: "eng", GenreRatingKeys: genreKeys[c.ID]})
+		var availability string
+		if c.Health == "unavailable" {
+			availability = c.Health
+		}
+		out = append(out, liveChannel{Availability: availability, ID: c.ID, GridKey: c.ID, VCN: c.Number, Thumb: s.liveGuideLogo(r, c), Title: c.Name, CallSign: c.Name, Language: "eng", GenreRatingKeys: genreKeys[c.ID]})
 		maps = append(maps, liveMapping{c.ID, c.Number, "1", c.GuideID})
 	}
 	s.write(w, r, &liveContainer{Size: len(out), Identifier: frontend.LiveTVProvider, Channel: out, ChannelMapping: maps})

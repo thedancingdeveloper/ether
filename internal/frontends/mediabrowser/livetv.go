@@ -1,8 +1,14 @@
 package mediabrowser
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/contentrating"
 	"github.com/braedonsaunders/ether/internal/frontend"
@@ -10,11 +16,6 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend/kit/ids"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/paging"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
-	"net/http"
-	"sort"
-	"strconv"
-	"strings"
-	"time"
 )
 
 // liveTVViewNumber is the stable view id for the Live TV user view. It is not
@@ -24,8 +25,8 @@ import (
 // CollectionType livetv.
 const liveTVViewNumber int64 = 1 << 61
 
-func (i *instance) liveTVEnabled() bool {
-	return i != nil && i.host.LiveTV != nil && i.host.LiveTV.Enabled()
+func (i *instance) liveTVEnabled(ctx context.Context, viewer *frontend.Viewer) bool {
+	return i.host.LiveTV != nil && viewer != nil && i.host.LiveTV.VisibleTo(ctx, viewer)
 }
 
 func (i *instance) liveTVInfo(w http.ResponseWriter, r *http.Request) {
@@ -34,7 +35,7 @@ func (i *instance) liveTVInfo(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unauthorized", 401)
 		return
 	}
-	enabled := i.liveTVEnabled()
+	enabled := i.liveTVEnabled(r.Context(), viewer)
 	tuners := []any{}
 	if enabled {
 		tuners = []any{"Ether"}

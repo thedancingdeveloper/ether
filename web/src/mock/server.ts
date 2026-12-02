@@ -147,6 +147,8 @@ export interface FakeOptions {
   collectionBulkDemo?: boolean;
   /** Preview the one-time release notes drawer after an update. */
   whatsNew?: boolean;
+  /** Preview an update status in the header and Maintenance › Updates. */
+  updateState?: "available" | "none" | "downloading" | "applying" | "waiting-for-idle";
   /** Artificial latency for realism in the browser; 0 in tests. */
   latencyMs?: number;
   fastUsenetSpeed?: boolean;
@@ -175,6 +177,9 @@ export interface FakeOptions {
   portConflict?: boolean | string;
   /** A reverse proxy forwarding visitor addresses without being trusted. */
   untrustedProxy?: boolean;
+  /** Simulates ETHER_TRUSTED_PROXIES with these entries. */
+  envTrustedProxies?: string[];
+  envMetadataKeys?: ("tmdb" | "tvdb")[];
 }
 
 function json(body: unknown, status = 200): Response {
@@ -191,7 +196,7 @@ function err(status: number, code: string, message: string): Response {
 const DEFAULT_USER_AGENT =
   "Ether/dev (+https://github.com/braedonsaunders/ether/blob/main/docs/indexer-operators.md)";
 
-function defaultConfig(): EtherConfig {
+function defaultConfig(remoteBudgetDemo = false): EtherConfig {
   return {
     liveTV: { latencyProfile: "auto" },
     posters: {
@@ -476,7 +481,7 @@ function defaultConfig(): EtherConfig {
       maxTranscodes: 2,
       throttleSeconds: 0,
       remoteMaxBitrateKbps: 8000,
-      remoteUploadBudgetKbps: 0,
+      remoteUploadBudgetKbps: remoteBudgetDemo ? 40_000 : 0,
       rtxVideo: {
         mode: "off",
         executablePath: "",
@@ -702,13 +707,17 @@ export function createFakeServer(opts: FakeOptions = {}) {
   const bundledTMDB =
     metadataMode !== "none" && metadataMode !== "tvdb" && !previewParams.has("catalogKey");
   function metadataSources(): MetadataSource[] {
-    const tmdbKeySource = state.config.catalog.tmdbKey
-      ? "owner"
-      : bundledTMDB
-        ? "built-in"
-        : "none";
+    const envTMDB = opts.envMetadataKeys?.includes("tmdb");
+    const envTVDB = opts.envMetadataKeys?.includes("tvdb");
+    const tmdbKeySource = envTMDB
+      ? "environment"
+      : state.config.catalog.tmdbKey
+        ? "owner"
+        : bundledTMDB
+          ? "built-in"
+          : "none";
     const tmdbEnabled = !state.config.catalog.tmdbDisabled;
-    const tvdbConfigured = Boolean(state.config.catalog.tvdbKey);
+    const tvdbConfigured = Boolean(envTVDB || state.config.catalog.tvdbKey);
     return [
       {
         id: "tmdb",
@@ -724,7 +733,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
         name: "TheTVDB",
         configured: tvdbConfigured,
         enabled: tvdbConfigured,
-        keySource: tvdbConfigured ? "owner" : "none",
+        keySource: envTVDB ? "environment" : tvdbConfigured ? "owner" : "none",
         movies: true,
         shows: true,
       },
@@ -948,7 +957,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
       ...opts.bootstrap,
     } as Bootstrap,
     config: {
-      ...defaultConfig(),
+      ...defaultConfig(opts.remoteBudgetDemo),
       ...(opts.capabilityOverrides
         ? {
             clients: {
@@ -1632,11 +1641,11 @@ export function createFakeServer(opts: FakeOptions = {}) {
     const remoteTitle = catalog[1] ?? session;
     const overrideKbps = Math.max(0, Number(state.config.transcode.remoteUploadBudgetKbps) || 0);
     const measuredKbps = 42_000;
-    const effectiveKbps = overrideKbps > 0 ? overrideKbps : measuredKbps;
+    const effectiveKbps = overrideKbps;
     const usableKbps = Math.round(effectiveKbps * 0.85);
     const uploadBudget = {
-      enabled: true,
-      source: overrideKbps > 0 ? "override" : "measured",
+      enabled: overrideKbps > 0,
+      source: overrideKbps > 0 ? "override" : "learning",
       overrideKbps,
       measuredKbps,
       measuredSamples: 18,
@@ -1644,7 +1653,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
       usableKbps,
       etherRemoteKbps: 16_000,
       etherRemoteStreams: 2,
-      budgetCappedStreams: 1,
+      budgetCappedStreams: Number(Boolean(overrideKbps && opts.remoteBudgetDemo)),
       otherPmsKbps: 6_500,
       otherPmsStreams: 1,
       totalUsedKbps: 22_500,
@@ -1675,12 +1684,12 @@ export function createFakeServer(opts: FakeOptions = {}) {
       },
       ip: "198.51.100.24",
       Decision: "transcode",
-      decisionReason: "Shared upload budget (8.0 Mbps cap)",
+      decisionReason: overrideKbps ? "upload budget 8.0 Mbps (configured)" : "",
       decisionVideoCopy: false,
       decisionAudioCopy: false,
       bitrateKbps: 8000,
       bitrateCapKbps: 8000,
-      bitrateCapSource: "upload_budget",
+      bitrateCapSource: overrideKbps ? "upload_budget" : undefined,
       sourceVideo: "HEVC 2160p HDR10",
       outputVideo: "H.264 1080p SDR",
       sourceAudio: "TrueHD 7.1",
@@ -1719,11 +1728,13 @@ export function createFakeServer(opts: FakeOptions = {}) {
         "providers",
         "remote",
         "sessions",
+        "updates",
         "upload-budget",
       ],
       setupComplete: state.config.setupComplete,
       version: state.boot.version,
       sections: {
+        updates: updateStatus(),
         "upload-budget": uploadBudget,
         cache: { used: 87 * 1024 ** 3, budget: state.config.cache.budgetBytes },
         database: state.clustered
@@ -1935,28 +1946,39 @@ export function createFakeServer(opts: FakeOptions = {}) {
   const availableVersion = "0.9.1";
   const notesUrl = "https://github.com/braedonsaunders/ether/releases";
   let lastUpdateCheck = Date.now() - 3600_000;
-  let updateRequested = false;
-  let updateForced = false;
+  let updateRequested = opts.updateState === "applying" || opts.updateState === "waiting-for-idle";
+  let updateForced = opts.updateState === "applying";
   function updateStatus() {
-    return {
-      enabled: true,
-      current: state.boot.version,
-      available: {
-        version: availableVersion,
-        kind: "binary",
-        notes: availableNotes,
-        notesUrl,
-        staged: true,
-      },
-      capability: "self-apply",
-      state: updateForced
+    const mode = opts.updateState ?? "available";
+    const hasUpdate = mode !== "none";
+    const updatePhase = !hasUpdate
+      ? "idle"
+      : updateForced
         ? "applying"
         : updateRequested
           ? "waiting-for-idle"
-          : "waiting-for-window",
+          : mode === "downloading"
+            ? "downloading"
+            : "waiting-for-window";
+    return {
+      enabled: true,
+      current: state.boot.version,
+      ...(hasUpdate
+        ? {
+            available: {
+              version: availableVersion,
+              kind: "binary",
+              notes: availableNotes,
+              notesUrl,
+              staged: mode !== "downloading",
+            },
+          }
+        : {}),
+      capability: "self-apply",
+      state: updatePhase,
       autoUpdate: state.config.updates.autoUpdate,
-      requested: updateRequested,
-      force: updateForced,
+      requested: hasUpdate && updateRequested,
+      force: hasUpdate && updateForced,
       lastCheck: new Date(lastUpdateCheck).toISOString(),
       nextCheck: new Date(lastUpdateCheck + 6 * 3600_000).toISOString(),
       window: {
@@ -3389,6 +3411,34 @@ export function createFakeServer(opts: FakeOptions = {}) {
       velaStatus.availableVersion = "0.1.42";
       return json(velaStatus);
     }
+    if (p === "/vela/notes" && method === "POST") {
+      const version = (body as { version?: string } | null)?.version?.trim().replace(/^v/, "");
+      if (
+        !version ||
+        (version !== velaStatus.installedVersion && version !== velaStatus.availableVersion)
+      )
+        return err(404, "release_not_found", "Release notes not found for this version.");
+      const available = version === velaStatus.availableVersion;
+      return json({
+        version,
+        markdown: [
+          `## What's new in Vela ${version}`,
+          "",
+          "### Playback",
+          "",
+          available
+            ? "- Faster startup when resuming a partially watched episode."
+            : "- Resume from where you left off in Continue Watching.",
+          "",
+          "### Interface",
+          "",
+          "- Library rows keep their place after a refresh.",
+          "- Search now matches titles with accents.",
+        ].join("\n"),
+        notesUrl: `https://github.com/braedonsaunders/vela/releases/tag/v${version}`,
+        published: available ? "2026-11-01T12:00:00Z" : "2026-10-25T12:00:00Z",
+      });
+    }
     const vs = velaSkins.handle(method, p, body);
     if (vs) return json(vs.body, vs.status);
     if (method === "GET" && p.startsWith("/viewer-plex-defaults/")) {
@@ -3648,6 +3698,13 @@ export function createFakeServer(opts: FakeOptions = {}) {
         return json([
           { direction: "in", ref: "9001", title: "Home Video", reason: "no_match", seenAt: 0 },
         ]);
+      if (seg[1] && seg[2] === "shared-uplink" && method === "PUT") {
+        const srv = servers.find((x) => (x as { id?: number }).id === Number(seg[1])) as
+          { sharesUplink?: boolean } | undefined;
+        if (!srv) return json({ error: "not_found" }, 404);
+        srv.sharesUplink = Boolean((body as { sharesUplink?: boolean }).sharesUplink);
+        return json(srv);
+      }
       if (seg[1] && seg[2] === "step-aside" && method === "PUT") {
         const next = Boolean((body as { stepAside?: boolean }).stepAside);
         const srv = servers.find((x) => (x as { id?: number }).id === Number(seg[1])) as
@@ -4547,7 +4604,17 @@ export function createFakeServer(opts: FakeOptions = {}) {
                 },
               ]
             : [];
-        return json({ proxies });
+        return json({
+          proxies,
+          ...(opts.envTrustedProxies
+            ? {
+                environment: {
+                  variable: "ETHER_TRUSTED_PROXIES",
+                  entries: opts.envTrustedProxies,
+                },
+              }
+            : {}),
+        });
       }
       case "GET /server/console-listener": {
         const mainPort = state.config.server.port ?? 32400;

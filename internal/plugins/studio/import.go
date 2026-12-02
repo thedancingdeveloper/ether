@@ -75,10 +75,6 @@ func templateFor(m plugins.Manifest, addonOf string) string {
 	switch {
 	case addonOf != "":
 		return "addon"
-	case m.HasCapability(plugins.CapLiveTV):
-		return "channels"
-	case m.HasCapability(plugins.CapStreamSource):
-		return "video_source"
 	case m.HasCapability(plugins.CapListSource):
 		return "list"
 	}

@@ -202,6 +202,15 @@ func (f *fakeRunner) Start(cmd Command) (Process, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.starts = append(f.starts, cmd.Args)
+	// Text subtitle tee outputs (appendSoftSubtitleOutput) follow the media
+	// output; the fake writes only the media output.
+	for i := 0; i+1 < len(cmd.Args); i++ {
+		if cmd.Args[i] == "-f" && cmd.Args[i+1] == "ass" && i >= 4 && cmd.Args[i-4] == "-map" {
+			end := i - 4
+			cmd.Args = cmd.Args[:end:end]
+			break
+		}
+	}
 	if f.startError != nil {
 		return nil, f.startError
 	}

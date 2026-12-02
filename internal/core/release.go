@@ -102,6 +102,10 @@ type Release struct {
 	Info       ReleaseInfo `json:"info"`
 	Score      float64     `json:"score"`
 
+	// DisplayName overrides a synthetic Name with source-supplied display text.
+	// A pointer to an empty string marks a source with no display name.
+	DisplayName *string `json:"-"`
+
 	// IndexerID binds a result to its configured origin; Indexer is a display label.
 	IndexerID string `json:"indexerId,omitempty"`
 	// SourceOrder is the 1-based position of this result in the source's own

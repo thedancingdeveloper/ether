@@ -23,6 +23,7 @@ func Builtins() []Builtin {
 				{Key: "bindAddress", Label: extend.T("Listen address"), Kind: KindText, Help: extend.T("0.0.0.0 listens on every network interface.")},
 				{Key: "machineIdentifier", Label: extend.T("Machine identifier"), Kind: KindReadonly, Help: extend.T("Generated on first run; never changes.")},
 				{Key: "webFrameOrigins", Label: extend.T("Sites that may embed this page"), Kind: KindList, Help: extend.T("Exact addresses allowed to frame the owner page. Empty means nowhere."), Placeholder: "https://home.example.com"},
+				{Key: "homeNetworks", Label: extend.T("Home networks"), Kind: KindList, Help: extend.T("Enter your home’s public IP address, exact subnet, or dynamic DNS name. After an address change, playback may count as away until DNS updates."), Placeholder: "203.0.113.10, 2001:db8:1::/56, home.example.com"},
 				{Key: "trustedProxyCIDRs", Label: extend.T("Trusted reverse proxies"), Kind: KindList, Help: extend.T("IP addresses, CIDR ranges or host names of reverse proxies on other machines (such as Caddy or Nginx) whose forwarded client IP headers Ether should trust. A Docker container name such as nginx-proxy-manager also works and keeps working when the container gets a new address. Proxies on this computer are already trusted."), Placeholder: "192.168.1.5, 10.0.0.0/8"},
 				{Key: "logLevel", Label: extend.T("Log level"), Kind: KindSelect, Options: []Option{{Value: "debug", Label: extend.T("Debug")}, {Value: "info", Label: extend.T("Info")}, {Value: "warn", Label: extend.T("Warnings")}, {Value: "error", Label: extend.T("Errors only")}}},
 			}},
@@ -122,7 +123,7 @@ func Builtins() []Builtin {
 				{Key: "maxTranscodes", Label: extend.T("Simultaneous transcodes"), Kind: KindNumber, Help: extend.T("How many videos can be converted at once. Leave the default unless several people watch together and the computer struggles."), Min: F(0), Step: F(1)},
 				{Key: "throttleSeconds", Label: extend.T("Throttle buffer (seconds)"), Kind: KindNumber, Help: extend.T("How far ahead of the viewer Ether prepares video before it pauses the work, in every app (16–600 seconds; Live TV is unaffected). 0 uses the built-in distance: 16 seconds when converting, two minutes otherwise. A larger number survives short network drops but uses more processor, disk and download quota for video that may never be watched."), Min: F(0), Max: F(600), Step: F(1)},
 				{Key: "remoteMaxBitrateKbps", Label: extend.T("Remote bitrate cap"), Kind: KindNumber, Help: extend.T("Limits picture quality for people watching away from home, so the stream fits their connection. 0 means no limit."), Min: F(0), Step: F(500), Unit: extend.Text{Source: "kbps"}},
-				{Key: "remoteUploadBudgetKbps", Label: extend.T("Internet upload speed"), Kind: KindNumber, Help: extend.T("Total upload speed shared across all remote streams. 0 lets Ether measure it automatically from real remote streams."), Min: F(0), Step: F(1000), Unit: extend.Text{Source: "kbps"}},
+				{Key: "remoteUploadBudgetKbps", Label: extend.T("Internet upload speed"), Kind: KindNumber, Help: extend.T("Total upload speed available to remote streams. Leave at 0 to disable the shared upload budget."), Min: F(0), Step: F(1000), Unit: extend.Text{Source: "kbps"}},
 			}},
 			{ID: "enhance", Title: extend.T("Sharper picture"), Description: extend.T("On a supported NVIDIA graphics card, Ether can clean up a soft video before sending it. This uses extra graphics power, and Ether installs what it needs on a supported Windows computer."), Fields: []Field{
 				{Key: "rtxVideo", Label: extend.Text{Source: "RTX Video Super Resolution"}, Kind: KindGroup, Fields: []Field{
@@ -158,7 +159,7 @@ func Builtins() []Builtin {
 				{Key: "apiKey", Label: extend.T("API key"), Kind: KindSecret},
 				{Key: "username", Label: extend.T("Username"), Kind: KindText},
 				{Key: "password", Label: extend.T("Password"), Kind: KindSecret},
-				{Key: "automaticPreferred", Label: extend.T("Download a subtitle automatically when playback starts"), Kind: KindBool, Help: extend.T("When a viewer's subtitle setting asks for subtitles and none in their language is available, Ether downloads one once the video starts playing. Uses one OpenSubtitles download per title per viewer, so standard accounts may run out sooner.")},
+				{Key: "automaticPreferred", Label: extend.T("Download a subtitle automatically when playback starts"), Kind: KindBool, Help: extend.T("When the viewer's settings call for subtitles, Ether looks for each missing preferred language after playback starts. OpenSubtitles downloads count toward the daily quota.")},
 			}},
 		}}},
 		// UPDATES
@@ -254,6 +255,7 @@ func Builtins() []Builtin {
 			}, More: []Field{
 				{Key: "bindAddress", Label: extend.T("Listen address"), Kind: KindText, Help: extend.T("0.0.0.0 listens on every network interface.")},
 				{Key: "machineIdentifier", Label: extend.T("Machine identifier"), Kind: KindReadonly, Help: extend.T("Generated on first run; never changes.")},
+				{Key: "homeNetworks", Label: extend.T("Home networks"), Kind: KindList, Help: extend.T("Enter your home’s public IP address, exact subnet, or dynamic DNS name. After an address change, playback may count as away until DNS updates."), Placeholder: "203.0.113.10, 2001:db8:1::/56, home.example.com"},
 				{Key: "trustedProxyCIDRs", Label: extend.T("Trusted reverse proxies"), Kind: KindList, Help: extend.T("IP addresses, CIDR ranges or host names of reverse proxies on other machines (such as Caddy or Nginx) whose forwarded client IP headers Ether should trust. A Docker container name such as nginx-proxy-manager also works and keeps working when the container gets a new address. Proxies on this computer are already trusted."), Placeholder: "192.168.1.5, 10.0.0.0/8"},
 				{Key: "logLevel", Label: extend.T("Log level"), Kind: KindSelect, Options: []Option{{Value: "debug", Label: extend.T("Debug")}, {Value: "info", Label: extend.T("Info")}, {Value: "warn", Label: extend.T("Warnings")}, {Value: "error", Label: extend.T("Errors only")}}},
 				{Key: "clusterWeight", Label: extend.T("Node weight"), Kind: KindNumber, Help: extend.T("This computer's share of each provider's connections and request limits, relative to the others. 2 gets twice the share of a computer at 1; 0 means 1."), Min: F(0), Max: F(100), Step: F(1)},

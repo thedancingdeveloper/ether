@@ -288,7 +288,12 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     const fields = errObj?.fields?.map((field) =>
       field.field === "server.trustedProxyCIDRs"
         ? { ...field, message: t("Enter a specific proxy IP address, subnet, or host name.") }
-        : field,
+        : field.field === "server.homeNetworks"
+          ? {
+              ...field,
+              message: t("Enter a specific IP address, subnet, or fully qualified host name."),
+            }
+          : field,
     );
     const error = new ApiError(res.status, errCode, errMsg, fields);
     error.phase = errObj?.phase;
@@ -547,6 +552,8 @@ export const api = {
   updateNotes: (version: string, signal?: AbortSignal) =>
     apiFetch<UpdateNotes>(`/updates/notes${qs({ version })}`, { signal }),
   dismissUpdateNotes: (version: string) => post<void>("/updates/notes/dismiss", { version }),
+  velaNotes: (version: string, signal?: AbortSignal) =>
+    post<UpdateNotes>("/vela/notes", { version }, signal),
 
   // ---- Cluster ---------------------------------------------------------------------
   clusterSetupStatus: (signal?: AbortSignal) =>

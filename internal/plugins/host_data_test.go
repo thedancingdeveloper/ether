@@ -1613,3 +1613,46 @@ func TestFetchToCacheResumeEvictsNearFullAndResumesAfterQuotaRefusal(t *testing.
 		t.Fatalf("quota-refused partial did not expire after DefaultPartialTTL: (%d, %d)", pBytes, pCount)
 	}
 }
+
+func TestOpenDataZIPReadsValidatedDirectoryOnce(t *testing.T) {
+	var archive bytes.Buffer
+	w := zip.NewWriter(&archive)
+	comment := strings.Repeat("archive comment ", 100)
+	if err := w.SetComment(comment); err != nil {
+		t.Fatal(err)
+	}
+	f, err := w.Create("notes.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const body = "example member"
+	if _, err := io.WriteString(f, body); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	source := bytes.NewReader(archive.Bytes())
+	limits := defaultDataLimits()
+	budget := &archiveIOBudget{r: source, left: limits.FetchBytes}
+	z, err := parseDataZIP(source, budget, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eocd := archive.Bytes()[archive.Len()-22-len(comment):]
+	directoryBytes := int64(binary.LittleEndian.Uint32(eocd[12:]))
+	if used := limits.FetchBytes - budget.left; used != int64(archive.Len())+directoryBytes {
+		t.Fatalf("ZIP metadata reads used %d bytes, want %d", used, int64(archive.Len())+directoryBytes)
+	}
+	if z.Comment != comment || len(z.File) != 1 || z.File[0].Name != "notes.txt" {
+		t.Fatalf("unexpected comment or member list: %q, %v", z.Comment, z.File)
+	}
+	rc, err := z.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if got, err := io.ReadAll(rc); err != nil || string(got) != body {
+		t.Fatalf("member read: got %q, err %v", got, err)
+	}
+}

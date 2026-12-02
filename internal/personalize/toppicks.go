@@ -40,8 +40,9 @@ func leadDefaults(rows []core.HomeRow, pl *pagePlan, maxRows int) (lead string, 
 	defaults = map[string]*rule{}
 	covered := func(r core.HomeRow) bool { return pl.match(r) != nil }
 	reserved := map[int]bool{}
+	availableWatchlists := visibleWatchlistCompanions(rows)
 	for _, r := range rows {
-		p := pl.match(r)
+		p := matchPlacement(pl, r, availableWatchlists)
 		if p != nil && p.Status != "off" {
 			if p.Slot > 0 {
 				reserved[p.Slot] = true

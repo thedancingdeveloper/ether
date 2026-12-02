@@ -71,7 +71,7 @@ func (c *Client) getSearchStream(ctx context.Context, rawURL string, emit func([
 		return nil, redactURLError(err)
 	}
 	c.applyIdentity(req, id)
-	resp, err := c.send(req, id)
+	resp, err := c.send(c.guarded, req, id)
 	if err != nil {
 		return nil, redactURLError(err)
 	}

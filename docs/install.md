@@ -155,9 +155,12 @@ Open `http://HOST:32800/ether/`. Jellyfin is `http://HOST:32800/jellyfin`.
 
 Volumes: `/config` (config, database, identity; back this up) and
 `/cache` for the segment cache. The cache defaults to `/config/cache`.
-On a fresh install, a mounted `/cache` volume is used automatically, so
-no restart is required for that path. The budget is set in the setup wizard
-or later on the Cache page.
+Ether adopts a mounted `/cache` before setup finishes if the local segment
+cache is still at its default path. After setup, adding a volume keeps the
+saved `cache.dir`. To use the new mount on an existing standalone install,
+change the folder on the Cache page and restart Ether. Cluster deployments
+can set the node's `cacheDir` in `ETHER_DEPLOYMENT_FILE`. Set the cache budget
+in the setup wizard or on the Cache page.
 
 To supply the TMDB API key from the environment instead of the console, set
 `ETHER_TMDB_API_KEY` (a v3 API key or a v4 read access token). It takes
@@ -227,6 +230,26 @@ NVENC: use the NVIDIA container toolkit flags shown in
 
 Health check: the image includes a built-in Docker `HEALTHCHECK` (`ether healthcheck`) that probes the local `/ether/api/health` endpoint on the configured console port (falling back to the main port) without authentication.
 
+### Environment overrides
+
+Ether documents supported overrides individually. Use uppercase words separated
+by underscores after `ETHER_`, with the service name followed by the setting
+for integration credentials. A nonblank value takes precedence over
+`config.json`, followed by the built-in default. Remove the variable and
+restart Ether to return to the saved value or default. The console labels
+overridden fields as set by the environment and makes them read-only.
+Environment values stay out of `config.json`. Secret values are also redacted
+from support bundles.
+
+| Variable | Setting |
+| --- | --- |
+| `ETHER_TMDB_API_KEY` | TMDB v3 API key or v4 read access token. The TMDB switch still controls whether TMDB is used. |
+| `ETHER_TVDB_API_KEY` | TheTVDB API key. TheTVDB is enabled while a key is available. |
+| `ETHER_TRUSTED_PROXIES` | Trusted reverse proxies, supplied as one comma- or whitespace-delimited value. See the reverse proxy setup below. |
+
+The existing `ETHER_PORT` startup option saves the chosen listener port in
+`config.json`.
+
 ## From a tarball/zip (any OS)
 
 Release archives contain `ether`, the tray (Linux/Windows), `ffmpeg` and
@@ -290,14 +313,36 @@ for remote access outside your LAN:
   add its IP address or CIDR range under **Apps › Overview › Away from home ›
   Reverse proxy** (`server.trustedProxyCIDRs` in `config.json`); Ether then
   resolves the real client IP and treats public hops in the trusted suffix
-  as remote for sessions, activity, quality profiles, and playback
+  as remote by default for sessions, activity, quality profiles, and playback
   restrictions.
+  In a container or Kubernetes deployment you can set the list with the
+  `ETHER_TRUSTED_PROXIES` environment variable instead, for example
+  `ETHER_TRUSTED_PROXIES=10.42.0.0/16` for Traefik's pod network or
+  `ETHER_TRUSTED_PROXIES=traefik` for a Compose service. Entries are
+  separated by commas or spaces. When set, it replaces the saved list
+  (including during recovery), is never written to `config.json`, and the
+  console shows its valid entries in place of the field. Invalid entries are
+  ignored, with their positions reported at startup. Unset it to go back to
+  the saved list.
   The owner console at `/ether/` answers only your home network and VPN
   (including Tailscale) by default, wherever the proxy runs. To reach it
   through your domain, turn on **Apps › Overview › Server address ›
   Open this console from outside your network**; only the Plex account
   that owns the server can sign in. Complete initial setup before exposing
   the server.
+
+If Ether runs off-site, open **Apps › Overview › Away from home › Home
+networks** (`server.homeNetworks` in `config.json`) to apply home playback
+settings to viewers on your home connection. Enter a specific public IP,
+your exact subnet (for example your delegated IPv6 CIDR), or a fully
+qualified dynamic DNS name. Ether checks the name’s IPv4 and IPv6 records
+regularly. After your address changes, playback may count as away until DNS
+updates and Ether refreshes its answer. Behind a reverse proxy, Ether uses
+the client address resolved through the trusted-proxy configuration.
+
+Matches use home quality and skip the remote bitrate cap and upload budget.
+The setting is per server in a cluster. The owner console, MCP, and
+LAN-only discovery continue to use the server’s own LAN rules.
 
 ### Dedicated ports for Vela and the owner console
 
@@ -811,3 +856,22 @@ chose.
 | `503 Service Unavailable` / `/ether/` shows the startup recovery page | Ether is still migrating/restoring, or database startup failed. Open `/ether/` directly on the host to view the exact startup error, unlock recovery with the owner password or `recovery-code.txt`, and restore a snapshot. |
 | Stremio says `Failed to fetch` or refuses the addon link on LAN | Stremio requires an **`https://`** addon URL on every device except `http://127.0.0.1`. Claim Plex so Ether gets a `*.plex.direct` certificate, enable Tailscale HTTPS, or place Ether behind a TLS reverse proxy, then copy the `https://` addon link from `/ether/me`. |
 | Container starts on Windows or macOS Docker Desktop, but `http://localhost:32400/ether/` does not load | `network_mode: host` does not publish ports on Docker Desktop. Remove `network_mode: host` from `docker-compose.yml` and uncomment `ports: ["32400:32400/tcp"]`. |
+
+### Recover owner console access from a shell
+
+If you cannot sign in as the existing owner, stop Ether and run
+`ether owner reset --data-dir DIR` as the service user. For the Linux package:
+
+```sh
+sudo systemctl stop ether
+sudo -u ether /usr/lib/ether/ether owner reset --data-dir /var/lib/ether
+sudo systemctl start ether
+```
+
+The command prints a generated password and the local username. Use them to
+sign in to the console. Keep the password private. The command keeps an
+existing local username or uses `owner` for a Plex-only owner. Pass
+`--username NAME` to choose a different name when creating the local sign-in.
+The command updates the existing owner and preserves setup, libraries, sources
+and viewer data. If the service uses `ETHER_DATABASE_URL`, provide the same
+environment setting to the reset command.

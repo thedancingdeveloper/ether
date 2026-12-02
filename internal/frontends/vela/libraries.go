@@ -42,6 +42,10 @@ func defaultDirectionForSort(sorts []object, sort, preferred string) string {
 	switch sort {
 	case "server", "title", "index":
 		def = "asc"
+	default:
+		if strings.HasPrefix(sort, "field:") {
+			def = "asc"
+		}
 	}
 	if allowedSortDirection(sorts, sort, def) {
 		return def
@@ -86,14 +90,14 @@ func libraryWire(view frontend.View) object {
 		if len(view.Sorts) > 0 {
 			sorts = make([]object, 0, len(view.Sorts)+1)
 			for _, s := range view.Sorts {
-				sorts = append(sorts, object{"id": s, "directions": []string{"asc", "desc"}})
+				option := object{"id": s, "directions": []string{"asc", "desc"}}
+				if label := view.SortLabels[s]; label != "" {
+					option["label"] = label
+				}
+				sorts = append(sorts, option)
 			}
 			defaultSort = view.Sorts[0]
-			if defaultSort == "title" || defaultSort == "index" {
-				defaultDirection = "asc"
-			} else {
-				defaultDirection = "desc"
-			}
+			defaultDirection = defaultDirectionForSort(sorts, defaultSort, "")
 		}
 		if !hasOfferedSort(sorts, "lastViewed") {
 			sorts = append(sorts, object{"id": "lastViewed", "directions": []string{"asc", "desc"}})

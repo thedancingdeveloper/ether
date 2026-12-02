@@ -17,14 +17,16 @@ const (
 	SourceSurface         = "surface"    // params: surface ("<pluginID>:<surfaceID>"); a stub Vela draws
 	// KindLibraryPlaylists is a library's own playlists: the items of its
 	// playlist level (listen libraries).
-	KindLibraryPlaylists = "library-playlists"
-	KindUpcoming         = "upcoming"
-	KindLive             = "live"
-	KindWatchlist        = "watchlist"
-	KindRediscover       = "rediscover"
-	KindNewlyAvail       = "newly-available"
-	KindYearReview       = "year-in-review"
-	kindPluginFacet      = "plugin-facet" // a plugin library's automatic facet rows (Ether's picks only)
+	KindLibraryPlaylists   = "library-playlists"
+	KindUpcoming           = "upcoming"
+	KindLive               = "live"
+	KindWatchlist          = "watchlist"
+	KindRediscover         = "rediscover"
+	KindNewlyAvail         = "newly-available"
+	KindNewlyAvailMovies   = "newly-available-movies"
+	KindNewlyAvailEpisodes = "newly-available-episodes"
+	KindYearReview         = "year-in-review"
+	kindPluginFacet        = "plugin-facet" // a plugin library's automatic facet rows (Ether's picks only)
 )
 
 // Source picker groups (core.RowSourceInfo.Group).
@@ -102,7 +104,9 @@ func builtinSources() []core.RowSourceInfo {
 		{Kind: KindWatchlist, Title: "Watchlist", Description: "Titles on the viewer’s watchlist.",
 			Group: groupKeep, Personal: true, HomeOnly: true,
 			Params: []core.RowParam{{Key: core.WatchlistSplitParam, Label: "Split by availability", Type: core.ParamBool, Default: "false"}}},
-		{Kind: KindNewlyAvail, Title: "Newly Available", Description: "Titles that just became playable here.",
+		{Kind: KindNewlyAvailMovies, Title: "Newly available movies", Description: "Titles that just became playable here.",
+			Group: groupNew, HomeOnly: true},
+		{Kind: KindNewlyAvailEpisodes, Title: "Newly available episodes", Description: "Titles that just became playable here.",
 			Group: groupNew, HomeOnly: true},
 		{Kind: KindRediscover, Title: "Rediscover", Description: "Favourites the viewer hasn't returned to in a long while.",
 			Group: groupForYou, Personal: true, HomeOnly: true},
@@ -243,8 +247,10 @@ func sourceOf(hubID, kind string) (source, param string) {
 		return KindLive, ""
 	case strings.HasPrefix(hubID, "watchlist."):
 		return KindWatchlist, ""
-	case strings.HasPrefix(hubID, "availability."):
-		return KindNewlyAvail, ""
+	case hubID == "availability.movies":
+		return KindNewlyAvailMovies, ""
+	case hubID == "availability.episodes":
+		return KindNewlyAvailEpisodes, ""
 	case hubID == "discovery.rediscover":
 		return KindRediscover, ""
 	case strings.HasPrefix(hubID, "discovery.review."):

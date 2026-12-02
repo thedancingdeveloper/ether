@@ -3,6 +3,7 @@ package subtext
 import (
 	"fmt"
 	"html"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -244,12 +245,32 @@ func writeVTTText(b *strings.Builder, s string) {
 
 // RenderVTT renders cues as WebVTT.
 func RenderVTT(cues []Cue) string {
-	var sb strings.Builder
-	sb.WriteString("WEBVTT\n\n")
-	for _, c := range cues {
-		fmt.Fprintf(&sb, "%s --> %s\n%s\n\n", formatTS(c.Start, '.'), formatTS(c.End, '.'), vttText(c.Text))
+	vtt, _ := RenderVTTBounded(cues, math.MaxInt)
+	return vtt
+}
+
+// RenderVTTBounded renders a complete WebVTT track within maxBytes.
+func RenderVTTBounded(cues []Cue, maxBytes int) (string, bool) {
+	const header = "WEBVTT\n\n"
+	if maxBytes < len(header) {
+		return "", false
 	}
-	return sb.String()
+	var sb strings.Builder
+	sb.WriteString(header)
+	for _, c := range cues {
+		start, end := formatTS(c.Start, '.'), formatTS(c.End, '.')
+		text := vttText(c.Text)
+		if len(start)+len(end)+len(text)+len(" --> \n\n\n") > maxBytes-sb.Len() {
+			return "", false
+		}
+		sb.WriteString(start)
+		sb.WriteString(" --> ")
+		sb.WriteString(end)
+		sb.WriteByte('\n')
+		sb.WriteString(text)
+		sb.WriteString("\n\n")
+	}
+	return sb.String(), true
 }
 
 // ASSHeader is the script header RenderASS writes: FFmpeg's own header for

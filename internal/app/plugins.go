@@ -303,6 +303,9 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 	if err != nil {
 		return nil, err
 	}
+	if err := mgr.PrepareSettings(ctx); err != nil {
+		return nil, err
+	}
 	indexURL, indexKey := cfg.Plugins.Catalogue()
 	cat, err := catalogue.New(catalogue.Options{
 		DB:        a.db,

@@ -22,6 +22,16 @@ export function installMockBackend(): void {
     collectionBulkDemo: params.get("collections") === "bulk",
     fastUsenetSpeed: params.get("usenetSpeed") === "fast",
     whatsNew: params.has("whatsNew"),
+    updateState:
+      params.get("update") === "none"
+        ? "none"
+        : params.get("update") === "downloading"
+          ? "downloading"
+          : params.get("update") === "waiting-for-idle"
+            ? "waiting-for-idle"
+            : params.get("update") === "updating" || params.get("update") === "applying"
+              ? "applying"
+              : "available",
     // `?vela` previews an owner-installed Vela client.
     velaInstalled: params.has("vela"),
     velaDistribution:

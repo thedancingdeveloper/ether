@@ -1915,7 +1915,9 @@ func (s *Server) renderTitles(ctx context.Context, pr *Request, ts []frontend.Ti
 		s.sectionsForTitles(ctx, ts)
 	}
 	batch, batched := ctx.Value(hubTitlePageKey{}).(hubTitlePage)
-	s.warmTitleDetails(ts, o.storedOnly)
+	if !o.storedOnly {
+		s.warmTitleDetails(ts)
+	}
 	if d := s.discovery(); d != nil {
 		if d.Ratings != nil {
 			ctx = d.Ratings.WithPage(ctx, ts)
@@ -1943,6 +1945,7 @@ func (s *Server) renderTitles(ctx context.Context, pr *Request, ts []frontend.Ti
 	ctx = s.preloadPageStreams(ctx, pr, ts, o)
 	var guids map[frontend.RatingKey]string
 	var missingGUIDs []frontend.RatingKey
+	var missingSearchGUIDs []frontend.RatingKey
 	lookup := renderTitleKeys(ts)
 	guidSrc := s.libraryGUIDs()
 	if guidSrc != nil {
@@ -1981,6 +1984,9 @@ func (s *Server) renderTitles(ctx context.Context, pr *Request, ts []frontend.Ti
 				}
 			} else {
 				missingGUIDs = append(missingGUIDs, k)
+				if o.searchIdentity && (k.Kind() == frontend.KindMovie || k.Kind() == frontend.KindShow) {
+					missingSearchGUIDs = append(missingSearchGUIDs, k)
+				}
 			}
 			switch ts[i].Type {
 			case frontend.TypeSeason:
@@ -2009,6 +2015,18 @@ func (s *Server) renderTitles(ctx context.Context, pr *Request, ts []frontend.Ti
 	}
 	if !o.detail && !o.skipLeafCounts {
 		s.applyListLeafCountsOpts(ctx, pr, out, ts, o.storedOnly)
+	}
+	// Verification can finish after the search wait expires while Media and
+	// other result fields are rendered. Pick up those proofs without waiting
+	// on the provider again.
+	if len(missingSearchGUIDs) > 0 && ctx.Err() == nil {
+		if verified := guidSrc.CachedMany(ctx, missingSearchGUIDs); len(verified) > 0 {
+			for i := range out {
+				if guid := verified[ts[i].Key]; guid != "" {
+					out[i].GUID = guid
+				}
+			}
+		}
 	}
 	return out
 }

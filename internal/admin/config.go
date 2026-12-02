@@ -9,9 +9,12 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/braedonsaunders/ether/internal/config"
+	"github.com/braedonsaunders/ether/internal/tmdb"
+	"github.com/braedonsaunders/ether/internal/tvdb"
 )
 
 // configSections maps URL section identities to JSON field names on Config.
@@ -53,6 +56,9 @@ func (h *Handler) saveConfig(prepare func(config.Config) (config.Config, []Field
 			return err
 		}
 		errs = prepareErrs
+		if len(errs) == 0 {
+			errs = validateEnvironmentLocks(next, prev)
+		}
 		if len(errs) == 0 {
 			config.AssignRuleIDs(&next.Quality)
 			errs = ValidateConfig(next)
@@ -141,6 +147,20 @@ func (h *Handler) saveConfig(prepare func(config.Config) (config.Config, []Field
 		}
 	}
 	return nil, nil
+}
+
+func validateEnvironmentLocks(next, prev config.Config) []FieldError {
+	var errs []FieldError
+	if tmdb.EnvKey() != "" && next.Catalog.TMDBKey != prev.Catalog.TMDBKey {
+		errs = append(errs, FieldError{"catalog.tmdbKey", "set by environment (" + tmdb.APIKeyEnv + ")"})
+	}
+	if tvdb.EnvKey() != "" && next.Catalog.TVDBKey != prev.Catalog.TVDBKey {
+		errs = append(errs, FieldError{"catalog.tvdbKey", "set by environment (" + tvdb.APIKeyEnv + ")"})
+	}
+	if env, _ := config.EnvTrustedProxies(); env != nil && !slices.Equal(next.Server.TrustedProxyCIDRs, prev.Server.TrustedProxyCIDRs) {
+		errs = append(errs, FieldError{"server.trustedProxyCIDRs", "set by environment (" + config.TrustedProxiesEnv + ")"})
+	}
+	return errs
 }
 
 func (h *Handler) persistConfig(edit func(*config.Config) error) error {
@@ -418,7 +438,7 @@ func mergeConfigSection(prev config.Config, field string, body []byte) (config.C
 			Disabled *bool  `json:"tmdbDisabled"`
 		}
 		// A newly submitted key enables TMDB unless the same edit turns it off.
-		if json.Unmarshal(body, &edit) == nil && edit.Disabled == nil && strings.TrimSpace(edit.Key) != "" && !isRedacted(edit.Key) {
+		if tmdb.EnvKey() == "" && json.Unmarshal(body, &edit) == nil && edit.Disabled == nil && strings.TrimSpace(edit.Key) != "" && !isRedacted(edit.Key) {
 			next.Catalog.TMDBDisabled = false
 		}
 	}

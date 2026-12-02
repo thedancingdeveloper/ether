@@ -15,6 +15,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/artwork"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/logotile"
 	"github.com/go-chi/chi/v5"
 )
@@ -503,7 +504,7 @@ func ownerBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
-func ownerResult(w http.ResponseWriter, v any, err error) {
+func ownerResult(w http.ResponseWriter, v any, err error, languages ...string) {
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		status := 400
@@ -512,9 +513,15 @@ func ownerResult(w http.ResponseWriter, v any, err error) {
 		}
 		if errors.Is(err, core.ErrNotAvailable) {
 			status = http.StatusServiceUnavailable
-			w.Header().Set("Retry-After", "1")
+			if !errors.Is(err, errStreamDestination) {
+				w.Header().Set("Retry-After", "1")
+			}
 		}
 		errBody := map[string]any{"code": "livetv", "message": err.Error()}
+		if errors.Is(err, errStreamDestination) {
+			detail := frontend.DiagnoseLiveTV("tune", err, languages...)
+			errBody["code"], errBody["message"] = detail.Code, detail.Message
+		}
 		var verr *ownerValidationError
 		if errors.As(err, &verr) && len(verr.fields) > 0 {
 			errBody["fields"] = verr.fields

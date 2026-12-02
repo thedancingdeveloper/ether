@@ -13,7 +13,7 @@ type warmSearchKey struct{}
 func (m *Manager) reuseWarmSearch(ctx context.Context, req core.SearchRequest, clients []*Client) context.Context {
 	if core.CachedIndexerSearch(ctx) {
 		// An explicit viewer detail refresh can still search live.
-		if !req.Fresh || core.IsUnattendedSearch(ctx) {
+		if core.IndexerSearchCacheOnly(ctx, req.Fresh) {
 			m.logNoLiveBackgroundSearch(ctx, "cache-only context")
 		}
 		return ctx
@@ -65,10 +65,15 @@ func (m *Manager) logNoLiveBackgroundSearch(ctx context.Context, reason string) 
 	m.log.DebugContext(ctx, "background search admitted no live indexer requests", "purpose", usagePurpose(ctx), "reason", reason)
 }
 
-func cacheOnlySearch(ctx context.Context, c *Client) bool {
+func cacheOnlySearch(ctx context.Context, c *Client, req core.SearchRequest) bool {
 	if core.CachedIndexerSearch(ctx) {
-		return true
+		return core.IndexerSearchCacheOnly(ctx, req.Fresh)
 	}
 	allowed, ok := ctx.Value(warmSearchKey{}).(map[*Client]bool)
 	return ok && core.IsUnattendedSearch(ctx) && !allowed[c]
+}
+
+func (m *Manager) logSearchFailure(ctx context.Context, c *Client, name string, req core.SearchRequest, err error) {
+	m.log.DebugContext(ctx, "indexer search failed", "indexer", name, "purpose", core.IndexerPurpose(ctx),
+		"cacheOnly", cacheOnlySearch(ctx, c, req), "err", err)
 }

@@ -16,7 +16,7 @@ func TestDebridDefaultsAndSealedKeys(t *testing.T) {
 		t.Fatalf("defaults %+v", c)
 	}
 	if err := s.Update(func(c *Config) error {
-		c.Debrid.Providers = []DebridProvider{{ID: "rd", Kind: DebridRealDebrid, APIKey: "debrid-secret-key", Enabled: true}}
+		c.Debrid.Providers = []DebridProvider{{ID: "rd", Kind: DebridRealDebrid, APIKey: "debrid-secret-key", Enabled: true, ThroughputMbps: 100}}
 		c.Indexers = []Indexer{{ID: "tz", URL: "https://tz", Protocol: "torrent"}}
 		return nil
 	}); err != nil {
@@ -34,7 +34,8 @@ func TestDebridDefaultsAndSealedKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := s2.Get()
-	if c.Debrid.Providers[0].APIKey != "debrid-secret-key" || !c.Debrid.EnabledProviders() || !c.Indexers[0].IsTorrent() {
+	if c.Debrid.Providers[0].APIKey != "debrid-secret-key" || c.Debrid.Providers[0].ThroughputMbps != 100 ||
+		!c.Debrid.EnabledProviders() || !c.Indexers[0].IsTorrent() {
 		t.Fatalf("reload %+v", c.Debrid)
 	}
 	// An existing config without a debrid section keeps the defaults.

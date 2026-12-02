@@ -638,6 +638,96 @@ func (s *storage) putSettings(ctx context.Context, plugin string, row settingsRo
 	return err
 }
 
+// sealSettings moves legacy public values into the sealed settings map.
+func (s *storage) sealSettings(rec Record, row settingsRow) (bool, error) {
+	changed := false
+	for name := range secretFieldNames(row.Schema, settingsSecrets(rec)) {
+		value, exists := row.Settings[name]
+		if !exists {
+			continue
+		}
+		if plain, ok := value.(string); ok && plain != "" && row.Secrets[name] == "" {
+			sealed, err := s.sealSecret(rec.ID, name, plain)
+			if err != nil {
+				return false, err
+			}
+			row.Secrets[name] = sealed
+		}
+		delete(row.Settings, name)
+		changed = true
+	}
+	if s.sealer != nil {
+		for name, stored := range row.Secrets {
+			if stored == "" || config.IsSealed(stored) {
+				continue
+			}
+			sealed, err := s.sealSecret(rec.ID, name, stored)
+			if err != nil {
+				return false, err
+			}
+			row.Secrets[name] = sealed
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
+func (s *storage) migrateSettingsSecrets(ctx context.Context, rec Record) error {
+	if s.sealer == nil {
+		return nil
+	}
+	const maxAttempts = 8
+	for attempt := range maxAttempts {
+		if attempt > 0 {
+			timer := time.NewTimer(time.Duration(attempt) * 10 * time.Millisecond)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		doc, err := s.readSettings(ctx, rec.ID)
+		if err != nil {
+			return err
+		}
+		row, err := doc.decode()
+		if err != nil || (doc.schema != "" && !json.Valid([]byte(doc.schema))) {
+			return errInvalidStoredSettings
+		}
+		changed, err := s.sealSettings(rec, row)
+		if err != nil || !changed {
+			return err
+		}
+		settings, err := json.Marshal(row.Settings)
+		if err != nil {
+			return err
+		}
+		secrets, err := json.Marshal(row.Secrets)
+		if err != nil {
+			return err
+		}
+		// Another node may have saved settings since the read.
+		result, err := s.db.ExecContext(ctx, `UPDATE plugins_settings SET settings=?,secrets=? WHERE plugin=? AND settings=? AND secrets=? AND schema_doc=?`,
+			string(settings), string(secrets), rec.ID, doc.settings, doc.secrets, doc.schema)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count != 0 {
+			s.settingsRevision.Add(1)
+			return nil
+		}
+	}
+	return errors.New("settings changed during credential migration")
+}
+
 // sealContext binds a secret to its plugin: no other plugin can open it.
 func sealContext(plugin, name string) []string {
 	return []string{"plugins_settings", "secrets", plugin, name}
@@ -1266,10 +1356,7 @@ func (s *storage) redactKnown(ctx context.Context, plugin, value string) string 
 	// Install settings can carry a declared secret before the owner saves
 	// it through Configure, which splits these values into row.Secrets.
 	if len(row.Settings) > 0 {
-		names := secretFieldNames(row.Schema)
-		for _, name := range settingsSecrets(record) {
-			names[name] = true
-		}
+		names := secretFieldNames(row.Schema, settingsSecrets(record))
 		for name := range names {
 			if secret, ok := row.Settings[name].(string); ok && secret != "" {
 				value = redactSavedSecret(value, secret)

@@ -51,7 +51,9 @@ func (e *Engine) PreviewPage(ctx context.Context, viewer *core.User, key core.Pa
 		switch {
 		case !r.Hidden:
 			r.Present = presentationFor(r, libs, int(library))
-			out.Rows = append(out.Rows, e.withAccessFlags(ctx, r, user))
+			r = e.withAccessFlags(ctx, r, user)
+			r.Kind = e.previewSourceKind(r.HubID, r.Kind)
+			out.Rows = append(out.Rows, r)
 		case r.RowID != "":
 			ns := core.NotShownRow{RowID: r.RowID, Title: r.Title, Reason: r.HiddenReason}
 			if rr := pl.byRow[r.RowID]; rr != nil {
@@ -59,7 +61,9 @@ func (e *Engine) PreviewPage(ctx context.Context, viewer *core.User, key core.Pa
 			}
 			out.NotShown = append(out.NotShown, ns)
 		case r.HiddenCode == "page_full":
-			out.Picks = append(out.Picks, core.PreviewPick{Kind: r.Kind, Title: r.Title, Personal: personalBadge(r.Kind), Why: "Ether may use it when there's room"})
+			kind := e.previewSourceKind(r.HubID, r.Kind)
+			src, _ := e.sourceInfo(kind)
+			out.Picks = append(out.Picks, core.PreviewPick{Kind: kind, Title: r.Title, Personal: src.Personal || personalBadge(r.Kind), Why: "Ether may use it when there's room"})
 		}
 	}
 	def := e.opts.MaxHomeRows
@@ -132,6 +136,22 @@ func (e *Engine) previewContext(ctx context.Context, viewer *core.User, key core
 	at = at.In(e.loc)
 	hc := core.HubContext{Device: device, Now: at, Daypart: core.DaypartAt(at), Weekend: core.IsWeekend(at)}
 	return ctx, user, hc, nil
+}
+
+// previewSourceKind names a previewed row by the page source the console
+// opens, keeps, hides or pins it as. Rows Ether adds itself (Newly available,
+// Watchlist, Live, Rediscover…) are served under their hub id
+// ("availability.movies"), which is no source; a row whose source needs a
+// parameter (a collection, a shelf) keeps its kind.
+func (e *Engine) previewSourceKind(hubID, kind string) string {
+	src, param := sourceOf(hubID, kind)
+	if src == kind || param != "" {
+		return kind
+	}
+	if _, ok := e.sourceInfo(src); !ok {
+		return kind
+	}
+	return src
 }
 
 // previewRows are the page's rows for the preview: served rows in order,

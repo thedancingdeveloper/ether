@@ -463,12 +463,8 @@ func (m *Manager) SearchWith(ctx context.Context, req core.SearchRequest, arrive
 		shareKey := clients[i].Name() + "|" + purpose
 		outcomes[i] = searchOutcome{results: s.results, err: s.err, skipped: s.skipped}
 		if s.err != nil {
-			if errors.Is(s.err, errSpeculativeShare) {
-				if m.shouldLogSpeculativeShare(shareKey, day) {
-					m.log.Debug("indexer search failed", "indexer", clients[i].Name(), "err", s.err)
-				}
-			} else {
-				m.log.Debug("indexer search failed", "indexer", clients[i].Name(), "err", s.err)
+			if !errors.Is(s.err, errSpeculativeShare) || m.shouldLogSpeculativeShare(shareKey, day) {
+				m.logSearchFailure(ctx, clients[i], clients[i].Name(), req, s.err)
 			}
 		} else if !s.skipped {
 			m.clearSpeculativeShareLog(shareKey)

@@ -580,6 +580,17 @@ func (m *Manager) runOnce(ctx context.Context, lastHealth map[string]time.Time) 
 		return
 	}
 	now := m.now()
+	// Share the migration budget across the pass so a batch of quarantined
+	// plugins cannot each delay inspector flushes and scheduled work.
+	retryCtx, cancelRetries := context.WithTimeout(ctx, settingsRetryPassTimeout)
+	for i, r := range recs {
+		if migrated, ok := m.retryPluginSettings(retryCtx, r.ID, true); ok {
+			r = migrated
+			m.syncDescriptors(ctx, r)
+		}
+		recs[i] = m.effectiveRecord(r)
+	}
+	cancelRetries()
 	m.refreshOnAir(ctx, recs, now)
 	for _, r := range recs {
 		if r.Enabled && r.Manifest.IsStremioOnly() && r.SourceKind == "url" && m.isLeader() {

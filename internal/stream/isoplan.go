@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"path"
 	"regexp"
 	"slices"
@@ -341,6 +342,7 @@ func (b *builder) isoPlan(group []*disc, name string, files []isoFile) (*plan, e
 	}
 	var base0, cum int64 = -1, 0
 	timed, mismatch := false, false
+	piecesLeft := iso.MaxPlaybackExtents
 	for _, f := range files {
 		d := group[f.disc]
 		src := d.p.layout()
@@ -349,20 +351,25 @@ func (b *builder) isoPlan(group []*disc, name string, files []isoFile) (*plan, e
 			if x.Length <= 0 {
 				continue
 			}
-			if x.Offset < 0 || x.Offset+x.Length > d.p.size {
+			if x.Offset < 0 || x.Offset > d.p.size || x.Length > d.p.size-x.Offset || x.Length > math.MaxInt64-inner {
 				return nil, fmt.Errorf("stream: %s extent outside the disc image: %w", f.Path, ErrCorrupt)
 			}
 			var covered int64
-			for _, pc := range src.pieces(x.Offset, x.Length) {
+			pieces := src.piecesUpTo(x.Offset, x.Length, piecesLeft)
+			piecesLeft -= len(pieces)
+			for _, pc := range pieces {
 				add(volBase[f.disc]+pc.vol, pc.off, pc.n)
 				covered += pc.n
+			}
+			if covered != x.Length {
+				if piecesLeft == 0 {
+					return nil, fmt.Errorf("stream: disc playback extent limit exceeded: %w", ErrCorrupt)
+				}
+				return nil, fmt.Errorf("stream: %s extent is not mapped by the image: %w", f.Path, ErrCorrupt)
 			}
 			if encrypted {
 				// The bytes must be decrypted by their own image's plan.
 				sub = append(sub, subRange{start: inner - covered, size: covered, src: d.p, srcOff: x.Offset})
-			}
-			if covered != x.Length {
-				return nil, fmt.Errorf("stream: %s extent is not mapped by the image: %w", f.Path, ErrCorrupt)
 			}
 		}
 		if inner-start != f.Size {

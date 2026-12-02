@@ -54,7 +54,7 @@ func (k *channelSourceKind) stremioAddon(ctx context.Context) bool {
 	if k.mode == modeUnknown && k.mgr != nil {
 		if rec, err := k.mgr.Get(ctx, k.pluginID); err == nil {
 			k.mode = modeNative
-			if rec.Manifest.SpeaksStremio() {
+			if rec.Manifest.IsStremioOnly() && rec.SourceKind == "url" && rec.SourceURL != "" {
 				k.mode = modeAddon
 				if rec.Manifest.ServesLiveEvents() {
 					k.onDemandInterval = eventAddonRefreshInterval

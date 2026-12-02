@@ -232,6 +232,8 @@ type App struct {
 	catalog           *catalog.Catalog
 	catalogJobs       context.Context
 	metadataSources   *core.MetadataSources
+
+	catalogStatusSnapshot atomic.Pointer[catalog.Stats]
 	// titleRefresh serves app "Refresh metadata" requests (title_refresh.go).
 	titleRefresh     *titleRefresher
 	titleRefreshOnce sync.Once
@@ -479,6 +481,7 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	if warning := config.DataDirWarning(opts.DataDir); warning != "" {
 		a.log.Warn(warning)
 	}
+	warnInvalidEnvTrustedProxies(a.log)
 	// ETHER_PORT sets the HTTP port before the UI is reachable, e.g. to run
 	// next to a Plex Media Server already using 32400 with host networking.
 	// It is saved, so plex.tv, LAN discovery and port mapping all agree.
@@ -1007,6 +1010,7 @@ func (a *App) Run(ctx context.Context) error {
 	background.start(func() { a.playback.FinishStartup(ctx) })
 
 	background.start(func() { a.runNodeControl(ctx) })
+	background.start(func() { a.refreshHomeNetworks(ctx) })
 	background.start(func() { a.ensureVelaInstalled(ctx) })
 	background.start(func() { a.watchConsoleSessions(ctx) })
 	if a.uploadBudget != nil {

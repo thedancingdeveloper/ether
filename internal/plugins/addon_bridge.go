@@ -57,6 +57,9 @@ func (m *Manager) AddonFetch(ctx context.Context, id, route string) (Response, e
 
 // addonRuntime is the add-on transport for a plugin that wraps one.
 func (m *Manager) addonRuntime(r Record) (Runtime, error) {
+	if m.settingsQuarantined(r.ID) {
+		return nil, ErrDisabled
+	}
 	key := r.ID + addonRuntimeSuffix
 	m.mu.Lock()
 	rt, ok := m.runtimes[key]
