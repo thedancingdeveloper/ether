@@ -158,6 +158,13 @@ export function usenetProblem(state: unknown, lastError?: unknown): string | nul
     lower.includes("deadline exceeded") ||
     lower.includes("timed out")
   ) {
+    if (
+      lower.includes("nntp:") ||
+      lower.includes("stat pipeline") ||
+      lower.includes("read tcp")
+    ) {
+      return t("Provider timed out responding to NNTP commands.");
+    }
     return t("Connection timed out. Check the host and port.");
   }
   return t("Could not connect to this provider. Check the host and port.");

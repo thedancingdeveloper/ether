@@ -381,3 +381,108 @@ func TestPrioSemAvailableDoesNotMutateState(t *testing.T) {
 	}
 	s.Release(core.PriorityLive) // holders may still release
 }
+
+func TestSemDynamicIdlePrefetch(t *testing.T) {
+	// Pool size 20, 25% active cap = 5. When idle, ~85% = 17 (leaving 3-slot
+	// instant-start reserve for playback).
+	s := newPrioSem(20, prefetchSlots(20, DefaultPrefetchFraction))
+	s.reserveLive = true
+	s.idlePrefetch = true
+	ctx := context.Background()
+
+	if st := s.stats(); st.PrefetchMax != 17 {
+		t.Fatalf("idle PrefetchMax = %d, want 17", st.PrefetchMax)
+	}
+
+	// Acquire 17 prefetch slots while idle; 18th must be rejected to keep the
+	// 3-slot instant-start reserve.
+	for i := range 17 {
+		if !s.TryAcquire(core.PriorityPrefetch) {
+			t.Fatalf("idle prefetch %d should succeed", i+1)
+		}
+	}
+	if s.TryAcquire(core.PriorityPrefetch) {
+		t.Fatal("idle prefetch exceeded 17-slot ceiling")
+	}
+
+	// Instant-start reserve: PriorityLive acquires immediately with zero wait,
+	// and PrefetchMax immediately pares back to 5 (25%).
+	if !s.TryAcquire(core.PriorityLive) {
+		t.Fatal("live should acquire from instant-start reserve immediately")
+	}
+	if st := s.stats(); st.PrefetchMax != 5 {
+		t.Fatalf("playback-active PrefetchMax = %d, want 5", st.PrefetchMax)
+	}
+	if s.TryAcquire(core.PriorityPrefetch) {
+		t.Fatal("prefetch should be blocked while playback is active and prefetching > 5")
+	}
+
+	// Release 13 prefetch slots so prefetching=4 (< 5); prefetch can take 1 more
+	// up to 5, then stops again.
+	for range 13 {
+		s.Release(core.PriorityPrefetch)
+	}
+	if !s.TryAcquire(core.PriorityPrefetch) {
+		t.Fatal("prefetch below 25% cap should succeed")
+	}
+	if s.TryAcquire(core.PriorityPrefetch) {
+		t.Fatal("prefetch above 25% cap while live active")
+	}
+
+	// Releasing the live slot restores the idle 17-slot ceiling and wakes
+	// queued prefetch waiters.
+	var waiters []<-chan error
+	for range 2 {
+		waiters = append(waiters, acquireAsync(s, ctx, core.PriorityPrefetch))
+	}
+	waitQueued(t, s, core.PriorityPrefetch, 2)
+
+	s.Release(core.PriorityLive)
+	if st := s.stats(); st.PrefetchMax != 17 {
+		t.Fatalf("restored idle PrefetchMax = %d, want 17", st.PrefetchMax)
+	}
+	for i, w := range waiters {
+		if err := <-w; err != nil {
+			t.Fatalf("waiter %d err: %v", i, err)
+		}
+	}
+	for range 7 {
+		s.Release(core.PriorityPrefetch)
+	}
+
+	// A waiting PriorityLive request (when all slots are full) also immediately
+	// pares PrefetchMax back to 5 and is dispatched ahead of prefetch waiters.
+	for range 17 {
+		if !s.TryAcquire(core.PriorityPrefetch) {
+			t.Fatal("refill idle prefetch")
+		}
+	}
+	for range 2 {
+		if !s.TryAcquire(core.PriorityReadahead) {
+			t.Fatal("fill remaining slots with readahead")
+		}
+	}
+	// Take the last slot with live so all 20 slots are occupied.
+	if !s.TryAcquire(core.PriorityLive) {
+		t.Fatal("fill 20th slot")
+	}
+	liveWaiter := acquireAsync(s, ctx, core.PriorityLive)
+	waitQueued(t, s, core.PriorityLive, 1)
+	if st := s.stats(); st.PrefetchMax != 5 {
+		t.Fatalf("waiting-live PrefetchMax = %d, want 5", st.PrefetchMax)
+	}
+	s.Release(core.PriorityPrefetch)
+	if err := <-liveWaiter; err != nil {
+		t.Fatalf("live waiter err: %v", err)
+	}
+	s.Release(core.PriorityLive)
+	s.Release(core.PriorityLive)
+	s.Release(core.PriorityReadahead)
+	s.Release(core.PriorityReadahead)
+	for range 16 {
+		s.Release(core.PriorityPrefetch)
+	}
+	if st := s.stats(); st.InUse != 0 || st.PrefetchMax != 17 {
+		t.Fatalf("final stats = %+v, want InUse=0 PrefetchMax=17", st)
+	}
+}

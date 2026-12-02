@@ -268,3 +268,60 @@ func TestReadAheadConnectionsRespectsTiersBackfillAndShares(t *testing.T) {
 		t.Fatalf("with live viewer on secondary, ReadAheadConnections() = %d, want 18", got)
 	}
 }
+
+func TestPrefetchConnectionsRespectsTiersBackfillAndShares(t *testing.T) {
+	s := startShareServer(t)
+	p0a := s.Provider("p0a", 30)
+	p0a.Priority = 0
+	p0b := s.Provider("p0b", 10)
+	p0b.Priority = 0
+	p1 := s.Provider("p1", 80)
+	p1.Priority = 1
+	block := s.Provider("block", 50)
+	block.Priority = 2
+	block.Backfill = true
+
+	f := newFetcher(t, []config.UsenetProvider{p0a, p0b, p1, block}, Options{MinIdle: -1})
+	// Tier 0 only, idle (0 playback active/waiting):
+	// p0a=30 -> int(30*0.85)=25, p0b=10 -> min(int(10*0.85), 10-2)=8 => 33.
+	// Tier 1 (p1=80) and Backfill (block=50) are excluded so validation does not
+	// oversubscribe Tier 0.
+	if got := f.PrefetchConnections(); got != 33 {
+		t.Fatalf("idle PrefetchConnections() = %d, want 33", got)
+	}
+	// When playback is active on a Tier 0 pool, that pool immediately pares
+	// back to DefaultPrefetchFraction (0.25): p0a=7 + p0b=8 = 15; when both
+	// are active: int(30*0.25)=7 + int(10*0.25)=2 = 9.
+	p0aPool := f.pools[0]
+	p0bPool := f.pools[1]
+	if !p0aPool.sem.TryAcquire(core.PriorityLive) {
+		t.Fatal("acquire live slot on p0a")
+	}
+	if !p0bPool.sem.TryAcquire(core.PriorityReadahead) {
+		t.Fatal("acquire readahead slot on p0b")
+	}
+	if got := f.PrefetchConnections(); got != 9 {
+		t.Fatalf("playback-active PrefetchConnections() = %d, want 9", got)
+	}
+	p0aPool.sem.Release(core.PriorityLive)
+	p0bPool.sem.Release(core.PriorityReadahead)
+	if got := f.PrefetchConnections(); got != 33 {
+		t.Fatalf("post-release idle PrefetchConnections() = %d, want 33", got)
+	}
+
+	// Cluster share halves configured limits:
+	// idle: p0a=15 -> int(15*0.85)=12, p0b=5 -> min(int(5*0.85), 5-1)=4 => 16.
+	// playback-active: p0a=int(15*0.25)=3, p0b=int(5*0.25)=1 => 4.
+	f.SetConnectionShare(func(configured int) int { return configured / 2 })
+	if got := f.PrefetchConnections(); got != 16 {
+		t.Fatalf("shared idle PrefetchConnections() = %d, want 16", got)
+	}
+	if !p0aPool.sem.TryAcquire(core.PriorityLive) || !p0bPool.sem.TryAcquire(core.PriorityLive) {
+		t.Fatal("acquire live slots after share")
+	}
+	if got := f.PrefetchConnections(); got != 4 {
+		t.Fatalf("shared playback-active PrefetchConnections() = %d, want 4", got)
+	}
+	p0aPool.sem.Release(core.PriorityLive)
+	p0bPool.sem.Release(core.PriorityLive)
+}

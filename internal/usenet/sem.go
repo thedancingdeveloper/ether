@@ -27,17 +27,18 @@ func clampPriority(p core.Priority) core.Priority {
 // never granted while a live or readahead request is waiting, so background
 // work yields to viewers as soon as a slot frees up.
 type prioSem struct {
-	mu          sync.Mutex
-	size        int
-	prefetchMax int
-	inUse       int
-	prefetching int
-	nonLive     int
-	reserveLive bool                     // connection pools reserve one slot against all speculative work
-	waiters     [numPriorities]list.List // of *semWaiter
-	closed      bool
-	speedTests  map[*context.CancelFunc]struct{}
-	onSaturated func(active, maxConns, waiting int)
+	mu           sync.Mutex
+	size         int
+	prefetchMax  int
+	inUse        int
+	prefetching  int
+	nonLive      int
+	reserveLive  bool                     // connection pools reserve one slot against all speculative work
+	idlePrefetch bool                     // scale prefetch ceiling up when no live/readahead slots are active or waiting
+	waiters      [numPriorities]list.List // of *semWaiter
+	closed       bool
+	speedTests   map[*context.CancelFunc]struct{}
+	onSaturated  func(active, maxConns, waiting int)
 }
 
 type semWaiter struct {
@@ -77,10 +78,45 @@ func (s *prioSem) grantableBurstLocked(prio core.Priority, until time.Time) bool
 			return false
 		}
 	}
-	if prio == core.PriorityPrefetch && s.prefetching >= s.prefetchMax {
+	if prio == core.PriorityPrefetch && s.prefetching >= s.effectivePrefetchMaxLocked() {
 		return false
 	}
 	return true
+}
+
+// effectivePrefetchMaxLocked returns the current PriorityPrefetch slot ceiling.
+// When idlePrefetch is enabled and no live or readahead request is active or
+// waiting, prefetch may scale up to ~85% of the pool (keeping an instant-start
+// reserve for playback). The instant any live or readahead request is active
+// or waiting, the ceiling immediately pares back to prefetchMax.
+func (s *prioSem) effectivePrefetchMaxLocked() int {
+	if !s.idlePrefetch {
+		return s.prefetchMax
+	}
+	highActive := s.inUse - s.prefetching
+	highWaiting := s.waiters[core.PriorityLive].Len() + s.waiters[core.PriorityReadahead].Len()
+	if highActive > 0 || highWaiting > 0 {
+		return s.prefetchMax
+	}
+	return s.idlePrefetchMaxLocked()
+}
+
+func (s *prioSem) idlePrefetchMaxLocked() int {
+	idleMax := int(float64(s.size) * 0.85)
+	if s.size >= 8 {
+		// Keep at least a 2-slot instant-start reserve for playback.
+		idleMax = min(idleMax, s.size-2)
+	} else if s.size >= 2 {
+		// Keep at least 1 slot free for instant playback start.
+		idleMax = min(idleMax, s.size-1)
+	}
+	if idleMax < s.prefetchMax {
+		idleMax = s.prefetchMax
+	}
+	if idleMax > s.size {
+		idleMax = s.size
+	}
+	return idleMax
 }
 
 // mustQueueLocked reports whether a new request of prio has to wait behind
@@ -348,6 +384,7 @@ func (s *prioSem) Close() {
 // semStats is a snapshot for statistics.
 type semStats struct {
 	InUse, Prefetching, Size int
+	PrefetchMax              int // max concurrent PriorityPrefetch slots
 	Live                     int // slots held at PriorityLive
 	Waiting                  [numPriorities]int
 }
@@ -355,7 +392,7 @@ type semStats struct {
 func (s *prioSem) stats() semStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := semStats{InUse: s.inUse, Prefetching: s.prefetching, Size: s.size, Live: s.inUse - s.nonLive}
+	st := semStats{InUse: s.inUse, Prefetching: s.prefetching, Size: s.size, PrefetchMax: s.effectivePrefetchMaxLocked(), Live: s.inUse - s.nonLive}
 	for p := range s.waiters {
 		st.Waiting[p] = s.waiters[p].Len()
 	}

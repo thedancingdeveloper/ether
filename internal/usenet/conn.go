@@ -22,10 +22,11 @@ import (
 
 // Default timeouts for a single connection.
 const (
-	DefaultDialTimeout     = 15 * time.Second
-	DefaultCommandTimeout  = 60 * time.Second
-	DefaultIdleReadTimeout = 5 * time.Second
-	readBufferSize         = 64 << 10
+	DefaultDialTimeout         = 15 * time.Second
+	DefaultCommandTimeout      = 60 * time.Second
+	DefaultIdleReadTimeout     = 5 * time.Second
+	DefaultStatIdleReadTimeout = 15 * time.Second
+	readBufferSize             = 64 << 10
 )
 
 // maxBodyLine bounds one line of a multi-line response. yEnc lines are a
@@ -65,11 +66,13 @@ type DialOptions struct {
 // Conn is one NNTP client connection. It is not safe for concurrent use;
 // the pool hands each connection to one request at a time.
 type Conn struct {
-	nc             net.Conn
-	r              *bufio.Reader
-	w              *bufio.Writer
-	commandTimeout time.Duration
-	onPhase        func(string, time.Duration)
+	nc              net.Conn
+	paced           *idleReadConn
+	r               *bufio.Reader
+	w               *bufio.Writer
+	commandTimeout  time.Duration
+	statIdleTimeout time.Duration
+	onPhase         func(string, time.Duration)
 	onStatus       func(string)
 	onCommand      func(string)
 
@@ -229,8 +232,10 @@ func Dial(ctx context.Context, o DialOptions) (*Conn, error) {
 	}
 
 	commandIdle := o.IdleReadTimeout
+	statIdle := o.IdleReadTimeout
 	if commandIdle == 0 {
 		commandIdle = DefaultIdleReadTimeout
+		statIdle = DefaultStatIdleReadTimeout
 	}
 	// The welcome shares the dial deadline. A short idle window would
 	// expire that read when the suite is busy, before any command runs.
@@ -241,14 +246,16 @@ func Dial(ctx context.Context, o DialOptions) (*Conn, error) {
 	}
 	now := time.Now()
 	c := &Conn{
-		nc:             nc,
-		r:              bufio.NewReaderSize(nc, readBufferSize),
-		w:              bufio.NewWriterSize(nc, 4096),
-		commandTimeout: o.CommandTimeout,
-		onPhase:        o.OnPhase,
-		onStatus:       o.OnStatus,
-		onCommand:      o.OnCommand,
-		remoteIP:       remoteIP,
+		nc:              nc,
+		paced:           paced,
+		r:               bufio.NewReaderSize(nc, readBufferSize),
+		w:               bufio.NewWriterSize(nc, 4096),
+		commandTimeout:  o.CommandTimeout,
+		statIdleTimeout: statIdle,
+		onPhase:         o.OnPhase,
+		onStatus:        o.OnStatus,
+		onCommand:       o.OnCommand,
+		remoteIP:        remoteIP,
 
 		used:     now,
 		wire:     wire,
@@ -462,8 +469,27 @@ func normalizeMessageID(id string) (string, error) {
 	return "<" + id + ">", nil
 }
 
+// withStatIdle temporarily raises the per-read inactivity window for STAT /
+// StatMany (default 15s vs 5s for BODY reads) so high-latency retention lookups
+// do not false-timeout while keeping BODY stall detection tight.
+func (c *Conn) withStatIdle() func() {
+	if c.paced == nil || c.statIdleTimeout <= 0 {
+		return func() {}
+	}
+	c.paced.mu.Lock()
+	prev := c.paced.idle
+	c.paced.idle = c.statIdleTimeout
+	c.paced.mu.Unlock()
+	return func() {
+		c.paced.mu.Lock()
+		c.paced.idle = prev
+		c.paced.mu.Unlock()
+	}
+}
+
 // Stat reports whether the server has the article (223) or not (430).
 func (c *Conn) Stat(ctx context.Context, messageID string) (bool, error) {
+	defer c.withStatIdle()()
 	id, err := normalizeMessageID(messageID)
 	if err != nil {
 		return false, err
@@ -485,6 +511,7 @@ func (c *Conn) Stat(ctx context.Context, messageID string) (bool, error) {
 // flushed before any response is read. The connection is discarded by the
 // pool if a pipeline is interrupted or its replies become desynchronised.
 func (c *Conn) StatMany(ctx context.Context, messageIDs []string) (map[string]bool, error) {
+	defer c.withStatIdle()()
 	out := make(map[string]bool, len(messageIDs))
 	if len(messageIDs) == 0 {
 		return out, nil
@@ -524,7 +551,7 @@ func (c *Conn) StatMany(ctx context.Context, messageIDs []string) (map[string]bo
 		code, msg, readErr := c.readStatus()
 		if readErr != nil {
 			c.broken = true
-			return nil, fmt.Errorf("nntp: STAT pipeline reply %d/%d: %w", i+1, len(ids), end(readErr))
+			return out, fmt.Errorf("nntp: STAT pipeline reply %d/%d: %w", i+1, len(ids), end(readErr))
 		}
 		switch code {
 		case 223:
@@ -533,7 +560,7 @@ func (c *Conn) StatMany(ctx context.Context, messageIDs []string) (map[string]bo
 			out[messageIDs[i]] = false
 		default:
 			c.broken = true
-			return nil, fmt.Errorf("nntp: STAT pipeline: %w", end(&ProtocolError{Cmd: "STAT", Code: code, Msg: msg}))
+			return out, fmt.Errorf("nntp: STAT pipeline: %w", end(&ProtocolError{Cmd: "STAT", Code: code, Msg: msg}))
 		}
 	}
 	c.lastRTT = time.Since(start)
