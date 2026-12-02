@@ -100,8 +100,10 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 	}
 
 	var blocklist aiolib.ReleaseBlocklist
+	var ranker aiolib.CandidateRanker
 	if a.resolver != nil {
 		blocklist = a.resolver
+		ranker = a.aiolibCandidateRanker()
 	}
 	var prober aiolib.ReleaseProber
 	if probeCacher != nil {
@@ -116,6 +118,7 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 			NZBStore:       nzbStore,
 			Prober:         prober,
 			Blocklist:      blocklist,
+			Ranker:         ranker,
 			Targets:        a.aiolibTargetResolver(),
 			Connections:    a.fetcher,
 			PlaybackActive: a.aiolibPlaybackActive,
@@ -264,8 +267,45 @@ func (a *App) aiolibAdminDeps() *admin.AIOLibraryDeps {
 	}
 	if a.resolver != nil {
 		deps.Blocklist = a.resolver
+		deps.Ranker = a.aiolibCandidateRanker()
 	}
 	return deps
+}
+
+func (a *App) aiolibCandidateRanker() aiolib.CandidateRanker {
+	if a == nil || a.resolver == nil {
+		return nil
+	}
+	return aiolib.CandidateRankerFunc(func(ctx context.Context, target aiolib.SearchTarget, releases []core.Release) ([]core.Release, error) {
+		var title *core.Title
+		if a.catalog != nil {
+			isEpisode := target.Request.Type == core.TypeEpisode || target.Request.Season > 0 || target.Request.Episode > 0
+			wantType := core.TypeMovie
+			if isEpisode {
+				wantType = core.TypeShow
+			}
+			if target.Request.IDs.TMDB > 0 {
+				key := core.MovieKey(target.Request.IDs.TMDB)
+				if isEpisode {
+					key = core.ShowKey(target.Request.IDs.TMDB)
+				}
+				if t, err := a.catalog.Get(ctx, key); err == nil && t != nil {
+					title = t
+				}
+			}
+			if title == nil && target.Request.IDs.TVDB > 0 {
+				if t, err := a.catalog.ByExternalIDForType(ctx, "tvdb", strconv.FormatInt(target.Request.IDs.TVDB, 10), wantType); err == nil && t != nil {
+					title = t
+				}
+			}
+			if title == nil && target.Request.IDs.IMDB != "" {
+				if t, err := a.catalog.ByExternalIDForType(ctx, "imdb", target.Request.IDs.IMDB, wantType); err == nil && t != nil {
+					title = t
+				}
+			}
+		}
+		return a.resolver.RankCandidates(ctx, title, target, releases)
+	})
 }
 
 func (a *App) aiolibPlaybackActive() bool {
