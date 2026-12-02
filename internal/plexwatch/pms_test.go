@@ -249,6 +249,9 @@ func pmsWire(md pmsMetadata, history bool) map[string]any {
 	if md.Type == "episode" {
 		out["index"], out["parentIndex"] = int64(md.Index), int64(md.ParentIndex)
 		out["grandparentTitle"] = md.GrandparentTitle
+		if md.OriginallyAvailableAt != "" {
+			out["originallyAvailableAt"] = md.OriginallyAvailableAt
+		}
 		if md.GrandparentRatingKey > 0 {
 			gp := strconv.FormatInt(int64(md.GrandparentRatingKey), 10)
 			out["grandparentKey"] = "/library/metadata/" + gp
