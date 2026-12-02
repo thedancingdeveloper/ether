@@ -210,3 +210,51 @@ func TestPluginPageGate(t *testing.T) {
 // gateNarrowed flips the expected Browse call counts once pluginBrowseQuery
 // stops giving up for levels catalogue rules cannot judge.
 const gateNarrowed = true
+
+// walkOnlyFake has no BrowseMediaTypes, like an adapter that cannot say which
+// types a query reads.
+type walkOnlyFake struct {
+	fakePluginLibraries
+	inner *levelFake
+}
+
+func (w *walkOnlyFake) Browse(ctx context.Context, lib core.Library, q frontend.ItemQuery, cursor string, limit int) (PluginBrowsePage, error) {
+	return w.inner.Browse(ctx, lib, q, cursor, limit)
+}
+
+// An adapter that cannot name the query's types keeps the walk, whatever the level.
+func TestPluginPageGateWithoutTypeCapability(t *testing.T) {
+	lib := core.Library{ID: 7, Source: core.LibraryPlugin}
+	f := newLevelFake()
+	s := newGateService(t, f)
+	s.d.PluginLibraries = &walkOnlyFake{inner: f}
+	if _, ok := s.pluginBrowseQuery(context.Background(), &core.User{ID: 5}, lib, frontend.ItemQuery{Level: "album", Limit: 200}); ok {
+		t.Fatal("album query without type capability must keep the walk")
+	}
+	page, err := s.readPluginLibraryItems(context.Background(), &core.User{ID: 5}, lib, frontend.ItemQuery{Level: "album", Limit: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (len(f.levels["album"]) + 199) / 200; f.calls != want || page.Total != len(f.levels["album"]) {
+		t.Fatalf("calls = %d (want %d), total = %d", f.calls, want, page.Total)
+	}
+}
+
+// With no ViewerRules source, a restricted viewer is judged by the catalogue
+// the same way: the walk for levels the rules can judge, SQL for the rest.
+func TestPluginPageGateRestrictedViewerWithoutViewerRules(t *testing.T) {
+	lib := core.Library{ID: 7, Source: core.LibraryPlugin}
+	f := newLevelFake()
+	s := newGateService(t, f)
+	s.d.ViewerRules = nil
+	v := &core.User{ID: 6, MaxContentRating: "PG"}
+	if !ViewerRestricted(s.d.Visibility.Policy, v) {
+		t.Fatal("fixture viewer must be restricted")
+	}
+	if _, ok := s.pluginBrowseQuery(context.Background(), v, lib, frontend.ItemQuery{Level: "album", Limit: 50}); !ok {
+		t.Fatal("album query for a restricted viewer should be SQL-ready")
+	}
+	if _, ok := s.pluginBrowseQuery(context.Background(), v, lib, frontend.ItemQuery{Limit: 50}); ok {
+		t.Fatal("artist query for a restricted viewer must keep the walk")
+	}
+}
