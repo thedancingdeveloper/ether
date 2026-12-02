@@ -7,8 +7,9 @@ import (
 )
 
 const (
-	chooserAuto   = "auto"
-	chooserViewer = "viewer"
+	chooserAuto              = "auto"
+	chooserViewer            = "viewer"
+	audioUnverifiedReadiness = "audio_unverified"
 	// decisionCandidateCap bounds the support-capture candidate list.
 	// The winner and ceiling rejections are kept ahead of the rest.
 	decisionCandidateCap = 24
@@ -148,10 +149,12 @@ func (s *Service) logPlayDecision(tr Trace) {
 	for _, c := range tr.Candidates {
 		state := "not_checked"
 		switch {
-		case c.Healthy:
-			state = "ready"
 		case c.Rejected:
 			state = "rejected"
+		case c.AudioUnverified && (c.Healthy || c.ReleaseID == tr.Winner):
+			state = audioUnverifiedReadiness
+		case c.Healthy:
+			state = "ready"
 		case c.Attempted:
 			state = "checking"
 		}
@@ -162,6 +165,9 @@ func (s *Service) logPlayDecision(tr Trace) {
 			why = c.Route
 			if why == "" {
 				why = c.Reason
+			}
+			if why == "" && c.AudioUnverified {
+				why = audioUnverifiedReadiness
 			}
 			if why == "" {
 				why = "highest ranked ready source"

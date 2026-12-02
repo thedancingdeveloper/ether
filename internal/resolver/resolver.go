@@ -166,6 +166,7 @@ type CandidateTrace struct {
 	Attempted        bool          `json:"attempted,omitempty"` // fetch or health validation actually ran
 	HealthChecked    bool          `json:"healthChecked"`
 	Healthy          bool          `json:"healthy"`
+	AudioUnverified  bool          `json:"audioUnverified,omitempty"`
 	FetchDuration    time.Duration `json:"fetchDuration"`
 	HealthDuration   time.Duration `json:"healthDuration"`
 	// err is the validation error behind Reason (uncached.go).
@@ -2621,7 +2622,7 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 			reason = s.rejectReasonFor(rel, t, sreq, profile, rcfg, req.Client, exclude, preferred, req.User, probedLangs, env)
 			if strings.HasPrefix(reason, "audio is not in the profile's language (") {
 				clientRejected = true
-				reason = audioAbsentProfileReason(reason, profile)
+				reason = "audio language absent: " + reason
 			}
 		}
 		videoPenalty := 0
@@ -2758,6 +2759,7 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 			ct.CompatibilityReason = strings.TrimSpace(sc.compat + "; source recently verified playable")
 			ct.CompatibilityReason = strings.TrimPrefix(ct.CompatibilityReason, "; ")
 		}
+		ct.AudioUnverified = audioUnverified
 		tr := -1
 		if trace != nil {
 			trace.Candidates = append(trace.Candidates, ct)

@@ -61,8 +61,9 @@ func profilePreferredLanguage(profile core.QualityProfile) string {
 // required Audio language, or "" when it passes, the profile sets none, or
 // AudioLanguageMode is Preferred (which ranks rather than filters). A release
 // declaring no audio is in the title's original language as far as anyone
-// knows, so it passes when that is the profile's language or unknown; MULTI
-// and DUAL carry more than one track and pass, as in audioAcceptable.
+// knows, so it passes when that is the profile's language or unknown. Bare
+// MULTI and DUAL can pass for probing. When MULTI names audio languages, the
+// required language must match one of them.
 func profileLanguageRejection(info core.ReleaseInfo, profile core.QualityProfile, t *core.Title) string {
 	lang := profileRequiredLanguage(profile)
 	if lang == "" {
@@ -74,13 +75,25 @@ func profileLanguageRejection(info core.ReleaseInfo, profile core.QualityProfile
 		}
 		return fmt.Sprintf("audio is not in the profile's language (%s)", lang)
 	}
+	var multi, dual, named bool
 	for _, l := range info.Languages {
-		if l == releaseparse.LanguageMulti || l == releaseparse.LanguageDual {
-			return ""
+		switch l {
+		case releaseparse.LanguageMulti:
+			multi = true
+			continue
+		case releaseparse.LanguageDual:
+			dual = true
+			continue
+		case "":
+			continue
 		}
+		named = true
 		if releaseparse.LanguageMatch(l, lang) != releaseparse.LanguageNoMatch {
 			return ""
 		}
+	}
+	if dual || (multi && !named) {
+		return ""
 	}
 	return fmt.Sprintf("audio is not in the profile's language (%s)", lang)
 }
