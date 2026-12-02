@@ -74,3 +74,39 @@ func TestResumePreservesHealthVerified(t *testing.T) {
 		t.Fatalf("expected unverified resume record to stay healthVerified=false")
 	}
 }
+
+func TestLastPlayedPreservesHealthVerifiedFromLiveAndDisk(t *testing.T) {
+	ctx := t.Context()
+	h := newHarness(t, []*fakeRelease{mkv("r1", 2<<30, 136*time.Minute)}, nil)
+	caps := defaultCaps("detail")
+	profile := h.m.selectProfile(caps, owner, movieKey)
+	title := h.catalog.titles[movieKey]
+	res := &core.Resolution{
+		Title: movieKey, Release: lastPlayedRelease(lastPlayedName),
+		NZB: []byte("nzb-r1"), HealthVerified: true,
+	}
+	if err := h.m.Remember(ctx, owner, movieKey, caps, res); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(path string) {
+		t.Helper()
+		got := h.m.lastPlayedResolution(ctx, owner.ID, title, profile, caps)
+		if got == nil || !got.HealthVerified {
+			t.Fatalf("%s: lastPlayedResolution = %+v, want health-verified release", path, got)
+		}
+		got = h.m.resumeResolution(ctx, owner.ID, movieKey, profile, caps, title.Language)
+		if got == nil || !got.HealthVerified {
+			t.Fatalf("%s: resumeResolution = %+v, want health-verified release", path, got)
+		}
+	}
+
+	rec, err := h.m.resume.get(ctx, owner.ID, movieKey)
+	if err != nil || rec == nil {
+		t.Fatalf("Remember: record = %v, err = %v", rec, err)
+	}
+	h.m.resume.noteLive(*rec, res.NZB)
+	check("live")
+	h.m.resume.forgetFresh(owner.ID, movieKey)
+	check("disk")
+}

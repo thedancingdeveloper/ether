@@ -607,7 +607,7 @@ func (s *resumeStore) livePoint(userID int64, key core.RatingKey) *ResumePoint {
 	}
 	return &ResumePoint{
 		UserID: userID, Key: key, Release: got.res.Release, VersionSelector: got.versionSelector, NZB: append([]byte(nil), got.res.NZB...),
-		Profile: profileName(got.profile), Size: got.size, Duration: got.duration, UpdatedAt: got.res.ResolvedAt,
+		Profile: profileName(got.profile), Size: got.size, Duration: got.duration, HealthVerified: got.res.HealthVerified, UpdatedAt: got.res.ResolvedAt,
 		profileKey: got.profile, originalLanguage: got.originalLanguage,
 	}
 }
