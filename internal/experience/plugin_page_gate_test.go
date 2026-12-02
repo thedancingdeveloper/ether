@@ -150,7 +150,7 @@ func TestPluginPageGate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLevelFake()
 			s := newGateService(t, f)
-			page, err := s.readPluginLibraryItems(context.Background(), viewer, lib, tc.q)
+			page, err := s.readPluginLibraryItems(context.Background(), viewer, lib, tc.q, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -175,7 +175,7 @@ func TestPluginPageGate(t *testing.T) {
 				next := tc.q
 				next.Offset += tc.q.Limit
 				before := f.calls
-				if _, err := s.readPluginLibraryItems(context.Background(), viewer, lib, next); err != nil {
+				if _, err := s.readPluginLibraryItems(context.Background(), viewer, lib, next, nil); err != nil {
 					t.Fatal(err)
 				}
 				if f.calls-before != 1 {
@@ -188,7 +188,7 @@ func TestPluginPageGate(t *testing.T) {
 	t.Run("artist level still walks and hides the hidden artist", func(t *testing.T) {
 		f := newLevelFake()
 		s := newGateService(t, f)
-		page, err := s.readPluginLibraryItems(context.Background(), viewer, lib, frontend.ItemQuery{Limit: 50})
+		page, err := s.readPluginLibraryItems(context.Background(), viewer, lib, frontend.ItemQuery{Limit: 50}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -231,7 +231,7 @@ func TestPluginPageGateWithoutTypeCapability(t *testing.T) {
 	if _, ok := s.pluginBrowseQuery(context.Background(), &core.User{ID: 5}, lib, frontend.ItemQuery{Level: "album", Limit: 200}); ok {
 		t.Fatal("album query without type capability must keep the walk")
 	}
-	page, err := s.readPluginLibraryItems(context.Background(), &core.User{ID: 5}, lib, frontend.ItemQuery{Level: "album", Limit: 200})
+	page, err := s.readPluginLibraryItems(context.Background(), &core.User{ID: 5}, lib, frontend.ItemQuery{Level: "album", Limit: 200}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
