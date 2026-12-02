@@ -16,10 +16,9 @@ import (
 // cap) in both Browse and SkipBrowse, and counts what each one reads.
 type skipFake struct {
 	*levelFake
-	loaded       int // rows returned in full by Browse
-	skippedRows  int // rows passed by SkipBrowse
-	skipCalls    int
-	skipperReady bool
+	loaded      int // rows returned in full by Browse
+	skippedRows int // rows passed by SkipBrowse
+	skipCalls   int
 }
 
 func skipRank(r string) int {

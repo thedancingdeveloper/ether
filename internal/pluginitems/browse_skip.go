@@ -63,27 +63,11 @@ func (s *Service) SkipBrowse(ctx context.Context, q BrowseQuery, n int) (next st
 	pageWhere := plan.baseWhere
 	pageArgs := append([]any(nil), plan.baseArgs...)
 	if hasCursor {
-		var curVal any
-		switch kind {
-		case "str":
-			curVal = parsed.StrVal
-		case "int":
-			curVal = parsed.IntVal
-		case "float":
-			curVal = parsed.FloatVal
-		}
-		op := ">"
-		if desc {
-			op = "<"
-		}
-		pageWhere += fmt.Sprintf(` AND (i.%s %s= ? AND (i.%s %s ? OR i.item_ref > ?))`, col, op, col, op)
-		pageArgs = append(pageArgs, curVal, curVal, parsed.ItemRef)
+		where, args := browseKeysetWhere(col, kind, desc, parsed)
+		pageWhere += where
+		pageArgs = append(pageArgs, args...)
 	}
-	dir := "ASC"
-	if desc {
-		dir = "DESC"
-	}
-	orderBy := fmt.Sprintf("i.%s %s, i.item_ref ASC", col, dir)
+	orderBy := browseOrderBy(col, desc)
 	isPG := store.DialectOf(s.db) == store.Postgres
 	// n+1 rows: the extra one only proves there is a page after the skipped rows.
 	querySQL, queryArgs := plan.pageSQLAndArgs(isPG, "i.item_ref, i."+col, pageWhere, pageArgs, orderBy, n+1)
