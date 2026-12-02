@@ -3,12 +3,19 @@ package admin_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/braedonsaunders/ether/internal/admin"
 	"github.com/braedonsaunders/ether/internal/config"
+	"github.com/braedonsaunders/ether/internal/llm"
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 )
 
 func TestAdminDefaultAIProviderFlowAndStickiness(t *testing.T) {
@@ -159,5 +166,182 @@ func TestAdminDefaultAIProviderFlowAndStickiness(t *testing.T) {
 	}
 	if reopenedAgain.Get().LLM.UsingBuiltIn() || reopenedAgain.Get().LLM.Effective().Enabled {
 		t.Fatalf("clearing owner LLM fell back to env default: %+v", reopenedAgain.Get().LLM)
+	}
+}
+
+func TestAdminDefaultAIProviderHonorsOffLock(t *testing.T) {
+	t.Setenv(config.AIBaseURLEnv, "http://ai-gateway.internal/v1")
+	t.Setenv(config.AIAPIKeyEnv, "sk-env-ai-secret")
+	t.Setenv(config.AIAPIKeyFileEnv, "")
+	t.Setenv(config.AIModelEnv, "env-default-model")
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(policy, []byte(`{"lock":{"llm.enabled":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(operatorpolicy.FileEnv, policy)
+
+	store, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(c *config.Config) error {
+		c.Plex.Token = ownerToken
+		c.Plex.Claimed = true
+		c.Plex.OwnerUsername = "alice"
+		c.SetupComplete = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if llm.NewClient(llm.ClientOptions{Config: store.Get().LLM}).Enabled() {
+		t.Fatal("language-model client is on while AI is locked off")
+	}
+
+	var tested config.LLM
+	h := admin.NewHandler(admin.Deps{
+		Config:       store,
+		IsOwnerToken: storedOwner(store),
+		TestLLM: func(_ context.Context, c config.LLM) error {
+			tested = c
+			return nil
+		},
+	})
+	ownerReq := func(method, target, body string) *http.Request {
+		r := req(method, target, body)
+		r.Header.Set("X-Plex-Token", ownerToken)
+		return r
+	}
+	var sec struct {
+		Value config.LLM `json:"value"`
+	}
+	rec := serve(h, ownerReq(http.MethodGet, "/ether/api/config/llm", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET llm: %d %s", rec.Code, rec.Body)
+	}
+	decode(t, rec, &sec)
+	if sec.Value.Enabled || sec.Value.BuiltIn {
+		t.Fatalf("console reports AI on while locked off: %+v", sec.Value)
+	}
+	rec = serve(h, ownerReq(http.MethodPost, "/ether/api/test/llm", `{"enabled":false,"provider":"","baseUrl":"","apiKey":"","model":""}`))
+	if rec.Code != http.StatusBadRequest || tested != (config.LLM{}) {
+		t.Fatalf("test/llm while AI is locked off: %d %s, tested %+v", rec.Code, rec.Body, tested)
+	}
+	if store.Get().LLM.OwnerConfigured {
+		t.Fatal("lock recorded an owner edit")
+	}
+}
+
+func TestAdminAIOffLockStopsTestAndModels(t *testing.T) {
+	for _, locked := range []bool{true, false} {
+		t.Run(map[bool]string{true: "locked off", false: "unlocked"}[locked], func(t *testing.T) {
+			var calls atomic.Int64
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				if strings.HasSuffix(r.URL.Path, "/models") {
+					fmt.Fprint(w, `{"data":[{"id":"saved-model"}]}`)
+					return
+				}
+				fmt.Fprint(w, `{"choices":[{"message":{"content":"ok"}}]}`)
+			}))
+			defer srv.Close()
+			t.Setenv(config.AIBaseURLEnv, "")
+			t.Setenv(config.AIModelEnv, "")
+			if locked {
+				policy := filepath.Join(t.TempDir(), "policy.json")
+				if err := os.WriteFile(policy, []byte(`{"lock":{"llm.enabled":false}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv(operatorpolicy.FileEnv, policy)
+			}
+			store, err := config.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Update(func(c *config.Config) error {
+				c.Plex.Token, c.Plex.Claimed, c.Plex.OwnerUsername, c.SetupComplete = ownerToken, true, "alice", true
+				c.LLM.Provider, c.LLM.BaseURL, c.LLM.Model = config.LLMProviderCustom, srv.URL+"/v1", "saved-model"
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			h := admin.NewHandler(admin.Deps{
+				Config:       store,
+				IsOwnerToken: storedOwner(store),
+				TestLLM: func(ctx context.Context, c config.LLM) error {
+					c.Enabled = true
+					_, err := llm.NewClient(llm.ClientOptions{Config: c, HTTPClient: srv.Client()}).Chat(ctx, []llm.Message{{Role: "user", Content: "Reply with the word ok."}}, false)
+					return err
+				},
+				LLMModels: func(ctx context.Context, c config.LLM) ([]admin.LLMModel, error) {
+					_, err := llm.NewClient(llm.ClientOptions{Config: c, HTTPClient: srv.Client()}).Models(ctx)
+					return nil, err
+				},
+			})
+			for _, body := range []string{"", `{"provider":"custom","baseUrl":"` + srv.URL + `/v1","model":"posted-model"}`} {
+				for _, target := range []string{"/ether/api/test/llm", "/ether/api/llm/models"} {
+					r := req(http.MethodPost, target, body)
+					r.Header.Set("X-Plex-Token", ownerToken)
+					rec := serve(h, r)
+					if !locked {
+						if rec.Code != http.StatusOK {
+							t.Fatalf("%s %q: %d %s", target, body, rec.Code, rec.Body)
+						}
+						continue
+					}
+					if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"field":"llm.enabled"`) {
+						t.Fatalf("%s %q while locked off: %d %s", target, body, rec.Code, rec.Body)
+					}
+				}
+			}
+			if got := calls.Load(); (got == 0) != locked {
+				t.Fatalf("%d provider requests", got)
+			}
+		})
+	}
+}
+
+func TestAdminAIOffLockSectionEchoKeepsDefault(t *testing.T) {
+	t.Setenv(config.AIBaseURLEnv, "http://ai-gateway.internal/v1")
+	t.Setenv(config.AIAPIKeyEnv, "sk-env-ai-secret")
+	t.Setenv(config.AIAPIKeyFileEnv, "")
+	t.Setenv(config.AIModelEnv, "env-default-model")
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(policy, []byte(`{"lock":{"llm.enabled":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(operatorpolicy.FileEnv, policy)
+	dir := t.TempDir()
+	store, err := config.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(c *config.Config) error {
+		c.Plex.Token, c.Plex.Claimed, c.Plex.OwnerUsername, c.SetupComplete = ownerToken, true, "alice", true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := admin.NewHandler(admin.Deps{Config: store, IsOwnerToken: storedOwner(store)})
+	ownerReq := func(method, target, body string) *http.Request {
+		r := req(method, target, body)
+		r.Header.Set("X-Plex-Token", ownerToken)
+		return r
+	}
+	rec := serve(h, ownerReq(http.MethodGet, "/ether/api/config/llm", ""))
+	var sec struct {
+		Value json.RawMessage `json:"value"`
+	}
+	decode(t, rec, &sec)
+	rec = serve(h, ownerReq(http.MethodPut, "/ether/api/config/llm", string(sec.Value)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT unchanged llm: %d %s", rec.Code, rec.Body)
+	}
+	os.Unsetenv(operatorpolicy.FileEnv)
+	unlocked, err := config.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := unlocked.Get().LLM; !got.UsingBuiltIn() || got.OwnerConfigured {
+		t.Fatalf("unchanged save under the lock recorded an owner edit: %+v", got)
 	}
 }

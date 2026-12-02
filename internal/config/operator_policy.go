@@ -254,6 +254,9 @@ func (s *Store) effectiveConfig(raw Config) Config {
 	effective := clone(raw)
 	for _, lock := range s.settingLocks {
 		lock.set(&effective, lock.value)
+		if lock.path == "llm.enabled" {
+			effective.LLM.lockedOff = !lock.value.(bool)
+		}
 		if len(lock.sharedCacheField) > 0 && effective.SharedCache != nil {
 			reflect.ValueOf(effective.SharedCache).Elem().FieldByIndex(lock.sharedCacheField).Set(reflect.ValueOf(lock.value))
 		}

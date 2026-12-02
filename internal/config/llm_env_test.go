@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 )
 
 func TestEnvAIDefaultParsingAndFileVariant(t *testing.T) {
@@ -195,4 +197,81 @@ func TestOpenAfterRestoreDoesNotReapplyEnvAIDefault(t *testing.T) {
 	if reopened.Get().LLM.UsingBuiltIn() || reopened.Get().LLM.Effective().Enabled {
 		t.Fatalf("subsequent restart after restore re-applied env default: %+v", reopened.Get().LLM)
 	}
+}
+
+func TestEnvAIDefaultHonorsEnabledLock(t *testing.T) {
+	t.Setenv(AIBaseURLEnv, "http://ai-gateway.internal/v1")
+	t.Setenv(AIAPIKeyEnv, "sk-env-secret")
+	t.Setenv(AIAPIKeyFileEnv, "")
+	t.Setenv(AIModelEnv, "default-model")
+
+	open := func(t *testing.T, policy string) *Store {
+		t.Helper()
+		if policy == "" {
+			t.Setenv(operatorpolicy.FileEnv, "")
+			os.Unsetenv(operatorpolicy.FileEnv)
+		} else {
+			path := filepath.Join(t.TempDir(), "policy.json")
+			if err := os.WriteFile(path, []byte(policy), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(operatorpolicy.FileEnv, path)
+		}
+		s, err := Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	t.Run("locked off", func(t *testing.T) {
+		s := open(t, `{"lock":{"llm.enabled":false}}`)
+		got := s.Get().LLM
+		if got.Enabled || got.OwnerConfigured {
+			t.Fatalf("stored settings: %+v", got)
+		}
+		if got.UsingBuiltIn() {
+			t.Fatal("built-in reported while AI is locked off")
+		}
+		if eff := got.Effective(); eff.Enabled || eff.BuiltIn || eff.BaseURL != "" || eff.Model != "" {
+			t.Fatalf("effective settings activate the built-in model: %+v", eff)
+		}
+		if eff := s.Read().LLM.Effective(); eff.Enabled || eff.BuiltIn {
+			t.Fatalf("live settings activate the built-in model: %+v", eff)
+		}
+		var subscribed LLM
+		s.Subscribe(func(c Config) { subscribed = c.LLM })
+		if err := s.Update(func(c *Config) error {
+			c.Server.FriendlyName = "Renamed"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if eff := subscribed.Effective(); eff.Enabled || eff.BuiltIn {
+			t.Fatalf("settings sent to subscribers activate the built-in model: %+v", eff)
+		}
+		raw, err := os.ReadFile(s.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), `"ownerConfigured"`) {
+			t.Fatalf("lock recorded an owner edit: %s", raw)
+		}
+	})
+
+	t.Run("locked on", func(t *testing.T) {
+		got := open(t, `{"lock":{"llm.enabled":true}}`).Get().LLM
+		eff := got.Effective()
+		if got.UsingBuiltIn() || !eff.Enabled || eff.BuiltIn || eff.BaseURL != "" || eff.Model != "" {
+			t.Fatalf("lock on changed: built-in %v, effective %+v", got.UsingBuiltIn(), eff)
+		}
+	})
+
+	t.Run("unlocked", func(t *testing.T) {
+		got := open(t, "").Get().LLM
+		eff := got.Effective()
+		if !got.UsingBuiltIn() || !eff.Enabled || !eff.BuiltIn || eff.Model != "default-model" {
+			t.Fatalf("unlocked default changed: built-in %v, effective %+v", got.UsingBuiltIn(), eff)
+		}
+	})
 }

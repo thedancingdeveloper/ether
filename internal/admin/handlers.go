@@ -678,6 +678,11 @@ func (h *Handler) handleTestSubSource(w http.ResponseWriter, r *http.Request) {
 // stored ones and restores a bound API key.
 func (h *Handler) llmSettings(w http.ResponseWriter, r *http.Request) (config.LLM, bool) {
 	prev := h.deps.Config.Get().LLM
+	if prev.LockedOff() {
+		lock := &config.OperatorLockError{Path: "llm.enabled"}
+		writeValidationError(w, []FieldError{{Field: lock.Path, Message: lock.Error()}})
+		return config.LLM{}, false
+	}
 	cfg := redactLLM(prev)
 	cfg.OwnerConfigured = false
 	cfg.DefaultApplied = false

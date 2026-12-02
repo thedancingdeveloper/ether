@@ -468,6 +468,7 @@ func clone(c Config) Config {
 	syncDerived(&out)
 	out.operatorPolicy = c.operatorPolicy
 	out.Transcode.videoEncodeBlocked = c.Transcode.videoEncodeBlocked
+	out.LLM.lockedOff = c.LLM.lockedOff
 	return out
 }
 

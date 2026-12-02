@@ -111,10 +111,14 @@ func (l LLM) HasOwnerChatSettings() bool {
 		strings.TrimSpace(l.Model) != ""
 }
 
+// LockedOff reports whether operator policy fixes llm.enabled to false in
+// these live settings.
+func (l LLM) LockedOff() bool { return l.lockedOff }
+
 // UsingBuiltIn reports whether these settings are untouched by the owner and a
 // valid environment default AI provider is active.
 func (l LLM) UsingBuiltIn() bool {
-	if l.OwnerConfigured || l.HasOwnerChatSettings() {
+	if l.lockedOff || l.OwnerConfigured || l.HasOwnerChatSettings() {
 		return false
 	}
 	env, err := EnvAIDefault()
@@ -123,9 +127,10 @@ func (l LLM) UsingBuiltIn() bool {
 
 // Effective returns the live language-model settings: the environment default
 // when the owner has never changed AI settings and valid ETHER_AI_* variables
-// are present, otherwise the stored settings.
+// are present and operator policy does not lock AI off, otherwise the stored
+// settings.
 func (l LLM) Effective() LLM {
-	if !l.OwnerConfigured && !l.HasOwnerChatSettings() {
+	if !l.lockedOff && !l.OwnerConfigured && !l.HasOwnerChatSettings() {
 		if env, err := EnvAIDefault(); err == nil && env.Valid() {
 			return LLM{
 				Enabled:       true,

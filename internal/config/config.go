@@ -1108,6 +1108,9 @@ type LLM struct {
 	SpeechBaseURL string `json:"speechBaseUrl,omitempty"`
 	SpeechAPIKey  string `json:"speechApiKey,omitempty"`
 	SpeechModel   string `json:"speechModel,omitempty"`
+	// lockedOff is set in live settings when operator policy fixes
+	// llm.enabled to false, so the environment default stays off.
+	lockedOff bool
 }
 
 type Updates struct {

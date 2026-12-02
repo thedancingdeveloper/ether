@@ -794,7 +794,7 @@ func reconcileLLMWrite(prev, next config.LLM, llmSectionWrite bool) config.LLM {
 		next.APIKey != prev.APIKey ||
 		next.Model != prev.Model {
 		next.OwnerConfigured = true
-	} else if llmSectionWrite {
+	} else if llmSectionWrite && !prev.LockedOff() {
 		speechChanged := next.SpeechBaseURL != prev.SpeechBaseURL ||
 			next.SpeechAPIKey != prev.SpeechAPIKey ||
 			next.SpeechModel != prev.SpeechModel
