@@ -125,16 +125,22 @@ export function isMonitorUnreleased(
     return false;
   }
   const today = localToday();
-  if (title?.status && UNRELEASED_TMDB_STATUSES.has(title.status.toLowerCase())) {
+  const titleStatus = title?.status ?? monitor.title_status;
+  if (titleStatus && UNRELEASED_TMDB_STATUSES.has(titleStatus.toLowerCase())) {
     return true;
   }
-  if (title?.releaseDate && title.releaseDate > today) {
+  const releaseDate = title?.releaseDate ?? monitor.release_date;
+  if (releaseDate && releaseDate > today) {
     return true;
   }
-  if (monitor.media_type === "show" && episodes && episodes.length > 0) {
-    const monitoredEps = episodes.filter((ep) => ep.monitored);
-    if (monitoredEps.length > 0) {
-      return monitoredEps.every((ep) => ep.air_date === 0 || ep.air_date > nowSec);
+  if (monitor.media_type === "show") {
+    if (episodes && episodes.length > 0) {
+      const monitoredEps = episodes.filter((ep) => ep.monitored);
+      if (monitoredEps.length > 0) {
+        return monitoredEps.every((ep) => ep.air_date === 0 || ep.air_date > nowSec);
+      }
+    } else if (monitor.has_aired_episode !== undefined) {
+      return !monitor.has_aired_episode;
     }
   }
   return false;
@@ -219,6 +225,31 @@ export function releaseQualityTag(
   }
   if (release?.quality_profile) return release.quality_profile;
   return fallbackProfile || t("Server default");
+}
+
+/** Aggregate validated releases for a movie or show into list-row metadata. */
+export function summarizeMonitorReleases(
+  monitor: LibraryMonitor,
+  releases?: LibraryValidatedRelease[] | null,
+): ReleaseSummary {
+  if (releases && releases.length > 0) {
+    return summarizeReleases(releases, monitor.quality_profile);
+  }
+  if (
+    monitor.primary_release_title ||
+    monitor.primary_quality_label ||
+    (monitor.total_bytes ?? 0) > 0 ||
+    (monitor.last_checked_at ?? 0) > 0
+  ) {
+    return {
+      primary: null,
+      totalBytes: monitor.total_bytes ?? 0,
+      lastCheckedAt: monitor.last_checked_at ?? 0,
+      qualityLabel: monitor.primary_quality_label || monitor.quality_profile || t("Server default"),
+      repairableCount: 0,
+    };
+  }
+  return summarizeReleases([], monitor.quality_profile);
 }
 
 /** Aggregate validated releases for a movie or show into list-row metadata. */

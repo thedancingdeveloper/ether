@@ -22,7 +22,15 @@ import {
   Tv,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ActionMenu } from "../../components/ActionMenu";
 import { Artwork } from "../../components/Artwork";
 import { BulkBar } from "../../components/BulkBar";
@@ -32,7 +40,7 @@ import { StatusDot } from "../../components/status";
 import { ToolbarPicker, type ToolbarOption } from "../../components/ToolbarPicker";
 import { t, tn } from "../../i18n";
 import { useLocale } from "../../i18n/react";
-import { api, errorMessage, isAbort } from "../../lib/api";
+import { ApiError, api, errorMessage, isAbort } from "../../lib/api";
 import type { TitleCard, TitleDetail } from "../../lib/contract";
 import { formatBytes } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
@@ -55,7 +63,7 @@ import {
   effectiveMonitorStatus,
   formatUnixDateTime,
   formatUnixRelative,
-  summarizeReleases,
+  summarizeMonitorReleases,
 } from "./monitorStatus";
 
 export interface LibraryMonitorListProps {
@@ -115,12 +123,13 @@ export function LibraryMonitorList({
   const [titlesByKey, setTitlesByKey] = useState<Record<string, TitleDetail>>(() =>
     initialTitles ? Object.fromEntries(initialTitles.entries()) : {},
   );
-  const [detailsByKey, setDetailsByKey] = useState<Record<string, LibraryMonitorDetailResponse>>(
-    () => (initialDetails ? Object.fromEntries(initialDetails.entries()) : {}),
+  const [detailsByKey] = useState<Record<string, LibraryMonitorDetailResponse>>(() =>
+    initialDetails ? Object.fromEntries(initialDetails.entries()) : {},
   );
-  const enrichedRef = useRef<Set<string>>(
-    new Set([...(initialTitles?.keys() ?? []), ...(initialDetails?.keys() ?? [])]),
-  );
+  const enrichedRef = useRef<Set<string>>(new Set([...(initialTitles?.keys() ?? [])]));
+  const inFlightRef = useRef<Set<string>>(new Set());
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [viewportSize, setViewportSize] = useState({ width: 960, height: 800, top: 0 });
 
   const selectedTag = tagOrCollection.startsWith("tag:") ? tagOrCollection.slice(4) : "";
   const selectedCollection = tagOrCollection.startsWith("collection:")
@@ -172,43 +181,47 @@ export function LibraryMonitorList({
     });
   }, [monitors]);
 
-  // Lazily enrich visible monitors with catalog title metadata + stored release detail.
-  useEffect(() => {
-    const pending = monitors.filter((m) => !enrichedRef.current.has(String(m.catalog_key)));
-    if (pending.length === 0) return;
-
-    const ctl = new AbortController();
-    let idx = 0;
-
-    const worker = async () => {
-      while (!ctl.signal.aborted && idx < pending.length) {
-        const m = pending[idx++]!;
-        const keyStr = String(m.catalog_key);
-        enrichedRef.current.add(keyStr);
-        try {
-          const [titleRes, detailRes] = await Promise.all([
-            api.title(keyStr).catch(() => null),
-            libraryMonitorsApi.get(m.catalog_key, ctl.signal).catch(() => null),
-          ]);
-          if (ctl.signal.aborted) return;
-          if (titleRes) {
-            setTitlesByKey((prev) => ({ ...prev, [keyStr]: titleRes }));
-          }
-          if (detailRes) {
-            setDetailsByKey((prev) => ({ ...prev, [keyStr]: detailRes }));
-          }
-        } catch (err) {
-          if (isAbort(err)) return;
-        }
+  // Measure scroll viewport for virtualization of large monitored lists.
+  useLayoutEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    let surface: HTMLElement | null = el.parentElement;
+    while (surface && surface !== document.body) {
+      if (
+        surface.matches(".app-scroll, .catalog-scroll") ||
+        /auto|scroll/.test(getComputedStyle(surface).overflowY)
+      ) {
+        break;
       }
+      surface = surface.parentElement;
+    }
+    if (surface === document.body) surface = null;
+    const measure = () => {
+      const edge = surface ? surface.getBoundingClientRect().top + surface.clientTop : 0;
+      const next = {
+        width: el.clientWidth || 960,
+        height: (surface ? surface.clientHeight : window.innerHeight) || 800,
+        top: Math.max(0, edge - el.getBoundingClientRect().top),
+      };
+      setViewportSize((prev) =>
+        prev.width === next.width && prev.height === next.height && prev.top === next.top
+          ? prev
+          : next,
+      );
     };
-
-    const workers = Array.from({ length: Math.min(ENRICH_CONCURRENCY, pending.length) }, () =>
-      worker(),
-    );
-    void Promise.all(workers);
-    return () => ctl.abort();
-  }, [monitors]);
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(el);
+    if (surface) observer?.observe(surface);
+    const target = surface ?? window;
+    target.addEventListener("scroll", measure, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      target.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [viewMode, monitors.length > 0]);
 
   const invalidateKey = useCallback((catalogKey?: number) => {
     if (catalogKey !== undefined) {
@@ -241,11 +254,14 @@ export function LibraryMonitorList({
 
   const knownCollections = useMemo(() => {
     const set = new Set<string>();
+    for (const m of monitors) {
+      if (m.collection_name) set.add(m.collection_name);
+    }
     for (const detail of Object.values(titlesByKey)) {
       if (detail.collection?.name) set.add(detail.collection.name);
     }
     return [...set].sort((a, b) => a.localeCompare(b));
-  }, [titlesByKey]); // i18n: memo holds no copy
+  }, [monitors, titlesByKey]); // i18n: memo holds no copy
 
   const tagCollectionOptions = useMemo<ToolbarOption<string>[]>(() => {
     const opts: ToolbarOption<string>[] = [{ value: "", label: t("All collections & tags") }];
@@ -289,25 +305,39 @@ export function LibraryMonitorList({
         const title = titlesByKey[keyStr] ?? null;
         const detail = detailsByKey[keyStr] ?? null;
         const displayStatus = effectiveMonitorStatus(monitor, title, detail?.episodes);
-        const summary = summarizeReleases(detail?.releases, monitor.quality_profile);
+        const summary = summarizeMonitorReleases(monitor, detail?.releases);
         const titleName =
           title?.title ||
+          monitor.title ||
           (monitor.tmdb_id > 0
             ? t("TMDB #{id}", { id: monitor.tmdb_id })
             : String(monitor.catalog_key));
-        return { monitor, title, detail, displayStatus, summary, titleName };
+        const year = title?.year || monitor.year || undefined;
+        const poster = title?.poster || monitor.poster || undefined;
+        const collectionName = title?.collection?.name || monitor.collection_name || "";
+        return {
+          monitor,
+          title,
+          detail,
+          displayStatus,
+          summary,
+          titleName,
+          year,
+          poster,
+          collectionName,
+        };
       })
       .filter((row) => {
         if (statusFilter === "unreleased" && row.displayStatus !== "unreleased") return false;
         if (statusFilter === "missing" && row.displayStatus === "unreleased") return false;
-        if (selectedCollection && row.title?.collection?.name !== selectedCollection) return false;
+        if (selectedCollection && row.collectionName !== selectedCollection) return false;
         if (needle) {
           const hay = [
             row.titleName,
             row.monitor.quality_profile,
-            row.summary.primary?.release_title ?? "",
+            row.summary.primary?.release_title ?? row.monitor.primary_release_title ?? "",
             ...(row.monitor.tags ?? []),
-            row.title?.collection?.name ?? "",
+            row.collectionName,
           ]
             .join(" ")
             .toLowerCase();
@@ -316,6 +346,100 @@ export function LibraryMonitorList({
         return true;
       });
   }, [monitors, titlesByKey, detailsByKey, statusFilter, selectedCollection, searchQuery, locale]);
+
+  // Compute virtualized window for list or grid view.
+  const gridLanes = Math.max(2, Math.floor((viewportSize.width + 16) / (152 + 16)));
+  const lanes = viewMode === "grid" ? gridLanes : 1;
+  const rowHeight =
+    viewMode === "grid"
+      ? Math.round(((viewportSize.width - (lanes - 1) * 16) / lanes) * 1.5) + 84
+      : 84;
+  const overscan = viewMode === "grid" ? 3 : 6;
+  const rowCount = Math.ceil(rows.length / lanes);
+  const firstRow = Math.max(0, Math.floor(viewportSize.top / rowHeight) - overscan);
+  const lastRow = Math.min(rowCount, Math.ceil((viewportSize.top + viewportSize.height) / rowHeight) + overscan);
+  const startIndex = firstRow * lanes;
+  const visibleRows = rows.slice(startIndex, lastRow * lanes);
+  const padTop = firstRow * rowHeight;
+  const padBottom = Math.max(0, rowCount - lastRow) * rowHeight;
+
+  // Viewport-only fallback hydration: only fetch api.title() for visible items
+  // that are still missing a title or poster from the batch monitor response.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const visibleUnhydratedKey = visibleRows
+    .filter(({ monitor, title }) => !title && (!monitor.title || !monitor.poster))
+    .map(({ monitor }) => String(monitor.catalog_key))
+    .join(",");
+
+  useEffect(() => {
+    if (!visibleUnhydratedKey) return;
+    const pending = visibleUnhydratedKey
+      .split(",")
+      .filter((k) => k && !enrichedRef.current.has(k) && !inFlightRef.current.has(k));
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    let idx = 0;
+    let batch: Record<string, TitleDetail> = {};
+    let flushTimer: number | null = null;
+
+    const flush = () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (!mountedRef.current || Object.keys(batch).length === 0) return;
+      const toCommit = batch;
+      batch = {};
+      setTitlesByKey((prev) => ({ ...prev, ...toCommit }));
+    };
+
+    const scheduleFlush = () => {
+      if (flushTimer === null) {
+        flushTimer = window.setTimeout(flush, 60);
+      }
+    };
+
+    const worker = async () => {
+      while (!cancelled && mountedRef.current && idx < pending.length) {
+        const keyStr = pending[idx++]!;
+        if (enrichedRef.current.has(keyStr) || inFlightRef.current.has(keyStr)) continue;
+        inFlightRef.current.add(keyStr);
+        try {
+          const titleRes = await api.title(keyStr);
+          if (!mountedRef.current) return;
+          enrichedRef.current.add(keyStr);
+          batch[keyStr] = titleRes;
+          scheduleFlush();
+        } catch (err) {
+          if (isAbort(err) || !mountedRef.current) return;
+          // Mark permanent 404s as done; leave transient errors (429/5xx/network) retryable.
+          if (err instanceof ApiError && err.status === 404) {
+            enrichedRef.current.add(keyStr);
+          }
+        } finally {
+          inFlightRef.current.delete(keyStr);
+        }
+      }
+    };
+
+    const workers = Array.from({ length: Math.min(ENRICH_CONCURRENCY, pending.length) }, () =>
+      worker(),
+    );
+    void Promise.all(workers).then(() => {
+      flush();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visibleUnhydratedKey]);
 
   const hasActiveFilters = Boolean(
     statusFilter || profileFilter || tagOrCollection || searchQuery.trim(),
@@ -649,148 +773,168 @@ export function LibraryMonitorList({
           }
         />
       ) : viewMode === "grid" ? (
-        <div
-          className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-4"
-          role="list"
-          aria-label={t("Monitored library titles")}
-        >
-          {rows.map(({ monitor, title, displayStatus, summary, titleName }) => {
-            const card: TitleCard = title ?? {
-              key: String(monitor.catalog_key),
-              type: monitor.media_type,
-              title: titleName,
-            };
-            const subtitle = [
-              summary.qualityLabel,
-              summary.totalBytes > 0 ? formatBytes(summary.totalBytes) : null,
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            return (
-              <div key={monitor.catalog_key} role="listitem" className="space-y-1">
-                <PosterCard
-                  item={card}
-                  badge={<MonitorStatusBadge status={displayStatus} />}
-                  reason={subtitle}
-                  onClick={() => setSelectedKey(monitor.catalog_key)}
-                />
-                <p
-                  className="truncate px-0.5 text-[11px] text-fg-subtle"
-                  title={formatUnixDateTime(summary.lastCheckedAt)}
-                >
-                  {formatUnixRelative(summary.lastCheckedAt)}
-                </p>
-              </div>
-            );
-          })}
+        <div ref={viewportRef}>
+          <div
+            className="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-4"
+            style={{ paddingTop: padTop, paddingBottom: padBottom }}
+            role="list"
+            aria-label={t("Monitored library titles")}
+          >
+            {visibleRows.map(({ monitor, title, displayStatus, summary, titleName, year, poster }, i) => {
+              const globalIndex = startIndex + i;
+              const card: TitleCard = title ?? {
+                key: String(monitor.catalog_key),
+                type: monitor.media_type,
+                title: titleName,
+                year,
+                poster,
+              };
+              const subtitle = [
+                summary.qualityLabel,
+                summary.totalBytes > 0 ? formatBytes(summary.totalBytes) : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <div key={monitor.catalog_key} role="listitem" className="space-y-1">
+                  <PosterCard
+                    item={card}
+                    badge={<MonitorStatusBadge status={displayStatus} />}
+                    reason={subtitle}
+                    onClick={() => setSelectedKey(monitor.catalog_key)}
+                    eager={globalIndex < 12}
+                  />
+                  <p
+                    className="truncate px-0.5 text-[11px] text-fg-subtle"
+                    title={formatUnixDateTime(summary.lastCheckedAt)}
+                  >
+                    {formatUnixRelative(summary.lastCheckedAt)}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : (
         <div
+          ref={viewportRef}
           className="overflow-hidden rounded-xl border border-border bg-surface"
           role="region"
           aria-label={t("Monitored library titles")}
         >
-          <ul className="divide-y divide-border-subtle">
-            {rows.map(({ monitor, title, detail, displayStatus, summary, titleName }) => {
-              const checked = selectedIds.has(monitor.catalog_key);
-              const rowBusy = busyKey === monitor.catalog_key || busyKey === "bulk";
-              const hasRelease =
-                (detail?.releases?.length ?? 0) > 0 ||
-                monitor.releases_ready > 0 ||
-                monitor.releases_decayed > 0 ||
-                monitor.releases_failed > 0;
-              const menuItems = buildMonitorMenuItems({
-                monitor,
-                titleName,
-                hasRelease,
-                busy: rowBusy,
-                onAutoSearch: () => void runAutoSearch(monitor),
-                onReverify: () => void runReverify(monitor),
-                onBlocklist: () => void runBlocklist(monitor, titleName),
-                onRemove: () => void runRemove(monitor, titleName),
-                onInteractiveSearch: triggerInteractive,
-              });
+          <ul
+            className="divide-y divide-border-subtle"
+            style={{ paddingTop: padTop, paddingBottom: padBottom }}
+          >
+            {visibleRows.map(
+              (
+                { monitor, detail, displayStatus, summary, titleName, year, poster, collectionName },
+                i,
+              ) => {
+                const globalIndex = startIndex + i;
+                const checked = selectedIds.has(monitor.catalog_key);
+                const rowBusy = busyKey === monitor.catalog_key || busyKey === "bulk";
+                const hasRelease =
+                  (detail?.releases?.length ?? 0) > 0 ||
+                  monitor.releases_ready > 0 ||
+                  monitor.releases_decayed > 0 ||
+                  monitor.releases_failed > 0;
+                const menuItems = buildMonitorMenuItems({
+                  monitor,
+                  titleName,
+                  hasRelease,
+                  busy: rowBusy,
+                  onAutoSearch: () => void runAutoSearch(monitor),
+                  onReverify: () => void runReverify(monitor),
+                  onBlocklist: () => void runBlocklist(monitor, titleName),
+                  onRemove: () => void runRemove(monitor, titleName),
+                  onInteractiveSearch: triggerInteractive,
+                });
 
-              return (
-                <li
-                  key={monitor.catalog_key}
-                  className={cn(
-                    "flex flex-wrap items-center gap-3 px-3.5 py-3 transition-colors hover:bg-surface-hover/50",
-                    checked && "bg-primary-subtle/30",
-                  )}
-                >
-                  <Checkbox
-                    checked={checked}
-                    aria-label={t("Select {title}", { title: titleName })}
-                    onChange={() => toggleSelect(monitor.catalog_key)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setSelectedKey(monitor.catalog_key)}
-                    className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                return (
+                  <li
+                    key={monitor.catalog_key}
+                    className={cn(
+                      "flex flex-wrap items-center gap-3 px-3.5 py-3 transition-colors hover:bg-surface-hover/50",
+                      checked && "bg-primary-subtle/30",
+                    )}
                   >
-                    <Artwork
-                      src={title?.poster}
-                      alt=""
-                      icon={monitor.media_type === "show" ? <Tv size={16} /> : <Film size={16} />}
-                      className="aspect-[2/3] w-10 shrink-0 rounded-md"
+                    <Checkbox
+                      checked={checked}
+                      aria-label={t("Select {title}", { title: titleName })}
+                      onChange={() => toggleSelect(monitor.catalog_key)}
                     />
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-sm font-semibold text-fg">{titleName}</span>
-                        {title?.year ? (
-                          <span className="text-xs tabular-nums text-fg-subtle">{title.year}</span>
-                        ) : null}
-                        <MonitorStatusBadge status={displayStatus} />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted">
-                        <span className="inline-flex items-center gap-1">
-                          <HardDrive size={12} aria-hidden />
-                          {summary.qualityLabel}
-                          {summary.totalBytes > 0 ? ` · ${formatBytes(summary.totalBytes)}` : ""}
-                        </span>
-                        <span
-                          className="inline-flex items-center gap-1"
-                          title={formatUnixDateTime(summary.lastCheckedAt)}
-                        >
-                          <Clock size={12} aria-hidden />
-                          {formatUnixRelative(summary.lastCheckedAt)}
-                        </span>
-                        {monitor.media_type === "show" ? (
-                          <span>
-                            {monitorModeLabel(monitor.monitor_mode)}
-                            {monitor.episodes_total > 0
-                              ? ` · ${t("{ready} / {monitored} ready", {
-                                  ready: monitor.releases_ready,
-                                  monitored: monitor.episodes_monitored,
-                                })}`
-                              : ""}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedKey(monitor.catalog_key)}
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                    >
+                      <Artwork
+                        src={poster}
+                        alt=""
+                        eager={globalIndex < 10}
+                        icon={monitor.media_type === "show" ? <Tv size={16} /> : <Film size={16} />}
+                        className="aspect-[2/3] w-10 shrink-0 rounded-md"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-fg">
+                            {titleName}
                           </span>
+                          {year ? (
+                            <span className="text-xs tabular-nums text-fg-subtle">{year}</span>
+                          ) : null}
+                          <MonitorStatusBadge status={displayStatus} />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-fg-muted">
+                          <span className="inline-flex items-center gap-1">
+                            <HardDrive size={12} aria-hidden />
+                            {summary.qualityLabel}
+                            {summary.totalBytes > 0 ? ` · ${formatBytes(summary.totalBytes)}` : ""}
+                          </span>
+                          <span
+                            className="inline-flex items-center gap-1"
+                            title={formatUnixDateTime(summary.lastCheckedAt)}
+                          >
+                            <Clock size={12} aria-hidden />
+                            {formatUnixRelative(summary.lastCheckedAt)}
+                          </span>
+                          {monitor.media_type === "show" ? (
+                            <span>
+                              {monitorModeLabel(monitor.monitor_mode)}
+                              {monitor.episodes_total > 0
+                                ? ` · ${t("{ready} / {monitored} ready", {
+                                    ready: monitor.releases_ready,
+                                    monitored: monitor.episodes_monitored,
+                                  })}`
+                                : ""}
+                            </span>
+                          ) : null}
+                        </div>
+                        {monitor.tags.length > 0 || collectionName ? (
+                          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                            {collectionName ? (
+                              <Badge variant="outline" className="text-[11px]">
+                                {collectionName}
+                              </Badge>
+                            ) : null}
+                            {monitor.tags.map((tag) => (
+                              <Badge key={tag} variant="secondary" className="text-[11px]">
+                                {tag}
+                              </Badge>
+                            ))}
+                          </div>
                         ) : null}
                       </div>
-                      {monitor.tags.length > 0 || title?.collection?.name ? (
-                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                          {title?.collection?.name ? (
-                            <Badge variant="outline" className="text-[11px]">
-                              {title.collection.name}
-                            </Badge>
-                          ) : null}
-                          {monitor.tags.map((tag) => (
-                            <Badge key={tag} variant="secondary" className="text-[11px]">
-                              {tag}
-                            </Badge>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  </button>
-                  <ActionMenu
-                    label={t("More actions for {name}", { name: titleName })}
-                    items={menuItems}
-                  />
-                </li>
-              );
-            })}
+                    </button>
+                    <ActionMenu
+                      label={t("More actions for {name}", { name: titleName })}
+                      items={menuItems}
+                    />
+                  </li>
+                );
+              },
+            )}
           </ul>
         </div>
       )}

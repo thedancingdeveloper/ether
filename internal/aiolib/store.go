@@ -46,14 +46,14 @@ func b2i(b bool) int {
 
 // ---- monitors ----
 
-const monitorCols = `catalog_key, media_type, tmdb_id, tvdb_id, monitor_mode, monitor_specials, quality_profile, added_at, updated_at`
+const monitorCols = `catalog_key, media_type, tmdb_id, tvdb_id, title, year, monitor_mode, monitor_specials, quality_profile, added_at, updated_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanMonitor(r scanner) (Monitor, error) {
 	var m Monitor
 	var specials int
-	err := r.Scan(&m.CatalogKey, &m.MediaType, &m.TMDBID, &m.TVDBID, &m.MonitorMode, &specials, &m.QualityProfile, &m.AddedAt, &m.UpdatedAt)
+	err := r.Scan(&m.CatalogKey, &m.MediaType, &m.TMDBID, &m.TVDBID, &m.Title, &m.Year, &m.MonitorMode, &specials, &m.QualityProfile, &m.AddedAt, &m.UpdatedAt)
 	m.MonitorSpecials = specials != 0
 	return m, err
 }
@@ -75,10 +75,12 @@ func (s *Store) UpsertMonitor(ctx context.Context, m Monitor) (Monitor, error) {
 		return Monitor{}, fmt.Errorf("aiolib: invalid monitor mode %q", m.MonitorMode)
 	}
 	now := s.unix()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO library_monitors(`+monitorCols+`) VALUES(?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO library_monitors(`+monitorCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(catalog_key) DO UPDATE SET media_type=excluded.media_type, tmdb_id=excluded.tmdb_id, tvdb_id=excluded.tvdb_id,
+ title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE library_monitors.title END,
+ year=CASE WHEN excluded.year>0 THEN excluded.year ELSE library_monitors.year END,
  monitor_mode=excluded.monitor_mode, monitor_specials=excluded.monitor_specials, quality_profile=excluded.quality_profile, updated_at=excluded.updated_at`,
-		m.CatalogKey, m.MediaType, m.TMDBID, m.TVDBID, m.MonitorMode, b2i(m.MonitorSpecials), m.QualityProfile, now, now)
+		m.CatalogKey, m.MediaType, m.TMDBID, m.TVDBID, strings.TrimSpace(m.Title), m.Year, m.MonitorMode, b2i(m.MonitorSpecials), m.QualityProfile, now, now)
 	if err != nil {
 		return Monitor{}, err
 	}
@@ -598,6 +600,25 @@ func (s *Store) ListQueue(ctx context.Context, state string) ([]QueueItem, error
 		args = append(args, state)
 	}
 	rows, err := s.db.QueryContext(ctx, q+` ORDER BY id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []QueueItem
+	for rows.Next() {
+		it, err := scanQueue(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// ListQueueByKey returns validation_queue rows for a single catalog_key,
+// using the validation_queue_target index instead of scanning the full table.
+func (s *Store) ListQueueByKey(ctx context.Context, catalogKey int64) ([]QueueItem, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+queueCols+` FROM validation_queue WHERE catalog_key=? ORDER BY id`, catalogKey)
 	if err != nil {
 		return nil, err
 	}

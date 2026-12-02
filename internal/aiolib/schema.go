@@ -11,6 +11,7 @@ func init() {
 	store.Register("aio_library", 1, schemaV1)
 	store.Register("aio_library", 2, schemaV2)
 	store.Register("aio_library", 3, schemaV3)
+	store.Register("aio_library", 4, schemaV4)
 }
 
 // schemaV1 is standard SQLite DDL; internal/store translates it for PostgreSQL.
@@ -100,6 +101,11 @@ WHERE sort_date = 0 AND (season > 0 OR episode > 0);
 CREATE INDEX IF NOT EXISTS validation_queue_claim_prioritized ON validation_queue(state, reason, not_before, sort_date DESC, season DESC, episode DESC, id DESC);
 `
 
+const schemaV4 = `
+ALTER TABLE library_monitors ADD COLUMN title TEXT NOT NULL DEFAULT '';
+ALTER TABLE library_monitors ADD COLUMN year INTEGER NOT NULL DEFAULT 0;
+`
+
 // Media types.
 const (
 	MediaMovie = "movie"
@@ -152,6 +158,8 @@ type Monitor struct {
 	MediaType       string
 	TMDBID          int64
 	TVDBID          int64
+	Title           string
+	Year            int
 	MonitorMode     string
 	MonitorSpecials bool
 	QualityProfile  string

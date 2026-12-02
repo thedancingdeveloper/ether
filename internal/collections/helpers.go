@@ -209,6 +209,27 @@ func (s *Service) TitleDetail(ctx context.Context, key core.RatingKey) (*core.Ti
 	return t, nil
 }
 
+// StoredTitles batch-loads stored title metadata for keys from the local
+// mirror without triggering live TMDB fetches.
+func (s *Service) StoredTitles(ctx context.Context, keys []core.RatingKey) map[core.RatingKey]*core.Title {
+	if batch, ok := s.cat.(interface {
+		StoredTitles(context.Context, []core.RatingKey) map[core.RatingKey]*core.Title
+	}); ok {
+		return batch.StoredTitles(ctx, keys)
+	}
+	stored, ok := s.cat.(core.StoredTitleLookup)
+	if !ok {
+		return nil
+	}
+	out := make(map[core.RatingKey]*core.Title, len(keys))
+	for _, k := range keys {
+		if t, err := stored.StoredTitle(ctx, k); err == nil && t != nil && !t.Adult {
+			out[k] = t
+		}
+	}
+	return out
+}
+
 // TitlesByIMDB resolves up to 24 IMDb ids to catalogue titles, in order,
 // skipping ids the catalogue does not know. The owner console uses it to
 // name the titles a plugin was asked about.

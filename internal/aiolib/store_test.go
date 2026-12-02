@@ -539,8 +539,12 @@ func TestMigrationTranslatesToPostgres(t *testing.T) {
 	if outV3 := store.TranslateDDL(schemaV3); !strings.Contains(outV3, "validation_queue_claim_prioritized") {
 		t.Fatalf("validation_queue_claim_prioritized missing from translated V3 DDL:\n%s", outV3)
 	}
-	if v := store.KnownMigrations()["aio_library"]; v != 3 {
-		t.Fatalf("aio_library registered at version %d, want 3", v)
+	if v := store.KnownMigrations()["aio_library"]; v != 4 {
+		t.Fatalf("aio_library registered at version %d, want 4", v)
+	}
+	outV4 := store.TranslateDDL(schemaV4)
+	if !strings.Contains(outV4, "ADD COLUMN title") || !strings.Contains(outV4, "ADD COLUMN year") {
+		t.Fatalf("schemaV4 columns missing from translated DDL:\n%s", outV4)
 	}
 }
 
@@ -620,6 +624,55 @@ func TestBatchLookupByKeys(t *testing.T) {
 	emptyRels, err := s.ListValidatedReleasesByKeys(ctx, nil)
 	if err != nil || len(emptyRels) != 0 {
 		t.Fatalf("empty rels: %v %v", emptyRels, err)
+	}
+}
+
+func TestMonitorTitleYearPreservedAndListQueueByKey(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+
+	got, err := s.UpsertMonitor(ctx, Monitor{
+		CatalogKey:  501,
+		MediaType:   MediaMovie,
+		TMDBID:      550,
+		Title:       "Fight Club",
+		Year:        1999,
+		MonitorMode: ModeAll,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "Fight Club" || got.Year != 1999 {
+		t.Fatalf("got title=%q year=%d, want Fight Club / 1999", got.Title, got.Year)
+	}
+
+	// Updating without title/year preserves existing stored title/year.
+	updated, err := s.UpsertMonitor(ctx, Monitor{
+		CatalogKey:     501,
+		MediaType:      MediaMovie,
+		TMDBID:         550,
+		QualityProfile: "4k",
+		MonitorMode:    ModeAll,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Title != "Fight Club" || updated.Year != 1999 || updated.QualityProfile != "4k" {
+		t.Fatalf("updated = %+v, want preserved title/year and profile 4k", updated)
+	}
+
+	if _, _, err := s.Enqueue(ctx, 501, 0, 0, ReasonInitial, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Enqueue(ctx, 502, 1, 1, ReasonInitial, 0); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.ListQueueByKey(ctx, 501)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].CatalogKey != 501 {
+		t.Fatalf("ListQueueByKey(501) = %+v, want 1 job for 501", jobs)
 	}
 }
 
