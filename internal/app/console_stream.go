@@ -16,6 +16,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/clusterbus"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
 )
 
 // consoleStreamTopic carries console events between nodes. Every node runs
@@ -237,7 +238,7 @@ func (a *App) consoleStreamHandlers(m map[string]http.Handler) {
 		}
 	}
 	rt.mu.Unlock()
-	m["stream"] = admin.StreamHandler(rt.hub)
+	m["stream"] = route.Leaf(admin.StreamHandler(rt.hub))
 }
 
 // consoleSessionsEvery bounds how long a stream that started or ended takes

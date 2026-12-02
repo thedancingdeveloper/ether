@@ -440,3 +440,15 @@ type offlineTransport struct{}
 func (offlineTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("offline in tests")
 }
+
+func TestRefusedDraftRouteLeavesPathValues(t *testing.T) {
+	s, _, _ := newTestStudio(t)
+	h := s.WrapPluginHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(r.PathValue("draft"))) }))
+	r := httptest.NewRequest(http.MethodGet, "/missing/calls", nil)
+	r.SetPathValue("draft", "seeded")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Body.String() != "seeded" || r.PathValue("draft") != "seeded" {
+		t.Fatalf("fallback saw %q, caller has %q", w.Body.String(), r.PathValue("draft"))
+	}
+}

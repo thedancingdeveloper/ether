@@ -9,6 +9,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/agent/tools"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/extend"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
 	"github.com/braedonsaunders/ether/internal/plugins/studio"
 )
 
@@ -71,7 +72,7 @@ func (a *App) extensibilityHandlers(m map[string]http.Handler) {
 	if a.extendRT == nil {
 		return
 	}
-	m["extend/registry"] = extend.Handler(a.extendRT.registry, a.pluginTextResolver())
+	m["extend/registry"] = route.Leaf(extend.Handler(a.extendRT.registry, a.pluginTextResolver()))
 	a.consoleStreamHandlers(m)
 	a.pluginHandlers(m)
 	a.agentHandlers(m)

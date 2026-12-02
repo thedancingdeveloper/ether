@@ -14,6 +14,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/artwork"
 	"github.com/braedonsaunders/ether/internal/blobcache"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
 	"github.com/braedonsaunders/ether/internal/httpjson"
 	"github.com/braedonsaunders/ether/internal/operatorpolicy"
 	"github.com/braedonsaunders/ether/internal/plugins/wasm"
@@ -23,7 +24,7 @@ import (
 // Handler serves the owner API. It is mounted at /api/plugins by the app,
 // behind owner auth; paths here are relative to that mount.
 func (m *Manager) Handler() http.Handler {
-	mux := http.NewServeMux()
+	mux := new(route.Mux)
 	mux.HandleFunc("GET /", m.handleList)
 	mux.HandleFunc("GET /catalogue", m.handleCatalogue)
 	mux.HandleFunc("POST /catalogue/refresh", m.handleCatalogue)

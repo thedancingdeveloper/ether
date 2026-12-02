@@ -23,6 +23,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/experience"
 	"github.com/braedonsaunders/ether/internal/extend"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
 	"github.com/braedonsaunders/ether/internal/identity"
 	"github.com/braedonsaunders/ether/internal/livetv"
 	"github.com/braedonsaunders/ether/internal/llm"
@@ -749,18 +750,19 @@ func (a *App) pluginHandlers(m map[string]http.Handler) {
 		}
 		h = a.wrapPluginLiveEventsHandler(h)
 		if a.pluginsRT.pairing != nil && a.cfg.OperatorPolicy().Allows(operatorpolicy.PluginCode) {
-			wrapped := a.pluginsRT.pairing.WrapOwner(h)
-			h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-				id, pairing := remote.OwnerPath(r.URL.Path)
-				if len(parts) >= 2 && (parts[1] == "pair" || parts[1] == "pairings") || (pairing && id != "") {
-					access, ok := admin.RequestAccess(r.Context())
-					if !ok || !access.Owner {
-						http.Error(w, "owner authentication required", http.StatusUnauthorized)
-						return
+			h = route.Wrap(a.pluginsRT.pairing.WrapOwner(h), func(wrapped http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+					id, pairing := remote.OwnerPath(r.URL.Path)
+					if len(parts) >= 2 && (parts[1] == "pair" || parts[1] == "pairings") || (pairing && id != "") {
+						access, ok := admin.RequestAccess(r.Context())
+						if !ok || !access.Owner {
+							http.Error(w, "owner authentication required", http.StatusUnauthorized)
+							return
+						}
 					}
-				}
-				wrapped.ServeHTTP(w, r)
+					wrapped.ServeHTTP(w, r)
+				})
 			})
 		}
 		m["plugins"] = h
@@ -784,7 +786,7 @@ func (a *App) publicExtensionHandlers() map[string]http.Handler {
 	if a.pluginsRT == nil || a.pluginsRT.mgr == nil {
 		return nil
 	}
-	return map[string]http.Handler{"addon-relay": a.pluginsRT.mgr.RelayHandler()}
+	return map[string]http.Handler{"addon-relay": route.Leaf(a.pluginsRT.mgr.RelayHandler())}
 }
 
 // mountPlugins mounts the plugin tunnel and plugin host API (WS8b).
