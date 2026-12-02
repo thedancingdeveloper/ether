@@ -309,7 +309,11 @@ func discoverPlayableKeys(ctx context.Context, client *http.Client, cfg benchCon
 
 type decisionResponse struct {
 	MediaContainer struct {
-		Metadata []struct {
+		GeneralDecisionCode    int    `json:"generalDecisionCode"`
+		GeneralDecisionText    string `json:"generalDecisionText"`
+		DirectPlayDecisionCode int    `json:"directPlayDecisionCode"`
+		DirectPlayDecisionText string `json:"directPlayDecisionText"`
+		Metadata               []struct {
 			Title    string `json:"title"`
 			Duration int64  `json:"duration"`
 			Media    []struct {
@@ -356,8 +360,19 @@ func runDirectPlayStream(ctx context.Context, client *http.Client, cfg benchConf
 		rep.Error = fmt.Sprintf("decision: %v", err)
 		return rep
 	}
+	if len(dec.MediaContainer.Metadata) > 0 && dec.MediaContainer.Metadata[0].Title != "" {
+		rep.Title = dec.MediaContainer.Metadata[0].Title
+	}
 	if len(dec.MediaContainer.Metadata) == 0 || len(dec.MediaContainer.Metadata[0].Media) == 0 || len(dec.MediaContainer.Metadata[0].Media[0].Part) == 0 {
-		rep.Error = "decision returned no playable media part"
+		reason := strings.TrimSpace(dec.MediaContainer.GeneralDecisionText)
+		if reason == "" {
+			reason = strings.TrimSpace(dec.MediaContainer.DirectPlayDecisionText)
+		}
+		if reason != "" {
+			rep.Error = fmt.Sprintf("decision rejected (code %d): %s", dec.MediaContainer.GeneralDecisionCode, reason)
+		} else {
+			rep.Error = "decision returned no playable media part"
+		}
 		return rep
 	}
 
@@ -484,6 +499,7 @@ func plexRequest(ctx context.Context, cfg benchConfig, sessID, path string) (*ht
 	req.Header.Set("X-Plex-Product", "Plex for Windows")
 	req.Header.Set("X-Plex-Platform", "Windows")
 	req.Header.Set("X-Plex-Model", "standalone")
+	req.Header.Set("X-Plex-Client-Profile-Extra", "add-direct-play-profile(type=videoProfile&container=*&videoCodec=*&audioCodec=*&subtitleCodec=*)")
 	req.Header.Set("Accept", "application/json")
 	return req, nil
 }
