@@ -48,9 +48,9 @@ func TestResumePreservesHealthVerified(t *testing.T) {
 	}
 
 	rs.noteLive(verified, nzb)
-	rs.liveMu.Lock()
+	rs.freshMu.Lock()
 	live := rs.live[resumeKey{verified.userID, verified.key}]
-	rs.liveMu.Unlock()
+	rs.freshMu.Unlock()
 	if live.res == nil || !live.res.HealthVerified {
 		t.Fatalf("expected live resume resolution to preserve HealthVerified=true, got %+v", live.res)
 	}
