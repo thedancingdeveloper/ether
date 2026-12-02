@@ -715,13 +715,8 @@ func applyDASHAACChannelLimit(pr *Request, c *frontend.ClientCaps) {
 	if !browserClient(pr) && !strings.EqualFold(strings.TrimSpace(pr.Product), "Plex for Samsung") {
 		return
 	}
-	for _, limit := range c.AudioLimits {
-		if limit.Name == "audio.channels" && limit.Type == "upperBound" && limit.Value > 0 &&
-			(limit.Codec == "" || limit.Codec == "*" || limit.Codec == "aac") {
-			// The planner already applies this query or decoder-profile bound.
-			return
-		}
-	}
+	// A general decoder channel ceiling (for example, Web's six-channel
+	// product profile) is separate from its negotiated AAC output layout.
 	c.TranscodeAACMaxChannels = 2
 }
 
