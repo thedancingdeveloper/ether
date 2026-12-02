@@ -19,7 +19,9 @@ type RangeResponse struct {
 	// after a malformed range or a failed representation precondition.
 	StrictRanges bool
 	MIME         func(string) string
-	Serve        func(http.ResponseWriter, *http.Request, RangeRepresentation) error
+	// FilterContentType can sanitize the selected representation MIME type.
+	FilterContentType func(string) string
+	Serve             func(http.ResponseWriter, *http.Request, RangeRepresentation) error
 }
 type rangeResponseKey struct{}
 

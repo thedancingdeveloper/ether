@@ -278,6 +278,9 @@ func (m *Manager) ServeRange(w http.ResponseWriter, r *http.Request, sessionID s
 		}
 	}
 	s.mu.Unlock()
+	if policy.FilterContentType != nil {
+		rep.contentType = policy.FilterContentType(rep.contentType)
+	}
 	rep.body = func(w io.Writer, start, length int64) error {
 		s.activeReads.Add(1)
 		defer s.activeReads.Add(-1)

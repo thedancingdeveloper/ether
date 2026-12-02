@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -612,9 +614,10 @@ func (a *App) adapterMediaHandler() *frontendadapter.MediaHandler {
 	items := a.pluginsRT.pluginitems
 	resolver := a.pluginsRT.kindResolver
 	return frontendadapter.NewMediaHandler(frontendadapter.MediaDeps{
-		Tickets:   issuer,
-		Log:       a.log.With("component", "kind-media"),
-		TrackWait: a.pluginsRT.mgr.TrackFrontendPreparationWait,
+		Tickets:       issuer,
+		PrepareTicket: a.prepareAdapterTicket,
+		Log:           a.log.With("component", "kind-media"),
+		TrackWait:     a.pluginsRT.mgr.TrackFrontendPreparationWait,
 		Viewer: func(ctx context.Context, id int64) (*core.Viewer, error) {
 			if a.users == nil {
 				return nil, core.ErrNotFound
@@ -655,6 +658,94 @@ func (a *App) adapterMediaHandler() *frontendadapter.MediaHandler {
 			return resolver.OpenKindPartSourceWithFallback(ctx, viewer, item.Key, partIndex, source, fallback, accept)
 		},
 	})
+}
+
+var errAdapterUnknownSize = errors.New("adapter ticket source has unknown size")
+
+// prepareAdapterTicket shares playback's source generations and range recovery
+// for playable media. The ticket remains the credential on every request.
+func (a *App) prepareAdapterTicket(ctx context.Context, viewer *core.Viewer, grant frontendadapter.StreamGrant, token string, accept []string) (http.Handler, error) {
+	if a.playback == nil || a.pluginsRT.kindCatalog == nil {
+		return nil, nil
+	}
+	ref, err := core.ParseItemRef(grant.ItemID)
+	if err != nil || ref.Plugin() != grant.Adapter {
+		return nil, core.ErrNotFound
+	}
+	item, _, err := a.pluginsRT.pluginitems.GetByRef(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if !item.Playable {
+		// Container tickets can address a sequence or a leaf by index.
+		return nil, nil
+	}
+	if item.Unavailable != nil {
+		return nil, core.ErrNotAvailable
+	}
+	ctx = core.WithNoContainerExpand(ctx)
+	title, err := a.pluginPlayableTitle(ctx, a.pluginsRT.kindCatalog, viewer, item.Key)
+	if err != nil {
+		return nil, err
+	}
+	switch title.MediaClass {
+	case core.MediaClassVideo, core.MediaClassMusic, core.MediaClassAudiobook, core.MediaClassPodcast:
+	default:
+		return nil, nil
+	}
+
+	part := -1
+	if grant.PartIndex != nil {
+		part = *grant.PartIndex
+	}
+	resolver := a.pluginsRT.kindResolver
+	in := core.KindInput{Title: title, SourceID: item.Key.String()}
+	in.OpenCandidate = func(ctx context.Context, exclude []string) (core.MediaSource, core.Release, error) {
+		ctx = core.WithNoContainerExpand(ctx)
+		var media *frontend.KindMedia
+		var err error
+		switch {
+		case grant.Source != "" && len(exclude) == 0:
+			media, err = resolver.OpenKindPartSourceWithFallback(ctx, viewer, item.Key, grant.PartIndex, grant.Source, grant.Fallback, accept)
+		case part >= 0:
+			media, err = resolver.OpenKindPartExcluding(ctx, viewer, item.Key, part, accept, exclude)
+		default:
+			media, err = resolver.OpenKindExcluding(ctx, viewer, item.Key, accept, exclude)
+		}
+		if err != nil {
+			return nil, core.Release{}, err
+		}
+		if media.Size <= 0 {
+			_ = media.Close()
+			return nil, core.Release{}, errAdapterUnknownSize
+		}
+		src, rel := kindMediaCandidate(media, item.Key)
+		return src, rel, nil
+	}
+	play, err := a.prepareAdapterTicketRange(ctx, viewer, grant.Adapter, token, part, accept, in)
+	if errors.Is(err, errAdapterUnknownSize) {
+		return nil, nil
+	}
+	return play, err
+}
+
+func (a *App) prepareAdapterTicketRange(ctx context.Context, viewer *core.Viewer, adapter, token string, part int, accept []string, in core.KindInput) (http.Handler, error) {
+	// Keep part and Accept variants isolated. Never put the bearer token in
+	// playback IDs, logs, or Activity.
+	scope := fmt.Sprintf("%s/%d/%s", token, part, strings.Join(accept, ","))
+	client := fmt.Sprintf("adapter-ticket/%x", sha256.Sum256([]byte(scope)))
+	caps := core.ClientCaps{Protocol: core.Protocol("plugin:" + adapter), ClientID: client}
+	ps, ok := a.playback.SessionForSurfaceClient(string(caps.Protocol), viewer.ID, client, in.Title.Key)
+	if !ok {
+		var err error
+		ps, err = a.playback.PrepareKind(ctx, viewer, in, caps)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.playback.ServeRange(w, r, ps.ID)
+	}), nil
 }
 
 // adapterRegistry keeps listener ownership and registry ownership in step during
