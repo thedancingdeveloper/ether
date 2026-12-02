@@ -238,7 +238,22 @@ func (m *Manager) openKindInitial(ctx context.Context, s *session) (*generation,
 		info.Size = size
 		return info
 	}
-	g, res, err := m.openKindCandidate(ctx, s, nil, fallback)
+	// A copy the resolver already blocked (for example after a mid-stream
+	// read failure) is rejected after it opens; retry with it excluded so the
+	// next candidate opens, as the offline download path does.
+	var (
+		g        *generation
+		res      *core.Resolution
+		err      error
+		excluded []string
+	)
+	for attempt := 0; attempt < core.MaxVariants && ctx.Err() == nil; attempt++ {
+		g, res, err = m.openKindCandidate(ctx, s, excluded, fallback)
+		if err == nil || s.exact || res == nil || !errors.Is(err, core.ErrReleaseRejected) {
+			break
+		}
+		excluded = append(excluded, res.Release.ID)
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			if errors.Is(err, core.ErrPreparing) {
