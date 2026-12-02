@@ -245,3 +245,29 @@ func TestBackgroundStatUsesPrefetch(t *testing.T) {
 		}
 	}
 }
+
+func TestSingleTransientDialTimeoutDoesNotTripBackoff(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{
+		BackoffMin: time.Second, FailThreshold: 2, MinIdle: -1,
+	})
+	if err := f.Warm(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	p := f.pools[0]
+	// A single transient dial timeout while the pool has healthy connections
+	// must not flip the provider state to backoff (Needs attention).
+	if d := p.brk.connFailure(context.DeadlineExceeded); d != 0 {
+		t.Fatalf("single transient timeout opened breaker for %v", d)
+	}
+	if st := statsFor(f, "p"); st.State != StateOK {
+		t.Fatalf("state after single transient timeout = %q, want %q", st.State, StateOK)
+	}
+	// Consecutive failures reaching FailThreshold do open backoff.
+	if d := p.brk.connFailure(context.DeadlineExceeded); d == 0 {
+		t.Fatal("second consecutive timeout did not open breaker")
+	}
+	if st := statsFor(f, "p"); st.State != StateBackoff {
+		t.Fatalf("state after consecutive timeouts = %q, want %q", st.State, StateBackoff)
+	}
+}

@@ -49,6 +49,7 @@ type breaker struct {
 	authMin, authMax time.Duration
 	onChange         func()
 	onTransition     func(prevState, curState string, backoff, outageDur time.Duration, err error)
+	hasHealthy       func() bool
 
 	changed      chan struct{}
 	networkProbe bool // at most one dial tests an expired connect backoff
@@ -76,6 +77,13 @@ func newBreaker(minB, maxB time.Duration, threshold int, now func() time.Time) *
 		authMin: DefaultAuthRetryMin, authMax: DefaultAuthRetryMax, changed: make(chan struct{})}
 }
 
+func (b *breaker) connectTrippedLocked() bool {
+	if b.connectFailures >= b.failThreshold {
+		return true
+	}
+	return b.connectFailures > 0 && (b.hasHealthy == nil || !b.hasHealthy())
+}
+
 func (b *breaker) reportedLocked() (string, string) {
 	var errText string
 	if b.lastErr != nil {
@@ -84,7 +92,7 @@ func (b *breaker) reportedLocked() (string, string) {
 	switch {
 	case b.authErr != nil:
 		return StateAuthFail, errText
-	case b.now().Before(b.blockedUntil()) || b.connectFailures > 0 || b.commandFailures >= b.failThreshold:
+	case b.now().Before(b.blockedUntil()) || b.connectTrippedLocked() || b.commandFailures >= b.failThreshold:
 		return StateBackoff, errText
 	default:
 		return StateOK, errText
@@ -182,6 +190,10 @@ func (b *breaker) connectOK() {
 		b.cause = tripNone
 	}
 	b.signalLocked()
+	if b.commandFailures == 0 && b.authErr == nil {
+		b.lastErr = nil
+		b.lastAt = time.Time{}
+	}
 	var curErr string
 	curState, curErr = b.reportedLocked()
 	if prevState != StateOK && curState == StateOK {
@@ -221,6 +233,10 @@ func (b *breaker) success() {
 	b.networkProbe = false
 	b.cause = tripNone
 	b.signalLocked()
+	if b.commandFailures == 0 && b.authErr == nil {
+		b.lastErr = nil
+		b.lastAt = time.Time{}
+	}
 	var curErr string
 	curState, curErr = b.reportedLocked()
 	if prevState != StateOK && curState == StateOK {
@@ -397,6 +413,10 @@ func (b *breaker) authRecovered() {
 	prevState, prevErr = b.reportedLocked()
 	b.authErr, b.authFails, b.authUntil, b.probing = nil, 0, time.Time{}, false
 	b.signalLocked()
+	if b.commandFailures == 0 && b.authErr == nil {
+		b.lastErr = nil
+		b.lastAt = time.Time{}
+	}
 	var curErr string
 	curState, curErr = b.reportedLocked()
 	if prevState != StateOK && curState == StateOK {
@@ -433,7 +453,7 @@ func (b *breaker) state() (state string, until time.Time, lastErr error, lastAt 
 	switch {
 	case b.authErr != nil:
 		return StateAuthFail, b.authUntil, b.lastErr, b.lastAt
-	case b.now().Before(b.blockedUntil()) || b.connectFailures > 0 || b.commandFailures >= b.failThreshold:
+	case b.now().Before(b.blockedUntil()) || b.connectTrippedLocked() || b.commandFailures >= b.failThreshold:
 		state = StateBackoff
 	default:
 		state = StateOK
@@ -516,4 +536,10 @@ func (b *breaker) waitReady(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+func (b *breaker) connectFailCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.connectFailures
 }

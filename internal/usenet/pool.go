@@ -165,6 +165,7 @@ func newPool(key string, cfg config.UsenetProvider, o *Options, log *slog.Logger
 	p.sem.reserveLive = true
 	p.prefetchFraction = o.PrefetchFraction
 	p.brk.onChange = o.OnStateChange
+	p.brk.hasHealthy = func() bool { return p.establishedCount() > 0 }
 	p.wireEvents()
 	if o.AuthRetryMin > 0 {
 		p.brk.authMin = o.AuthRetryMin
@@ -555,6 +556,7 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge, wakeIdle bool) (*Conn
 	}
 	p.dials.Add(1)
 	p.dialSucceeded()
+	p.brk.connectOK()
 	return c, nil
 }
 
@@ -1219,7 +1221,7 @@ func (p *pool) stats() ProviderStats {
 	if state == StateBackoff {
 		st.BackoffUntil = until
 	}
-	if lastErr != nil {
+	if state != StateOK && lastErr != nil {
 		st.LastError, st.LastErrorAt = lastErr.Error(), lastAt
 	}
 	ss := p.sem.stats()

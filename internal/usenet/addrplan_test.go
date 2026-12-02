@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -152,5 +153,187 @@ func TestAddrPlanBodyRateRepinning(t *testing.T) {
 	}
 	if got := ap.preferredIP(); got != ipSlow {
 		t.Fatalf("preferredIP = %v, want %v after cooldown", got, ipSlow)
+	}
+}
+
+func TestAddrPlanBalancesIPv4AndIPv6Candidates(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	v6s := []netip.Addr{
+		netip.MustParseAddr("2607:bc40:102::1"),
+		netip.MustParseAddr("2607:bc40:102::2"),
+		netip.MustParseAddr("2607:bc40:102::3"),
+		netip.MustParseAddr("2607:bc40:102::4"),
+		netip.MustParseAddr("2607:bc40:102::5"),
+		netip.MustParseAddr("2607:bc40:102::6"),
+		netip.MustParseAddr("2607:bc40:102::7"),
+	}
+	v4a := netip.MustParseAddr("192.0.2.20")
+	v4b := netip.MustParseAddr("192.0.2.21")
+
+	ap := newAddrPlan("aunews.example.com", 563, true)
+	ap.now = func() time.Time { return now }
+	ap.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		return append(append([]netip.Addr{}, v6s...), v4a, v4b), nil
+	}
+
+	cands, err := ap.candidates(context.Background())
+	if err != nil {
+		t.Fatalf("candidates: %v", err)
+	}
+	if len(cands) != addrMaxRaceCandidates {
+		t.Fatalf("len(cands) = %d, want %d", len(cands), addrMaxRaceCandidates)
+	}
+	var gotV4, gotV6 int
+	for _, ip := range cands {
+		if ip.Is4() {
+			gotV4++
+		} else {
+			gotV6++
+		}
+	}
+	if gotV4 != 2 || gotV6 != 4 {
+		t.Fatalf("family mix = %d v4 / %d v6, want 2 v4 / 4 v6 (%v)", gotV4, gotV6, cands)
+	}
+
+	// Simulate IPv6 hanging (blackholed in IPv4-only pod) while IPv4 connects immediately.
+	ap.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(addr)
+		ip := netip.MustParseAddr(host)
+		if ip.Is6() {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, err := ap.dialContext(ctx, "tcp", "aunews.example.com:563")
+	if err != nil {
+		t.Fatalf("dialContext failed when IPv6 blackholed: %v", err)
+	}
+	_ = conn.Close()
+	if !ap.preferredIP().Is4() {
+		t.Fatalf("preferredIP = %v, want IPv4", ap.preferredIP())
+	}
+}
+
+func TestAddrPlanDialContextTCP4Filter(t *testing.T) {
+	v6 := netip.MustParseAddr("2607:bc40:102::3")
+	v4 := netip.MustParseAddr("192.0.2.30")
+
+	ap := newAddrPlan("aunews.example.com", 563, true)
+	ap.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{v6, v4}, nil
+	}
+	var dialed []string
+	ap.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dialed = append(dialed, network+":"+addr)
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	conn, err := ap.dialContext(context.Background(), "tcp4", "aunews.example.com:563")
+	if err != nil {
+		t.Fatalf("dialContext(tcp4) failed: %v", err)
+	}
+	_ = conn.Close()
+	if len(dialed) != 1 || dialed[0] != "tcp4:192.0.2.30:563" {
+		t.Fatalf("dialed = %v, want [tcp4:192.0.2.30:563]", dialed)
+	}
+}
+
+func TestAddrPlanPrefersIPv4HeadStart(t *testing.T) {
+	v6 := netip.MustParseAddr("2607:bc40:102::1")
+	v4 := netip.MustParseAddr("192.0.2.40")
+
+	// Case 1: DNS returns IPv6 first, then IPv4. IPv4 sorts first and connects
+	// before v4HeadStart expires, so IPv6 is never dialed.
+	ap := newAddrPlan("aunews.example.com", 563, true)
+	ap.v4HeadStart = 200 * time.Millisecond
+	ap.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{v6, v4}, nil
+	}
+	cands, err := ap.candidates(context.Background())
+	if err != nil {
+		t.Fatalf("candidates: %v", err)
+	}
+	if len(cands) != 2 || cands[0] != v4 || cands[1] != v6 {
+		t.Fatalf("candidates = %v, want [%v %v]", cands, v4, v6)
+	}
+	var v6Dialed atomic.Int32
+	ap.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(addr)
+		if netip.MustParseAddr(host).Is6() {
+			v6Dialed.Add(1)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	conn, err := ap.dialContext(context.Background(), "tcp", "aunews.example.com:563")
+	if err != nil {
+		t.Fatalf("dialContext failed: %v", err)
+	}
+	_ = conn.Close()
+	if v6Dialed.Load() != 0 {
+		t.Fatalf("IPv6 was dialed %d times despite fast IPv4 connect", v6Dialed.Load())
+	}
+
+	// Case 2: IPv4 fails immediately -> IPv6 starts immediately without waiting
+	// for v4HeadStart.
+	ap2 := newAddrPlan("aunews2.example.com", 563, true)
+	ap2.v4HeadStart = 5 * time.Second
+	ap2.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{v6, v4}, nil
+	}
+	ap2.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(addr)
+		if netip.MustParseAddr(host).Is4() {
+			return nil, errors.New("network unreachable")
+		}
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn2, err := ap2.dialContext(ctx, "tcp", "aunews2.example.com:563")
+	if err != nil {
+		t.Fatalf("dialContext fallback to IPv6 failed: %v", err)
+	}
+	_ = conn2.Close()
+	if got := ap2.preferredIP(); got != v6 {
+		t.Fatalf("preferredIP = %v, want %v", got, v6)
+	}
+
+	// Case 3: IPv4 hangs past v4HeadStart -> IPv6 starts after head-start and wins.
+	ap3 := newAddrPlan("aunews3.example.com", 563, true)
+	ap3.v4HeadStart = 20 * time.Millisecond
+	ap3.lookup = func(context.Context, string) ([]netip.Addr, error) {
+		return []netip.Addr{v6, v4}, nil
+	}
+	ap3.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(addr)
+		if netip.MustParseAddr(host).Is4() {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	ctx3, cancel3 := context.WithTimeout(context.Background(), time.Second)
+	defer cancel3()
+	conn3, err := ap3.dialContext(ctx3, "tcp", "aunews3.example.com:563")
+	if err != nil {
+		t.Fatalf("dialContext head-start fallback to IPv6 failed: %v", err)
+	}
+	_ = conn3.Close()
+	if got := ap3.preferredIP(); got != v6 {
+		t.Fatalf("preferredIP = %v, want %v", got, v6)
 	}
 }
