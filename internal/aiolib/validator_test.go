@@ -823,3 +823,90 @@ func TestValidatorEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestValidatorMaxSampleArticles(t *testing.T) {
+	srv := nntptest.Start(t, nntptest.Options{})
+	// 2,000 segments across two payload files (1,200 + 800).
+	post, err := srv.Post(map[string][]byte{
+		"movie.part1.rar": makePayload(1200*256, 1),
+		"movie.part2.rar": makePayload(800*256, 2),
+	}, 256, nntptest.PostOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	present := make(map[string]bool, 2000)
+	for _, f := range post.Files {
+		for _, seg := range f.Segments {
+			present[seg.MessageID] = true
+		}
+	}
+
+	t.Run("caps STATs to MaxSampleArticles and covers file head and tail", func(t *testing.T) {
+		rf := &recordingBatchFetcher{present: present}
+		v, err := NewValidator(rf, ValidatorOptions{MaxSampleArticles: DefaultMaxSampleArticles})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, err := v.Validate(context.Background(), post.NZB)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if verdict.Status != StatusComplete || !verdict.Playable() {
+			t.Fatalf("expected Complete, got %+v", verdict)
+		}
+		if verdict.TotalArticles != 2000 {
+			t.Fatalf("TotalArticles = %d, want 2000", verdict.TotalArticles)
+		}
+		if verdict.CheckedArticles != DefaultMaxSampleArticles {
+			t.Fatalf("CheckedArticles = %d, want %d", verdict.CheckedArticles, DefaultMaxSampleArticles)
+		}
+	})
+
+	t.Run("detects missing file boundary segment under sampling", func(t *testing.T) {
+		missingTail := make(map[string]bool, len(present))
+		for k, v := range present {
+			missingTail[k] = v
+		}
+		part2 := postedFileByName(t, post, "movie.part2.rar")
+		missingTail[part2.Segments[len(part2.Segments)-1].MessageID] = false
+
+		rf := &recordingBatchFetcher{present: missingTail}
+		v, err := NewValidator(rf, ValidatorOptions{MaxSampleArticles: DefaultMaxSampleArticles})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, err := v.Validate(context.Background(), post.NZB)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if verdict.Status != StatusUnrepairable || verdict.MissingArticles != 1 {
+			t.Fatalf("expected Unrepairable with 1 missing boundary article, got %+v", verdict)
+		}
+	})
+
+	t.Run("skips PAR2 STATs when payload is complete", func(t *testing.T) {
+		video, index, volume := loadStreamPar2Fixture(t)
+		par2Srv := nntptest.Start(t, nntptest.Options{})
+		par2Post, err := par2Srv.Post(map[string][]byte{
+			"repair.mkv":         video,
+			"stream.par2":        index,
+			"stream.vol0+4.par2": volume,
+		}, 5120, nntptest.PostOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payloadSegs := len(postedFileByName(t, par2Post, "repair.mkv").Segments)
+		f := newTestFetcher(t, []config.UsenetProvider{par2Srv.Provider("primary", 2)}, usenet.Options{Retries: 0})
+		v, err := NewValidator(f, ValidatorOptions{MaxSampleArticles: DefaultMaxSampleArticles})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, err := v.Validate(context.Background(), par2Post.NZB)
+		if err != nil || verdict.Status != StatusComplete {
+			t.Fatalf("unexpected verdict=%+v err=%v", verdict, err)
+		}
+		if verdict.CheckedArticles != payloadSegs {
+			t.Fatalf("CheckedArticles = %d, want %d (payload only, skipping PAR2)", verdict.CheckedArticles, payloadSegs)
+		}
+	})
+}

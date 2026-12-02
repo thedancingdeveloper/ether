@@ -1929,3 +1929,87 @@ func TestQueueWorkerBudgetDeferralWarnLogAndActionableLastError(t *testing.T) {
 		t.Fatalf("unexpected Warn log for speculative_share: %+v", logs)
 	}
 }
+
+func TestClaimNextPrioritizedScaleWithCatalog(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t)
+
+	// Simulate a production-sized catalog_titles table (without a composite
+	// episode lookup index) alongside thousands of queued validation jobs.
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE catalog_titles (
+		key INTEGER PRIMARY KEY,
+		type TEXT NOT NULL,
+		show_key INTEGER NOT NULL DEFAULT 0,
+		season INTEGER NOT NULL DEFAULT 0,
+		episode INTEGER NOT NULL DEFAULT 0,
+		year INTEGER NOT NULL DEFAULT 0,
+		released_ts INTEGER NOT NULL DEFAULT 0
+	)`); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := s.unix()
+	// 500 movies + 5,500 episodes in validation_queue, plus 20,000 catalog_titles.
+	for i := 0; i < 20000; i++ {
+		if i < 500 {
+			key := int64(100000 + i)
+			relTS := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Unix() + int64(i)*86400
+			if _, err := tx.ExecContext(ctx, `INSERT INTO catalog_titles(key,type,year,released_ts) VALUES(?,'movie',2020,?)`, key, relTS); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO library_monitors(catalog_key,media_type,tmdb_id,monitor_mode,added_at,updated_at) VALUES(?,'movie',?,'all',?,?)`, key, key, now, now); err != nil {
+				t.Fatal(err)
+			}
+			// Insert with sort_date=0 to also verify one-time movie backfill.
+			if _, err := tx.ExecContext(ctx, `INSERT INTO validation_queue(catalog_key,season,episode,reason,state,not_before,created_at,updated_at,sort_date) VALUES(?,0,0,'initial','queued',0,?,?,0)`, key, now, now); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			showKey := int64(200000 + (i % 200))
+			season := (i / 200) + 1
+			ep := (i % 25) + 1
+			if _, err := tx.ExecContext(ctx, `INSERT INTO catalog_titles(key,type,show_key,season,episode,year,released_ts) VALUES(?,'episode',?,?,?,2024,1700000000)`, int64(300000+i), showKey, season, ep); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for showIdx := 0; showIdx < 200; showIdx++ {
+		showKey := int64(200000 + showIdx)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO library_monitors(catalog_key,media_type,tmdb_id,monitor_mode,added_at,updated_at) VALUES(?,'show',?,'all',?,?)`, showKey, showKey, now, now); err != nil {
+			t.Fatal(err)
+		}
+		for ep := 1; ep <= 25; ep++ {
+			airTS := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).Unix() + int64(showIdx*25+ep)*3600
+			if _, err := tx.ExecContext(ctx, `INSERT INTO validation_queue(catalog_key,season,episode,reason,state,not_before,created_at,updated_at,sort_date) VALUES(?,1,?,'initial','queued',0,?,?,?)`, showKey, ep, now, now, airTS); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// First claim triggers one-time backfill; measure 10 consecutive claims.
+	start := time.Now()
+	for i := 0; i < 10; i++ {
+		got, err := s.ClaimNextPrioritized(ctx)
+		if err != nil {
+			t.Fatalf("claim %d: %v", i, err)
+		}
+		if i == 0 && got.CatalogKey != 100499 {
+			t.Fatalf("first claimed movie = %d, want newest backfilled movie 100499", got.CatalogKey)
+		}
+		if err := s.Ack(ctx, got.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elapsed := time.Since(start)
+	if elapsed > 2*time.Second {
+		t.Fatalf("10 ClaimNextPrioritized calls took %v, expected < 2s", elapsed)
+	}
+	t.Logf("10 ClaimNextPrioritized calls with 5,500 queued rows + 20,000 catalog_titles took %v", elapsed)
+}

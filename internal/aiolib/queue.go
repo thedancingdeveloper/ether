@@ -129,11 +129,10 @@ GROUP BY COALESCE(lm.media_type, '')`, QueueRunning)
 // fallback season DESC, episode DESC, id DESC. Returns ErrNotFound when no
 // runnable job is available.
 func (s *Store) ClaimNextPrioritized(ctx context.Context) (QueueItem, error) {
+	s.backfillCatalogSortDates(ctx)
 	now := s.unix()
-	joins, sortDateExpr := queueOrderClauses(s.hasCatalogTitles(ctx))
-	query := `SELECT vq.id, COALESCE(lm.media_type, '') FROM validation_queue vq
+	const query = `SELECT vq.id, COALESCE(lm.media_type, '') FROM validation_queue vq
 LEFT JOIN library_monitors lm ON lm.catalog_key = vq.catalog_key
-` + joins + `
 WHERE vq.state=? AND vq.not_before<=?
 ORDER BY CASE vq.reason
 	WHEN ? THEN 0
@@ -148,8 +147,8 @@ CASE COALESCE(lm.media_type, '')
 	WHEN ? THEN 1
 	ELSE 2
 END ASC,
-CASE WHEN ` + sortDateExpr + `<>0 THEN 0 ELSE 1 END ASC,
-` + sortDateExpr + ` DESC,
+CASE WHEN vq.sort_date<>0 THEN 0 ELSE 1 END ASC,
+vq.sort_date DESC,
 vq.season DESC, vq.episode DESC, vq.id DESC
 LIMIT 1`
 
