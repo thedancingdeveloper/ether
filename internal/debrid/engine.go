@@ -831,7 +831,7 @@ func (f *remoteFile) adopt(p Payload) {
 		// The newer link may come from another provider or a re-added
 		// torrent: take its identity with it, so refreshes and timings go
 		// to the right place.
-		f.pl.URL, f.pl.Expires, f.pl.noCache = p.URL, p.Expires, p.noCache
+		f.pl.URL, f.pl.Expires, f.pl.RefreshAt, f.pl.noCache = p.URL, p.Expires, p.RefreshAt, p.noCache
 		f.pl.Provider, f.pl.Kind, f.pl.TorrentID, f.pl.FileID, f.pl.Link, f.pl.Zip = p.Provider, p.Kind, p.TorrentID, p.FileID, p.Link, p.Zip
 		f.pl.OnReplayEdge = p.OnReplayEdge // a provider link arrives unmarked; a resumed replay stays marked
 		f.routeDegraded = false            // the provider's new route answers for itself; any old hunt is moot
@@ -1904,7 +1904,31 @@ func (f *remoteFile) rangeGet(ctx context.Context, start, end int64, urgent bool
 			f.e.svc.analysisTotals.requests.Add(1)
 		}
 		wireStart, wireEnd, wireSize := payload.wireRange(start, end)
-		resp, tm, err := f.e.get(rctx, u, wireStart, wireEnd, wireSize, urgent, f.conns)
+		if !payload.RefreshAt.IsZero() {
+			rctx = context.WithValue(rctx, linkDueKey{}, func() bool { return !payload.RefreshAt.IsZero() && !f.e.svc.fresh(payload) })
+		}
+		relinkFailed := false
+		resp, tm, err := f.e.get(rctx, u, wireStart, wireEnd, wireSize, urgent, f.conns, func() (string, error) {
+			// A short link can fall due while the request waits for a
+			// connection: take a fresh one before sending, never the old.
+			if payload.RefreshAt.IsZero() || f.e.svc.fresh(payload) {
+				return u, nil
+			}
+			next, g, err := f.link(ctx, false)
+			if err != nil {
+				relinkFailed = true
+				return "", err
+			}
+			snap, payload, gen, u = next, next, g, next.URL
+			return u, nil
+		})
+		if relinkFailed || errors.Is(err, errLinkMoved) {
+			return nil, tm, servedBy{}, err // as a failed link above
+		}
+		if errors.Is(err, errLinkDue) {
+			lastErr, rerouted = err, true // next attempt relinks at once
+			continue
+		}
 		if err != nil && isAnalysisRead(ctx) && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 			f.analysis.errors.Add(1)
 			if f.e.svc != nil {
@@ -2129,7 +2153,19 @@ func checkContentRange(v string, start, end, size int64) error {
 // byte has not arrived within the hedge delay, a duplicate request goes out
 // on a separate connection pool and the first usable answer wins: a 206 of
 // this range or a 200 of exactly this file (size bytes), with a first byte.
-func (e *Engine) get(ctx context.Context, u string, start, end, size int64, urgent bool, slots chan struct{}) (*http.Response, timing, error) {
+// errLinkMoved fails a request whose link moved to another host twice while
+// it waited for admission.
+var errLinkMoved = fmt.Errorf("debrid: link moved hosts during admission: %w", ErrTransient)
+
+// errLinkDue stops a request whose short link fell due during host backoff;
+// rangeGet retries it on a fresh link. linkDueKey carries the check.
+var errLinkDue = fmt.Errorf("debrid: link fell due during host backoff: %w", ErrTransient)
+
+type linkDueKey struct{}
+
+// admitted, when set, runs once the request holds its connection slot and
+// host admission, and returns the URL to send; its error fails the request.
+func (e *Engine) get(ctx context.Context, u string, start, end, size int64, urgent bool, slots chan struct{}, admitted func() (string, error)) (*http.Response, timing, error) {
 	// Preempt drains before waiting on either per-file or host admission.
 	// Holding this registration through header/first-byte acquisition also
 	// prevents a newly abandoned background range from starting a drain.
@@ -2159,7 +2195,8 @@ func (e *Engine) get(ctx context.Context, u string, start, end, size int64, urge
 	// Owned CDN pools also queue on the host gate (add-on links use the
 	// SSRF-guarded clients, which the gate does not cover).
 	addr := ""
-	if _, direct := ctx.Value(directKey{}).(Payload); !direct {
+	_, direct := ctx.Value(directKey{}).(Payload)
+	if !direct {
 		addr = dialAddr(u)
 	}
 	priority := func() bool { return gateUrgent(ctx) }
@@ -2196,6 +2233,38 @@ func (e *Engine) get(ctx context.Context, u string, start, end, size int64, urge
 	if err != nil {
 		<-slots
 		return nil, timing{}, err
+	}
+	for moved := false; admitted != nil; moved = true {
+		next, err := admitted()
+		if err != nil {
+			host()
+			<-slots
+			return nil, timing{}, err
+		}
+		u = next
+		nextAddr := ""
+		if !direct {
+			nextAddr = dialAddr(u)
+		}
+		if nextAddr == addr {
+			break
+		}
+		// The new link stands on another host: admit it there and check it
+		// once more. A second move fails this request.
+		host()
+		if moved {
+			<-slots
+			return nil, timing{}, errLinkMoved
+		}
+		addr = nextAddr
+		if gateUrgent(ctx) {
+			done := e.gate.beginForeground(addr)
+			defer done()
+		}
+		if host, err = e.gate.acquire(ctx, addr, priority, preempt); err != nil {
+			<-slots
+			return nil, timing{}, err
+		}
 	}
 	if !urgent || !priority() || e.delay < 0 {
 		return send(ctx, e.hc, nil, host)
@@ -2577,6 +2646,9 @@ func (e *Engine) send(ctx context.Context, hc *http.Client, u string, start, end
 	host := req.URL.Host
 	if err := e.backoff.wait(ctx, host); err != nil {
 		return nil, timing{}, err
+	}
+	if due, ok := ctx.Value(linkDueKey{}).(func() bool); ok && due() {
+		return nil, timing{}, errLinkDue
 	}
 	began = time.Now()
 	var resp *http.Response

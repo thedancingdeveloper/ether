@@ -61,6 +61,9 @@ type Payload struct {
 	Link      string    `json:"link,omitempty"`      // provider-side file link (RD/AllDebrid), unrestricted on demand
 	URL       string    `json:"url,omitempty"`       // last direct download URL
 	Expires   time.Time `json:"expires,omitempty"`   // when URL should be regenerated
+	// RefreshAt is when URL stops counting as fresh (linkRefreshAt); zero
+	// means linkMargin before Expires.
+	RefreshAt time.Time `json:"refreshAt,omitempty"`
 	noCache   bool      // link is only valid for the active source
 	// OnReplayEdge records that URL stands on a CDN edge the engine moved
 	// the link to (resumeOnAnotherEdge), not on the host the provider

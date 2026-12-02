@@ -51,8 +51,12 @@ const (
 	providerParallel   = 4
 	authBackoff        = 15 * time.Minute
 	maxBackoff         = 5 * time.Minute
-	// linkMargin is how long before expiry a link counts as stale.
+	// linkMargin is how long before expiry a link counts as stale, less for
+	// a short link (shortLinkRefresh).
 	linkMargin = 2 * time.Minute
+	// linkUseBudget bounds the time from admitting a request to the server
+	// reading its URL: the media dial and TLS limits.
+	linkUseBudget = mediaDialTimeout + mediaTLSTimeout
 )
 
 // Options configure a Service.
@@ -2370,7 +2374,7 @@ func (s *Service) acquireOn(ctx context.Context, e *entry, base Payload, choose 
 		l.LinkMs = ewma(l.LinkMs, ms(linked), first)
 		l.Samples++
 	})
-	p.URL, p.Expires, p.noCache = dl.URL, dl.Expires, dl.noCache
+	p.URL, p.Expires, p.RefreshAt, p.noCache = dl.URL, dl.Expires, dl.refreshAt, dl.noCache
 	if dl.Size > 0 && p.Size <= 0 {
 		p.Size = dl.Size
 	}
@@ -2420,7 +2424,29 @@ func (s *Service) pauseDirectMedia(raw string, resp *http.Response) error {
 
 // fresh reports whether a payload's direct link is usable now.
 func (s *Service) fresh(p Payload) bool {
-	return p.URL != "" && (p.Expires.IsZero() || s.now().Add(linkMargin).Before(p.Expires))
+	if p.URL == "" {
+		return false
+	}
+	if p.Expires.IsZero() {
+		return true
+	}
+	due := p.Expires.Add(-linkMargin)
+	if p.RefreshAt.After(due) && p.RefreshAt.Before(p.Expires) {
+		due = p.RefreshAt // a short link's own refresh point
+	}
+	return s.now().Before(due)
+}
+
+// shortLinkRefresh is the refresh point of a link issued for ttl and expiring
+// at expires. A link living at least twice linkMargin returns zero and keeps
+// that margin. A shorter one is reused for half its lifetime, but keeps at
+// least linkUseBudget, so a request admitted while it is fresh still reaches
+// the server before it expires.
+func shortLinkRefresh(expires time.Time, ttl time.Duration) time.Time {
+	if margin := max(ttl/2, linkUseBudget); margin < linkMargin {
+		return expires.Add(-margin)
+	}
+	return time.Time{}
 }
 
 // Refresh returns p with a usable direct link. Unless force is set, a
@@ -2570,7 +2596,7 @@ func (s *Service) relink(ctx context.Context, e *entry, p Payload) (Payload, err
 		// provider names, so any replay provenance the payload carried ends
 		// right here — and ends before the save, because a stored link is
 		// reused verbatim and must not come back wearing the old marker.
-		p.URL, p.Expires, p.noCache, p.OnReplayEdge = dl.URL, dl.Expires, dl.noCache, false
+		p.URL, p.Expires, p.RefreshAt, p.noCache, p.OnReplayEdge = dl.URL, dl.Expires, dl.refreshAt, dl.noCache, false
 		e.count(func(st *ProviderStats) { st.LinksRefreshed++ })
 		s.savePayload(ctx, p)
 		return p, nil

@@ -241,7 +241,10 @@ type DirectLink struct {
 	URL     string
 	Size    int64
 	Expires time.Time
-	noCache bool // valid for the active source only
+	// refreshAt is a short link's own refresh point (shortLinkRefresh);
+	// zero keeps linkMargin before Expires.
+	refreshAt time.Time
+	noCache   bool // valid for the active source only
 }
 
 // Account is what the admin test reports.
