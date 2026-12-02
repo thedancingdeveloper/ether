@@ -54,9 +54,14 @@ type memoryTitles interface {
 	MemoryTitle(context.Context, frontend.RatingKey) (*frontend.Title, bool, error)
 }
 
-// StoredTitle reads a stored title through Get, which refreshes a stale
-// row. A search or list hit without a row is read from memory: fetching its
-// thumbnail must not promote it into the library (Get would).
+type storedTitles interface {
+	StoredTitle(context.Context, frontend.RatingKey) (*frontend.Title, error)
+}
+
+// StoredTitle reads a stored title without blocking poster grids on live TMDB
+// metadata refreshes when the local row already carries artwork paths. A search
+// or list hit without a row is read from memory so fetching its thumbnail never
+// promotes it into the library.
 func (c refreshingArtworkCatalog) StoredTitle(ctx context.Context, key frontend.RatingKey) (*frontend.Title, error) {
 	if m, ok := c.Catalog.(memoryTitles); ok {
 		t, stored, err := m.MemoryTitle(ctx, key)
@@ -67,6 +72,13 @@ func (c refreshingArtworkCatalog) StoredTitle(ctx context.Context, key frontend.
 			return t, nil
 		case !stored:
 			return nil, frontend.ErrNotFound
+		}
+	}
+	if st, ok := c.Catalog.(storedTitles); ok {
+		if t, err := st.StoredTitle(ctx, key); err == nil && t != nil {
+			if t.PosterPath != "" || t.BackdropPath != "" || t.StillPath != "" {
+				return t, nil
+			}
 		}
 	}
 	return c.Get(ctx, key)
@@ -138,6 +150,9 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 			s.serveDiscoveryPoster(w, r, key, kind, lang)
 			return
 		}
+	}
+	if ts := chi.URLParam(r, "ts"); ts != "" {
+		r = r.WithContext(context.WithValue(r.Context(), stampedArtworkKey{}, true))
 	}
 	s.serveItemImage(w, r, key, element)
 }
@@ -312,12 +327,22 @@ func (s *Server) writeRemoteImage(w http.ResponseWriter, r *http.Request, u stri
 		if cache, ok := s.svc().images.(frontend.ArtworkImmutableURLCache); ok && cache.IsImmutableURL(u) {
 			cacheControl = kitimages.Immutable
 		}
+	} else if stamped, _ := r.Context().Value(stampedArtworkKey{}).(bool); stamped {
+		if cache, ok := s.svc().images.(frontend.ArtworkImmutableURLCache); ok && cache.IsImmutableURL(u) {
+			cacheControl = stampedArtworkCacheControl
+		}
 	}
 	writeArtworkBytes(w, r, data, ct, cacheControl)
 	return nil
 }
 
 type explicitPhotoURLKey struct{}
+type stampedArtworkKey struct{}
+
+// stampedArtworkCacheControl lets Plex clients cache content-stamped artwork
+// URLs (/library/metadata/{key}/{element}/{ts}) locally for 7 days while
+// keeping responses private per viewer (Vary: X-Plex-Product, X-Plex-Token).
+const stampedArtworkCacheControl = "private, max-age=604800"
 
 func writeArtworkBytes(w http.ResponseWriter, r *http.Request, data []byte, contentType, cacheControl string) {
 	h := w.Header()
@@ -530,7 +555,7 @@ func (s *Server) handlePhotoTranscode(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			params := u.Query()
-			s.serveDiscoveryPoster(w, r, key, params.Get("kind"), params.Get("lang"))
+			s.serveDiscoveryPoster(w, r.WithContext(frontend.WithDirectLookup(r.Context())), key, params.Get("kind"), params.Get("lang"))
 			return
 		}
 		if m := personImageRe.FindStringSubmatch(path); m != nil {
@@ -539,7 +564,7 @@ func (s *Server) handlePhotoTranscode(w http.ResponseWriter, r *http.Request) {
 				writeHTTPError(w, http.StatusNotFound)
 				return
 			}
-			s.servePersonImage(w, r, key, m[2], m[3])
+			s.servePersonImage(w, r.WithContext(frontend.WithDirectLookup(r.Context())), key, m[2], m[3])
 			return
 		}
 		if m := metadataImageRe.FindStringSubmatch(path); m != nil {
@@ -548,6 +573,14 @@ func (s *Server) handlePhotoTranscode(w http.ResponseWriter, r *http.Request) {
 				writeHTTPError(w, http.StatusNotFound)
 				return
 			}
+			ctx := r.Context()
+			if strings.HasPrefix(path, "/library/metadata/") {
+				ctx = frontend.WithDirectLookup(ctx)
+			}
+			if m[3] != "" {
+				ctx = context.WithValue(ctx, stampedArtworkKey{}, true)
+			}
+			r = r.WithContext(ctx)
 			inner := u.Query()
 			if strings.HasPrefix(path, "/library/metadata/") && !inner.Has("ranked") {
 				if _, kind, lang, ok := decodeDiscoveryArtworkToken(m[3]); ok && discoveryElementMatchesKind(m[2], kind) {

@@ -49,6 +49,13 @@ const (
 	negMaxTTL       = 6 * time.Hour
 	hostMaxBackoff  = 24 * time.Hour
 
+	// Immutable CDN fetches (e.g. image.tmdb.org) are bounded in concurrency so
+	// library-grid bursts do not trigger 429/503 storms, and use short transient
+	// backoff instead of 15-minute host blackouts when no Retry-After is sent.
+	maxImmutableFetches         = 16
+	immutableTransientNegTTL    = 15 * time.Second
+	immutableHostBackoffDefault = 5 * time.Second
+
 	maxNegEntries  = 16384
 	maxHostEntries = 4096
 
@@ -85,7 +92,8 @@ type ImagesOptions struct {
 	Dir string
 	// MemoryBytes bounds the in-memory LRU (default 64 MiB).
 	MemoryBytes int64
-	// DiskBytes bounds the disk cache (default 512 MiB).
+	// DiskBytes bounds the disk cache (0 defaults to 512 MiB; < 0 disables
+	// disk eviction so cached artwork is retained long-term).
 	DiskBytes int64
 	// HTTPClient fetches images (default: 20 s timeout).
 	HTTPClient *http.Client
@@ -118,6 +126,7 @@ type Images struct {
 
 	inflight flight.Group[string, *memImage]
 
+	immutableSlots  chan struct{}
 	posterSlots     chan struct{}
 	posterHosts     map[string]*posterHost
 	posterRefreshes int
@@ -163,7 +172,7 @@ func NewImages(o ImagesOptions) *Images {
 	if o.MemoryBytes <= 0 {
 		o.MemoryBytes = 64 << 20
 	}
-	if o.DiskBytes <= 0 {
+	if o.DiskBytes == 0 {
 		o.DiskBytes = 512 << 20
 	}
 	if o.HTTPClient == nil {
@@ -184,7 +193,8 @@ func NewImages(o ImagesOptions) *Images {
 	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	im := &Images{
-		posterSlots:   make(chan struct{}, maxPosterFetches),
+		immutableSlots: make(chan struct{}, maxImmutableFetches),
+		posterSlots:    make(chan struct{}, maxPosterFetches),
 		posterHosts:   make(map[string]*posterHost),
 		o:             o,
 		log:           o.Logger,
@@ -452,7 +462,7 @@ func (im *Images) getImmutableURL(ctx context.Context, key string, client *http.
 	}
 	im.mu.Unlock()
 
-	img, err := im.inflight.Do(ctx, key, func(ctx context.Context) (*memImage, error) {
+	img, err := im.inflight.DoDetached(ctx, key, func(ctx context.Context) (*memImage, error) {
 		im.mu.Lock()
 		if img, ok := im.items.Get(key); ok {
 			im.mu.Unlock()
@@ -474,9 +484,19 @@ func (im *Images) getImmutableURL(ctx context.Context, key string, client *http.
 
 		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		select {
+		case im.immutableSlots <- struct{}{}:
+			defer func() { <-im.immutableSlots }()
+		case <-fctx.Done():
+			return nil, fctx.Err()
+		}
 		res := im.fetchURL(fctx, client, rawURL, nil, false)
 		if res.err != nil {
-			if !res.hostPaused && ctx.Err() != context.Canceled {
+			if !res.hostPaused && !errors.Is(res.err, context.Canceled) && !errors.Is(res.err, context.DeadlineExceeded) {
+				if !res.permanent && !res.hasRetry {
+					res.hasRetry = true
+					res.retryAfter = im.now().Add(immutableTransientNegTTL)
+				}
 				im.recordNeg(key, res, im.now(), false)
 			}
 			return nil, res.err
@@ -663,6 +683,10 @@ func (im *Images) fetchURL(ctx context.Context, client *http.Client, rawURL stri
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable:
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		retryUntil, hasRetry := parseRetryAfter(resp.Header, now, hostMaxBackoff)
+		if !withValidators && !hasRetry {
+			retryUntil = now.Add(immutableHostBackoffDefault)
+			hasRetry = true
+		}
 		until := im.recordHostBackoff(host, retryUntil, hasRetry, now)
 		if resp.Request != nil && resp.Request.URL != nil {
 			if finalHost := urlHost(resp.Request.URL.String()); finalHost != "" && finalHost != host {
@@ -1000,6 +1024,9 @@ func (im *Images) writeDisk(key string, data []byte) {
 	}
 	if err := os.Rename(tmp, p); err != nil {
 		_ = os.Remove(tmp)
+		return
+	}
+	if im.o.DiskBytes < 0 {
 		return
 	}
 	if !im.diskKnown {

@@ -21,6 +21,7 @@ func (a *App) collectionOptions(cfg config.Config) []collections.Option {
 	dataDir := a.opts.DataDir
 	a.images = artwork.NewImages(artwork.ImagesOptions{
 		Dir:        filepath.Join(dataDir, "cache", "images"),
+		DiskBytes:  -1, // retain cached artwork on disk without arbitrary eviction
 		HTTPClient: testImagesHTTP,
 		ImageURL:   a.tmdb.ImageURLFunc(),
 		Logger:     a.log.With("component", "images"),
