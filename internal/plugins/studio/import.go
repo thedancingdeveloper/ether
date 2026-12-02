@@ -164,7 +164,7 @@ func (s *Studio) createFromFiles(ctx context.Context, name, pluginID, template, 
 	if err := s.persistLocked(ctx, p); err != nil {
 		return nil, err
 	}
-	s.projects[p.ID] = p
+	s.setProjectLocked(p)
 	return cloneProject(p), nil
 }
 

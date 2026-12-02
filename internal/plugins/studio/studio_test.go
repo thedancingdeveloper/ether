@@ -452,3 +452,37 @@ func TestRefusedDraftRouteLeavesPathValues(t *testing.T) {
 		t.Fatalf("fallback saw %q, caller has %q", w.Body.String(), r.PathValue("draft"))
 	}
 }
+
+func TestProjectAliasAfterSaveAndDelete(t *testing.T) {
+	s, _, _ := newTestStudio(t)
+	ctx := context.Background()
+	first, err := s.CreateProject(ctx, CreateProjectOptions{PluginID: "test.alias"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.CreateProject(ctx, CreateProjectOptions{PluginID: first.PluginID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAlias := func(alias, id string) {
+		t.Helper()
+		got, err := s.GetProject(ctx, alias)
+		if err != nil || got.ID != id {
+			t.Fatalf("lookup %q = %v, %v, want %q", alias, got, err, id)
+		}
+	}
+	wantAlias(first.PluginID, first.ID)
+	if err := s.DeleteProject(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantAlias(first.PluginID, second.ID)
+	const renamed = "test.renamed"
+	manifest := strings.Replace(second.Files["manifest.json"], second.PluginID, renamed, 1)
+	if _, _, err := s.SaveFiles(ctx, second.ID, map[string]string{"manifest.json": manifest}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	wantAlias(renamed, second.ID)
+	if _, err := s.GetProject(ctx, first.PluginID); !errors.Is(err, ErrProjectNotFound) {
+		t.Fatalf("old alias after rename = %v", err)
+	}
+}
