@@ -103,7 +103,8 @@ type connLimit struct {
 	// recent closes when an older window rolls over, and lets hedges account
 	// for sockets the server may still be tearing down.
 	lastClose    time.Time
-	closing      int // sockets currently executing Close/Quit before TCP teardown completes
+	closing      int           // sockets currently executing Close/Quit before TCP teardown completes
+	closeWake    chan struct{} // closed and cleared whenever a closing socket finishes
 	recentCloses []recentClose
 
 	// Speculative hedge dial accounting (guarded by pool.mu).
@@ -240,14 +241,11 @@ func isTemporaryHedgeCapacityRefusal(err error, established int) bool {
 	if err == nil || !errors.Is(err, ErrServiceUnavailable) {
 		return false
 	}
-	if isIPLimitErr(err) || statedConnLimit(err) > 0 {
+	if established <= 0 || isIPLimitErr(err) || statedConnLimit(err) > 0 {
 		return false
 	}
 	if errors.Is(err, ErrConnectionLimit) {
 		return true
-	}
-	if established <= 0 {
-		return false
 	}
 	var pe *ProtocolError
 	if errors.As(err, &pe) {

@@ -441,9 +441,34 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge bool) (*Conn, error) {
 			p.mu.Unlock()
 			return nil, errAtLimit
 		}
-	} else if p.live+p.limit.closing >= p.effectiveLocked() {
-		p.mu.Unlock()
-		return nil, errAtLimit
+	} else {
+		// Wait while recently dropped sockets are still closing so normal
+		// callers wake as soon as teardown completes instead of failing out of
+		// errAtLimit retries or over-dialing into a 502.
+		for !p.closed && p.live+p.limit.closing >= p.effectiveLocked() && p.limit.closing > 0 {
+			ch := p.limit.closeWake
+			if ch == nil {
+				ch = make(chan struct{})
+				p.limit.closeWake = ch
+			}
+			p.mu.Unlock()
+			select {
+			case <-ch:
+			case <-ctx.Done():
+				return nil, ctxErr(ctx)
+			case <-p.stop:
+				return nil, ErrPoolClosed
+			}
+			p.mu.Lock()
+		}
+		if p.closed {
+			p.mu.Unlock()
+			return nil, ErrPoolClosed
+		}
+		if p.live+p.limit.closing >= p.effectiveLocked() {
+			p.mu.Unlock()
+			return nil, errAtLimit
+		}
 	}
 	p.live++
 	p.limit.dialing++
@@ -562,6 +587,10 @@ func (p *pool) finishClose(c *Conn, quit bool) {
 	p.mu.Lock()
 	p.limit.closing--
 	p.noteCloseLocked(1)
+	if ch := p.limit.closeWake; ch != nil {
+		close(ch)
+		p.limit.closeWake = nil
+	}
 	p.mu.Unlock()
 }
 

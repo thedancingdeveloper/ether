@@ -2,6 +2,7 @@ package usenet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -229,35 +230,36 @@ func TestClosingSocketsStayCountedDuringHeldQuit(t *testing.T) {
 	p.setShare(2)
 
 	// While QUIT is still open, the closing socket must remain counted so
-	// dialNew refuses locally (errAtLimit) instead of over-dialing into a 502.
-	if _, err := p.dialNew(context.Background(), false); !errors.Is(err, errAtLimit) {
-		t.Fatalf("dialNew during held QUIT = %v, want errAtLimit", err)
+	// dialNew waits through the close window instead of over-dialing into a 502.
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer waitCancel()
+	if _, err := p.dialNew(waitCtx, false); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("dialNew during held QUIT = %v, want context.DeadlineExceeded", err)
 	}
 	if got := statsFor(f, "p").LimitRefusals; got != 0 {
 		t.Fatalf("LimitRefusals during held QUIT = %d, want 0", got)
 	}
 
-	// Release QUIT; once the socket finishes closing, teardown grace starts
-	// and a subsequent dial succeeds cleanly with zero server rejections.
+	// Start a normal caller that waits for QUIT to finish, then release QUIT:
+	// it must wake immediately and succeed with zero server rejections.
+	dialRes := make(chan error, 1)
+	go func() {
+		c, err := p.dialNew(context.Background(), false)
+		if err == nil {
+			p.discard(c)
+		}
+		dialRes <- err
+	}()
+	time.Sleep(15 * time.Millisecond)
 	close(releaseQuit)
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		p.mu.Lock()
-		closing := p.limit.closing
-		p.mu.Unlock()
-		if closing == 0 {
-			break
+	select {
+	case err := <-dialRes:
+		if err != nil {
+			t.Fatalf("dialNew waiting through QUIT close: %v", err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("closing socket never completed QUIT")
-		}
-		time.Sleep(5 * time.Millisecond)
+	case <-time.After(2 * time.Second):
+		t.Fatal("dialNew did not wake after QUIT completed")
 	}
-	c, err := p.dialNew(context.Background(), false)
-	if err != nil {
-		t.Fatalf("dialNew after QUIT closed: %v", err)
-	}
-	p.discard(c)
 	if got := statsFor(f, "p").LimitRefusals; got != 0 {
 		t.Fatalf("LimitRefusals after teardown = %d, want 0", got)
 	}
