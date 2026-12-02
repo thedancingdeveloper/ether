@@ -1295,7 +1295,7 @@ func (m *Manager) lastPlayedResolution(ctx context.Context, userID int64, title 
 	if pol, err := releasepolicy.Compile(profile.ReleaseRules); err != nil || pol.Evaluate(rp.Release, releasepolicy.Context{OriginalLanguage: lang}).Rejected {
 		return nil
 	}
-	res := &core.Resolution{Title: title.Key, Release: rp.Release, NZB: rp.NZB, ResolvedAt: rp.UpdatedAt}
+	res := &core.Resolution{Title: title.Key, Release: rp.Release, NZB: rp.NZB, HealthVerified: rp.HealthVerified, ResolvedAt: rp.UpdatedAt}
 	if !warmAcceptable(&warmEntry{res: res, profileObj: profile, runtime: title.Runtime}, profile, caps, lang) {
 		return nil
 	}
