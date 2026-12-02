@@ -325,3 +325,62 @@ func TestRecoveryProbeHeldUntilFirstCommandSucceeds(t *testing.T) {
 		t.Fatalf("state after failed probe command = %q, want %q", st.State, StateBackoff)
 	}
 }
+
+func TestWarmRecoveryProbeHeldUntilFirstCommandSucceeds(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	addSeg(t, s, "a@x", []byte("alpha"))
+	dateEntered := make(chan struct{}, 1)
+	releaseDate := make(chan struct{})
+	s.SetFault(func(cmd, _ string) nntptest.Fault {
+		if cmd == "DATE" {
+			select {
+			case dateEntered <- struct{}{}:
+			default:
+			}
+			<-releaseDate
+			return nntptest.Fault{Code: 502, Text: "unavailable"}
+		}
+		return nntptest.Fault{}
+	})
+
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{
+		BackoffMin: 20 * time.Millisecond, BackoffMax: 20 * time.Millisecond,
+		FailThreshold: 2, MinIdle: 2, Retries: -1,
+	})
+	p := f.pools[0]
+	p.brk.connFailure(errors.New("dial 1"))
+	p.brk.connFailure(errors.New("dial 2"))
+	time.Sleep(30 * time.Millisecond)
+
+	// Trigger background warm recovery; greeting/login succeeds, then DATE stalls.
+	p.maintainFloor()
+	select {
+	case <-dateEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("warm recovery probe never reached DATE")
+	}
+
+	// While warmLoop's recovery command is still in flight, a caller must NOT
+	// be allowed to dial another connection.
+	if _, err := f.Stat(context.Background(), "a@x"); !errors.Is(err, ErrProviderBackoff) {
+		t.Fatalf("concurrent caller during warm recovery probe got %v, want ErrProviderBackoff", err)
+	}
+
+	close(releaseDate)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		p.mu.Lock()
+		active := p.warmActive
+		p.mu.Unlock()
+		if !active {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("warmLoop did not finish after DATE failure")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if st := statsFor(f, "p"); st.State != StateBackoff {
+		t.Fatalf("state after failed warm recovery command = %q, want %q", st.State, StateBackoff)
+	}
+}

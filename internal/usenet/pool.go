@@ -752,20 +752,30 @@ func (p *pool) warmLoop() {
 		if floor == 0 {
 			return
 		}
-		if err := p.brk.allow(); err != nil {
+		probe, err := p.brk.admit()
+		if err != nil {
 			return
 		}
 		p.mu.Lock()
 		done := p.closed || p.live >= floor || time.Now().Before(p.warmNext)
 		p.mu.Unlock()
 		if done {
+			if probe {
+				p.brk.releaseProbe()
+			}
 			return
 		}
 		if !p.sem.TryAcquire(core.PriorityPrefetch) {
+			if probe {
+				p.brk.releaseProbe()
+			}
 			return
 		}
-		c, err := p.dialNew(p.ctx, false)
+		c, err := p.dialNew(p.ctx, probe)
 		if err != nil {
+			if probe && p.ctx.Err() != nil {
+				p.brk.releaseProbe()
+			}
 			p.sem.Release(core.PriorityPrefetch)
 			if p.ctx.Err() != nil {
 				return
@@ -785,8 +795,28 @@ func (p *pool) warmLoop() {
 			p.log.Debug("usenet: background warm redial failed; backing off", "err", err)
 			return
 		}
+		if probe {
+			// A recovery probe must complete an NNTP command before clearing
+			// connect backoff; greeting/login alone is not sufficient.
+			if _, cmdErr := c.Date(p.ctx); cmdErr != nil {
+				p.discard(c)
+				p.sem.Release(core.PriorityPrefetch)
+				if p.ctx.Err() != nil {
+					p.brk.releaseProbe()
+					return
+				}
+				p.errs.Add(1)
+				p.brk.connFailure(cmdErr)
+				p.redialFails.Add(1)
+				p.mu.Lock()
+				p.warmFails++
+				p.warmNext = time.Now().Add(p.warmBackoff(p.warmFails))
+				p.mu.Unlock()
+				return
+			}
+			p.brk.connectOK()
+		}
 		p.bgRedials.Add(1)
-		p.brk.connectOK()
 		p.mu.Lock()
 		p.warmFails = 0
 		p.warmNext = time.Time{}
