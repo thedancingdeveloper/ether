@@ -921,6 +921,12 @@ export const descriptors: Descriptor<SettingsSchemaMeta>[] = [
                       source: "VA-API (Linux)",
                     },
                   },
+                  {
+                    value: "amf",
+                    label: {
+                      source: "AMF (AMD Windows)",
+                    },
+                  },
                 ],
               },
             ],
