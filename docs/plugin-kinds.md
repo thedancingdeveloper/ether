@@ -764,6 +764,13 @@ per episode. Rows already cached from an earlier search need no call at all.
 A show whose TVDB season numbering differs from the drawer's also asks the
 TVDB season, for packs only, as the pack lookup always has.
 
+A plugin with `ether.stremio: true` can declare it too (unlike
+`source.search`, which is not a Stremio route). The route names the season's
+first episode. Return the whole season when `season` is present and `episode`
+is absent. Forwarding the path alone to an episode-only add-on returns only
+that episode. A Stremio-style season request gets up to 20 seconds of
+execution, plus any hosted pool wait.
+
 An episode row takes the answer's single-episode releases whose names number
 that episode (a range such as `S01E02-E03` counts for both episodes).
 `ether.file` decides when it supplies episode numbers. Without `ether.file`, a
@@ -788,9 +795,10 @@ drawer is left out with it.
 Only the season call goes through your source's budget check and its pause
 after repeated failures, and only it is counted: when a pause ends it is the
 trial request, and the episode searches wait for its answer instead of being
-turned away as paused. Season requests of your source in one drawer run one
-after another, and a rate limit from the first is recorded before the next
-asks. If the season lookup fails, the one call is
+turned away as paused. A successful season call counts as one search whose
+results are the streams of the whole season answer. Season requests of your
+source in one drawer run one after another, and a rate limit from the first
+is recorded before the next asks. If the season lookup fails, the one call is
 charged once and is one failed search in your source's usage statistics; it
 counts toward the pause as any search of your source does (a timeout counts,
 an error status your plugin answers with, such as 500, does not). Every
@@ -798,7 +806,8 @@ search reading that season answer receives its error, and Ether does not fall
 back to asking per episode. As when an episode lookup fails, an episode left
 with no results and an error fails the drawer; because one season call stands
 for every episode of your source, a season timeout can fail a drawer in which
-other episodes had results.
+other episodes had results. The drawer waits for the request, and a failure
+or timeout removes that source from rows relying on its answer.
 
 Play is unchanged: it makes its own call for its one episode and never joins
 the drawer's lookup. A hosted plugin limited to one instance serves one call at
@@ -811,7 +820,9 @@ when your season lookup returns only packs, or the drawer shows no
 single-episode releases from your source. Specials (season 0), titles your
 source can only be asked about by an anime database id, and episodes that
 also have to be asked by another numbering (absolute or alias numbers) are
-still asked per episode.
+still asked per episode. A filename in `description` can affect placement
+through release-name selection. For explicit file-based placement, supply
+`ether.file` or a video `behaviorHints.filename` on a non-lazy stream.
 
 `ResolveSources({kind: "usenet_check", candidate})` (or `nzbRef`) checks an
 NZB's article availability before your resolver offers it, returning a single

@@ -456,9 +456,10 @@ func (m Manifest) SourceSearch() *SourceSearchMeta {
 }
 
 // AnswersSeason reports a source plugin that answers a whole season in one
-// lookup (SourceMeta.Season).
+// lookup (SourceMeta.Season). Unlike a category search, the season lookup is
+// a stream route, so a plugin that answers as a Stremio add-on takes it too.
 func (m Manifest) AnswersSeason() bool {
-	return m.Ether != nil && !m.Ether.Stremio && m.HasCapability(CapStreamSource) &&
+	return m.Ether != nil && m.HasCapability(CapStreamSource) &&
 		m.Ether.Contributes.Source != nil && m.Ether.Contributes.Source.Season
 }
 

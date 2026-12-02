@@ -130,13 +130,14 @@ type seasonGuardKey struct{}
 
 // GuardSeasonRequest runs a season lookup's one real request (do) behind the
 // source's pause and ramp-up check and counts it, for the search that makes
-// it. The searches that only read its answer skip that check and are not
-// counted themselves.
-func GuardSeasonRequest(ctx context.Context, do func(context.Context) error) error {
-	if guard, ok := ctx.Value(seasonGuardKey{}).(func(context.Context, func(context.Context) error) error); ok {
+// it, with the answer's result count do returns. The searches that only read
+// its answer skip that check and are not counted themselves.
+func GuardSeasonRequest(ctx context.Context, do func(context.Context) (int, error)) error {
+	if guard, ok := ctx.Value(seasonGuardKey{}).(func(context.Context, func(context.Context) (int, error)) error); ok {
 		return guard(ctx, do)
 	}
-	return do(ctx)
+	_, err := do(ctx)
+	return err
 }
 
 // ErrSharedFailure marks a request whose answer was another request's
@@ -2789,14 +2790,23 @@ func (c *Client) stampBackend(ctx context.Context, kind string, seasonRow bool, 
 	var results []core.Release
 	var err error
 	limitRecorded := false
+	// answered is the season answer's result count, counted for the search
+	// that asked for it rather than the releases its own row keeps.
+	answered := -1
 	if seasonRow {
-		results, err = run(context.WithValue(runCtx, seasonGuardKey{}, func(ctx context.Context, do func(context.Context) error) error {
+		results, err = run(context.WithValue(runCtx, seasonGuardKey{}, func(ctx context.Context, do func(context.Context) (int, error)) error {
 			// The checks Search skipped for this search, in its order.
 			if c.searchExhausted(ctx) {
 				c.emit(Event{Kind: "search", Purpose: usagePurpose(ctx), BudgetExhausted: true})
 				return fmt.Errorf("indexer %q: %w: %w", c.Name(), errLocalBudget, core.ErrBudgetExhausted)
 			}
-			_, err := guard(ctx, func(ctx context.Context) ([]core.Release, error) { return nil, do(ctx) })
+			_, err := guard(ctx, func(ctx context.Context) ([]core.Release, error) {
+				n, err := do(ctx)
+				if err == nil {
+					answered = n
+				}
+				return nil, err
+			})
 			var rl *RateLimitError
 			if errors.As(err, &rl) {
 				// Recorded before the request ends, so the lookup's next
@@ -2838,15 +2848,19 @@ func (c *Client) stampBackend(ctx context.Context, kind string, seasonRow bool, 
 		dur := time.Since(started)
 		age := averageReleaseAge(results, now)
 		purpose := usagePurpose(ctx)
+		count := len(results)
+		if answered >= 0 {
+			count = answered
+		}
 		for i := 0; i < hits; i++ {
 			success := err == nil || i < hits-1
-			empty := success && len(results) == 0 && i == hits-1
+			empty := success && count == 0 && i == hits-1
 			stepDur := dur / time.Duration(hits)
 			var stepAge time.Duration
 			var stepRes int
 			if i == hits-1 && err == nil {
 				stepAge = age
-				stepRes = len(results)
+				stepRes = count
 			}
 			c.emit(Event{
 				Kind:        kind,

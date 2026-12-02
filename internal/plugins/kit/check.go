@@ -20,6 +20,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/plugins"
 	"github.com/braedonsaunders/ether/internal/plugins/wasm"
+	"github.com/braedonsaunders/ether/internal/stremio"
 	"github.com/braedonsaunders/ether/internal/viewspec"
 	"github.com/srwiley/oksvg"
 	"github.com/srwiley/rasterx"
@@ -1149,10 +1150,24 @@ func checkRoutes(ctx context.Context, rep *Report, man plugins.Manifest, plug *w
 			},
 		})
 		if man.AnswersSeason() {
-			// The season lookup: the season's first episode, the season hint and no episode hint.
-			season := fixtures[len(fixtures)-1]
-			season.path, season.query = "/stream/series/tt0012349:1:1.json", map[string][]string{"season": {"1"}, "imdbId": {"tt0012349"}}
-			fixtures = append(fixtures, season)
+			// The season lookup as Ether asks it: the season's first episode
+			// by the id the plugin's stream route takes, the season hint and
+			// no episode hint.
+			sm := man.Stremio()
+			if !sm.HasResource(stremio.ResourceStream) {
+				// A source plugin without a stream resource is asked as one
+				// that inherits the manifest's types and prefixes.
+				sm.Resources = append(append(stremio.Resources(nil), sm.Resources...), stremio.Resource{Name: stremio.ResourceStream, Short: true})
+				if len(sm.Types) == 0 {
+					sm.Types = []string{stremio.TypeMovie, stremio.TypeSeries}
+				}
+			}
+			req := core.SearchRequest{Type: core.TypeEpisode, Season: 1, IDs: core.IDs{IMDB: "tt0012349", TMDB: 12349, TVDB: 12349}}
+			if look, ok := stremio.LookupStreams(ctx, sm, req, nil, nil); ok {
+				season := fixtures[len(fixtures)-1]
+				season.path, season.query = look.Route(), map[string][]string{"season": {"1"}, "imdbId": {"tt0012349"}, "tmdbId": {"12349"}}
+				fixtures = append(fixtures, season)
+			}
 		}
 	}
 

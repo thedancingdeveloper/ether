@@ -24,11 +24,11 @@ func (f *seasonFake) AnswersSeason(context.Context) bool                   { ret
 func (f *seasonFake) ReadsSeason(context.Context, core.SearchRequest) bool { return true }
 
 func (f *seasonFake) Search(ctx context.Context, _ core.SearchRequest, reserve func(context.Context, string) error) ([]core.Release, error) {
-	err := GuardSeasonRequest(ctx, func(ctx context.Context) error {
+	err := GuardSeasonRequest(ctx, func(ctx context.Context) (int, error) {
 		if err := reserve(ctx, "hit"); err != nil {
-			return err
+			return 0, err
 		}
-		return &RateLimitError{RetryAfter: "3600", Err: errors.New("429 Too Many Requests")}
+		return 0, &RateLimitError{RetryAfter: "3600", Err: errors.New("429 Too Many Requests")}
 	})
 	f.ended(ctx)
 	return nil, err

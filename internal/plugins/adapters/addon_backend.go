@@ -336,9 +336,10 @@ func (b *addonBackend) seasonSearch(ctx context.Context, mgr *plugins.Manager, r
 		}
 		defer done()
 		var streams []stremio.Stream
-		err = newznab.GuardSeasonRequest(ctx, func(ctx context.Context) (err error) {
+		err = newznab.GuardSeasonRequest(ctx, func(ctx context.Context) (int, error) {
+			var err error
 			streams, err = b.seasonStreams(ctx, mgr, rec, seasonReq, look, reserve)
-			return err
+			return len(streams), err
 		})
 		return streams, err
 	})

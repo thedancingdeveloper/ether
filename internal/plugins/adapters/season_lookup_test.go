@@ -43,6 +43,9 @@ type seasonSource struct {
 	holdEpisode, heldEpisode bool
 	// limited, when set, answers season lookups 429 with this Retry-After.
 	limited string
+	// stremio installs the source as a plugin that answers as a Stremio
+	// add-on (ether.stremio).
+	stremio bool
 }
 
 func lazyStream(id, name string) map[string]any {
@@ -132,16 +135,19 @@ func (e *streamTestEnv) installSeasonSourceWith(id, name string, season bool, fo
 	if season {
 		src["season"] = true
 	}
-	raw, err := json.Marshal(map[string]any{
-		"id": id, "version": "1.0.0", "name": name,
-		"ether": map[string]any{
-			"protocol": 1, "kind": "source", "summary": "Provides streams for titles",
-			"capabilities": []string{"stream_source"},
-			"runtime":      map[string]any{"kind": "hosted", "entry": "dist/plugin.js"},
-			"permissions":  perms,
-			"contributes":  map[string]any{"source": src},
-		},
-	})
+	ether := map[string]any{
+		"protocol": 1, "kind": "source", "summary": "Provides streams for titles",
+		"capabilities": []string{"stream_source"},
+		"runtime":      map[string]any{"kind": "hosted", "entry": "dist/plugin.js"},
+		"permissions":  perms,
+		"contributes":  map[string]any{"source": src},
+	}
+	man := map[string]any{"id": id, "version": "1.0.0", "name": name, "ether": ether}
+	if fake.stremio {
+		ether["stremio"] = true
+		man["resources"], man["types"], man["idPrefixes"] = []string{"stream"}, []string{"series"}, []string{"tt"}
+	}
+	raw, err := json.Marshal(man)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -194,10 +200,17 @@ func rowNames(out *resolver.ConsoleSeasonSearch) map[int][]string {
 }
 
 func TestSeasonSourceAnswersTheDrawerOnce(t *testing.T) {
+	t.Run("ether", func(t *testing.T) { answersTheDrawerOnce(t, false) })
+	// A plugin that answers as a Stremio add-on takes the same season
+	// lookup when it declares the flag, and is asked per episode when not.
+	t.Run("stremio", func(t *testing.T) { answersTheDrawerOnce(t, true) })
+}
+
+func answersTheDrawerOnce(t *testing.T, stremio bool) {
 	env := newStreamTestEnv(t)
 	ctx := t.Context()
-	flagged := &seasonSource{group: "SEA"}
-	plain := &seasonSource{group: "EPI"}
+	flagged := &seasonSource{group: "SEA", stremio: stremio}
+	plain := &seasonSource{group: "EPI", stremio: stremio}
 	env.installSeasonSource("community.example.seasons", "Season Source", true, flagged)
 	env.installSeasonSource("community.example.episodes", "Episode Source", false, plain)
 
@@ -997,4 +1010,81 @@ func TestSeasonSourceRateLimitBeforeTheNextRoute(t *testing.T) {
 			t.Fatalf("recorded %d rate-limited searches, want 1", n)
 		}
 	})
+}
+
+// A rate-limited season lookup of a plugin that answers as a Stremio add-on
+// reaches every search waiting on it once: one call, every episode's search
+// refused as rate-limited, and the limit counted once.
+func TestSeasonSourceStremioRateLimitReachesEveryEpisode(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		env := newStreamTestEnv(t)
+		flagged := &seasonSource{group: "SEA", limited: "3600", stremio: true, entered: make(chan string, 3), release: make(chan struct{})}
+		env.installSeasonSource("community.example.seasons", "Season Source", true, flagged)
+		var limited atomic.Int32
+		t.Cleanup(env.nzb.Subscribe(func(e newznab.Event) {
+			if e.Kind == "search" && e.RateLimited {
+				limited.Add(1)
+			}
+		}))
+		lookup := core.WithSeasonLookup(t.Context())
+		errs := make(chan error, 3)
+		for ep := 1; ep <= 3; ep++ {
+			go func() {
+				req := core.SearchRequest{Type: core.TypeEpisode, IDs: core.IDs{IMDB: seasonShowIMDB, TMDB: 1396}, Title: "Boundary Bay", Year: 2020, Season: 1, Episode: ep}
+				_, err := env.debIdx.Search(lookup, req)
+				errs <- err
+			}()
+		}
+		<-flagged.entered
+		synctest.Wait()
+		close(flagged.release)
+		for range 3 {
+			if err := <-errs; !errors.Is(err, core.ErrBudgetExhausted) {
+				t.Fatalf("an episode search: %v, want refused as rate-limited", err)
+			}
+		}
+		if got := flagged.asked(); len(got) != 1 || got[0] != "/stream/series/"+seasonShowIMDB+":1:1.json?season=1&episode=" {
+			t.Fatalf("calls = %v, want the one season lookup", got)
+		}
+		if n := limited.Load(); n != 1 {
+			t.Fatalf("recorded %d rate-limited searches, want 1", n)
+		}
+	})
+}
+
+// A season answer is counted once, with its own result count, even when the
+// search that asked for it keeps none of its releases.
+func TestSeasonSourceCountsTheSeasonAnswer(t *testing.T) {
+	for _, stremio := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ether", true: "stremio"}[stremio], func(t *testing.T) {
+			env := newStreamTestEnv(t)
+			flagged := &seasonSource{group: "SEA", stremio: stremio}
+			env.installSeasonSource("community.example.seasons", "Season Source", true, flagged)
+			var mu sync.Mutex
+			var events []newznab.Event
+			t.Cleanup(env.nzb.Subscribe(func(e newznab.Event) {
+				if e.Kind == "search" {
+					mu.Lock()
+					events = append(events, e)
+					mu.Unlock()
+				}
+			}))
+			lookup := core.WithSeasonLookup(t.Context())
+			for _, ep := range []int{9, 2} {
+				// E09 asks the season and keeps nothing; E02 reads the answer.
+				req := core.SearchRequest{Type: core.TypeEpisode, IDs: core.IDs{IMDB: seasonShowIMDB, TMDB: 1396}, Title: "Boundary Bay", Year: 2020, Season: 1, Episode: ep}
+				if _, err := env.debIdx.Search(lookup, req); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := flagged.asked(); len(got) != 1 {
+				t.Fatalf("calls = %v, want the one season lookup", got)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(events) != 1 || !events[0].Success || events[0].Empty || events[0].Results != 6 {
+				t.Fatalf("search events = %+v, want one successful search with the answer's 6 results", events)
+			}
+		})
+	}
 }
