@@ -22,7 +22,7 @@ import (
 type AutomaticPlayback struct {
 	Title                      *core.Title
 	Viewer                     int64
-	Playing, Manual            bool
+	Playing, Manual, AtStart   bool
 	Remembered                 *trackprefs.Choice
 	Languages, UnderstoodAudio []string
 	SelectedAudio              string
@@ -52,6 +52,8 @@ func automaticLanguages(p AutomaticPlayback) ([]string, string) {
 		return nil, "missing_title"
 	case p.Viewer <= 0:
 		return nil, "invalid_viewer"
+	case p.AtStart && p.Preferences.Mode != "always":
+		return nil, "startup_mode_not_always"
 	case p.Release == "":
 		return nil, "unknown_release"
 	case p.Remembered == nil && len(p.Languages) == 0:
@@ -89,8 +91,12 @@ func automaticLanguages(p AutomaticPlayback) ([]string, string) {
 		}
 		wanted = []string{language}
 	}
-	if !slices.ContainsFunc(wanted, func(language string) bool { return langtag.Normalize(language) != "" }) {
+	first := slices.IndexFunc(wanted, func(language string) bool { return langtag.Normalize(language) != "" })
+	if first < 0 {
 		return nil, "no_valid_preferred_language"
+	}
+	if p.AtStart {
+		wanted = wanted[first : first+1]
 	}
 	var text []core.StreamInfo
 	for _, stream := range p.Streams {
@@ -113,7 +119,7 @@ func automaticLanguages(p AutomaticPlayback) ([]string, string) {
 // viewer authorization, effective rules, source revision and manual choices.
 // Attach must atomically repeat those checks while publishing the actual track;
 // a check-then-write implementation is not sufficient. The caller runs this
-// worker off the timeline response, with the exact source's cancellation context.
+// worker with the exact source's cancellation context.
 type AutomaticTarget struct {
 	Current func(context.Context) (AutomaticPlayback, error)
 	Attach  func(context.Context, AutomaticPlayback, core.StreamInfo) error

@@ -416,6 +416,9 @@ func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *fro
 	}
 	_, trackChanges := i.host.Sessions.(frontend.StreamDecisionReader)
 	canBurn := !audioOnly && trackChanges && plan.Transcoding && !plan.VideoTranscodingOff && plan.HLS && (b.Client.HLS || b.Client.MSE)
+	if !b.Queued && item != 0 {
+		frontend.AddStartupSubtitle(r.Context(), i.host.Sessions, i.access(r, v), s.ID, &plan)
+	}
 	selectedSubIndex := plan.SubtitleStream()
 	if subtitleSet {
 		selectedSubIndex = options.SubtitleStream

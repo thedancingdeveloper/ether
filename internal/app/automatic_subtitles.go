@@ -16,19 +16,25 @@ import (
 	"github.com/braedonsaunders/ether/internal/trackprefs"
 )
 
-// automaticSubtitleWork runs only in the shared broker's bounded post-playing
-// worker. No prepare/detail/prefetch path calls it.
+// automaticSubtitleWork runs in the shared broker's bounded playback worker.
 func (a *App) automaticSubtitleWork(ctx context.Context, b *sessions.Broker, start sessions.PlayingSubtitleSession) {
 	if a.subtitles == nil || a.playback == nil || a.trackprefs == nil || a.db == nil || a.cfg == nil {
 		return
 	}
 	cfg := a.cfg.Read()
 	lookup := cfg.OpenSubtitles.AutomaticPreferred
-	translate := cfg.Subtitles.TranslateMissing && a.lang != nil
+	atStart := start.OnStartTrack != nil
+	// The startup worker only looks for an existing subtitle. Accepted playing
+	// telemetry can translate after reusing the recorded, release-specific miss.
+	translate := !atStart && cfg.Subtitles.TranslateMissing && a.lang != nil
 	if !lookup && !translate {
 		return
 	}
-	lease, err := a.playback.LeaseSubtitleSource(ctx, start.SourceID, start.SourceRevision)
+	leaseSource := a.playback.LeaseSubtitleSource
+	if atStart {
+		leaseSource = a.playback.LeaseStartingSubtitleSource
+	}
+	lease, err := leaseSource(ctx, start.SourceID, start.SourceRevision)
 	if err != nil {
 		return
 	}
@@ -50,7 +56,7 @@ func (a *App) automaticSubtitleWork(ctx context.Context, b *sessions.Broker, sta
 		if cfg := a.cfg.Read(); !cfg.OpenSubtitles.AutomaticPreferred && !cfg.Subtitles.TranslateMissing {
 			return subtitles.AutomaticPlayback{}, core.ErrNotAvailable
 		}
-		live, err := b.CurrentSubtitleSession(ctx, start.Access, start.ID)
+		live, err := b.RevalidateSubtitleSession(ctx, start)
 		if err != nil {
 			return subtitles.AutomaticPlayback{}, err
 		}
@@ -98,7 +104,7 @@ func (a *App) automaticSubtitleWork(ctx context.Context, b *sessions.Broker, sta
 				break
 			}
 		}
-		return subtitles.AutomaticPlayback{Title: title, Viewer: start.Access.Viewer.ID, Playing: true, Remembered: remembered, Languages: rules.SubtitleLanguages, UnderstoodAudio: understood, SelectedAudio: audio, Preferences: subtitles.Preferences{Mode: rules.SubtitleMode, Style: rules.SubtitleStyle}, Streams: source.Info.Streams, Release: release}, nil
+		return subtitles.AutomaticPlayback{Title: title, Viewer: start.Access.Viewer.ID, Playing: true, AtStart: atStart, Remembered: remembered, Languages: rules.SubtitleLanguages, UnderstoodAudio: understood, SelectedAudio: audio, Preferences: subtitles.Preferences{Mode: rules.SubtitleMode, Style: rules.SubtitleStyle}, Streams: source.Info.Streams, Release: release}, nil
 	}
 	selectionUnavailable := "server_selection_unsupported"
 	var selectTrack func(core.StreamInfo) error
@@ -178,6 +184,9 @@ func (a *App) automaticSubtitleWork(ctx context.Context, b *sessions.Broker, sta
 		})
 		if err != nil {
 			return err
+		}
+		if atStart {
+			start.OnStartTrack(track)
 		}
 		info := core.CloneMediaInfo(lease.Session.Info)
 		srcKey := lease.Session.Source.ReleaseID()

@@ -327,6 +327,9 @@ func (i *instance) playbackStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	media = siloMediaURL(session.ID, format)
+	if !liveFile {
+		frontend.AddStartupSubtitle(r.Context(), i.host.Sessions, access, session.ID, &plan)
+	}
 	source := map[string]any{"media_file_id": b.FileID, "hdr10_plus": false, "dv_enhancement_layer": "unknown"}
 	if !plan.Media.Estimated {
 		if plan.Media.Duration > 0 {

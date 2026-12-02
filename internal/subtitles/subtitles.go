@@ -1407,6 +1407,16 @@ func (s *Service) OpenFormat(id, format string) (io.ReadCloser, string, error) {
 // (or the default cached fit when source is empty). A different explicit
 // release without its own fit serves the original sidecar.
 func (s *Service) OpenFormatFrom(id, format, source string) (io.ReadCloser, string, error) {
+	return s.openFormatFrom(id, format, source, correctServeWait)
+}
+
+// OpenFormatAtStart applies any cached fit without waiting for an active
+// correction. A player can request the selected sidecar before showing video.
+func (s *Service) OpenFormatAtStart(id, format, source string) (io.ReadCloser, string, error) {
+	return s.openFormatFrom(id, format, source, 0)
+}
+
+func (s *Service) openFormatFrom(id, format, source string, wait time.Duration) (io.ReadCloser, string, error) {
 	id = strings.TrimPrefix(id, URLPrefix)
 	format = strings.ToLower(strings.TrimPrefix(format, "."))
 	if format != "srt" && format != "vtt" {
@@ -1459,11 +1469,14 @@ func (s *Service) OpenFormatFrom(id, format, source string) (io.ReadCloser, stri
 	if corr, appliedKey, ok := s.loadApplied(id, source); ok {
 		return serveApplied(corr, appliedKey)
 	}
+	if wait == 0 {
+		return serveStoredSubtitle(f, format)
+	}
 	waited := false
 	if source != "" {
-		waited = s.correctFlights.wait(id+"\x00"+source, correctServeWait)
+		waited = s.correctFlights.wait(id+"\x00"+source, wait)
 	} else {
-		waited = s.correctFlights.waitPrefix(id+"\x00", correctServeWait)
+		waited = s.correctFlights.waitPrefix(id+"\x00", wait)
 	}
 	if waited {
 		if corr, appliedKey, ok := s.loadApplied(id, source); ok {

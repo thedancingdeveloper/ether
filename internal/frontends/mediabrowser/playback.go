@@ -704,8 +704,10 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 					source = i.mediaSourceDTO(sourceID, media)
 					i.shapeLiveMediaSource(source, sourceID, channelName, session.ID, url, media, true)
 				} else if subtitleService := i.host.Sessions; subtitleService != nil {
-					streams := i.mediaStreams(plan.Media.Streams)
 					subAccess := frontend.SessionAccess{Viewer: v, Device: dev, Protocol: i.protocol}
+					frontend.AddStartupSubtitle(r.Context(), subtitleService, subAccess, session.ID, &plan)
+					media.Streams = plan.Media.Streams
+					streams := i.mediaStreams(media.Streams)
 					type subSlot struct {
 						dtoIndex  int
 						stream    frontend.StreamInfo

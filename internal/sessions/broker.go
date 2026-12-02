@@ -35,7 +35,7 @@ type BrokerDeps struct {
 	ExtraSource      func(context.Context, *core.Viewer, *core.Title, core.RatingKey, string) (PreviewSource, error)
 	PreviewSource    func(context.Context, *core.Viewer, *core.Title, string) (PreviewSource, error)
 	SurfacePolicy    func(frontend.Protocol) core.SessionPolicy
-	// OnActualPlaying runs in a bounded worker after authenticated playing telemetry.
+	// OnActualPlaying runs the shared automatic subtitle worker for playback.
 	OnActualPlaying func(context.Context, *Broker, PlayingSubtitleSession)
 	// DistributedHLS is opt-in; unsupported plans stay local before reservation.
 	DistributedHLS DistributedHLS
@@ -111,10 +111,11 @@ type BrokerDeps struct {
 	// only; the callback receives no media, identity or client-supplied data.
 	OnProfileDiagnostic func(ProfileDiagnostic)
 	// SourceMarkers returns a complete marker set for the exact source revision.
-	SourceMarkers    func(context.Context, *core.Viewer, core.RatingKey, string, core.MediaInfo) ([]frontend.Marker, bool, error)
-	OpenSubtitle     func(string, string) (io.ReadCloser, string, error)
-	OpenSubtitleFrom func(string, string, string) (io.ReadCloser, string, error)
-	ExtractSubtitle  func(context.Context, string, int, string, io.Writer) error
+	SourceMarkers       func(context.Context, *core.Viewer, core.RatingKey, string, core.MediaInfo) ([]frontend.Marker, bool, error)
+	OpenSubtitle        func(string, string) (io.ReadCloser, string, error)
+	OpenSubtitleFrom    func(string, string, string) (io.ReadCloser, string, error)
+	OpenStartupSubtitle func(string, string, string) (io.ReadCloser, string, error)
+	ExtractSubtitle     func(context.Context, string, int, string, io.Writer) error
 	// Trickplay is borrowed from the runtime owner (internal/trickplay/owner.go).
 	// It is the same provider Plex uses. The broker releases its own leases;
 	// only the runtime owner may Close the provider.
@@ -187,6 +188,8 @@ type brokerSession struct {
 	autoSubtitleIdentity  *int
 	autoSubtitleQueued    bool
 	autoSubtitleEpoch     uint64
+	subtitleStartEpoch    uint64
+	startupSubtitleID     string
 	autoSubtitleCancel    context.CancelFunc
 	distributed, restored bool
 	distributedSaved      time.Time
