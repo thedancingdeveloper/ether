@@ -2,7 +2,7 @@
 
 > Snapshot taken: **2026-12-02 21:30 UTC** (post-`v0.3.29` sync)
 > Upstream repo: `braedonsaunders/ether` (base branch `main`, currently `v0.3.29` @ `b6a22ac22`)
-> Fork repo: `thedancingdeveloper/ether` (integration branches `main` and `ether-uplift-integration` @ `fa15a402b`)
+> Fork repo: `thedancingdeveloper/ether` (integration branches `main` and `ether-uplift-integration` @ `6e033ae2f`)
 
 ---
 
@@ -69,6 +69,7 @@ Upstream **`v0.3.29`** (`b6a22ac22`) shipped on 2026-12-02 with 4 of our PRs (`#
 | **#1083** | `pr/24-playback-resume-health-verified` | `fa1c0fd8f` | No | **New** on `v0.3.29`: preserve `HealthVerified` across resume & pre-resolve cache. |
 | **#1084** | `pr/25-playback-audio-fallback-cache` | `993577569` | No | **New** on `v0.3.29`: 6h bounded cache for exhausted audio-language fallback verdict. |
 | **#1085** | `pr/26-plexbench-cli` | `1a9f33433` | No | **New** on `v0.3.29`: standalone `cmd/plexbench` Direct Play/HLS/seek/switch/SLO benchmark CLI. |
+| **#1086** | `pr/27-plex-artwork-caching-reliability` | `7e1ee4a82` | No | **New** on `v0.3.29`: fix Plex library art blanking, bound TMDB CDN bursts, gentle backoff, unlimited disk cache, 7d client cache on stamped art. |
 
 ### C. Open Draft Stacked Non-AIO PRs (3 PRs — all restacked cleanly on `v0.3.29`)
 | PR | Branch | Head | Draft? | Depends On | Notes |
