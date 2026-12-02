@@ -16,7 +16,7 @@ import (
 )
 
 // AnimeReleaseStyleIdentityReason is recorded when anime-specific release
-// packaging disambiguates an animated series from non-animated namesakes.
+// packaging disambiguates an animated series from its namesakes.
 const AnimeReleaseStyleIdentityReason = "anime release style identifies the animated series"
 
 type localIdentity struct{ core.EpisodeIdentity }
@@ -114,8 +114,8 @@ func (f localIdentity) matchingNamesakes(req core.SearchRequest) []core.EpisodeN
 }
 
 // animeIdentifiesTarget reports whether the requested series is animation and
-// every locally known namesake for this title is positively known not to be
-// animation. Missing genre metadata is treated as unknown, never evidence.
+// every namesake without a confirmed future premiere is known not to be
+// animation. Missing premiere or episode metadata does not exclude a namesake.
 func (f localIdentity) animeIdentifiesTarget(t *core.Title, req core.SearchRequest) bool {
 	if !f.targetIsAnimation(t) {
 		return false
@@ -125,6 +125,9 @@ func (f localIdentity) animeIdentifiesTarget(t *core.Title, req core.SearchReque
 		return false
 	}
 	for _, other := range others {
+		if other.Upcoming {
+			continue
+		}
 		animated, known := namesakeAnimationState(other)
 		if !known || animated {
 			return false
