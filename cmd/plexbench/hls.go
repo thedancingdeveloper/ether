@@ -61,10 +61,17 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 	}
 	rep.Mode = "hls"
 
+	curBitrate := cfg.MaxBitrateKbps
+	if curBitrate == 0 && len(cfg.SwitchBitrates) > 0 {
+		curBitrate = cfg.SwitchBitrates[0]
+	}
+
 	// If not already decided (direct hls mode), run HLS decision first.
 	var durMS int64
+	var partID string
+	var audioIDs, subIDs []int
 	if existing == nil {
-		q := hlsQuery(ratingKey, sessID, 0, cfg.MaxBitrateKbps)
+		q := hlsQuery(ratingKey, sessID, 0, curBitrate)
 		decStart := time.Now()
 		var dec decisionResponse
 		decStatus, err := plexJSONStatusWithProfile(ctx, client, cfg, sessID, "/video/:/transcode/universal/decision?"+q.Encode(), hlsProfileExtra, &dec)
@@ -85,7 +92,22 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 				rep.Container = meta.Media[0].Container
 				rep.BitrateKbps = meta.Media[0].Bitrate
 				if len(meta.Media[0].Part) > 0 {
-					rep.FileSizeBytes = meta.Media[0].Part[0].Size
+					part := meta.Media[0].Part[0]
+					rep.FileSizeBytes = part.Size
+					partID = strings.Trim(string(part.ID), `"`)
+					for _, st := range part.Stream {
+						idStr := strings.Trim(string(st.ID), `"`)
+						sid, err := strconv.Atoi(idStr)
+						if err != nil || sid <= 0 {
+							continue
+						}
+						switch st.StreamType {
+						case 2:
+							audioIDs = append(audioIDs, sid)
+						case 3:
+							subIDs = append(subIDs, sid)
+						}
+					}
 				}
 			}
 		}
@@ -104,9 +126,9 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 
 	defer stopHLSSession(client, cfg, sessID)
 
-	startPlaylist := func(offsetSec float64) (variantURL string, pl hlsPlaylist, manifestDur time.Duration, err error) {
+	startPlaylist := func(offsetSec float64, maxBitrate int) (variantURL string, pl hlsPlaylist, manifestDur time.Duration, err error) {
 		t0 := time.Now()
-		q := hlsQuery(ratingKey, sessID, offsetSec, cfg.MaxBitrateKbps)
+		q := hlsQuery(ratingKey, sessID, offsetSec, maxBitrate)
 		masterPath := "/video/:/transcode/universal/start.m3u8?" + q.Encode()
 		masterBody, status, err := fetchText(ctx, client, cfg, sessID, masterPath, hlsProfileExtra)
 		if status > 0 {
@@ -134,7 +156,7 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 		return variantPath, parseMediaPlaylist(varBody), time.Since(t0), nil
 	}
 
-	variantPath, pl, manifestDur, err := startPlaylist(0)
+	variantPath, pl, manifestDur, err := startPlaylist(0, curBitrate)
 	rep.ManifestMS = ms(manifestDur)
 	if err != nil {
 		rep.Error = err.Error()
@@ -177,13 +199,106 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 	deadline := streamStart.Add(cfg.Duration)
 	var chunkLatencies []float64
 	var seekLatencies []float64
+	var switchLatencies []float64
 	var seqBytes int64
 	seenSegs := map[string]bool{}
 	firstSeg := true
 	seekIdx := 0
 	nextSeekAt := streamStart.Add(cfg.SeekEvery)
+	switchIdx := 0
+	if len(cfg.SwitchBitrates) > 0 && curBitrate == cfg.SwitchBitrates[0] {
+		switchIdx = 1
+	}
+	audioSwitched := false
+	subSwitched := false
+	switchEvery := cfg.SwitchEvery
+	if switchEvery <= 0 {
+		switchEvery = 5 * time.Second
+	}
+	nextSwitchAt := streamStart.Add(switchEvery)
 
 	for time.Now().Before(deadline) && ctx.Err() == nil {
+		// Execute mid-stream quality/audio/subtitle switch if due.
+		wantBitrateSwitch := switchIdx < len(cfg.SwitchBitrates)
+		wantAudioSwitch := cfg.SwitchAudio && !audioSwitched && partID != "" && len(audioIDs) > 1
+		wantSubSwitch := cfg.SwitchSubtitle && !subSwitched && partID != "" && len(subIDs) > 0
+		if (wantBitrateSwitch || wantAudioSwitch || wantSubSwitch) && !time.Now().Before(nextSwitchAt) {
+			nextSwitchAt = time.Now().Add(switchEvery)
+			swStart := time.Now()
+			if wantBitrateSwitch {
+				curBitrate = cfg.SwitchBitrates[switchIdx]
+				switchIdx++
+			}
+			if wantAudioSwitch {
+				st, err := selectTrack(ctx, client, cfg, sessID, partID, audioIDs[1], -1)
+				if st > 0 {
+					rep.StatusCounts[st]++
+				}
+				if err != nil {
+					rep.Error = fmt.Sprintf("audio switch: %v", err)
+					return rep
+				}
+				audioSwitched = true
+			}
+			if wantSubSwitch {
+				st, err := selectTrack(ctx, client, cfg, sessID, partID, 0, subIDs[0])
+				if st > 0 {
+					rep.StatusCounts[st]++
+				}
+				if err != nil {
+					rep.Error = fmt.Sprintf("subtitle switch: %v", err)
+					return rep
+				}
+				subSwitched = true
+			}
+			sq := hlsQuery(ratingKey, sessID, float64(curPosMS)/1000.0, curBitrate)
+			var sdec decisionResponse
+			sStatus, serr := plexJSONStatusWithProfile(ctx, client, cfg, sessID, "/video/:/transcode/universal/decision?"+sq.Encode(), hlsProfileExtra, &sdec)
+			if sStatus > 0 {
+				rep.StatusCounts[sStatus]++
+			}
+			if serr != nil {
+				rep.Error = fmt.Sprintf("switch decision: %v", serr)
+				return rep
+			}
+			vPath, newPL, _, serr := startPlaylist(float64(curPosMS)/1000.0, curBitrate)
+			if serr != nil {
+				rep.Error = fmt.Sprintf("switch playlist: %v", serr)
+				return rep
+			}
+			variantPath = vPath
+			pl = newPL
+			seenSegs = map[string]bool{}
+			initFetched = ""
+			if serr := fetchInit(variantPath, pl.InitURI); serr != nil {
+				rep.Error = fmt.Sprintf("switch init: %v", serr)
+				return rep
+			}
+			if len(pl.Segments) > 0 {
+				seg := pl.Segments[0]
+				segPath, rerr := resolveRelativePath(variantPath, seg.URI)
+				if rerr != nil {
+					rep.Error = fmt.Sprintf("switch seg path: %v", rerr)
+					return rep
+				}
+				_, _, n, st, rerr := fetchBytes(ctx, client, cfg, sessID, segPath, hlsProfileExtra)
+				if st > 0 {
+					rep.StatusCounts[st]++
+				}
+				if rerr != nil {
+					rep.Error = fmt.Sprintf("switch seg read: %v", rerr)
+					return rep
+				}
+				seenSegs[seg.URI] = true
+				rep.ChunksOK++
+				rep.BytesRead += n
+				seqBytes += n
+			}
+			switchLatencies = append(switchLatencies, ms(time.Since(swStart)))
+			rep.SwitchesOK++
+			continue
+		}
+
 		// Execute scripted seek if due.
 		if seekIdx < len(cfg.Seeks) && !time.Now().Before(nextSeekAt) {
 			op := cfg.Seeks[seekIdx]
@@ -192,7 +307,7 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 			targetMS := applySeek(curPosMS, durMS, op)
 			seekStart := time.Now()
 			// Plex HLS seek: decision + start.m3u8 at new offset, then first segment.
-			sq := hlsQuery(ratingKey, sessID, float64(targetMS)/1000.0, cfg.MaxBitrateKbps)
+			sq := hlsQuery(ratingKey, sessID, float64(targetMS)/1000.0, curBitrate)
 			var sdec decisionResponse
 			sStatus, serr := plexJSONStatusWithProfile(ctx, client, cfg, sessID, "/video/:/transcode/universal/decision?"+sq.Encode(), hlsProfileExtra, &sdec)
 			if sStatus > 0 {
@@ -202,7 +317,7 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 				rep.Error = fmt.Sprintf("hls seek %s decision: %v", op.Raw, serr)
 				return rep
 			}
-			vPath, newPL, _, serr := startPlaylist(float64(targetMS) / 1000.0)
+			vPath, newPL, _, serr := startPlaylist(float64(targetMS)/1000.0, curBitrate)
 			if serr != nil {
 				rep.Error = fmt.Sprintf("hls seek %s playlist: %v", op.Raw, serr)
 				return rep
@@ -313,6 +428,12 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 					remaining = untilSeek
 				}
 			}
+			if switchIdx < len(cfg.SwitchBitrates) || (cfg.SwitchAudio && !audioSwitched) || (cfg.SwitchSubtitle && !subSwitched) {
+				untilSwitch := time.Until(nextSwitchAt)
+				if untilSwitch < remaining {
+					remaining = untilSwitch
+				}
+			}
 			if sleepFor > remaining {
 				sleepFor = remaining
 			}
@@ -335,6 +456,8 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 	rep.SeekP50MS = percentile(seekLatencies, 50)
 	rep.SeekP95MS = percentile(seekLatencies, 95)
 	rep.SeekMaxMS = percentile(seekLatencies, 100)
+	rep.SwitchP50MS = percentile(switchLatencies, 50)
+	rep.SwitchP95MS = percentile(switchLatencies, 95)
 	rep.StallMS = round2(rep.StallMS)
 	rep.Passed = true
 	return rep

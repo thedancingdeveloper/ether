@@ -52,6 +52,13 @@ type benchConfig struct {
 	Pace           bool
 	Seeks          []seekOp
 	SeekEvery      time.Duration
+	SwitchBitrates []int
+	SwitchAudio    bool
+	SwitchSubtitle bool
+	SwitchTitles   bool
+	SwitchEvery    time.Duration
+	SLO            sloConfig
+	Baseline       string
 	Output         string
 }
 
@@ -82,6 +89,9 @@ type streamReport struct {
 	SeekP50MS     float64        `json:"seekP50Ms,omitempty"`
 	SeekP95MS     float64        `json:"seekP95Ms,omitempty"`
 	SeekMaxMS     float64        `json:"seekMaxMs,omitempty"`
+	SwitchesOK    int            `json:"switchesOk,omitempty"`
+	SwitchP50MS   float64        `json:"switchP50Ms,omitempty"`
+	SwitchP95MS   float64        `json:"switchP95Ms,omitempty"`
 	Stalls        int            `json:"stalls"`
 	StallMS       float64        `json:"stallMs"`
 	StatusCounts  map[int]int    `json:"statusCounts,omitempty"`
@@ -107,9 +117,13 @@ type summaryReport struct {
 	TotalSeeks      int            `json:"totalSeeks,omitempty"`
 	SeekP50MS       float64        `json:"seekP50Ms,omitempty"`
 	SeekP95MS       float64        `json:"seekP95Ms,omitempty"`
+	TotalSwitches   int            `json:"totalSwitches,omitempty"`
+	SwitchP95MS     float64        `json:"switchP95Ms,omitempty"`
 	TotalBytesRead  int64          `json:"totalBytesRead"`
 	AggregateMbps   float64        `json:"aggregateMbps"`
 	TotalStalls     int            `json:"totalStalls"`
+	SLOViolations   []sloViolation `json:"sloViolations,omitempty"`
+	BaselineDiff    *baselineDiff  `json:"baselineDiff,omitempty"`
 	Streams         []streamReport `json:"streams"`
 }
 
@@ -122,10 +136,11 @@ func main() {
 
 func run() error {
 	var (
-		cfg        benchConfig
-		tokenFile  string
-		ratingKeys string
-		seeksSpec  string
+		cfg             benchConfig
+		tokenFile       string
+		ratingKeys      string
+		seeksSpec       string
+		switchBitrates  string
 	)
 	flag.StringVar(&cfg.BaseURL, "url", "", "Ether base URL (e.g. https://ether.int.sprooty.com)")
 	flag.StringVar(&tokenFile, "token-file", "", "path to file containing Plex X-Plex-Token (or use PLEX_TOKEN env)")
@@ -143,6 +158,17 @@ func run() error {
 	flag.BoolVar(&cfg.Pace, "pace", true, "pace range reads at the media's declared bitrate")
 	flag.StringVar(&seeksSpec, "seeks", "", "comma-separated seek/skip/rewind ops (e.g. '+5m,+10m,-3m,1800s')")
 	flag.DurationVar(&cfg.SeekEvery, "seek-every", 4*time.Second, "playback interval between scripted seek operations")
+	flag.StringVar(&switchBitrates, "switch-bitrates", "", "comma-separated kbps quality levels to switch mid-stream in HLS mode (e.g. '8000,4000,12000')")
+	flag.BoolVar(&cfg.SwitchAudio, "switch-audio", false, "switch audio stream mid-playback when multiple audio tracks exist")
+	flag.BoolVar(&cfg.SwitchSubtitle, "switch-subtitle", false, "toggle/switch subtitle stream mid-playback when subtitle tracks exist")
+	flag.BoolVar(&cfg.SwitchTitles, "switch-titles", false, "switch between discovered/supplied titles mid-run on each worker")
+	flag.DurationVar(&cfg.SwitchEvery, "switch-every", 5*time.Second, "interval between mid-stream quality/track/title switches")
+	flag.Float64Var(&cfg.SLO.MaxDecisionP95MS, "max-decision-p95-ms", 0, "SLO: fail if decision p95 exceeds this ms (0 disables)")
+	flag.Float64Var(&cfg.SLO.MaxTTFBP95MS, "max-ttfb-p95-ms", 0, "SLO: fail if TTFB p95 exceeds this ms (0 disables)")
+	flag.Float64Var(&cfg.SLO.MaxSeekP95MS, "max-seek-p95-ms", 0, "SLO: fail if seek p95 exceeds this ms (0 disables)")
+	flag.IntVar(&cfg.SLO.MaxStalls, "max-stalls", -1, "SLO: fail if total stalls exceeds this count (<0 disables)")
+	flag.Float64Var(&cfg.SLO.MinAggregateMbps, "min-aggregate-mbps", 0, "SLO: fail if aggregate Mbps is below this value (0 disables)")
+	flag.StringVar(&cfg.Baseline, "baseline", "", "optional path to previous report.json for baseline diffing")
 	flag.StringVar(&cfg.Output, "output", "", "optional path to write JSON report")
 	flag.Parse()
 
@@ -160,6 +186,14 @@ func run() error {
 	cfg.Seeks = seeks
 	if cfg.SeekEvery <= 0 {
 		cfg.SeekEvery = 4 * time.Second
+	}
+	bitrates, err := parseIntList(switchBitrates)
+	if err != nil {
+		return err
+	}
+	cfg.SwitchBitrates = bitrates
+	if cfg.SwitchEvery <= 0 {
+		cfg.SwitchEvery = 5 * time.Second
 	}
 
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
@@ -213,8 +247,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if cfg.Baseline != "" {
+		diff, berr := computeBaselineDiff(cfg.Baseline, report)
+		if berr != nil {
+			return berr
+		}
+		report.BaselineDiff = diff
+	}
+	report.SLOViolations = evaluateSLOs(report, cfg.SLO)
 
 	printTable(os.Stdout, report)
+	printSLOsAndDiff(os.Stdout, report)
 	if cfg.Output != "" {
 		b, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
@@ -227,6 +270,9 @@ func run() error {
 	}
 	if report.FailedStreams > 0 {
 		return fmt.Errorf("%d of %d streams failed", report.FailedStreams, len(report.Streams))
+	}
+	if len(report.SLOViolations) > 0 {
+		return fmt.Errorf("%d SLO violation(s)", len(report.SLOViolations))
 	}
 	return nil
 }
@@ -264,7 +310,11 @@ func executeBench(ctx context.Context, client *http.Client, cfg benchConfig) (su
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[idx] = runStream(ctx, client, cfg, idx, key)
+			if cfg.SwitchTitles && len(keys) > 1 {
+				results[idx] = runTitleSwitchStream(ctx, client, cfg, idx, keys)
+			} else {
+				results[idx] = runStream(ctx, client, cfg, idx, key)
+			}
 		}()
 	}
 	wg.Wait()
@@ -357,8 +407,14 @@ type decisionResponse struct {
 				Container       string `json:"container"`
 				Bitrate         int    `json:"bitrate"`
 				Part            []struct {
-					Key  string `json:"key"`
-					Size int64  `json:"size"`
+					ID     json.RawMessage `json:"id"`
+					Key    string          `json:"key"`
+					Size   int64           `json:"size"`
+					Stream []struct {
+						ID         json.RawMessage `json:"id"`
+						StreamType int             `json:"streamType"`
+						Selected   bool            `json:"selected"`
+					} `json:"Stream"`
 				} `json:"Part"`
 			} `json:"Media"`
 		} `json:"Metadata"`
@@ -704,7 +760,7 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 		StreamDurationS: cfg.Duration.Seconds(),
 		Streams:         streams,
 	}
-	var decs, ttfbs, seeks []float64
+	var decs, ttfbs, seeks, switches []float64
 	for _, s := range streams {
 		if s.Passed {
 			sum.PassedStreams++
@@ -713,10 +769,14 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 			if s.SeeksOK > 0 {
 				seeks = append(seeks, s.SeekP50MS)
 			}
+			if s.SwitchesOK > 0 {
+				switches = append(switches, s.SwitchP95MS)
+			}
 		} else {
 			sum.FailedStreams++
 		}
 		sum.TotalSeeks += s.SeeksOK
+		sum.TotalSwitches += s.SwitchesOK
 		sum.TotalBytesRead += s.BytesRead
 		sum.TotalStalls += s.Stalls
 	}
@@ -726,6 +786,7 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 	sum.TTFBP95MS = percentile(ttfbs, 95)
 	sum.SeekP50MS = percentile(seeks, 50)
 	sum.SeekP95MS = percentile(seeks, 95)
+	sum.SwitchP95MS = percentile(switches, 95)
 	wallSec := finished.Sub(started).Seconds()
 	if wallSec > 0 && sum.TotalBytesRead > 0 {
 		sum.AggregateMbps = round2((float64(sum.TotalBytesRead) * 8.0) / wallSec / 1_000_000.0)
@@ -761,9 +822,13 @@ func printTable(w io.Writer, s summaryReport) {
 	if s.TotalSeeks > 0 {
 		seekNote = fmt.Sprintf(" | seeks=%d p50=%.1fms p95=%.1fms", s.TotalSeeks, s.SeekP50MS, s.SeekP95MS)
 	}
-	fmt.Fprintf(w, "\nSummary: %d/%d passed | decision p50=%.1fms p95=%.1fms | ttfb p50=%.1fms p95=%.1fms%s | aggregate=%.2f Mbps | total=%.1f MiB | stalls=%d\n",
+	switchNote := ""
+	if s.TotalSwitches > 0 {
+		switchNote = fmt.Sprintf(" | switches=%d p95=%.1fms", s.TotalSwitches, s.SwitchP95MS)
+	}
+	fmt.Fprintf(w, "\nSummary: %d/%d passed | decision p50=%.1fms p95=%.1fms | ttfb p50=%.1fms p95=%.1fms%s%s | aggregate=%.2f Mbps | total=%.1f MiB | stalls=%d\n",
 		s.PassedStreams, len(s.Streams), s.DecisionP50MS, s.DecisionP95MS, s.TTFBP50MS, s.TTFBP95MS,
-		seekNote, s.AggregateMbps, float64(s.TotalBytesRead)/(1024*1024), s.TotalStalls)
+		seekNote, switchNote, s.AggregateMbps, float64(s.TotalBytesRead)/(1024*1024), s.TotalStalls)
 }
 
 func percentile(vals []float64, p float64) float64 {
