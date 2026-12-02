@@ -33,3 +33,44 @@ func TestSeasonLookupAnswerKeepsFailuresAndRetriesAbandonedFetches(t *testing.T)
 		t.Fatal("two season lookups share an id")
 	}
 }
+
+func TestSeasonLookupTurnRunsOneRequestPerSource(t *testing.T) {
+	l := SeasonLookupFrom(WithSeasonLookup(t.Context()))
+	done, err := l.Turn(t.Context(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other, err := l.Turn(t.Context(), "b"); err != nil {
+		t.Fatalf("another source waited: %v", err)
+	} else {
+		other()
+	}
+	waiting, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := l.Turn(waiting, "a"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a second request of the source got a turn: %v", err)
+	}
+	done()
+	if next, err := l.Turn(t.Context(), "a"); err != nil {
+		t.Fatalf("after the first turn ended: %v", err)
+	} else {
+		next()
+	}
+}
+
+func TestSeasonLookupTurnRefusesALeftCaller(t *testing.T) {
+	l := SeasonLookupFrom(WithSeasonLookup(t.Context()))
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 100 {
+		if done, err := l.Turn(gone, "a"); err == nil {
+			done()
+			t.Fatal("a caller that left got the free turn")
+		}
+	}
+	done, err := l.Turn(t.Context(), "a")
+	if err != nil {
+		t.Fatalf("the turn was left taken: %v", err)
+	}
+	done()
+}

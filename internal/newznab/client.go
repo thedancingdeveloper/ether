@@ -118,9 +118,25 @@ type RecentBackend interface {
 
 // SeasonBackend is a Backend that answers the searches of a console season
 // lookup (core.SeasonLookup) from one season lookup: a source plugin that
-// declared ether.contributes.source.season.
+// declared ether.contributes.source.season. ReadsSeason reports a search
+// that reads that answer; the backend makes the one real request through
+// GuardSeasonRequest.
 type SeasonBackend interface {
 	AnswersSeason(ctx context.Context) bool
+	ReadsSeason(ctx context.Context, req core.SearchRequest) bool
+}
+
+type seasonGuardKey struct{}
+
+// GuardSeasonRequest runs a season lookup's one real request (do) behind the
+// source's pause and ramp-up check and counts it, for the search that makes
+// it. The searches that only read its answer skip that check and are not
+// counted themselves.
+func GuardSeasonRequest(ctx context.Context, do func(context.Context) error) error {
+	if guard, ok := ctx.Value(seasonGuardKey{}).(func(context.Context, func(context.Context) error) error); ok {
+		return guard(ctx, do)
+	}
+	return do(ctx)
 }
 
 // ErrSharedFailure marks a request whose answer was another request's
@@ -1637,12 +1653,17 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 	}
 	// Exhausted limits prohibit new requests, not reuse of already fetched
 	// results and NZBs. The manager must reach this cache before this check.
-	if c.searchExhausted(ctx) {
+	// A search that reads a season lookup's answer leaves these checks to
+	// the lookup's one real request.
+	seasonRow := c.readsSeason(ctx, req)
+	if !seasonRow && c.searchExhausted(ctx) {
 		c.emit(Event{Kind: "search", Purpose: usagePurpose(ctx), BudgetExhausted: true})
 		return nil, fmt.Errorf("indexer %q: %w: %w", c.Name(), errLocalBudget, core.ErrBudgetExhausted)
 	}
-	if err := c.searchPaused(ctx); err != nil {
-		return nil, err
+	if !seasonRow {
+		if err := c.searchPaused(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if c.Config().UsesBackend() {
 		results, incomplete, err := c.backendSearch(ctx, req)
@@ -2088,12 +2109,19 @@ func (c *Client) SearchRescue(ctx context.Context, req core.SearchRequest) ([]co
 		c.noteQuery(ctx, "cache", req.Title, nil, len(cached), nil)
 		return cached, nil
 	}
-	if c.searchExhausted(ctx) {
+	// The drawer's pack search reads a season lookup's answer like its
+	// episode rows (Search).
+	pack := req
+	pack.Episode = 0
+	seasonRow := c.readsSeason(ctx, pack)
+	if !seasonRow && c.searchExhausted(ctx) {
 		c.emit(Event{Kind: "search", Purpose: usagePurpose(ctx), BudgetExhausted: true})
 		return nil, fmt.Errorf("indexer %q: %w: %w", c.Name(), errLocalBudget, core.ErrBudgetExhausted)
 	}
-	if err := c.searchPaused(ctx); err != nil {
-		return nil, err
+	if !seasonRow {
+		if err := c.searchPaused(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if cfg := c.Config(); cfg.UsesBackend() {
 		// Built-in sites and addons: if Episode > 0, rescue via season-level
@@ -2657,6 +2685,20 @@ func (c *Client) answersSeason(ctx context.Context) bool {
 	return ok && sb.AnswersSeason(ctx)
 }
 
+// readsSeason reports a search of such a row that reads the season answer
+// instead of asking itself.
+func (c *Client) readsSeason(ctx context.Context, req core.SearchRequest) bool {
+	if !c.answersSeason(ctx) {
+		return false
+	}
+	b, err := c.backend()
+	if err != nil {
+		return false
+	}
+	sb, ok := b.(SeasonBackend)
+	return ok && sb.ReadsSeason(ctx, req)
+}
+
 // backend returns the search backend of a built-in site or addon.
 func (c *Client) backend() (Backend, error) {
 	if c.backends == nil {
@@ -2676,7 +2718,7 @@ func (c *Client) backendSearch(ctx context.Context, req core.SearchRequest) ([]c
 		return nil, false, err
 	}
 	subCtx, subCov := core.WithSearchCoverage(ctx)
-	rels, err := c.stampBackend(subCtx, "search", func(ctx context.Context, reserve func(context.Context, string) error) ([]core.Release, error) {
+	rels, err := c.stampBackend(subCtx, "search", c.readsSeason(ctx, req), func(ctx context.Context, reserve func(context.Context, string) error) ([]core.Release, error) {
 		return b.Search(ctx, req, reserve)
 	})
 	core.NotePrivate(ctx, rels)
@@ -2705,14 +2747,16 @@ func (c *Client) backendRecent(ctx context.Context) ([]core.Release, error) {
 	if !ok {
 		return nil, fmt.Errorf("recent-release feed is not supported by this source")
 	}
-	return c.stampBackend(ctx, "feed", func(ctx context.Context, reserve func(context.Context, string) error) ([]core.Release, error) {
+	return c.stampBackend(ctx, "feed", false, func(ctx context.Context, reserve func(context.Context, string) error) ([]core.Release, error) {
 		return rb.Recent(ctx, reserve)
 	})
 }
 
 // stampBackend runs a backend request behind the search guard and stamps
-// its results the way Newznab results are stamped.
-func (c *Client) stampBackend(ctx context.Context, kind string, run func(context.Context, func(context.Context, string) error) ([]core.Release, error)) ([]core.Release, error) {
+// its results the way Newznab results are stamped. A seasonRow search reads
+// a season lookup's answer: only the season request it may make itself
+// (GuardSeasonRequest) goes behind the guard and is counted.
+func (c *Client) stampBackend(ctx context.Context, kind string, seasonRow bool, run func(context.Context, func(context.Context, string) error) ([]core.Release, error)) ([]core.Release, error) {
 	started := time.Now()
 	admitted := false
 	hits := 0
@@ -2735,14 +2779,39 @@ func (c *Client) stampBackend(ctx context.Context, kind string, run func(context
 	}
 	prl := &partialRateLimit{}
 	runCtx := context.WithValue(ctx, partialRateLimitKey{}, prl)
-	results, err := c.guardSearch(runCtx, hostURL, false, 0, func(ctx context.Context) ([]core.Release, error) {
-		admitted = true
-		started = time.Now()
-		return run(ctx, reserve)
-	})
+	guard := func(ctx context.Context, do func(context.Context) ([]core.Release, error)) ([]core.Release, error) {
+		return c.guardSearch(ctx, hostURL, false, 0, func(ctx context.Context) ([]core.Release, error) {
+			admitted = true
+			started = time.Now()
+			return do(ctx)
+		})
+	}
+	var results []core.Release
+	var err error
+	limitRecorded := false
+	if seasonRow {
+		results, err = run(context.WithValue(runCtx, seasonGuardKey{}, func(ctx context.Context, do func(context.Context) error) error {
+			// The checks Search skipped for this search, in its order.
+			if c.searchExhausted(ctx) {
+				c.emit(Event{Kind: "search", Purpose: usagePurpose(ctx), BudgetExhausted: true})
+				return fmt.Errorf("indexer %q: %w: %w", c.Name(), errLocalBudget, core.ErrBudgetExhausted)
+			}
+			_, err := guard(ctx, func(ctx context.Context) ([]core.Release, error) { return nil, do(ctx) })
+			var rl *RateLimitError
+			if errors.As(err, &rl) {
+				// Recorded before the request ends, so the lookup's next
+				// season request sees it.
+				err = c.recordRateLimit(ctx, rl.RetryAfter, err)
+				limitRecorded = true
+			}
+			return err
+		}), reserve)
+	} else {
+		results, err = guard(runCtx, func(ctx context.Context) ([]core.Release, error) { return run(ctx, reserve) })
+	}
 	if err != nil {
 		var rl *RateLimitError
-		if errors.As(err, &rl) && !errors.Is(err, ErrSharedFailure) {
+		if errors.As(err, &rl) && !errors.Is(err, ErrSharedFailure) && !limitRecorded {
 			err = c.recordRateLimit(ctx, rl.RetryAfter, err)
 		}
 	} else if rl := prl.get(); rl != nil {

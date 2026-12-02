@@ -1674,10 +1674,13 @@ A show whose TVDB season numbering differs from the drawer's also asks the
 TVDB season, for packs only, as the pack lookup always has.
 
 An episode row takes the answer's single-episode releases whose names number
-that episode (a range such as `S01E02-E03` counts for both episodes). A stream
-that plays a file (`ether.file`, or a `behaviorHints.filename`) is placed by
-the file's own episode numbers, so a range name on a single-episode file does
-not put it on the other episodes. For a stream with `ether.file`, both its
+that episode (a range such as `S01E02-E03` counts for both episodes).
+`ether.file` decides when it supplies episode numbers. Without `ether.file`, a
+non-lazy stream can use the base name of its video filename hint (an `.nzb` or
+`.torrent` name does not count). The stream is then placed by the file's own
+episode numbers, and its row carries the file's whole episode identity
+(seasons, episodes, pack flag and cour), so a range or pack name on a
+single-episode file puts it on that episode only. For a stream with `ether.file`, both its
 release name and its file name must name this show or no show at all (a file
 named `S01E02.mkv` names none). The releases then go through the same title,
 season and episode checks as an episode lookup's results. Releases named only
@@ -1691,14 +1694,20 @@ meantime. The drawer leaves the season answer's releases out of what it
 records by release, so another source's copy of the same release in that
 drawer is left out with it.
 
-If the season lookup fails, the one call is charged and counts as one failure
-against your source; the source's usage statistics also count the episode
-searches that read it as failed searches. Every episode search of your source
-in that drawer fails with it, and Ether does not fall back to asking per
-episode. As when an episode lookup fails, an episode left with no results and
-an error fails the drawer; because one season call stands for every episode of
-your source, a season timeout can fail a drawer in which other episodes had
-results.
+Only the season call goes through your source's budget check and its pause
+after repeated failures, and only it is counted: when a pause ends it is the
+trial request, and the episode searches wait for its answer instead of being
+turned away as paused. Season requests of your source in one drawer run one
+after another, and a rate limit from the first is recorded before the next
+asks. If the season lookup fails, the one call is
+charged once and is one failed search in your source's usage statistics; it
+counts toward the pause as any search of your source does (a timeout counts,
+an error status your plugin answers with, such as 500, does not). Every
+search reading that season answer receives its error, and Ether does not fall
+back to asking per episode. As when an episode lookup fails, an episode left
+with no results and an error fails the drawer; because one season call stands
+for every episode of your source, a season timeout can fail a drawer in which
+other episodes had results.
 
 Play is unchanged: it makes its own call for its one episode and never joins
 the drawer's lookup. A hosted plugin limited to one instance serves one call at

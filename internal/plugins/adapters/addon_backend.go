@@ -17,6 +17,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/newznab"
+	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/plugins"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 	"github.com/braedonsaunders/ether/internal/stremio"
@@ -141,21 +142,14 @@ func (b *addonBackend) Search(ctx context.Context, req core.SearchRequest, reser
 	if req.Category != "" {
 		return b.categorySearch(ctx, mgr, rec, req, reserve)
 	}
+	if seasonReq, look, ok := b.seasonLook(ctx, rec, req); ok {
+		return b.seasonSearch(ctx, mgr, rec, req, seasonReq, look, reserve)
+	}
 	b.s.mu.RLock()
 	anime := b.s.anime
 	specials := b.s.specials
 	b.s.mu.RUnlock()
 	looks := stremio.LookupStreamList(ctx, streamManifest(rec.Manifest), req, anime, specials)
-	if core.SeasonLookupFrom(ctx) != nil && rec.Manifest.AnswersSeason() && req.Type == core.TypeEpisode &&
-		len(looks) == 1 && looks[0].Season == req.Season && (req.Episode <= 0 || looks[0].Episode == req.Episode) {
-		// Only an episode its own lookup would ask by the season's own
-		// numbering, with no other numbering to ask as well.
-		seasonReq := req
-		seasonReq.Episode = 0
-		if look, ok := stremio.LookupStreams(ctx, streamManifest(rec.Manifest), seasonReq, anime, specials); ok {
-			return b.seasonSearch(ctx, mgr, rec, req, seasonReq, look, reserve)
-		}
-	}
 	if len(looks) == 0 {
 		return nil, nil
 	}
@@ -287,6 +281,38 @@ func (b *addonBackend) AnswersSeason(ctx context.Context) bool {
 	return err == nil && rec.Enabled && rec.Manifest.AnswersSeason()
 }
 
+// ReadsSeason implements newznab.SeasonBackend.
+func (b *addonBackend) ReadsSeason(ctx context.Context, req core.SearchRequest) bool {
+	_, rec, err := b.record(ctx)
+	if err != nil || !rec.Enabled || !rec.Manifest.HasCapability(plugins.CapStreamSource) {
+		return false
+	}
+	_, _, ok := b.seasonLook(ctx, rec, req)
+	return ok
+}
+
+// seasonLook is the season lookup a search inside a console season lookup
+// reads instead of asking itself, for a plugin that answers whole seasons:
+// only the pack search, or an episode its own lookup would ask by the
+// season's own numbering with no other numbering to ask as well.
+func (b *addonBackend) seasonLook(ctx context.Context, rec plugins.Record, req core.SearchRequest) (core.SearchRequest, stremio.Lookup, bool) {
+	if core.SeasonLookupFrom(ctx) == nil || !rec.Manifest.AnswersSeason() || req.Type != core.TypeEpisode || req.Category != "" {
+		return req, stremio.Lookup{}, false
+	}
+	b.s.mu.RLock()
+	anime := b.s.anime
+	specials := b.s.specials
+	b.s.mu.RUnlock()
+	looks := stremio.LookupStreamList(ctx, streamManifest(rec.Manifest), req, anime, specials)
+	if len(looks) != 1 || looks[0].Season != req.Season || (req.Episode > 0 && looks[0].Episode != req.Episode) {
+		return req, stremio.Lookup{}, false
+	}
+	seasonReq := req
+	seasonReq.Episode = 0
+	look, ok := stremio.LookupStreams(ctx, streamManifest(rec.Manifest), seasonReq, anime, specials)
+	return seasonReq, look, ok
+}
+
 // seasonSearch answers a search inside a console season lookup for a plugin
 // that answers whole seasons: the plugin is asked once for the season (look,
 // with the season hint and no episode hint) and every search of the lookup
@@ -295,13 +321,26 @@ func (b *addonBackend) AnswersSeason(ctx context.Context) bool {
 // converted and keeps the releases that name this episode; the resolver then
 // checks them like any other result. A failed season lookup fails every
 // search of the source that reads it, but is counted once, by the search
-// that made the call; nothing falls back to asking per episode.
+// that made the call; nothing falls back to asking per episode. Only that
+// call passes the source's pause and ramp-up check (a probe after a pause
+// is the call itself); the searches that read its answer do not. Calls for
+// different seasons in one lookup take that check one after another.
 func (b *addonBackend) seasonSearch(ctx context.Context, mgr *plugins.Manager, rec plugins.Record, req, seasonReq core.SearchRequest, look stremio.Lookup, reserve func(context.Context, string) error) ([]core.Release, error) {
 	lookup := core.SeasonLookupFrom(ctx)
 	asked := false
 	answer, err := lookup.Answer(ctx, b.instance+"\x00"+look.Route(), func() (any, error) {
 		asked = true
-		return b.seasonStreams(ctx, mgr, rec, seasonReq, look, reserve)
+		done, err := lookup.Turn(ctx, b.instance)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		var streams []stremio.Stream
+		err = newznab.GuardSeasonRequest(ctx, func(ctx context.Context) (err error) {
+			streams, err = b.seasonStreams(ctx, mgr, rec, seasonReq, look, reserve)
+			return err
+		})
+		return streams, err
 	})
 	if err != nil {
 		if asked || ctx.Err() != nil {
@@ -346,6 +385,9 @@ func (b *addonBackend) seasonSearch(ctx context.Context, mgr *plugins.Manager, r
 			if file != "" {
 				if fi := releaseparse.Parse(file); len(fi.Episodes) > 0 || len(fi.AbsoluteEpisodes) > 0 || fi.FullSeason {
 					info = fi
+					// The row carries the file's episode identity,
+					// which the resolver checks, not the release name's.
+					rel.Info = withEpisodeIdentity(rel.Info, fi)
 				}
 			}
 			if !info.FullSeason && releaseparse.EpisodeMatchesRequest(info, req) {
@@ -360,12 +402,27 @@ func (b *addonBackend) seasonSearch(ctx context.Context, mgr *plugins.Manager, r
 	return out, nil
 }
 
+// withEpisodeIdentity is info with file's episode identity: its seasons and
+// air date (when it names them), episodes, absolute episodes, pack flag and
+// cour.
+func withEpisodeIdentity(info, file core.ReleaseInfo) core.ReleaseInfo {
+	if len(file.Seasons) > 0 {
+		info.Seasons = file.Seasons
+	}
+	if file.AirDate != "" {
+		info.AirDate = file.AirDate
+	}
+	info.Episodes, info.AbsoluteEpisodes = file.Episodes, file.AbsoluteEpisodes
+	info.FullSeason, info.Cour, info.CourRelative = file.FullSeason, file.Cour, file.CourRelative
+	return info
+}
+
 // reNumberingWord is a word of a parsed title that only numbers an episode.
 var reNumberingWord = regexp.MustCompile(`(?i)^(?:s?\d+(?:[ex]\d+)*|e\d+|ep|episode)$`)
 
 // seasonStreamNames reads what a season answer's stream says it plays: file
-// is the base name of its local or remote file, or of its filename hint;
-// named reports a local or remote file, whose conversion takes the
+// is the base name of its local or remote file, or of its filename hint
+// when that names a video file; named reports a local or remote file, whose conversion takes the
 // requested title.
 func seasonStreamNames(rec plugins.Record, st stremio.Stream) (named bool, file string) {
 	var eb etherStream
@@ -375,10 +432,14 @@ func seasonStreamNames(rec plugins.Record, st stremio.Stream) (named bool, file 
 	if f := strings.TrimSpace(eb.File); f != "" {
 		return true, f[strings.LastIndexAny(f, `/\`)+1:]
 	}
-	if eb.Lazy {
+	// A filename hint decides only when it names the media file itself, not
+	// an NZB, torrent or archive.
+	hint := strings.TrimSpace(st.BehaviorHints.Filename)
+	hint = hint[strings.LastIndexAny(hint, `/\`)+1:]
+	if eb.Lazy || !nzb.IsVideoExt(hint[strings.LastIndexByte(hint, '.')+1:]) {
 		return false, ""
 	}
-	return false, strings.TrimSpace(st.BehaviorHints.Filename)
+	return false, hint
 }
 
 // seasonTitleMatches reports a name naming no show (only numbers, as in

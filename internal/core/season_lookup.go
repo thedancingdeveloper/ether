@@ -17,6 +17,7 @@ type SeasonLookup struct {
 	mu      sync.Mutex
 	answers map[string]*seasonAnswer
 	derived map[string]bool
+	turns   map[string]chan struct{}
 }
 
 type seasonAnswer struct {
@@ -82,6 +83,34 @@ func (l *SeasonLookup) Answer(ctx context.Context, key string, fetch func() (any
 		}
 	}
 	return nil, ctx.Err()
+}
+
+// Turn waits until no other request of source inside this lookup runs and
+// returns the function that ends this one's turn. A source's requests in one
+// lookup run one after another, so each meets the source's pause check only
+// after the one before it settled.
+func (l *SeasonLookup) Turn(ctx context.Context, source string) (func(), error) {
+	l.mu.Lock()
+	if l.turns == nil {
+		l.turns = map[string]chan struct{}{}
+	}
+	turn := l.turns[source]
+	if turn == nil {
+		turn = make(chan struct{}, 1)
+		l.turns[source] = turn
+	}
+	l.mu.Unlock()
+	select {
+	case turn <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			// The turn and the caller's end were both ready.
+			<-turn
+			return nil, err
+		}
+		return func() { <-turn }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // NoteDerived records a release placed on an episode from a season answer

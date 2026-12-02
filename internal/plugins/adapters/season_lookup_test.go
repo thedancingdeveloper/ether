@@ -11,10 +11,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/newznab"
 	"github.com/braedonsaunders/ether/internal/plugins"
 	"github.com/braedonsaunders/ether/internal/resolver"
 )
@@ -36,6 +39,10 @@ type seasonSource struct {
 	// holds it open until closed.
 	entered chan string
 	release chan struct{}
+	// holdEpisode, when set, holds the first episode lookup instead.
+	holdEpisode, heldEpisode bool
+	// limited, when set, answers season lookups 429 with this Retry-After.
+	limited string
 }
 
 func lazyStream(id, name string) map[string]any {
@@ -51,14 +58,21 @@ func (f *seasonSource) handle(_ context.Context, req plugins.Request) (plugins.R
 	f.mu.Lock()
 	f.calls = append(f.calls, req.Path+"?season="+season+"&episode="+episode)
 	entered, release := f.entered, f.release
+	hold := f.holdEpisode && !f.heldEpisode && episode != ""
+	if hold {
+		f.heldEpisode = true
+	}
 	f.mu.Unlock()
+	if hold {
+		entered <- req.Path
+		<-release
+	}
 	if !strings.HasPrefix(req.Path, "/stream/series/") {
 		return plugins.Response{Status: 404}, nil
 	}
 	g := f.group
 	var streams []map[string]any
-	switch {
-	case episode == "" && season == "1":
+	if episode == "" {
 		if entered != nil {
 			entered <- req.Path
 		}
@@ -68,6 +82,14 @@ func (f *seasonSource) handle(_ context.Context, req plugins.Request) (plugins.R
 		if f.failErr != nil {
 			return plugins.Response{}, f.failErr
 		}
+		if f.limited != "" {
+			return plugins.Response{Status: 429, Headers: map[string]string{"Retry-After": f.limited}}, nil
+		}
+	}
+	switch {
+	case episode == "" && season == "2":
+		streams = []map[string]any{nzbStream("Boundary.Bay.S02.1080p.WEB-DL.DDP5.1.H.264-" + g)}
+	case episode == "" && season == "1":
 		streams = []map[string]any{
 			lazyStream(g+"s1e1", "Boundary.Bay.S01E01.1080p.WEB-DL.DDP5.1.H.264-"+g),
 			lazyStream(g+"s1e2e3", "Boundary.Bay.S01E02-E03.1080p.WEB-DL.DDP5.1.H.264-"+g),
@@ -338,6 +360,12 @@ func TestSeasonSourceFailedSeasonLookupIsOneCall(t *testing.T) {
 	plain := &seasonSource{group: "EPI"}
 	rec := env.installSeasonSource("community.example.seasons", "Season Source", true, flagged)
 	env.installSeasonSource("community.example.episodes", "Episode Source", false, plain)
+	var failed atomic.Int32
+	t.Cleanup(env.nzb.Subscribe(func(e newznab.Event) {
+		if e.Indexer == "Season Source" && e.Kind == "search" && !e.Success {
+			failed.Add(1)
+		}
+	}))
 
 	season, eps := seasonEpisodes()
 	out, err := env.res.SeasonReleases(ctx, season, eps, resolver.SearchOptions{})
@@ -346,6 +374,11 @@ func TestSeasonSourceFailedSeasonLookupIsOneCall(t *testing.T) {
 	}
 	if got := flagged.asked(); len(got) != 1 {
 		t.Fatalf("season source calls = %v, want the one season lookup", got)
+	}
+	// The searches that read the failed lookup are not failed searches of
+	// their own in the source's statistics.
+	if n := failed.Load(); n != 1 {
+		t.Fatalf("season source recorded %d failed searches, want 1", n)
 	}
 	for _, st := range env.sources.Stats(ctx) {
 		if st.PluginID == rec.ID && st.Searches != 1 {
@@ -427,7 +460,7 @@ func TestSeasonSourceFileDecidesTheEpisode(t *testing.T) {
 	env := newStreamTestEnv(t)
 	ctx := t.Context()
 	dir := t.TempDir()
-	for _, name := range []string{"Boundary.Bay.S01E02.mkv", "Harbour.Lights.S01E02.mkv", "Harbour.Lights.S01E03.mkv", "Boundary.Bay.S01E03.720p.mkv", "S01E03.mkv"} {
+	for _, name := range []string{"Boundary.Bay.S01E02.mkv", "Harbour.Lights.S01E02.mkv", "Harbour.Lights.S01E03.mkv", "Boundary.Bay.S01E03.720p.mkv", "S01E03.mkv", "Boundary.Bay.S01E02.WEB.mkv", "Boundary.Bay.S01E02.PCK.mkv"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("video"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -446,6 +479,18 @@ func TestSeasonSourceFileDecidesTheEpisode(t *testing.T) {
 		{"name": "Folder", "ether": map[string]any{"id": "f-bare", "file": filepath.Join(dir, "S01E03.mkv")}},
 		// A range name on a link whose file is E03.
 		{"name": "Link", "url": "https://cdn.example/bb-e03.mkv", "behaviorHints": map[string]any{"filename": "Boundary.Bay.S01E03.720p.WEB-DL.mkv"}, "ether": map[string]any{"id": "u-e03", "releaseName": "Boundary.Bay.S01E02-E03.720p.WEB-DL.DDP5.1.H.264-LNK", "size": int64(2_000_000_000)}},
+		// This show's E02 file and E02 link under an E03 release name.
+		{"name": "Folder", "ether": map[string]any{"id": "f-label", "releaseName": "Boundary.Bay.S01E03.2160p.WEB-DL.DDP5.1.H.265-LBL", "file": filepath.Join(dir, "Boundary.Bay.S01E02.WEB.mkv")}},
+		{"name": "Link", "url": "https://cdn.example/bb-e02.mkv", "behaviorHints": map[string]any{"filename": "Boundary.Bay.S01E02.1080p.WEB-DL.mkv"}, "ether": map[string]any{"id": "u-label", "releaseName": "Boundary.Bay.S01E03.1080p.WEB-DL.DDP5.1.H.264-LBL", "size": int64(2_000_000_000)}},
+		// This show's E02 file under a season pack's name.
+		{"name": "Folder", "ether": map[string]any{"id": "f-pack", "releaseName": "Boundary.Bay.S01.2160p.BluRay.REMUX.HEVC-PCK", "file": filepath.Join(dir, "Boundary.Bay.S01E02.PCK.mkv")}},
+		// E02 files in a directory named for E03, in both slash styles.
+		{"name": "Link", "url": "https://cdn.example/dir-e02.mkv", "behaviorHints": map[string]any{"filename": "Boundary.Bay.S01E03.1080p/Boundary.Bay.S01E02.1080p.WEB-DL.mkv"}, "ether": map[string]any{"id": "u-dir", "releaseName": "Boundary.Bay.S01E02.1080p.WEB-DL.DDP5.1.H.264-DIR", "size": int64(2_000_000_000)}},
+		{"name": "Link", "url": "https://cdn.example/dirw-e02.mkv", "behaviorHints": map[string]any{"filename": `Boundary.Bay.S01E03.720p\Boundary.Bay.S01E02.720p.WEB-DL.mkv`}, "ether": map[string]any{"id": "u-dirw", "releaseName": "Boundary.Bay.S01E02.720p.WEB-DL.DDP5.1.H.264-DIRW", "size": int64(2_000_000_000)}},
+		// A dated E02 release whose file names no date.
+		{"name": "Link", "url": "https://cdn.example/air-e02.mkv", "behaviorHints": map[string]any{"filename": "S01E02.mkv"}, "ether": map[string]any{"id": "u-air", "releaseName": "Boundary.Bay.S01E02.2020.03.02.1080p.WEB-DL.DDP5.1.H.264-AIR", "size": int64(2_000_000_000)}},
+		// An E03 NZB whose filename hint is not a media file.
+		{"name": "Fixture", "nzbUrl": "https://nzb.example/bb-e03.nzb", "behaviorHints": map[string]any{"filename": "Boundary.Bay.S01E02.nzb"}, "ether": map[string]any{"id": "n-e03", "releaseName": "Boundary.Bay.S01E03.1080p.WEB-DL.DDP5.1.H.264-NZB", "size": int64(2_000_000_000)}},
 	}}
 	rec := env.installSeasonSourceWith("community.example.seasons", "Season Source", true, "read", flagged)
 	if err := env.mgr.SetGrants(ctx, rec.ID, plugins.Grants{Folders: []string{dir}}); err != nil {
@@ -492,6 +537,74 @@ func TestSeasonSourceFileDecidesTheEpisode(t *testing.T) {
 	}
 	if link == "" || !slices.Equal(where[link], []int{3}) {
 		t.Fatalf("the E03 link named as a range lands on %v, want E03 only; rows %v", where[link], where)
+	}
+	// A file that names another episode than its release name lands on the
+	// file's episode, and the row carries that episode.
+	labelled := map[string]bool{}
+	for _, ep := range out.Episodes {
+		for _, cr := range ep.Releases {
+			if !strings.HasSuffix(cr.Release.Name, "-LBL") {
+				continue
+			}
+			if cr.Rejected || ep.Episode != 2 || !slices.Equal(cr.Release.Info.Episodes, []int{2}) {
+				t.Fatalf("%s (file E02, named E03) on E%02d: rejected %v, episodes %v; want an accepted E02 row", cr.Release.Name, ep.Episode, cr.Rejected, cr.Release.Info.Episodes)
+			}
+			labelled[cr.Release.Name] = true
+		}
+	}
+	if len(labelled) != 2 {
+		t.Fatalf("E02 rows from E03-named streams = %v, want the file and the link", labelled)
+	}
+	// An E02 file under a pack's name is an E02 row, not a pack.
+	var packFile string
+	for g := range where {
+		if strings.HasSuffix(g, "/Boundary.Bay.S01E02.PCK.mkv") {
+			packFile = g
+		}
+	}
+	if packFile == "" || !slices.Contains(where[packFile], 2) {
+		t.Fatalf("the E02 file under a pack name lands on %v, want E02; rows %v", where[packFile], where)
+	}
+	// A name that is not the media file does not relabel a release.
+	nzbOn := []int{}
+	for _, ep := range out.Episodes {
+		for _, cr := range ep.Releases {
+			if strings.HasSuffix(cr.Release.Name, "-NZB") && !cr.Rejected {
+				nzbOn = append(nzbOn, ep.Episode)
+			}
+		}
+	}
+	if !slices.Equal(nzbOn, []int{3}) {
+		t.Fatalf("the E03 NZB with an S01E02.nzb filename lands on %v, want E03 only", nzbOn)
+	}
+	// A file that names no air date keeps the release's.
+	var airOn []int
+	for _, ep := range out.Episodes {
+		for _, cr := range ep.Releases {
+			if strings.HasSuffix(cr.Release.Name, "-AIR") && !cr.Rejected {
+				airOn = append(airOn, ep.Episode)
+				if cr.Release.Info.AirDate != "2020-03-02" {
+					t.Fatalf("the dated E02 release with an S01E02.mkv file has air date %q, want 2020-03-02", cr.Release.Info.AirDate)
+				}
+			}
+		}
+	}
+	if !slices.Equal(airOn, []int{2}) {
+		t.Fatalf("the dated E02 release lands on %v, want E02 only", airOn)
+	}
+	// A filename hint is read by its base name, not its directory.
+	for _, suffix := range []string{"-DIR", "-DIRW"} {
+		var on []int
+		for _, ep := range out.Episodes {
+			for _, cr := range ep.Releases {
+				if strings.HasSuffix(cr.Release.Name, suffix) && !cr.Rejected {
+					on = append(on, ep.Episode)
+				}
+			}
+		}
+		if !slices.Equal(on, []int{2}) {
+			t.Fatalf("the E02 file in an E03 directory (%s) lands on %v, want E02 only", suffix, on)
+		}
 	}
 }
 
@@ -554,4 +667,334 @@ func TestSeasonSourceTimeoutReadsAsATimeout(t *testing.T) {
 	if _, err := env.debIdx.Search(t.Context(), req); err != nil || len(flagged.asked()) != 3 {
 		t.Fatalf("play after the timeout: %v, calls %v", err, flagged.asked())
 	}
+}
+
+// pausedSeasonSource installs a flagged source alone, pauses it with three
+// failed lookups, and moves the clock past the pause, so its next request
+// is the probe. It returns the search events the source records.
+func pausedSeasonSource(t *testing.T, flagged *seasonSource) (*streamTestEnv, *atomic.Int32) {
+	env := newStreamTestEnv(t)
+	env.installSeasonSource("community.example.seasons", "Season Source", true, flagged)
+	var searches atomic.Int32
+	t.Cleanup(env.nzb.Subscribe(func(e newznab.Event) {
+		if e.Kind == "search" && !e.Cached {
+			searches.Add(1)
+		}
+	}))
+	pack := core.SearchRequest{Type: core.TypeEpisode, IDs: core.IDs{IMDB: seasonShowIMDB, TMDB: 1396}, Title: "Boundary Bay", Year: 2020, Season: 1}
+	for range 4 {
+		_, _ = env.debIdx.Search(t.Context(), pack)
+	}
+	if got := flagged.asked(); len(got) != 3 {
+		t.Fatalf("calls = %v, want three failed lookups and then the pause", got)
+	}
+	env.skew.Store(int64(time.Hour))
+	searches.Store(0)
+	flagged.mu.Lock()
+	flagged.entered, flagged.release = make(chan string, 1), make(chan struct{})
+	flagged.mu.Unlock()
+	return env, &searches
+}
+
+// openDrawerOnProbe opens the drawer and holds its season lookup (the
+// probe) until every other search of the drawer has reached the source.
+func openDrawerOnProbe(t *testing.T, env *streamTestEnv, flagged *seasonSource) (*resolver.ConsoleSeasonSearch, error) {
+	season, eps := seasonEpisodes()
+	for i := range eps {
+		// The bubble's clock starts in 2000: the episodes have aired.
+		eps[i].Released = time.Now().AddDate(0, 0, i-30)
+	}
+	type result struct {
+		out *resolver.ConsoleSeasonSearch
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		out, err := env.res.SeasonReleases(t.Context(), season, eps, resolver.SearchOptions{})
+		done <- result{out, err}
+	}()
+	<-flagged.entered
+	synctest.Wait()
+	close(flagged.release)
+	r := <-done
+	return r.out, r.err
+}
+
+// After a pause the drawer's one season lookup is the source's probe. While
+// it runs, the pack search and every episode row wait for its answer rather
+// than being refused as paused, and none is held by the ramp-up after it.
+func TestSeasonSourceProbeAnswersEveryRow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		flagged := &seasonSource{group: "SEA", failErr: context.DeadlineExceeded}
+		env, searches := pausedSeasonSource(t, flagged)
+		flagged.mu.Lock()
+		flagged.failErr = nil
+		flagged.mu.Unlock()
+
+		out, err := openDrawerOnProbe(t, env, flagged)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := flagged.asked(); len(got) != 4 {
+			t.Fatalf("calls = %v, want the three failures then one season lookup", got)
+		}
+		const pack = "Boundary.Bay.S01.1080p.WEB-DL.DDP5.1.H.264-SEA"
+		want := map[int][]string{
+			1: {pack, "Boundary.Bay.S01E01.1080p.WEB-DL.DDP5.1.H.264-SEA"},
+			2: {pack, "Boundary.Bay.S01E02-E03.1080p.WEB-DL.DDP5.1.H.264-SEA", "Boundary.Bay.S01E02.2160p.WEB-DL.DDP5.1.H.265-SEA"},
+			3: {pack, "Boundary.Bay.S01E02-E03.1080p.WEB-DL.DDP5.1.H.264-SEA"},
+		}
+		rows := rowNames(out)
+		for n, names := range want {
+			slices.Sort(names)
+			if !slices.Equal(rows[n], names) {
+				t.Fatalf("E%02d releases = %q, want %q", n, rows[n], names)
+			}
+		}
+		if len(out.Packs) != 1 {
+			t.Fatalf("packs = %+v, want the season answer's pack", out.Packs)
+		}
+		if n := searches.Load(); n != 1 {
+			t.Fatalf("the drawer recorded %d searches, want the one season lookup", n)
+		}
+	})
+}
+
+// A failed probe pauses the source again and counts once; the rows waiting
+// for it read its failure.
+func TestSeasonSourceFailedProbePausesAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		flagged := &seasonSource{group: "SEA", failErr: context.DeadlineExceeded}
+		env, searches := pausedSeasonSource(t, flagged)
+
+		if _, err := openDrawerOnProbe(t, env, flagged); err == nil {
+			t.Fatal("the drawer answered without its only source")
+		}
+		if got := flagged.asked(); len(got) != 4 {
+			t.Fatalf("calls = %v, want the three failures then one season lookup", got)
+		}
+		if n := searches.Load(); n != 1 {
+			t.Fatalf("the drawer recorded %d searches, want the one failed season lookup", n)
+		}
+		req := core.SearchRequest{Type: core.TypeEpisode, IDs: core.IDs{IMDB: seasonShowIMDB, TMDB: 1396}, Title: "Boundary Bay", Year: 2020, Season: 1, Episode: 2}
+		if _, err := env.debIdx.Search(t.Context(), req); !errors.Is(err, newznab.ErrIndexerPaused) || len(flagged.asked()) != 4 {
+			t.Fatalf("search after the failed probe: %v, calls %v; want the source paused", err, flagged.asked())
+		}
+	})
+}
+
+// With the source both paused after failures and paused by a rate limit, a
+// search reading the drawer's season request reports what an episode search
+// reports: the rate limit, which is checked first.
+func TestSeasonSourceBudgetRefusalComesFirst(t *testing.T) {
+	env := newStreamTestEnv(t)
+	flagged := &seasonSource{group: "SEA", failErr: context.DeadlineExceeded}
+	env.installSeasonSource("community.example.seasons", "Season Source", true, flagged)
+	ctx := t.Context()
+	pack := core.SearchRequest{Type: core.TypeEpisode, IDs: core.IDs{IMDB: seasonShowIMDB, TMDB: 1396}, Title: "Boundary Bay", Year: 2020, Season: 1}
+	for range 3 {
+		_, _ = env.debIdx.Search(ctx, pack)
+	}
+	rep, err := env.nzb.Usage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := ""
+	for _, ix := range rep.Indexers {
+		if ix.Name == "Season Source" {
+			id = ix.ID
+		}
+	}
+	if id == "" {
+		t.Fatalf("no indexer row for the source in %+v", rep.Indexers)
+	}
+	if _, err := env.db.ExecContext(ctx, `INSERT INTO newznab_rate_limit(indexer_id, retry_at) VALUES (?,?)`, id, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	req := pack
+	req.Episode = 2
+	_, want := env.debIdx.Search(ctx, req)
+	_, got := env.debIdx.Search(core.WithSeasonLookup(ctx), req)
+	if !errors.Is(want, core.ErrBudgetExhausted) || got == nil || got.Error() != want.Error() {
+		t.Fatalf("drawer search refused with %v, an episode search with %v", got, want)
+	}
+	if n := len(flagged.asked()); n != 3 {
+		t.Fatalf("calls = %d, want only the three failures", n)
+	}
+}
+
+// A Play never joins a drawer's search on a flagged source that still asks
+// per episode, such as an episode with a second numbering.
+func TestSeasonSourcePlayDoesNotJoinADrawerEpisodeLookup(t *testing.T) {
+	env := newStreamTestEnv(t)
+	ctx := t.Context()
+	flagged := &seasonSource{group: "SEA", holdEpisode: true, entered: make(chan string, 1), release: make(chan struct{})}
+	env.installSeasonSource("community.example.seasons", "Season Source", true, flagged)
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(flagged.release) }) }
+	t.Cleanup(letGo)
+	req := core.SearchRequest{Type: core.TypeEpisode, IDs: core.IDs{IMDB: seasonShowIMDB, TMDB: 1396}, Title: "Boundary Bay", Year: 2020, Season: 1, Episode: 2, AltSeason: 2, AltEpisode: 1}
+	drawerDone := make(chan error, 1)
+	go func() {
+		_, err := env.debIdx.Search(core.WithSeasonLookup(ctx), req)
+		drawerDone <- err
+	}()
+	select {
+	case <-flagged.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the drawer's episode lookup never reached the plugin")
+	}
+	playCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := env.debIdx.Search(playCtx, req); err != nil {
+		t.Fatalf("play waited for the drawer's episode lookup: %v", err)
+	}
+	letGo()
+	if err := <-drawerDone; err != nil {
+		t.Fatal(err)
+	}
+	if got := flagged.asked(); len(got) != 4 {
+		t.Fatalf("calls = %v, want the drawer's two lookups and Play's own two", got)
+	}
+}
+
+// A drawer that asks one source for two seasons (a show whose TVDB season
+// differs adds a second pack route) after a pause: whichever request is the
+// probe, the other asks the source's check only after it settled, so the
+// probe's success answers every row and both pack lookups.
+func TestSeasonSourceTwoRoutesShareTheProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		flagged := &seasonSource{group: "SEA", failErr: context.DeadlineExceeded}
+		env, _ := pausedSeasonSource(t, flagged)
+		flagged.mu.Lock()
+		flagged.failErr = nil
+		flagged.mu.Unlock()
+
+		lookup := core.WithSeasonLookup(t.Context())
+		base := core.SearchRequest{Type: core.TypeEpisode, IDs: core.IDs{IMDB: seasonShowIMDB, TMDB: 1396}, Title: "Boundary Bay", Year: 2020, Season: 1}
+		type result struct {
+			n    int
+			rels []core.Release
+			err  error
+		}
+		done := make(chan result, 4)
+		// The drawer's pack search asks the TVDB season 2 route first: that
+		// request is the probe.
+		packReq := base
+		packReq.Episode, packReq.CourTVDBSeason, packReq.CourTVDBEpisode = 2, 2, 1
+		go func() {
+			rels, err := env.debIdx.SearchRescue(lookup, packReq)
+			done <- result{0, rels, err}
+		}()
+		<-flagged.entered
+		for n := 1; n <= 3; n++ {
+			go func() {
+				req := base
+				req.Episode = n
+				rels, err := env.debIdx.Search(lookup, req)
+				done <- result{n, rels, err}
+			}()
+		}
+		synctest.Wait()
+		close(flagged.release)
+		for range 4 {
+			r := <-done
+			if r.err != nil || len(r.rels) == 0 {
+				t.Fatalf("search %d: %d releases, %v", r.n, len(r.rels), r.err)
+			}
+			if names := releaseNames(r.rels); r.n == 0 && (!slices.Contains(names, "Boundary.Bay.S01.1080p.WEB-DL.DDP5.1.H.264-SEA") || !slices.Contains(names, "Boundary.Bay.S02.1080p.WEB-DL.DDP5.1.H.264-SEA")) {
+				t.Fatalf("pack search found %q, want both seasons' packs", names)
+			}
+		}
+		if got := flagged.asked(); len(got) != 5 {
+			t.Fatalf("calls = %v, want the three failures and one call per season route", got)
+		}
+	})
+}
+
+// A file that decides carries its whole episode identity: a cour 2 file
+// under a cour 1 release name is not rejected for the name's cour.
+func TestSeasonSourceFileCarriesItsCour(t *testing.T) {
+	env := newStreamTestEnv(t, func(o *resolver.Options) { o.AnimeCour = courTwoFrom12{} })
+	ctx := t.Context()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "S01E12.mkv"), []byte("video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flagged := &seasonSource{group: "SEA", extra: []map[string]any{
+		{"name": "Folder", "ether": map[string]any{"id": "f-cour", "releaseName": "Boundary Bay S01 Part 1 - 03 [1080p]", "file": filepath.Join(dir, "S01E12.mkv")}},
+	}}
+	rec := env.installSeasonSourceWith("community.example.seasons", "Season Source", true, "read", flagged)
+	if err := env.mgr.SetGrants(ctx, rec.ID, plugins.Grants{Folders: []string{dir}}); err != nil {
+		t.Fatal(err)
+	}
+	season, eps := seasonEpisodes()
+	ep := eps[0]
+	ep.Key, ep.Episode, ep.Title = core.EpisodeKey(1396, 1, 12), 12, "Episode 12"
+	ep.Language, ep.Genres = "ja", []string{"Animation"}
+	out, err := env.res.SeasonReleases(ctx, season, []core.Title{ep}, resolver.SearchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := rowNames(out); !slices.Contains(rows[12], "Boundary Bay S01 Part 1 - 03 [1080p]") {
+		t.Fatalf("the cour 2 E12 file under a cour 1 name is not on E12: %v", rows)
+	}
+}
+
+// courTwoFrom12 maps season 1 episode 12 onward to cour 2.
+type courTwoFrom12 struct{}
+
+func (courTwoFrom12) LookupCour(_ context.Context, req core.SearchRequest) (core.CourMapping, bool, error) {
+	if req.Season == 1 && req.Episode >= 12 {
+		return core.CourMapping{Cour: 2, Episode: req.Episode - 11}, true, nil
+	}
+	return core.CourMapping{}, false, nil
+}
+
+// When the first of two season routes is answered with a rate limit, the
+// limit is recorded before the second route asks: the second is refused
+// without a call, and the limit counts once.
+func TestSeasonSourceRateLimitBeforeTheNextRoute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		env := newStreamTestEnv(t)
+		flagged := &seasonSource{group: "SEA", limited: "3600", entered: make(chan string, 2), release: make(chan struct{})}
+		env.installSeasonSource("community.example.seasons", "Season Source", true, flagged)
+		var limited atomic.Int32
+		t.Cleanup(env.nzb.Subscribe(func(e newznab.Event) {
+			if e.Kind == "search" && e.RateLimited {
+				limited.Add(1)
+			}
+		}))
+		lookup := core.WithSeasonLookup(t.Context())
+		base := core.SearchRequest{Type: core.TypeEpisode, IDs: core.IDs{IMDB: seasonShowIMDB, TMDB: 1396}, Title: "Boundary Bay", Year: 2020}
+		second := make(chan error, 1)
+		go func() {
+			req := base
+			req.Season = 2
+			_, err := env.debIdx.Search(lookup, req)
+			second <- err
+		}()
+		<-flagged.entered
+		first := make(chan error, 1)
+		go func() {
+			req := base
+			req.Season, req.Episode = 1, 2
+			_, err := env.debIdx.Search(lookup, req)
+			first <- err
+		}()
+		synctest.Wait()
+		close(flagged.release)
+		if err := <-second; !errors.Is(err, core.ErrBudgetExhausted) {
+			t.Fatalf("the rate-limited route: %v", err)
+		}
+		if err := <-first; !errors.Is(err, core.ErrBudgetExhausted) {
+			t.Fatalf("the route asked after the rate limit: %v, want refused as rate-limited", err)
+		}
+		if got := flagged.asked(); len(got) != 1 {
+			t.Fatalf("calls = %v, want the one rate-limited season lookup", got)
+		}
+		if n := limited.Load(); n != 1 {
+			t.Fatalf("recorded %d rate-limited searches, want 1", n)
+		}
+	})
 }
