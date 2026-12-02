@@ -223,10 +223,6 @@ type App struct {
 	// clusterFatal receives the error that ended this node's cluster
 	// membership (a duplicate node identity); nil on a standalone server.
 	clusterFatal chan error
-
-	// pinUpkeepNotBefore holds back preferred pin upkeep after a failed
-	// save (pin_upkeep.go).
-	pinUpkeepNotBefore atomic.Int64
 	// dbAvail is this node's view of shared-database reachability: the
 	// heartbeat and the outboxes that hold progress, resume and play
 	// records through an outage report to it. Nil on a standalone server.

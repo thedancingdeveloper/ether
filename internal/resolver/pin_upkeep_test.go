@@ -16,6 +16,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/events"
+	"github.com/braedonsaunders/ether/internal/store"
 )
 
 const (
@@ -203,5 +204,71 @@ func TestPinUpkeepMissingChangesNothingElse(t *testing.T) {
 	}
 	if after := rec.Events(); len(after) != before {
 		t.Fatalf("events published: %+v", after[before:])
+	}
+}
+
+// One upkeep pass may start a day, counted from the last one that started.
+func TestClaimPinUpkeepOncePerDay(t *testing.T) {
+	ctx := context.Background()
+	svc := upkeepCfgService(t, true, Options{})
+	at := time.Unix(1_800_000_000, 0)
+	for _, tc := range []struct {
+		at   time.Time
+		want bool
+	}{
+		{at, true},
+		{at.Add(23 * time.Hour), false},
+		{at.Add(24 * time.Hour), true},
+		{at.Add(47 * time.Hour), false},
+	} {
+		if got, err := svc.ClaimPinUpkeep(ctx, tc.at, 24*time.Hour); err != nil || got != tc.want {
+			t.Fatalf("claim at %v: %v %v, want %v", tc.at.Sub(at), got, err, tc.want)
+		}
+	}
+}
+
+// Claims compare full time, not whole seconds: a claim at .900 holds until
+// the same instant a day later.
+func TestClaimPinUpkeepKeepsSubSeconds(t *testing.T) {
+	ctx := context.Background()
+	svc := upkeepCfgService(t, true, Options{})
+	at := time.Unix(1_800_000_000, 900_000_000)
+	for _, tc := range []struct {
+		at   time.Time
+		want bool
+	}{
+		{at, true},
+		{at.Add(24*time.Hour - 700*time.Millisecond), false},
+		{at.Add(24*time.Hour - time.Nanosecond), false},
+		{at.Add(24 * time.Hour), true},
+	} {
+		if got, err := svc.ClaimPinUpkeep(ctx, tc.at, 24*time.Hour); err != nil || got != tc.want {
+			t.Fatalf("claim at %v: %v %v, want %v", tc.at.Sub(at), got, err, tc.want)
+		}
+	}
+}
+
+// Upgrading from a build without the attempt record counts the last
+// completed pass as the last attempt.
+func TestClaimPinUpkeepAfterUpgradeCountsTheLastPass(t *testing.T) {
+	ctx := context.Background()
+	svc := upkeepCfgService(t, true, Options{})
+	at := time.Unix(1_800_000_000, 900_000_000)
+	if err := svc.SavePinUpkeep(ctx, at, map[string]PinUpkeep{upkeepA: UpkeepReady}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.db.ExecContext(ctx, `DROP TABLE resolver_pin_upkeep_attempt; DELETE FROM schema_migrations WHERE component = 'resolver' AND version = 14`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Migrate(ctx, svc.db); err != nil {
+		t.Fatal(err)
+	}
+	for _, later := range []time.Duration{time.Hour, 24*time.Hour - 500*time.Millisecond} {
+		if got, err := svc.ClaimPinUpkeep(ctx, at.Add(later), 24*time.Hour); err != nil || got {
+			t.Fatalf("claim %v after the last pass: %v %v, want refused", later, got, err)
+		}
+	}
+	if got, err := svc.ClaimPinUpkeep(ctx, at.Add(24*time.Hour+100*time.Millisecond), 24*time.Hour); err != nil || !got {
+		t.Fatalf("claim a day after the last pass: %v %v, want claimed", got, err)
 	}
 }

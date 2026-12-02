@@ -195,8 +195,9 @@ var tierUntouchedTables = []string{
 	"flows_", "events_outbox",
 	// A viewer's remembered version choice is re-made if the title returns.
 	"resolver_viewer_choices",
-	// Preferred pins upkeep results are keyed by torrent hash, not title.
-	"resolver_pin_upkeep",
+	// Preferred pins upkeep results are keyed by torrent hash, not title,
+	// and its attempt record holds only a time.
+	"resolver_pin_upkeep", "resolver_pin_upkeep_attempt",
 	// The catalogue (the job's own tables, and its caches).
 	"catalog_",
 	// Startup upgrade markers (credential conversion progress).

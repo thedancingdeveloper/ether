@@ -32,6 +32,7 @@ type upkeepRD struct {
 	mu       sync.Mutex
 	requests []string // "<key>@<offset>/<limit>"
 	onPage   func(key string, offset int)
+	onServe  func(*http.Request) // runs before a page is written
 }
 
 func (f *upkeepRD) start() string {
@@ -46,10 +47,13 @@ func (f *upkeepRD) start() string {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		f.mu.Lock()
 		f.requests = append(f.requests, fmt.Sprintf("%s@%d/%d", key, offset, limit))
-		n, onPage := f.sizes[key], f.onPage
+		n, onPage, onServe := f.sizes[key], f.onPage, f.onServe
 		f.mu.Unlock()
 		if onPage != nil {
 			onPage(key, offset)
+		}
+		if onServe != nil {
+			onServe(r)
 		}
 		w.Header().Set("X-Total-Count", strconv.Itoa(n))
 		var rows []map[string]string
@@ -82,7 +86,7 @@ type upkeepFixture struct {
 	busy      atomic.Bool
 	revision  atomic.Uint64
 	epoch     atomic.Int64
-	notBefore atomic.Int64
+	attempted time.Time // the shared record of the last started pass
 	pinList   []resolver.Pin
 	mu        sync.Mutex
 	saved     []map[string]resolver.PinUpkeep
@@ -130,7 +134,17 @@ func (f *upkeepFixture) pass() pinUpkeep {
 			defer f.mu.Unlock()
 			return f.savedAt, nil
 		},
-		held: f.svc.HeldTorrents,
+		claim: func(_ context.Context, at time.Time) (bool, error) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if !f.attempted.IsZero() && at.Sub(f.attempted) < pinUpkeepEvery {
+				return false, nil
+			}
+			f.attempted = at
+			return true, nil
+		},
+		held:  f.svc.HeldTorrents,
+		watch: 10 * time.Millisecond,
 		save: func(_ context.Context, at time.Time, held map[string]resolver.PinUpkeep, valid func() error) error {
 			if f.beforeVal != nil {
 				f.beforeVal()
@@ -151,7 +165,6 @@ func (f *upkeepFixture) pass() pinUpkeep {
 			}
 			return nil
 		},
-		notBefore: &f.notBefore,
 	}
 }
 
@@ -261,28 +274,11 @@ func TestPinUpkeepPassDiscardedByALateChange(t *testing.T) {
 	// A settings change, or leadership lost, between the check before the
 	// save and its commit.
 	for _, change := range []func(){func() { f.revision.Add(1) }, func() { f.epoch.Add(1) }} {
+		f.now = f.now.Add(pinUpkeepEvery)
 		f.beforeVal = change
 		if err := f.pass().pass(context.Background()); !errors.Is(err, errPinUpkeepStopped) || len(f.saves()) != 0 {
 			t.Fatalf("late change: err=%v saves=%v", err, f.saves())
 		}
-	}
-}
-
-// A failed save holds back the next full read for an hour.
-func TestPinUpkeepPassWaitsAfterAFailedSave(t *testing.T) {
-	f := newUpkeepFixture(t, map[string]int{"key-a": 3})
-	f.saveErr = errors.New("database is locked")
-	if err := f.pass().pass(context.Background()); err == nil {
-		t.Fatal("save did not fail")
-	}
-	f.saveErr = nil
-	f.now = f.now.Add(pinUpkeepTick)
-	if err := f.pass().pass(context.Background()); err != nil || len(f.rd.seen()) != 1 {
-		t.Fatalf("pass ten minutes after a failed save: err=%v requests=%v", err, f.rd.seen())
-	}
-	f.now = f.now.Add(pinUpkeepRetry)
-	if err := f.pass().pass(context.Background()); err != nil || len(f.saves()) != 1 || len(f.rd.seen()) != 2 {
-		t.Fatalf("pass an hour later: err=%v saves=%v requests=%v", err, f.saves(), f.rd.seen())
 	}
 }
 
@@ -303,27 +299,109 @@ func TestPinUpkeepPassClearsWhenNoPinsAreLeft(t *testing.T) {
 	}
 }
 
-type fakeSessions struct {
-	local, remote []*core.PlaySession
-	err           error
+// Playback starting while a list page is being read cancels that request
+// rather than letting it finish, and the pass saves nothing.
+func TestPinUpkeepCancelsTheReadWhenPlaybackStarts(t *testing.T) {
+	f := newUpkeepFixture(t, map[string]int{"key-a": 3})
+	cancelled := make(chan bool, 1)
+	f.rd.mu.Lock()
+	f.rd.onServe = func(r *http.Request) {
+		f.busy.Store(true)
+		select {
+		case <-r.Context().Done():
+			cancelled <- true
+		case <-time.After(3 * time.Second):
+			cancelled <- false
+		}
+	}
+	f.rd.mu.Unlock()
+	err := f.pass().pass(context.Background())
+	if !<-cancelled {
+		t.Fatal("the page request ran on after playback started")
+	}
+	if err == nil || len(f.saves()) != 0 {
+		t.Fatalf("err=%v saves=%v, want a stopped pass that saves nothing", err, f.saves())
+	}
 }
 
-func (f fakeSessions) Sessions() []*core.PlaySession { return f.local }
-func (f fakeSessions) ReadRemoteSessions(context.Context) ([]*core.PlaySession, error) {
-	return f.remote, f.err
+// Playback seen at any moment of the read discards the pass, even when the
+// read itself finished and playback ended before the save.
+func TestPinUpkeepDiscardsAPassThatSawPlayback(t *testing.T) {
+	f := newUpkeepFixture(t, map[string]int{"key-a": 3})
+	u := f.pass()
+	u.held = func(ctx context.Context, hashes []string) (map[string]string, error) {
+		f.busy.Store(true)
+		select {
+		case <-ctx.Done():
+		case <-time.After(3 * time.Second):
+		}
+		f.busy.Store(false)
+		return map[string]string{upkeepHash(1): debrid.HeldMissing}, nil
+	}
+	if err := u.pass(context.Background()); err == nil || len(f.saves()) != 0 {
+		t.Fatalf("err=%v saves=%v, want a discarded pass", err, f.saves())
+	}
 }
 
-func TestPinUpkeepBusyWhenRemoteSessionsCannotBeRead(t *testing.T) {
-	ctx := context.Background()
-	one := []*core.PlaySession{{ID: "s"}}
+// Once a day counts reads that were started, not passes that were saved: a
+// pass that playback interrupted, whose save failed or whose leader changed
+// holds back the next read for a day, also on a new leader.
+func TestPinUpkeepCountsAttemptsNotSaves(t *testing.T) {
 	for _, tc := range []struct {
-		m    fakeSessions
+		name  string
+		start func(f *upkeepFixture)
+		after func(f *upkeepFixture)
+	}{
+		{"interrupted by playback", func(f *upkeepFixture) {
+			f.rd.setOnPage(func(string, int) { f.busy.Store(true) })
+		}, func(f *upkeepFixture) { f.busy.Store(false) }},
+		{"save failed", func(f *upkeepFixture) {
+			f.saveErr = errors.New("database is locked")
+		}, func(f *upkeepFixture) { f.saveErr = nil }},
+		{"leader changed", func(f *upkeepFixture) {
+			f.rd.setOnPage(func(string, int) { f.epoch.Store(0) })
+		}, func(f *upkeepFixture) { f.epoch.Store(2) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newUpkeepFixture(t, map[string]int{"key-a": 5001})
+			tc.start(f)
+			if err := f.pass().pass(context.Background()); err == nil || len(f.rd.seen()) == 0 {
+				t.Fatalf("first pass: err=%v requests=%v", err, f.rd.seen())
+			}
+			f.rd.setOnPage(nil)
+			tc.after(f)
+			read := len(f.rd.seen())
+			start := f.now
+			for _, later := range []time.Duration{pinUpkeepTick, 2 * time.Hour, pinUpkeepEvery - time.Minute} {
+				f.now = start.Add(later)
+				if err := f.pass().pass(context.Background()); err != nil || len(f.rd.seen()) != read || len(f.saves()) != 0 {
+					t.Fatalf("pass %v later: err=%v requests=%v saves=%v", later, err, f.rd.seen(), f.saves())
+				}
+			}
+			f.now = start.Add(pinUpkeepEvery)
+			if err := f.pass().pass(context.Background()); err != nil || len(f.rd.seen()) == read || len(f.saves()) != 1 {
+				t.Fatalf("pass a day later: err=%v requests=%v saves=%v", err, f.rd.seen(), f.saves())
+			}
+		})
+	}
+}
+
+type fakeAdmission struct {
+	on  bool
+	err error
+}
+
+func (f fakeAdmission) Admitted(context.Context) (bool, error) { return f.on, f.err }
+
+func TestPinUpkeepBusyWhenAdmissionsCannotBeRead(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		m    fakeAdmission
 		busy bool
 	}{
-		{fakeSessions{}, false},
-		{fakeSessions{local: one}, true},
-		{fakeSessions{remote: one}, true},
-		{fakeSessions{err: errors.New("database unavailable")}, true},
+		{fakeAdmission{}, false},
+		{fakeAdmission{on: true}, true},
+		{fakeAdmission{err: errors.New("database unavailable")}, true},
 	} {
 		if got := playbackBusy(ctx, tc.m); got != tc.busy {
 			t.Errorf("%+v: busy = %v, want %v", tc.m, got, tc.busy)

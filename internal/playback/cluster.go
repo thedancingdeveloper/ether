@@ -489,18 +489,10 @@ func (r *registry) admit(ctx context.Context, user *core.User, id identity, clai
 // units (which replace their programme sources), oldest first, each tagged
 // with its node.
 func (r *registry) remoteSessions(ctx context.Context) []*core.PlaySession {
-	out, err := r.readRemoteSessions(ctx)
-	if err != nil {
-		r.warn("read other nodes' sessions", err)
-	}
-	return out
-}
-
-// readRemoteSessions is remoteSessions with the read error.
-func (r *registry) readRemoteSessions(ctx context.Context) ([]*core.PlaySession, error) {
 	rows, err := r.remoteRows(ctx, r.db, r.liveNodes(ctx), true)
 	if err != nil {
-		return nil, err
+		r.warn("read other nodes' sessions", err)
+		return nil
 	}
 	groups := map[string]bool{}
 	for _, u := range rows {
@@ -526,7 +518,7 @@ func (r *registry) readRemoteSessions(ctx context.Context) ([]*core.PlaySession,
 		}
 		return out[i].ID < out[j].ID
 	})
-	return out, nil
+	return out
 }
 
 // RemoteSessions returns the sessions other cluster nodes are serving, as
@@ -539,12 +531,31 @@ func (m *Manager) RemoteSessions(ctx context.Context) []*core.PlaySession {
 	return m.reg.remoteSessions(ctx)
 }
 
-// ReadRemoteSessions is RemoteSessions with the error when the other nodes'
-// sessions could not be read, so a caller that must not run during
-// playback can treat that as busy.
-func (m *Manager) ReadRemoteSessions(ctx context.Context) ([]*core.PlaySession, error) {
-	if m.reg == nil {
-		return nil, nil
+// admitted reports whether another live node holds an admitted viewing unit
+// of any kind (a session, a Prepare still resolving or a live TV channel).
+func (r *registry) admitted(ctx context.Context) (bool, error) {
+	rows, err := r.remoteRows(ctx, r.db, r.liveNodes(ctx), false)
+	return len(rows) > 0, err
+}
+
+// Admitted reports whether playback holds an admission on this node or, in
+// a cluster, on another live node, as the stream limits count it: sessions,
+// Prepares still resolving and live TV channels reserved through
+// BeginChannel or JoinChannel. It errs when the other nodes' units could not
+// be read.
+func (m *Manager) Admitted(ctx context.Context) (bool, error) {
+	m.mu.Lock()
+	local := len(m.reservations) > 0 || len(m.externalGroups) > 0
+	now := m.now()
+	for _, s := range m.sessions {
+		if local {
+			break
+		}
+		local = m.sessionCountsForLimit(s, now)
 	}
-	return m.reg.readRemoteSessions(ctx)
+	m.mu.Unlock()
+	if local || m.reg == nil {
+		return local, nil
+	}
+	return m.reg.admitted(ctx)
 }

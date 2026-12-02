@@ -23,6 +23,15 @@ CREATE TABLE resolver_pin_upkeep (
   status TEXT NOT NULL,
   checked_at INTEGER NOT NULL
 );`)
+	// attempted_at is unix nanoseconds. It starts from the last pass an
+	// earlier build completed, rounded up to the next second.
+	store.Register("resolver", 14, `
+CREATE TABLE resolver_pin_upkeep_attempt (
+  id INTEGER PRIMARY KEY,
+  attempted_at INTEGER NOT NULL
+);
+INSERT INTO resolver_pin_upkeep_attempt(id, attempted_at)
+SELECT 1, (MAX(checked_at) + 1) * 1000000000 FROM resolver_pin_upkeep HAVING MAX(checked_at) IS NOT NULL;`)
 }
 
 // PinUpkeep is what the last upkeep pass found for a preferred pin's torrent.
@@ -56,6 +65,22 @@ func (s *Service) LastPinUpkeep(ctx context.Context) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return time.Unix(at.Int64, 0), nil
+}
+
+// ClaimPinUpkeep records an upkeep pass started at at, unless one started
+// less than every before, and reports whether it did. The record is in the
+// shared database, in nanoseconds, and one statement decides, so a pass
+// that was stopped, failed to save or lost its leader still holds back
+// every node for the whole day.
+func (s *Service) ClaimPinUpkeep(ctx context.Context, at time.Time, every time.Duration) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO resolver_pin_upkeep_attempt(id, attempted_at) VALUES (1, ?)
+ON CONFLICT(id) DO UPDATE SET attempted_at=excluded.attempted_at WHERE resolver_pin_upkeep_attempt.attempted_at<=?`,
+		at.UnixNano(), at.Add(-every).UnixNano())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // SavePinUpkeep replaces the stored results with those of one completed

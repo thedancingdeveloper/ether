@@ -23,6 +23,9 @@ type rdListReply struct {
 	total      string
 	retryAfter string
 	ids        []string
+	null       bool              // a body of null instead of an array
+	hashes     map[string]string // a row's hash by id, instead of hash-<id>
+	moreTotals []string          // further X-Total-Count values
 }
 
 // rdListServer is a fake Real-Debrid that answers GET /torrents from page
@@ -55,6 +58,9 @@ func (f *rdListServer) start() *realDebrid {
 		if pg.total != "" {
 			w.Header().Set("X-Total-Count", pg.total)
 		}
+		for _, v := range pg.moreTotals {
+			w.Header().Add("X-Total-Count", v)
+		}
 		if pg.status == 0 {
 			pg.status = http.StatusOK
 		}
@@ -65,9 +71,17 @@ func (f *rdListServer) start() *realDebrid {
 			w.WriteHeader(pg.status)
 			return
 		}
+		if pg.null {
+			_, _ = w.Write([]byte("null"))
+			return
+		}
 		rows := make([]map[string]string, len(pg.ids))
 		for i, id := range pg.ids {
-			rows[i] = map[string]string{"id": id, "hash": "hash-" + id, "status": "downloaded", "filename": "x"}
+			hash, ok := pg.hashes[id]
+			if !ok {
+				hash = "hash-" + id
+			}
+			rows[i] = map[string]string{"id": id, "hash": hash, "status": "downloaded", "filename": "x"}
 		}
 		_ = json.NewEncoder(w).Encode(rows)
 	}))
@@ -244,6 +258,34 @@ func TestRealDebridListAllRejectsADuplicateAcrossPages(t *testing.T) {
 	}
 }
 
+// The row two pages share, and the first row read again at the end, must be
+// the same torrent: the same id with the same hash.
+func TestRealDebridListAllBoundaryRowsMustMatch(t *testing.T) {
+	list := rdIDs(0, 5001)
+	for _, tc := range []struct {
+		name   string
+		call   int
+		hashes map[string]string
+	}{
+		{"the overlap row has another hash", 1, map[string]string{"T4999": "hash-other"}},
+		{"the first row read again has no hash", 2, map[string]string{"T0": ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &rdListServer{t: t, page: func(call, offset, limit int) rdListReply {
+				pg := rdServe(list, offset, limit)
+				if call == tc.call {
+					pg.hashes = tc.hashes
+				}
+				return pg
+			}}
+			items, err := f.start().listAll(context.Background())
+			if !errors.Is(err, ErrListIncomplete) || items != nil {
+				t.Fatalf("items=%d err=%v, want could not be read", len(items), err)
+			}
+		})
+	}
+}
+
 func TestRealDebridListAllCountProblems(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -273,6 +315,21 @@ func TestRealDebridListAllCountProblems(t *testing.T) {
 		}, 1},
 		{"count without rows", func(int, int, int) rdListReply {
 			return rdListReply{total: "3", status: http.StatusNoContent}
+		}, 1},
+		{"a repeated row beside the counted one", func(int, int, int) rdListReply {
+			return rdListReply{total: "1", ids: []string{"T0", "T0"}}
+		}, 1},
+		{"a row without an id beside the counted one", func(int, int, int) rdListReply {
+			return rdListReply{total: "1", ids: []string{"T0", ""}}
+		}, 1},
+		{"a counted row whose id is only spaces", func(int, int, int) rdListReply {
+			return rdListReply{total: "2", ids: []string{"T0", "  "}}
+		}, 1},
+		{"a null body with a count of 0", func(int, int, int) rdListReply {
+			return rdListReply{total: "0", null: true}
+		}, 1},
+		{"two counts in one reply", func(int, int, int) rdListReply {
+			return rdListReply{total: "3", moreTotals: []string{"3"}, ids: rdIDs(0, 3)}
 		}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -982,13 +982,14 @@ log says what changed.
   with another provider enabled, or an enabled account that cannot be used, a
   pin shows Ready or Unknown. A list that changes or does not add up while it
   is read counts as not read for that day. Usenet and strict pins are not
-  checked. The check runs on the cluster leader at most once a day, only while
-  nothing plays on any node, and stops before its next request when playback
-  starts, this setting or any other setting changes, or the leader changes; a
-  stopped check saves nothing and runs again later. It reads only each
-  account's torrent list, a page of 5,000 at a time through the account's usual
-  request pacing, so a rate limit pauses that account as any other request
-  would. It never adds or removes a torrent, never blocks a release, and
+  checked. The check starts on the cluster leader at most once a day, and a
+  check that is stopped or cannot be saved still counts for that day. It runs
+  only while nothing plays on any node, live TV included, and stops at once,
+  cancelling a request in progress, when playback starts, this setting or any
+  other setting changes, or the leader changes; a stopped check saves nothing.
+  It reads only each account's torrent list, a page of 5,000 at a time through
+  the account's usual request pacing, so a rate limit pauses that account as
+  any other request would. It never adds or removes a torrent, never blocks a release, and
   leaves the pin and its last status as they are; Auto still tries a Missing
   pin first.
 
