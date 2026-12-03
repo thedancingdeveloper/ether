@@ -440,3 +440,215 @@ func TestImportFromArrStructuredLoggingNoSecretLeak(t *testing.T) {
 		t.Fatalf("API key leaked into structured logs: %s", out)
 	}
 }
+
+func TestImportFromRadarrSkipsReadyRecentlyFailedAndUnreleased(t *testing.T) {
+	const secretKey = "radarr-key"
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	st := newArrTestStore(t, &now)
+
+	var available atomic.Bool
+	available.Store(false)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v3/movie" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"id": 1, "title": "Already Ready", "year": 2020, "tmdbId": 1001, "monitored": true, "isAvailable": true},
+			{"id": 2, "title": "Recently Failed", "year": 2021, "tmdbId": 1002, "monitored": true, "isAvailable": true},
+			{"id": 3, "title": "Decayed Release", "year": 2022, "tmdbId": 1003, "monitored": true, "isAvailable": true},
+			{"id": 4, "title": "Not Available Yet", "year": 2026, "tmdbId": 1004, "monitored": true, "isAvailable": available.Load()},
+			{"id": 5, "title": "Announced Only", "year": 2026, "tmdbId": 1005, "monitored": true, "status": "announced"},
+			{"id": 6, "title": "Future Digital", "year": 2026, "tmdbId": 1006, "monitored": true, "digitalRelease": "2027-02-01T00:00:00Z"},
+		})
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	readyKey := int64(core.MovieKey(1001))
+	failedKey := int64(core.MovieKey(1002))
+	decayedKey := int64(core.MovieKey(1003))
+	unavailKey := int64(core.MovieKey(1004))
+
+	// Movie 1001 already has a ready release stored under the worker's default profile,
+	// while the Arr sync request uses an empty QualityProfile ("").
+	if _, err := st.UpsertValidatedRelease(ctx, ValidatedRelease{
+		CatalogKey:     readyKey,
+		ReleaseID:      "rel-ready",
+		ReleaseTitle:   "Already.Ready.2020.2160p",
+		Indexer:        "idx",
+		QualityProfile: "4k-hdr",
+		NZBBlobKey:     "blob:ready",
+		Status:         ReleaseReady,
+	}); err != nil {
+		t.Fatalf("upsert ready release: %v", err)
+	}
+
+	// Movie 1002 failed an initial validation job 1 hour ago.
+	job, _, err := st.Enqueue(ctx, failedKey, 0, 0, ReasonInitial, 0)
+	if err != nil {
+		t.Fatalf("enqueue failed movie: %v", err)
+	}
+	if _, err := st.ClaimNext(ctx); err != nil {
+		t.Fatalf("claim failed movie: %v", err)
+	}
+	if err := st.Fail(ctx, job.ID, "no releases found", 0, 1); err != nil {
+		t.Fatalf("fail movie job: %v", err)
+	}
+
+	// Movie 1003 has a decayed release and should be re-queued.
+	if _, err := st.UpsertValidatedRelease(ctx, ValidatedRelease{
+		CatalogKey:     decayedKey,
+		ReleaseID:      "rel-decayed",
+		ReleaseTitle:   "Decayed.Release.2022.1080p",
+		Indexer:        "idx",
+		QualityProfile: "4k-hdr",
+		NZBBlobKey:     "blob:decayed",
+		Status:         ReleaseDecayed,
+	}); err != nil {
+		t.Fatalf("upsert decayed release: %v", err)
+	}
+
+	now = now.Add(time.Hour)
+	req := ArrImportRequest{
+		Type:        ArrTypeRadarr,
+		URL:         srv.URL,
+		APIKey:      secretKey,
+		QueueSearch: true,
+	}
+	opts := ArrImportOptions{HTTPClient: srv.Client()}
+
+	res, err := ImportFromArr(ctx, st, req, opts)
+	if err != nil {
+		t.Fatalf("import radarr: %v", err)
+	}
+	// All 6 monitored movies are imported into library_monitors,
+	// but only movie 1003 (decayed) should be enqueued.
+	if res.Imported != 6 || res.Queued != 1 {
+		t.Fatalf("first sync: imported=%d queued=%d, want imported=6 queued=1", res.Imported, res.Queued)
+	}
+	if _, err := st.GetMonitor(ctx, unavailKey); err != nil {
+		t.Fatalf("unreleased movie should still be monitored: %v", err)
+	}
+	queued, err := st.ListQueue(ctx, QueueQueued)
+	if err != nil || len(queued) != 1 || queued[0].CatalogKey != decayedKey {
+		t.Fatalf("unexpected queued jobs: %+v err=%v", queued, err)
+	}
+
+	// Mark movie 1004 available and advance clock past the 24h failure cooldown.
+	// Movie 1001 (ready) must still be skipped; 1002 (cooldown expired) and 1004 (now available) should enqueue.
+	available.Store(true)
+	now = now.Add(25 * time.Hour)
+	res2, err := ImportFromArr(ctx, st, req, opts)
+	if err != nil {
+		t.Fatalf("second import radarr: %v", err)
+	}
+	if res2.Queued != 2 {
+		t.Fatalf("second sync: queued=%d, want 2 (1002 after cooldown + 1004 now available)", res2.Queued)
+	}
+	allQueued, err := st.ListQueue(ctx, QueueQueued)
+	if err != nil {
+		t.Fatalf("list queued: %v", err)
+	}
+	for _, q := range allQueued {
+		if q.CatalogKey == readyKey {
+			t.Fatalf("already-ready movie was unexpectedly queued: %+v", q)
+		}
+	}
+}
+
+func TestImportFromSonarrSkipsReadyRecentlyFailedAndUnaired(t *testing.T) {
+	const secretKey = "sonarr-key"
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	st := newArrTestStore(t, &now)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v3/series":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"id": 10, "title": "Test Show", "year": 2026, "tmdbId": 2001, "tvdbId": 3001, "monitored": true,
+					"seasons": []map[string]any{{"seasonNumber": 1, "monitored": true}},
+				},
+			})
+		case "/api/v3/episode":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"id": 1, "seriesId": 10, "seasonNumber": 1, "episodeNumber": 1, "airDateUtc": "2026-11-01T00:00:00Z", "monitored": true},
+				{"id": 2, "seriesId": 10, "seasonNumber": 1, "episodeNumber": 2, "airDateUtc": "2026-11-08T00:00:00Z", "monitored": true},
+				{"id": 3, "seriesId": 10, "seasonNumber": 1, "episodeNumber": 3, "airDateUtc": "2026-11-15T00:00:00Z", "monitored": true},
+				{"id": 4, "seriesId": 10, "seasonNumber": 1, "episodeNumber": 4, "airDateUtc": "2026-12-10T00:00:00Z", "monitored": true},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	showKey := int64(core.ShowKey(2001))
+
+	// S01E01 already has a ready release.
+	if _, err := st.UpsertValidatedRelease(ctx, ValidatedRelease{
+		CatalogKey:     showKey,
+		Season:         1,
+		Episode:        1,
+		ReleaseID:      "ep1-ready",
+		ReleaseTitle:   "Test.Show.S01E01.1080p",
+		Indexer:        "idx",
+		QualityProfile: "hd-1080p",
+		NZBBlobKey:     "blob:ep1",
+		Status:         ReleaseReady,
+	}); err != nil {
+		t.Fatalf("upsert ready episode: %v", err)
+	}
+
+	// S01E02 failed an initial validation job 1 hour ago.
+	job, _, err := st.Enqueue(ctx, showKey, 1, 2, ReasonInitial, 0)
+	if err != nil {
+		t.Fatalf("enqueue ep2: %v", err)
+	}
+	if _, err := st.ClaimNext(ctx); err != nil {
+		t.Fatalf("claim ep2: %v", err)
+	}
+	if err := st.Fail(ctx, job.ID, "no eligible candidates after ranking", 0, 1); err != nil {
+		t.Fatalf("fail ep2: %v", err)
+	}
+
+	now = now.Add(time.Hour)
+	req := ArrImportRequest{
+		Type:           ArrTypeSonarr,
+		URL:            srv.URL,
+		APIKey:         secretKey,
+		QualityProfile: "hd-1080p",
+		QueueSearch:    true,
+	}
+	opts := ArrImportOptions{HTTPClient: srv.Client()}
+
+	// First sync: only S01E03 (aired, not ready, not recently failed) should be queued.
+	// S01E04 is unaired (2026-12-10) so it is monitored but not queued yet.
+	res, err := ImportFromArr(ctx, st, req, opts)
+	if err != nil {
+		t.Fatalf("first import sonarr: %v", err)
+	}
+	if res.EpisodesImported != 4 || res.EpisodesMonitored != 4 || res.Queued != 1 {
+		t.Fatalf("first sync: %+v, want EpisodesImported=4 EpisodesMonitored=4 Queued=1", res)
+	}
+	queued, err := st.ListQueue(ctx, QueueQueued)
+	if err != nil || len(queued) != 1 || queued[0].Season != 1 || queued[0].Episode != 3 {
+		t.Fatalf("unexpected queued episodes: %+v err=%v", queued, err)
+	}
+
+	// Advance clock past S01E04's air date (and past the 24h failure cooldown on S01E02).
+	// S01E01 (ready) and S01E03 (still queued) must NOT be re-queued; S01E02 and S01E04 should enqueue.
+	now = time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	res2, err := ImportFromArr(ctx, st, req, opts)
+	if err != nil {
+		t.Fatalf("second import sonarr: %v", err)
+	}
+	if res2.Queued != 2 {
+		t.Fatalf("second sync: queued=%d, want 2 (S01E02 after cooldown + S01E04 now aired)", res2.Queued)
+	}
+}

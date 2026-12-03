@@ -346,6 +346,41 @@ func (s *Store) ReadyRelease(ctx context.Context, catalogKey int64, season, epis
 	return v, nil
 }
 
+// HasReadyRelease reports whether a ready validated_releases row already exists
+// for the target slot. When profile is empty, any ready quality profile matches
+// (since Arr sync sources without an explicit profile defer to the worker's
+// default quality profile at validation time).
+func (s *Store) HasReadyRelease(ctx context.Context, catalogKey int64, season, episode int, profile string) (bool, error) {
+	var one int
+	var err error
+	if profile != "" {
+		err = s.db.QueryRowContext(ctx,
+			`SELECT 1 FROM validated_releases WHERE catalog_key=? AND season=? AND episode=? AND quality_profile=? AND status=? LIMIT 1`,
+			catalogKey, season, episode, profile, ReleaseReady).Scan(&one)
+	} else {
+		err = s.db.QueryRowContext(ctx,
+			`SELECT 1 FROM validated_releases WHERE catalog_key=? AND season=? AND episode=? AND status=? LIMIT 1`,
+			catalogKey, season, episode, ReleaseReady).Scan(&one)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// HasRecentFailedInitial reports whether a ReasonInitial validation_queue job
+// for the target slot failed permanently at or after since (unix seconds).
+func (s *Store) HasRecentFailedInitial(ctx context.Context, catalogKey int64, season, episode int, since int64) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM validation_queue WHERE catalog_key=? AND season=? AND episode=? AND reason=? AND state=? AND updated_at>=? LIMIT 1`,
+		catalogKey, season, episode, ReasonInitial, QueueFailed, since).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // ListValidatedReleases returns a title's releases ordered by season,
 // episode and profile.
 func (s *Store) ListValidatedReleases(ctx context.Context, catalogKey int64) ([]ValidatedRelease, error) {

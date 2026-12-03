@@ -26,10 +26,11 @@ const (
 )
 
 const (
-	defaultArrTimeout      = 30 * time.Second
-	maxArrBodyBytes        = 32 << 20 // 32 MiB — accommodates large Sonarr/Radarr libraries safely
-	maxArrWarnings         = 100
-	arrProgressLogInterval = 100
+	defaultArrTimeout             = 30 * time.Second
+	defaultArrFailedRetryCooldown = 24 * time.Hour
+	maxArrBodyBytes               = 32 << 20 // 32 MiB — accommodates large Sonarr/Radarr libraries safely
+	maxArrWarnings                = 100
+	arrProgressLogInterval        = 100
 )
 
 // Sentinel errors returned by ImportFromArr so HTTP handlers can map upstream
@@ -289,12 +290,17 @@ func appendArrWarning(res *ArrImportResult, msg string) {
 // ---- Radarr ----
 
 type radarrMovie struct {
-	ID        int64  `json:"id"`
-	Title     string `json:"title"`
-	Year      int    `json:"year"`
-	TMDBID    int64  `json:"tmdbId"`
-	IMDBID    string `json:"imdbId"`
-	Monitored bool   `json:"monitored"`
+	ID              int64  `json:"id"`
+	Title           string `json:"title"`
+	Year            int    `json:"year"`
+	TMDBID          int64  `json:"tmdbId"`
+	IMDBID          string `json:"imdbId"`
+	Monitored       bool   `json:"monitored"`
+	IsAvailable     *bool  `json:"isAvailable,omitempty"`
+	Status          string `json:"status,omitempty"`
+	DigitalRelease  string `json:"digitalRelease,omitempty"`
+	PhysicalRelease string `json:"physicalRelease,omitempty"`
+	InCinemas       string `json:"inCinemas,omitempty"`
 }
 
 func importRadarr(
@@ -392,18 +398,24 @@ func importRadarr(
 		}
 
 		queuedCount := 0
-		if queueSearch && !dryRun {
-			var sortDate int64
-			if mv.Year > 0 {
-				sortDate = time.Date(mv.Year, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
-			}
-			_, created, err := st.EnqueueWithSortDate(ctx, catalogKey, 0, 0, ReasonInitial, 0, sortDate)
+		if queueSearch && !dryRun && !isArrMovieUnreleased(mv, st.now().UTC()) {
+			okToQueue, err := shouldEnqueueArrTarget(ctx, st, catalogKey, 0, 0, profile, st.now().UTC())
 			if err != nil {
 				return err
 			}
-			if created {
-				queuedCount = 1
-				res.Queued++
+			if okToQueue {
+				var sortDate int64
+				if mv.Year > 0 {
+					sortDate = time.Date(mv.Year, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+				}
+				_, created, err := st.EnqueueWithSortDate(ctx, catalogKey, 0, 0, ReasonInitial, 0, sortDate)
+				if err != nil {
+					return err
+				}
+				if created {
+					queuedCount = 1
+					res.Queued++
+				}
 			}
 		}
 
@@ -617,9 +629,17 @@ func importSonarr(
 
 		queuedCount := 0
 		if queueSearch && !dryRun {
+			now := st.now().UTC()
 			if len(episodes) > 0 {
 				for _, ep := range episodes {
-					if !ep.Monitored {
+					if !ep.Monitored || isArrEpisodeUnaired(ep, now) {
+						continue
+					}
+					okToQueue, err := shouldEnqueueArrTarget(ctx, st, catalogKey, ep.Season, ep.Episode, profile, now)
+					if err != nil {
+						return err
+					}
+					if !okToQueue {
 						continue
 					}
 					_, created, err := st.Enqueue(ctx, catalogKey, ep.Season, ep.Episode, ReasonInitial, 0)
@@ -632,13 +652,19 @@ func importSonarr(
 					}
 				}
 			} else {
-				_, created, err := st.Enqueue(ctx, catalogKey, 0, 0, ReasonInitial, 0)
+				okToQueue, err := shouldEnqueueArrTarget(ctx, st, catalogKey, 0, 0, profile, now)
 				if err != nil {
 					return err
 				}
-				if created {
-					queuedCount++
-					res.Queued++
+				if okToQueue {
+					_, created, err := st.Enqueue(ctx, catalogKey, 0, 0, ReasonInitial, 0)
+					if err != nil {
+						return err
+					}
+					if created {
+						queuedCount++
+						res.Queued++
+					}
 				}
 			}
 		}
@@ -801,6 +827,49 @@ func arrTitleLabel(title string, id int64) string {
 		return t
 	}
 	return "#" + strconv.FormatInt(id, 10)
+}
+
+func shouldEnqueueArrTarget(ctx context.Context, st *Store, catalogKey int64, season, episode int, profile string, now time.Time) (bool, error) {
+	ready, err := st.HasReadyRelease(ctx, catalogKey, season, episode, profile)
+	if err != nil {
+		return false, err
+	}
+	if ready {
+		return false, nil
+	}
+	failedRecently, err := st.HasRecentFailedInitial(ctx, catalogKey, season, episode, now.Add(-defaultArrFailedRetryCooldown).Unix())
+	if err != nil {
+		return false, err
+	}
+	if failedRecently {
+		return false, nil
+	}
+	return true, nil
+}
+
+func isArrMovieUnreleased(mv radarrMovie, now time.Time) bool {
+	if mv.IsAvailable != nil {
+		return !*mv.IsAvailable
+	}
+	status := strings.ToLower(strings.TrimSpace(mv.Status))
+	if status == "tba" || status == "announced" {
+		return true
+	}
+	var earliest int64
+	for _, raw := range []string{mv.DigitalRelease, mv.PhysicalRelease, mv.InCinemas} {
+		ts := parseArrAirDate(raw, raw)
+		if ts > 0 && (earliest == 0 || ts < earliest) {
+			earliest = ts
+		}
+	}
+	if earliest > 0 {
+		return earliest > now.Unix()
+	}
+	return mv.Year > now.UTC().Year()
+}
+
+func isArrEpisodeUnaired(ep EpisodeMonitor, now time.Time) bool {
+	return ep.AirDate > now.Unix()
 }
 
 func maxInt64(a, b int64) int64 {
