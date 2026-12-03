@@ -1374,19 +1374,7 @@ func (s *Service) Acquire(ctx context.Context, rel core.Release) ([]byte, error)
 		started := s.now()
 		play := &apiPlayCalls{account: e.api}
 		playCtx := context.WithValue(ctx, apiPlayKey{}, play)
-		selectFile := choose
-		if e.config().Kind == config.DebridDebridge && rel.Target != nil && rel.Target.FileIndex != nil {
-			target := *rel.Target
-			target.FileIndex = nil
-			selectFile = func(files []File) (File, error) {
-				if target.ExactFile == "" && target.Episode <= 0 {
-					return File{}, fmt.Errorf("debridge: a file path is required for indexed selection: %w", errSelectionMismatch)
-				}
-				s.recordTorrentFiles(ctx, rel, files)
-				return ChooseFile(files, &target)
-			}
-		}
-		p, err := s.acquireOn(playCtx, e, base, selectFile, false)
+		p, err := s.acquireReleaseOn(playCtx, e, rel, base, choose)
 		if err == nil {
 			if e.api != nil && !lowPriority(ctx) {
 				e.api.mu.Lock()
@@ -1463,6 +1451,43 @@ func (s *Service) Acquire(ctx context.Context, rel core.Release) ([]byte, error)
 	return nil, joined
 }
 
+func (s *Service) acquireReleaseOn(ctx context.Context, e *entry, rel core.Release, base Payload, choose func([]File) (File, error)) (Payload, error) {
+	provider, ok := e.p.(*debridge)
+	if !ok || rel.Target == nil || rel.Target.FileIndex == nil {
+		return s.acquireOn(ctx, e, base, choose, false)
+	}
+	target := *rel.Target
+	if target.ExactFile != "" || target.Episode > 0 {
+		target.FileIndex = nil
+		return s.acquireOn(ctx, e, base, func(files []File) (File, error) {
+			s.recordTorrentFiles(ctx, rel, files)
+			return ChooseFile(files, &target)
+		}, false)
+	}
+	listed, err := s.debridgeListedFiles(ctx, e, provider, base.InfoHash)
+	if err != nil {
+		return Payload{}, err
+	}
+	if len(listed) == 0 {
+		// Listing falls back to the stream list when no cache files are returned.
+		return s.acquireOn(ctx, e, base, choose, false)
+	}
+	wanted, err := ChooseFile(listed, &target)
+	if err != nil {
+		return Payload{}, err
+	}
+	s.recordTorrentFiles(ctx, rel, listed)
+	return s.acquireOn(ctx, e, base, func(files []File) (File, error) {
+		for _, file := range files {
+			if file.Path == wanted.Path && (file.Size == wanted.Size || file.Size <= 0) {
+				file.Size = wanted.Size
+				return file, nil
+			}
+		}
+		return File{}, fmt.Errorf("debridge: no stream link for %q: %w", wanted.Path, errSelectionMismatch)
+	}, false)
+}
+
 // ListReleaseFiles lists the files of a torrent cached on a debrid provider,
 // in the provider's file-list order (the order ReleaseTarget FileIndex counts).
 // Providers that support bulk cache checks are queried first so uncached
@@ -1505,17 +1530,10 @@ func (s *Service) ListReleaseFiles(ctx context.Context, rel core.Release) ([]cor
 			continue
 		}
 		if p, ok := e.p.(*debridge); ok {
-			if err := e.acquire(ctx); err != nil {
-				return nil, err
-			}
-			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			files, err := p.cachedFiles(cctx, hash)
-			cancel()
-			e.release()
+			files, err := s.debridgeListedFiles(ctx, e, p, hash)
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			s.observe(e, err)
 			if err != nil {
 				if !errors.Is(err, core.ErrNotCached) {
 					errs = append(errs, err)
@@ -1567,6 +1585,22 @@ func (s *Service) ListReleaseFiles(ctx context.Context, rel core.Release) ([]cor
 		return nil, fmt.Errorf("%q: %w (%v)", rel.Name, core.ErrNotCached, errors.Join(errs...))
 	}
 	return nil, fmt.Errorf("%q: %w", rel.Name, core.ErrNotCached)
+}
+
+// Read the same list used to advertise indices before requesting signed
+// stream links. The stream list can omit files without links.
+func (s *Service) debridgeListedFiles(ctx context.Context, e *entry, p *debridge, hash string) ([]File, error) {
+	if err := e.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer e.release()
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	files, err := p.cachedFiles(cctx, hash)
+	if ctx.Err() == nil {
+		s.observe(e, err)
+	}
+	return files, err
 }
 
 func releaseFiles(files []File) []core.ReleaseFile {

@@ -330,13 +330,9 @@ func (r *KindResolver) lookupSelectedUsenetCheck(releaseKey, nzbHash, contentID,
 	if selector == "" {
 		return r.lookupUsenetCheck(releaseKey, nzbHash, contentID)
 	}
-	// Content IDs ignore document order and file names. Only an identical
-	// descriptor can share a selector-scoped verdict across locators.
-	if res, ok := r.lookupUsenetCheck(scopedUsenetKey(releaseKey, selector), scopedUsenetKey(nzbHash, selector), ""); ok {
-		return res, true
-	}
-	res, ok := r.lookupUsenetCheck(releaseKey, nzbHash, contentID)
-	return res, ok && res.Available
+	// A whole-release sample may omit this file. Content IDs also ignore
+	// document order and names, so only identical NZBs share a file verdict.
+	return r.lookupUsenetCheck(scopedUsenetKey(releaseKey, selector), scopedUsenetKey(nzbHash, selector), "")
 }
 
 func (r *KindResolver) lookupUsenetCheck(releaseKey, nzbHash, contentID string) (core.UsenetCheckResult, bool) {

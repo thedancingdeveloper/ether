@@ -416,8 +416,11 @@ func TestKindResolverUsenetTargetedPlaybackFailure(t *testing.T) {
 			if _, err := r.ResolveSources(t.Context(), "plugin", query(core.SourceCandidate{})); err != nil {
 				t.Fatal(err)
 			}
-			if got, ok := r.PeekUsenetCheck("plugin", query(tc.failed)); !ok || !got.UsenetCheck.Available {
-				t.Fatalf("whole positive verdict did not answer file query: %+v", got)
+			for _, cand := range []core.SourceCandidate{tc.failed, tc.sibling} {
+				q := query(cand)
+				selector := usenetFileSelector(cand.FileIndex, cand.File)
+				r.storeUsenetCheck(scopedUsenetKey(candidateNZBKey(*q.Candidate), selector), "", "",
+					core.UsenetCheckResult{Available: true, Checked: 1})
 			}
 			tc.hint.NZBURL = link
 			eng.openSource = &failingReadMediaSource{readErr: core.ErrArticleMissing}
@@ -1019,5 +1022,45 @@ func TestWrapUsenetPlaybackSourcePreservesOptionalInterfaces(t *testing.T) {
 	plainWrapped := kr.wrapUsenetPlaybackSource(plain, "rel-plain", "hash-plain", "cid-plain")
 	if _, ok := plainWrapped.(core.SourceDeliveryReporter); ok {
 		t.Fatal("wrapUsenetPlaybackSource falsely advertised core.SourceDeliveryReporter")
+	}
+}
+
+func TestKindResolverUsenetWholeVerdictDoesNotCoverSelectedFile(t *testing.T) {
+	const link = "https://idx.example/movie.nzb"
+	data := []byte(`<nzb>
+  <file subject="Movie.nfo"><groups><group>test</group></groups><segments><segment bytes="100" number="1">m1@test</segment></segments></file>
+  <file subject="Movie.mkv"><groups><group>test</group></groups><segments><segment bytes="3000000" number="1">m2@test</segment></segments></file>
+</nzb>`)
+	idx := &stubUsenetIndexer{nzbs: map[string][]byte{link: data}}
+	engine := stream.New(&oneMissingArticleFetcher{}, nil, stream.Options{}, nil)
+	t.Cleanup(func() { _ = engine.Close() })
+	r := NewKindResolver(KindResolverDeps{Indexer: idx, Engine: engine})
+	t.Cleanup(r.Close)
+	check := func(q core.SourceQuery) core.UsenetCheckResult {
+		t.Helper()
+		got, err := r.ResolveSources(t.Context(), "plugin", q)
+		if err != nil || len(got) != 1 || got[0].UsenetCheck == nil {
+			t.Fatalf("check returned %+v, %v", got, err)
+		}
+		return *got[0].UsenetCheck
+	}
+	q := core.SourceQuery{Kind: "usenet_check", NZBURL: link}
+	if got := check(q); !got.Available || got.Checked != 1 {
+		t.Fatalf("whole verdict should sample the video: %+v", got)
+	}
+	q.Candidate = &core.SourceCandidate{FileIndex: new(0)}
+	if _, ok := r.PeekUsenetCheck("plugin", q); ok {
+		t.Error("whole verdict answered a file-specific cache peek")
+	}
+	wantMissing := core.UsenetMissingFile{Index: 0, Path: "Movie.nfo", Missing: 1}
+	if got := check(q); got.Available || got.Cached || len(got.MissingFiles) != 1 || got.MissingFiles[0] != wantMissing {
+		t.Errorf("first selected-file verdict = %+v", got)
+	}
+	if got, ok := r.PeekUsenetCheck("plugin", q); !ok || !got.UsenetCheck.Cached || got.UsenetCheck.Available {
+		t.Errorf("selected-file cache peek = %+v, %v", got.UsenetCheck, ok)
+	}
+	q.Candidate.FileIndex = new(2)
+	if _, err := r.ResolveSources(t.Context(), "plugin", q); !errors.Is(err, core.ErrWrongContent) {
+		t.Errorf("out-of-range file selector: %v", err)
 	}
 }

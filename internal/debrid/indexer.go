@@ -692,6 +692,14 @@ func searchHintKey(req core.SearchRequest) string {
 	return key
 }
 
+type originalUsenetCheckKey struct{}
+
+// WithOriginalUsenetCheck adds request-scoped playback policy for the
+// descriptor before any target-specific selection or article reads.
+func WithOriginalUsenetCheck(ctx context.Context, check func(context.Context, core.Release, []byte) error) context.Context {
+	return context.WithValue(ctx, originalUsenetCheckKey{}, check)
+}
+
 // FetchNZB implements core.Indexer. For a torrent it returns the debrid
 // payload of the release's main video file (or the wanted episode of a
 // season pack); for anything else, the inner indexer's NZB.
@@ -709,6 +717,11 @@ func (x *Indexer) FetchNZB(ctx context.Context, r core.Release) ([]byte, error) 
 		}
 		if x.checkUsenetDescriptor != nil {
 			if err := x.checkUsenetDescriptor(r, data); err != nil {
+				return nil, err
+			}
+		}
+		if check, _ := ctx.Value(originalUsenetCheckKey{}).(func(context.Context, core.Release, []byte) error); check != nil {
+			if err := check(ctx, r, data); err != nil {
 				return nil, err
 			}
 		}

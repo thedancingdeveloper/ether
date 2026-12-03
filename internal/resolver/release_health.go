@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debrid"
 	"github.com/braedonsaunders/ether/internal/releasehealth"
 )
 
@@ -26,6 +27,7 @@ func (s *Service) FetchPlaybackNZB(ctx context.Context, rel core.Release, fetch 
 		if err := s.releaseHealth.CheckSearch(ctx, rel); err != nil {
 			return nil, err
 		}
+		ctx = debrid.WithOriginalUsenetCheck(ctx, s.releaseHealth.CheckNZB)
 	}
 	data, err := fetch(ctx, rel)
 	if err == nil && enabled {

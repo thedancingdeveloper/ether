@@ -364,3 +364,38 @@ func TestDebridDefaultAddressForSavedAccountAndTest(t *testing.T) {
 		})
 	}
 }
+
+func TestDebridgeAcquiresListedFileByIndex(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/cache/check":
+			fmt.Fprintf(w, `{"results":[{"item":%q,"cached":true,"degraded":false,"files":[{"path":"03.flac","size":300,"idx":30},{"path":"01.flac","size":100,"idx":10},{"path":"02.flac","size":200,"idx":20}]}]}`, testHash)
+		case "/v1/streams":
+			io.WriteString(w, `{"ttl_seconds":3600,"files":[{"path":"03.flac","size":300,"link":"https://cdn.example/03"},{"path":"01.flac","size":100},{"path":"02.flac","size":200,"link":"https://cdn.example/02"}]}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	cfg := config.Debrid{Providers: []config.DebridProvider{{ID: "db", Kind: config.DebridDebridge, Enabled: true, BaseURL: srv.URL, APIKey: testKey}}}
+	s := NewService(cfg, Options{})
+	rel := core.Release{ID: "album", InfoHash: testHash}
+	files, err := s.ListReleaseFiles(t.Context(), rel)
+	if err != nil || len(files) != 3 || files[1].Path != "02.flac" {
+		t.Fatalf("listed files = %+v, %v", files, err)
+	}
+	rel.Target = &core.ReleaseTarget{FileIndex: &files[1].Index, AllowNonVideo: true}
+	raw, err := s.Acquire(t.Context(), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := DecodePayload(raw)
+	if err != nil || p.Path != "02.flac" || p.URL != "https://cdn.example/02" {
+		t.Fatalf("acquired %+v, %v", p, err)
+	}
+	rel.Target.FileIndex = &files[0].Index
+	if _, err := s.Acquire(t.Context(), rel); !errors.Is(err, core.ErrNotCached) {
+		t.Fatalf("index for unlinked file should fail selection: %v", err)
+	}
+}
