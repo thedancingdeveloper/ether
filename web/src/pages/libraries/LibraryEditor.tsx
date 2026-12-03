@@ -290,7 +290,7 @@ export function NewLibraryDrawer({
           {[
             { label: t("Included with Ether"), groups: ["builtin", "collection"] },
             { label: t("Lists and discovery"), groups: ["list"] },
-            { label: t("Connected apps"), groups: ["arr"] },
+            { label: t("Integrations"), groups: ["arr"] },
             { label: t("Plugins"), groups: ["plugin", "stremio"] },
           ].map(({ label, groups }) => {
             if (!registry.data) return null;
