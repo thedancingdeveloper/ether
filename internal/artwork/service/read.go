@@ -29,23 +29,22 @@ func (a Source) Read(ctx context.Context, req frontend.ArtworkRequest, img front
 		return nil, "", rankErr
 	}
 	if rank > 0 {
-		var renderer interface {
-			Ranked(context.Context, []byte, int, bool) ([]byte, string, error)
-		}
-		ok := false
-		if a.Discovery != nil {
-			renderer, ok = a.Discovery.Overlays.(interface {
-				Ranked(context.Context, []byte, int, bool) ([]byte, string, error)
-			})
-		}
-		if !ok {
+		if a.Discovery == nil || a.Discovery.Overlays == nil {
 			return nil, "", core.ErrNotAvailable
 		}
-		data, _, err := a.Read(ctx, req, base, frontend.ArtworkTransform{})
+		sourceWidth := transform.Width
+		if !wide && transform.Height > 0 {
+			sourceWidth = max(sourceWidth, (transform.Height*2+2)/3)
+		}
+		source := frontend.ArtworkTransform{}
+		if sourceWidth > 500 {
+			source.Width = kitimages.PosterWidthBucket(sourceWidth)
+		}
+		data, _, err := a.Read(ctx, req, base, source)
 		if err != nil {
 			return nil, "", err
 		}
-		data, ct, err := renderer.Ranked(ctx, data, rank, wide)
+		data, ct, err := a.Discovery.Overlays.Ranked(ctx, data, rank, wide, sourceWidth)
 		if err != nil {
 			return nil, "", err
 		}
@@ -281,7 +280,7 @@ func (a Source) readEntry(ctx context.Context, req frontend.ArtworkRequest, entr
 		if entry.discoveryKind == "logo" {
 			return a.remote(ctx, t.LogoPath, width)
 		}
-		return a.Discovery.RenderArtwork(ctx, req.Viewer, t, entry.discoveryKind, req.Device.Language)
+		return a.Discovery.RenderArtworkSized(ctx, req.Viewer, t, entry.discoveryKind, req.Device.Language, kitimages.PosterWidthBucket(width))
 	case entry.personKind != "":
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()

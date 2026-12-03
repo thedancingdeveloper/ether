@@ -90,7 +90,13 @@ func (s *Server) serveGeneratedPoster(w http.ResponseWriter, r *http.Request, ke
 	if err != nil || t == nil || t.Key != key || t.Adult || t.IsFutureRelease(s.now()) || !s.visibleTitle(ctx, FromContext(ctx).User, t) {
 		return false
 	}
-	data, ct, ok, err := frontend.RenderTitlePoster(ctx, s.svc().generatedPosters, t, width)
+	if width == 0 {
+		width = photoCanvasWidth(r, false)
+		if width == 0 {
+			width = unsizedImageWidth(r, element, 0)
+		}
+	}
+	data, ct, ok, err := frontend.RenderTitlePoster(ctx, s.svc().generatedPosters, t, kitimages.PosterWidthBucket(width))
 	if !ok || err != nil {
 		return false
 	}
@@ -138,7 +144,8 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serveItemImage(w http.ResponseWriter, r *http.Request, key frontend.RatingKey, element string) {
 	r = r.WithContext(kitimages.TrackCachePolicy(r.Context()))
-	width, height := photoDimensions(r)
+	_, height := photoDimensions(r)
+	width := photoSourceWidth(r, element == "art" || element == "background" || (element == "thumb" && key.Kind() == frontend.KindEpisode))
 	if r.URL.Query().Get("collectionCard") == "1" && key.Kind() == frontend.KindSmart {
 		s.serveCardArtwork(w, r, key, element, width)
 		return
@@ -214,13 +221,13 @@ func (s *Server) serveItemImage(w http.ResponseWriter, r *http.Request, key fron
 			return
 		}
 		if width <= 0 && height == 0 {
-			width = unsizedImageWidth(element, 500)
+			width = unsizedImageWidth(r, element, 500)
 		}
 		s.serveRemoteImage(w, r, s.svc().imageURL(path, tmdbSize(width)))
 		return
 	}
 	if width <= 0 && height == 0 {
-		width = unsizedImageWidth(element, defWidth)
+		width = unsizedImageWidth(r, element, defWidth)
 	}
 	s.serveRemoteImage(w, r, s.svc().imageURL(path, tmdbSize(width)))
 }
@@ -230,9 +237,13 @@ func (s *Server) serveItemImage(w http.ResponseWriter, r *http.Request, key fron
 // parameters; the TMDB original is a 2-8 MB 4K file that took up to 8 s per
 // image. Serve what a 1080p TV can show instead: w1280 art, w780 for posters
 // and stills, or the artwork source's own smaller default.
-func unsizedImageWidth(element string, def int) int {
+func unsizedImageWidth(r *http.Request, element string, def int) int {
 	if element == "art" || element == "background" {
 		return 1280
+	}
+	pr := FromContext(r.Context())
+	if (element == "thumb" || element == "poster") && frontend.ClassifyDevice(pr.Product, pr.Platform, pr.Device) == "tv" {
+		return 780
 	}
 	if def > 0 && def <= 780 {
 		return def
@@ -278,6 +289,11 @@ func (s *Server) writeRemoteImage(w http.ResponseWriter, r *http.Request, u stri
 	if err != nil {
 		return err
 	}
+	if original := largerPhotoSource(r, u, img.Data); original != "" {
+		if larger, fetchErr := s.svc().images.Get(r.Context(), original, s.now()); fetchErr == nil {
+			img = larger
+		}
+	}
 	data, ct, err := s.transformPhoto(r, img.Data, img.ContentType)
 	if err != nil {
 		return err
@@ -300,6 +316,9 @@ type explicitPhotoURLKey struct{}
 func writeArtworkBytes(w http.ResponseWriter, r *http.Request, data []byte, contentType, cacheControl string) {
 	h := w.Header()
 	setArtworkHeaders(h, contentType)
+	if width, height := photoDimensions(r); width == 0 && height == 0 {
+		h.Add("Vary", "X-Plex-Platform, X-Plex-Device")
+	}
 	h.Set("Cache-Control", cacheControl)
 	if kitimages.NoStore(r.Context()) {
 		h.Set("Cache-Control", "private, no-store")
@@ -452,7 +471,7 @@ func (s *Server) handlePhotoTranscode(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, http.StatusNotFound)
 		return
 	}
-	width, _ := photoDimensions(r)
+	width := photoSourceWidth(r, false)
 	u, err := url.Parse(raw)
 	if err != nil {
 		writeHTTPError(w, http.StatusBadRequest)

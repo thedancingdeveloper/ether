@@ -484,6 +484,11 @@ func (s *Service) metadataImage(ctx context.Context, path string, width int) ([]
 
 // Poster decodes bounded images and uses a bounded generated-image cache.
 func (s *Service) Poster(ctx context.Context, u *core.User, t *core.Title, lang string) ([]byte, string, error) {
+	return s.PosterSized(ctx, u, t, lang, 500)
+}
+
+func (s *Service) PosterSized(ctx context.Context, u *core.User, t *core.Title, lang string, width int) ([]byte, string, error) {
+	width = min(max(500, width), 4000)
 	if s.o.Images == nil {
 		return nil, "", errors.New("artwork unavailable")
 	}
@@ -492,7 +497,7 @@ func (s *Service) Poster(ctx context.Context, u *core.User, t *core.Title, lang 
 		return nil, "", err
 	}
 	if t.Type == core.TypeEpisode && !cfg.BadgesOnEpisodes() {
-		return s.metadataImage(ctx, t.StillPath, 500)
+		return s.metadataImage(ctx, t.StillPath, width)
 	}
 	ctx = context.WithValue(ctx, previewSettingsKey{}, cfg)
 	path, _ := s.Paths(ctx, u, t, lang)
@@ -502,9 +507,9 @@ func (s *Service) Poster(ctx context.Context, u *core.User, t *core.Title, lang 
 	var data []byte
 	var ct string
 	if p, ok := s.o.Images.(posterSource); ok {
-		data, ct, err = p.GetPoster(ctx, t, path, 500)
+		data, ct, err = p.GetPoster(ctx, t, path, width)
 	} else {
-		data, ct, err = s.metadataImage(ctx, path, 500)
+		data, ct, err = s.metadataImage(ctx, path, width)
 	}
 	if err != nil {
 		return nil, "", err
@@ -513,10 +518,14 @@ func (s *Service) Poster(ctx context.Context, u *core.User, t *core.Title, lang 
 	if len(labels) == 0 {
 		return data, ct, nil
 	}
-	return s.compositeContext(ctx, data, labels, cfg)
+	return s.compositeSized(ctx, data, labels, cfg, width)
 }
 
 func (s *Service) compositeContext(ctx context.Context, data []byte, labels []string, settings Settings) ([]byte, string, error) {
+	return s.compositeSized(ctx, data, labels, settings, 500)
+}
+
+func (s *Service) compositeSized(ctx context.Context, data []byte, labels []string, settings Settings, width int) ([]byte, string, error) {
 	settings = normalizeSettings(settings)
 	if err := validateSettings(settings); err != nil {
 		return nil, "", err
@@ -526,16 +535,16 @@ func (s *Service) compositeContext(ctx context.Context, data []byte, labels []st
 	}
 	labels = visibleLabels(labels)
 	if kitimages.NoStore(ctx) {
-		result, err := s.renderPoster(ctx, data, labels, settings)
+		result, err := s.renderPoster(ctx, data, labels, settings, width)
 		return result, "image/jpeg", err
 	}
 	// Hash incrementally; never duplicate the source image on a warm request.
 	hash := sha256.New()
 	_, _ = hash.Write(data)
-	_ = json.NewEncoder(hash).Encode([]any{labels, pixelStyle(settings, len(labels) > 0), "compositor-v5"})
+	_ = json.NewEncoder(hash).Encode([]any{labels, pixelStyle(settings, len(labels) > 0), "compositor-v6", width})
 	key := hex.EncodeToString(hash.Sum(nil))
 	result, err := s.generated.get(ctx, key, func(workCtx context.Context) ([]byte, error) {
-		return s.renderPoster(workCtx, data, labels, settings)
+		return s.renderPoster(workCtx, data, labels, settings, width)
 	})
 	return result, "image/jpeg", err
 }
@@ -561,7 +570,7 @@ func visibleLabels(labels []string) []string {
 	return out
 }
 
-func (s *Service) renderPoster(ctx context.Context, data []byte, labels []string, settings Settings) ([]byte, error) {
+func (s *Service) renderPoster(ctx context.Context, data []byte, labels []string, settings Settings, width int) ([]byte, error) {
 	cfg, _, e := image.DecodeConfig(bytes.NewReader(data))
 	if e != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 20_000_000 {
 		return nil, errors.New("poster dimensions invalid")
@@ -576,8 +585,8 @@ func (s *Service) renderPoster(ctx context.Context, data []byte, labels []string
 	if e = ctx.Err(); e != nil {
 		return nil, e
 	}
-	w := 500
-	h := max(1, min(src.Bounds().Dy()*w/src.Bounds().Dx(), 1500))
+	w := max(1, min(width, cfg.Width, 4000*cfg.Width/cfg.Height))
+	h := max(1, min(cfg.Height*w/cfg.Width, 4000))
 	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	if src.Bounds().Dx() == w && src.Bounds().Dy() == h {
 		draw.Draw(dst, dst.Bounds(), src, src.Bounds().Min, draw.Src)

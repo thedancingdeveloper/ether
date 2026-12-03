@@ -365,7 +365,13 @@ func (s *Server) serveDiscoveryPoster(w http.ResponseWriter, r *http.Request, k 
 			}
 		}
 	} else {
-		data, ct, e = d.RenderArtwork(ctx, pr.User, t, kind, lang)
+		sourceWidth := photoSourceWidth(r, t.Type == frontend.TypeEpisode || kind == "backdrop")
+		if sourceWidth == 0 && height == 0 {
+			sourceWidth = unsizedImageWidth(r, "poster", 500)
+		} else if sourceWidth == 0 {
+			sourceWidth = min(height*2, 4000)
+		}
+		data, ct, e = d.RenderArtworkSized(ctx, pr.User, t, kind, lang, kitimages.PosterWidthBucket(sourceWidth))
 	}
 	if e != nil {
 		writeHTTPError(w, 404)
