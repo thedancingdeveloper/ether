@@ -1171,7 +1171,7 @@ func pluginCursorPrefix(scope string, q frontend.ItemQuery) string {
 			watched = "unplayed"
 		}
 	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%s|%v|%v|%v|%v|%v|%s|%+v", scope, q.Level, q.Role, q.Sort, q.Desc, q.Recursive, q.Types, q.UnservedTypes, q.ExcludedTypes, watched, q.Filter)))
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%s|%v|%v|%v|%v|%v|%t|%s|%+v", scope, q.Level, q.Role, q.Sort, q.Desc, q.Recursive, q.Types, q.UnservedTypes, q.ExcludedTypes, q.MediaBrowserTypes, watched, q.Filter)))
 	return hex.EncodeToString(sum[:16]) + "|"
 }
 

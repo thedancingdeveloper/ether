@@ -50,7 +50,7 @@ type threeLevelPluginShowFixture struct {
 	emby     frontend.Instance
 }
 
-func newPluginLibraryCatalog(t *testing.T) (*plugins.Manager, *pluginitems.Service, *adapters.KindCatalog, *state.State) {
+func newPluginLibraryCatalog(t *testing.T, hidden ...core.LibraryID) (*plugins.Manager, *pluginitems.Service, *adapters.KindCatalog, *state.State) {
 	t.Helper()
 	ctx := t.Context()
 	dataDir := t.TempDir()
@@ -63,6 +63,11 @@ func newPluginLibraryCatalog(t *testing.T) (*plugins.Manager, *pluginitems.Servi
 	libs, err := libraries.New(ctx, db, libraries.Options{Logger: log})
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, id := range hidden {
+		if err := libs.SetHidden(ctx, id, true); err != nil {
+			t.Fatal(err)
+		}
 	}
 	st := state.New(db, state.Options{Logger: log})
 

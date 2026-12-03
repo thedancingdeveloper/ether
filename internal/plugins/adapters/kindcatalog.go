@@ -3173,7 +3173,7 @@ func resolveProtocolLevel(decl plugins.MediaKindMeta, present core.Presentations
 
 func levelExcludedByQuery(lv plugins.KindLevel, idx int, decl plugins.MediaKindMeta, present core.Presentations, projected core.Title, q frontend.ItemQuery) bool {
 	for _, excluded := range q.ExcludedTypes {
-		if levelMatchesTypeName(lv, idx, decl, present, projected, string(excluded)) {
+		if q.AllowsPluginTypeName(string(excluded), projected.MediaClass) && levelMatchesTypeName(lv, idx, decl, present, projected, string(excluded)) {
 			return true
 		}
 	}
@@ -3192,12 +3192,12 @@ func levelMatchesQueryTypes(lv plugins.KindLevel, idx int, decl plugins.MediaKin
 		return false
 	}
 	for _, want := range q.Types {
-		if levelMatchesTypeName(lv, idx, decl, present, projected, string(want)) {
+		if q.AllowsPluginTypeName(string(want), projected.MediaClass) && levelMatchesTypeName(lv, idx, decl, present, projected, string(want)) {
 			return true
 		}
 	}
 	for _, kind := range q.UnservedTypes {
-		if levelMatchesTypeName(lv, idx, decl, present, projected, kind) {
+		if q.AllowsPluginTypeName(kind, projected.MediaClass) && levelMatchesTypeName(lv, idx, decl, present, projected, kind) {
 			return true
 		}
 	}

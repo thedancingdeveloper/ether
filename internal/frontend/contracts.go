@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
@@ -442,6 +444,53 @@ type ProviderID struct {
 	ID       string // trimmed provider-specific id value
 }
 
+// AllowsPluginTypeName checks whether a projected type name is meaningful for
+// the title's declared media in the requesting protocol.
+func (q ItemQuery) AllowsPluginTypeName(name string, class core.MediaClass) bool {
+	if q.MediaBrowserTypes && class != core.MediaClassVideo {
+		switch name {
+		case "movie", "show", "series", "season", "episode":
+			return false
+		}
+	}
+	return true
+}
+
+// MatchesItemTypes evaluates the include and exclude predicates on a title.
+func (q ItemQuery) MatchesItemTypes(t Title) bool {
+	allows := func(name string) bool {
+		return !t.Key.IsPluginKey() || q.AllowsPluginTypeName(name, t.MediaClass)
+	}
+	if slices.Contains(q.ExcludedTypes, t.Type) && allows(string(t.Type)) {
+		return false
+	}
+	for _, excluded := range q.ExcludedTypes {
+		if t.MBItemType != "" && strings.EqualFold(string(excluded), t.MBItemType) && allows(string(excluded)) {
+			return false
+		}
+	}
+	if len(q.Types) == 0 && len(q.UnservedTypes) == 0 {
+		return true
+	}
+	if slices.Contains(q.Types, t.Type) && allows(string(t.Type)) {
+		return true
+	}
+	// Plugin levels can also match Plex role names and declared MediaBrowser types.
+	for _, want := range q.Types {
+		name := string(want)
+		if allows(name) && (t.MediaRole != "" && strings.EqualFold(name, string(t.MediaRole)) ||
+			t.MBItemType != "" && strings.EqualFold(name, t.MBItemType)) {
+			return true
+		}
+	}
+	for _, kind := range q.UnservedTypes {
+		if allows(kind) && (strings.EqualFold(kind, string(t.Type)) || strings.EqualFold(kind, t.MBItemType)) {
+			return true
+		}
+	}
+	return false
+}
+
 type ItemQuery struct {
 	// IndexedOnly refuses catalogue-wide fallback walks.
 	IndexedOnly bool
@@ -457,6 +506,8 @@ type ItemQuery struct {
 	Sort          core.SortOrder
 	Desc          bool
 	Types         []core.MediaType
+	// MediaBrowserTypes restricts video item types to plugin levels that declare video.
+	MediaBrowserTypes bool
 	// UnservedTypes names the client's requested item kinds (Jellyfin/Emby
 	// IncludeItemTypes, lowercased) that do not map to a core.MediaType. Empty
 	// Types with a non-empty UnservedTypes means the client named only kinds

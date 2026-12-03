@@ -3473,38 +3473,8 @@ func containsMediaType(types []core.MediaType, want core.MediaType) bool {
 }
 
 func (s *Service) matchesUserQuery(ctx context.Context, v *core.User, t core.Title, q frontend.ItemQuery) (bool, error) {
-	if containsMediaType(q.ExcludedTypes, t.Type) {
+	if !q.MatchesItemTypes(t) {
 		return false, nil
-	}
-	// A declared MediaBrowser type (MusicAlbum, Audio, Book, …) is a name a
-	// client can include or exclude an item by, alongside its core type.
-	if t.MBItemType != "" {
-		for _, excluded := range q.ExcludedTypes {
-			if strings.EqualFold(string(excluded), t.MBItemType) {
-				return false, nil
-			}
-		}
-	}
-	if len(q.Types) > 0 || len(q.UnservedTypes) > 0 {
-		found := containsMediaType(q.Types, t.Type)
-		// A plugin level answers the type its declared role or MediaBrowser
-		// type names (Plex type=8/9/10 ask artist/album/track), the same
-		// mapping the plugin store applied when it chose levels; a music
-		// artist projects as core "show", so the core type alone emptied
-		// every typed plugin listing that is re-checked here (#777).
-		for _, want := range q.Types {
-			if t.MediaRole != "" && strings.EqualFold(string(want), string(t.MediaRole)) || t.MBItemType != "" && strings.EqualFold(string(want), t.MBItemType) {
-				found = true
-			}
-		}
-		for _, kind := range q.UnservedTypes {
-			if strings.EqualFold(kind, string(t.Type)) || strings.EqualFold(kind, t.MBItemType) {
-				found = true
-			}
-		}
-		if !found {
-			return false, nil
-		}
 	}
 	if !matchesFilter(t, q.Filter) {
 		return false, nil
