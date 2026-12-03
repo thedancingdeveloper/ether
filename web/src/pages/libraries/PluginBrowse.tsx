@@ -268,8 +268,8 @@ export function PluginBrowse({
               </div>
             ) : null}
           </section>
-          <div className="catalog-toolbar">
-            {parent ? (
+          {parent ? (
+            <div className="catalog-toolbar">
               <nav aria-label={t("Inside this library")} className="plugin-crumbs">
                 <Button
                   size="sm"
@@ -281,23 +281,8 @@ export function PluginBrowse({
                 <ChevronRight size={13} aria-hidden />
                 <span aria-current="page">{parentTitle || t("Inside")}</span>
               </nav>
-            ) : (
-              <span />
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={t("Reload catalog")}
-              disabled={page.loading || loadingMore}
-              onClick={() => {
-                setExtraPages({ key: "", items: [], cursor: "" });
-                setMoreError(null);
-                void page.reload();
-              }}
-            >
-              <RefreshCw size={14} className={page.loading ? "animate-spin" : ""} />
-            </Button>
-          </div>
+            </div>
+          ) : null}
           <section
             className="catalog-results"
             aria-label={t("Catalog titles")}
@@ -318,12 +303,27 @@ export function PluginBrowse({
                         : ""}
                 </p>
               </div>
-              <ToolbarPicker
-                ariaLabel={t("Sort items")}
-                value={sort}
-                options={sorts}
-                onChange={(v) => update({ sort: v })}
-              />
+              <div className="flex items-center gap-1">
+                <ToolbarPicker
+                  ariaLabel={t("Sort items")}
+                  value={sort}
+                  options={sorts}
+                  onChange={(v) => update({ sort: v })}
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={t("Reload catalog")}
+                  disabled={page.loading || loadingMore}
+                  onClick={() => {
+                    setExtraPages({ key: "", items: [], cursor: "" });
+                    setMoreError(null);
+                    void page.reload();
+                  }}
+                >
+                  <RefreshCw size={14} className={page.loading ? "animate-spin" : ""} />
+                </Button>
+              </div>
             </div>
             {page.error ? (
               <ErrorPanel error={page.error} onRetry={() => void page.reload()} />
