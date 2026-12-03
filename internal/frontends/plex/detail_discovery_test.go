@@ -115,7 +115,9 @@ func TestPlezyColdEpisodeDetailDiscoversLive(t *testing.T) {
 			t.Fatal(err)
 		}
 		switch record.Message {
-		case "source search completed", "indexer search failed":
+		case "indexer search failed":
+			t.Fatalf("cache-only miss logged as an indexer failure: %s", line)
+		case "source search completed":
 			if record.CacheOnly == nil || *record.CacheOnly != (record.Purpose == core.IndexerPurposeWarmup) {
 				t.Fatalf("unexpected search log: %s", line)
 			}
@@ -125,7 +127,6 @@ func TestPlezyColdEpisodeDetailDiscoversLive(t *testing.T) {
 	for _, want := range [][2]string{
 		{"source search completed", core.IndexerPurposeDetail},
 		{"source search completed", core.IndexerPurposeWarmup},
-		{"indexer search failed", core.IndexerPurposeWarmup},
 	} {
 		if !seen[want] {
 			t.Errorf("missing search log %q for purpose %q", want[0], want[1])
