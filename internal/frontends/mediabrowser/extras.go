@@ -270,6 +270,16 @@ func (i *instance) serveExtra(w http.ResponseWriter, r *http.Request, viewer *fr
 		return
 	}
 
+	if streams, ok := i.host.ExtraStreams.(frontend.ProgressiveExtraStreams); ok {
+		err := rangefile.ServeExtra(w, r, streams, key, "extra:"+key.String()+":")
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, frontend.ErrNotAvailable) {
+			http.Error(w, "Playback unavailable", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	if cached, ok := i.host.ExtraStreams.(frontend.CachedExtraStreams); ok {
 		file, mime, err := cached.OpenCachedExtra(r.Context(), key)
 		if err == nil {

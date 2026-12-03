@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"strconv"
 
@@ -397,4 +398,23 @@ func (s extraSurface) OpenCachedExtra(ctx context.Context, key core.RatingKey) (
 	}
 	f, err := s.extras.OpenCachedTrailer(cached)
 	return f, cached.MIMEType, err
+}
+
+func (s extraSurface) CanStreamExtra(e frontend.ExtraClip) bool {
+	return s.extras != nil && s.extras.CanStreamExtra(extras.Extra{Source: e.Source})
+}
+
+func (s extraSurface) OpenExtraStream(ctx context.Context, key core.RatingKey, progressive bool) (*os.File, io.ReadCloser, error) {
+	if s.extras == nil {
+		return nil, nil, frontend.ErrNotAvailable
+	}
+	clip, ok := s.extras.Lookup(key)
+	if !ok {
+		return nil, nil, frontend.ErrNotAvailable
+	}
+	file, live, err := s.extras.OpenExtraStream(ctx, clip, progressive)
+	if errors.Is(err, extras.ErrCacheUnsupported) || errors.Is(err, extras.ErrCacheDisabled) {
+		return nil, nil, frontend.ErrNotAvailable
+	}
+	return file, live, err
 }

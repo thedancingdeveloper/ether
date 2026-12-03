@@ -2,6 +2,7 @@ package frontend
 
 import (
 	"context"
+	"io"
 	"os"
 	"time"
 
@@ -65,6 +66,13 @@ type TrailerPreviewGrant struct {
 // trailer endpoints. The caller must authorize the parent before opening.
 type CachedExtraStreams interface {
 	OpenCachedExtra(context.Context, core.RatingKey) (*os.File, string, error)
+}
+
+// ProgressiveExtraStreams supplies either the complete cached MP4 or a live
+// fragmented MP4 reader. The caller must authorize the parent first.
+type ProgressiveExtraStreams interface {
+	CanStreamExtra(ExtraClip) bool
+	OpenExtraStream(context.Context, core.RatingKey, bool) (*os.File, io.ReadCloser, error)
 }
 
 // ExtraPlaybacks opens an explicitly selected trailer using the same durable
