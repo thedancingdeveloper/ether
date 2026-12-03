@@ -125,7 +125,7 @@ func TestSkipBrowseMatchesBrowse(t *testing.T) {
 	}
 
 	t.Run("unsupported sorts and cursors fall back", func(t *testing.T) {
-		for _, sortName := range []string{"lastviewed", "field:genres"} {
+		for _, sortName := range []string{"lastviewed"} {
 			_, _, ok, err := s.SkipBrowse(ctx, BrowseQuery{LibraryID: 40, Level: "doc", Sort: sortName}, 5)
 			if err != nil || ok {
 				t.Fatalf("sort %q: ok=%v err=%v, want ok=false", sortName, ok, err)

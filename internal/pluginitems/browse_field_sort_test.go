@@ -72,6 +72,28 @@ func TestBrowseIndexedFieldSort(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s/%v/%v/%v", tc.sort, tc.desc, tc.empty, tc.facets), func(t *testing.T) {
 			want := strings.Fields(tc.want)
+			jump := BrowseQuery{LibraryID: libID, Level: "book", Sort: tc.sort, Desc: tc.desc, Empty: tc.empty, Facets: tc.facets, Limit: 2}
+			if tc.parent {
+				jump.ParentRef = core.NewItemRef(pluginID, decl.Key, "parent")
+			}
+			for offset := 1; offset <= len(want)+1; offset++ {
+				cursor, skipped, ok, err := s.SkipBrowse(ctx, jump, offset)
+				if err != nil || !ok || skipped != min(offset, len(want)) {
+					t.Fatalf("offset %d: skip = %d, ok = %t, err = %v", offset, skipped, ok, err)
+				}
+				if offset >= len(want) {
+					if cursor != "" {
+						t.Fatalf("offset %d: unexpected cursor at end", offset)
+					}
+					continue
+				}
+				q := jump
+				q.Cursor = cursor
+				page, err := s.Browse(ctx, q)
+				if got := browseSkipIDs(page.Items); err != nil || !slices.Equal(got, want[offset:min(offset+2, len(want))]) {
+					t.Fatalf("offset %d: page = %v, err = %v, want %v", offset, got, err, want[offset:min(offset+2, len(want))])
+				}
+			}
 			for _, limit := range []int{1, 2, 3, 8} {
 				q := BrowseQuery{LibraryID: libID, Level: "book", Sort: tc.sort, Desc: tc.desc, Empty: tc.empty, Facets: tc.facets, Limit: limit}
 				if tc.parent {
