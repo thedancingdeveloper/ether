@@ -44,11 +44,13 @@ export function PluginItemDrawer({
   itemRef,
   onClose,
   onOpenItem,
+  onPlay,
 }: {
   library: Library;
   itemRef: string;
   onClose: () => void;
   onOpenItem: (ref: string) => void;
+  onPlay?: () => void;
 }) {
   const detail = useAsync(
     (signal) => librariesApi.item(library.id, itemRef, signal),
@@ -58,6 +60,7 @@ export function PluginItemDrawer({
   const data = detail.data;
   const item: KindItem | undefined = data?.item;
   const kind = data?.kind ?? library.kind;
+  const launchable = kind?.levels.find((level) => level.key === item?.level)?.launchable;
   const matches: MatchRecord[] = data?.matches ?? [];
   const manual = matches.find((m) => m.source === "manual" && m.chosen);
 
@@ -108,6 +111,11 @@ export function PluginItemDrawer({
                 </section>
               ) : null}
               {item.summary ? <p className="mt-1 text-sm">{item.summary}</p> : null}
+              {launchable && !item.unavailable && onPlay ? (
+                <Button className="mt-4" onClick={onPlay}>
+                  {t("Play")}
+                </Button>
+              ) : null}
             </div>
           </div>
 
@@ -164,81 +172,83 @@ export function PluginItemDrawer({
             </section>
           ) : null}
 
-          <section aria-label={t("Matching")}>
-            <h3>{t("Matching")}</h3>
-            <p className="text-sm text-fg-muted">
-              {manual
-                ? t("You picked which file this item opens. Ether uses it every time.")
-                : t(
-                    "Ether picks the best-matching file automatically. Pick one yourself to keep it.",
-                  )}
-            </p>
-            {matches.length ? (
-              <ul className="plugin-match-list">
-                {matches.map((m) => (
-                  <li key={m.candidateRef} className={m.chosen ? "is-chosen" : ""}>
-                    <div className="min-w-0 flex-1">
-                      <p className="plugin-match-ref">{m.candidateRef}</p>
-                      <p className="text-xs text-fg-muted">
-                        {t("{score}% match", { score: Math.round(m.score * 100) })}
-                        {m.source === "manual" ? ` · ${t("Chosen by you")}` : ""}
-                        {m.reasons?.length ? ` · ${m.reasons.join("; ")}` : ""}
-                      </p>
-                    </div>
-                    {m.chosen && m.source === "manual" ? (
-                      <span className="text-xs">{t("In use")}</span>
-                    ) : (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() =>
-                          void matchAction(
-                            () => librariesApi.pinMatch(library.id, itemRef, m.candidateRef),
-                            t("Match saved"),
-                          )
-                        }
-                      >
-                        {t("Use this")}
-                      </Button>
+          {!launchable ? (
+            <section aria-label={t("Matching")}>
+              <h3>{t("Matching")}</h3>
+              <p className="text-sm text-fg-muted">
+                {manual
+                  ? t("You picked which file this item opens. Ether uses it every time.")
+                  : t(
+                      "Ether picks the best-matching file automatically. Pick one yourself to keep it.",
                     )}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-fg-muted">{t("No matches yet.")}</p>
-            )}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={() =>
-                  void matchAction(
-                    () => librariesApi.rematch(library.id, itemRef),
-                    t("Matches refreshed"),
-                  )
-                }
-              >
-                {t("Match again")}
-              </Button>
-              {manual ? (
+              </p>
+              {matches.length ? (
+                <ul className="plugin-match-list">
+                  {matches.map((m) => (
+                    <li key={m.candidateRef} className={m.chosen ? "is-chosen" : ""}>
+                      <div className="min-w-0 flex-1">
+                        <p className="plugin-match-ref">{m.candidateRef}</p>
+                        <p className="text-xs text-fg-muted">
+                          {t("{score}% match", { score: Math.round(m.score * 100) })}
+                          {m.source === "manual" ? ` · ${t("Chosen by you")}` : ""}
+                          {m.reasons?.length ? ` · ${m.reasons.join("; ")}` : ""}
+                        </p>
+                      </div>
+                      {m.chosen && m.source === "manual" ? (
+                        <span className="text-xs">{t("In use")}</span>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() =>
+                            void matchAction(
+                              () => librariesApi.pinMatch(library.id, itemRef, m.candidateRef),
+                              t("Match saved"),
+                            )
+                          }
+                        >
+                          {t("Use this")}
+                        </Button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-fg-muted">{t("No matches yet.")}</p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-2">
                 <Button
                   size="sm"
-                  variant="ghost"
+                  variant="outline"
                   disabled={busy}
                   onClick={() =>
                     void matchAction(
-                      () => librariesApi.clearMatch(library.id, itemRef),
-                      t("Your pick was cleared"),
+                      () => librariesApi.rematch(library.id, itemRef),
+                      t("Matches refreshed"),
                     )
                   }
                 >
-                  {t("Clear my pick")}
+                  {t("Match again")}
                 </Button>
-              ) : null}
-            </div>
-          </section>
+                {manual ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      void matchAction(
+                        () => librariesApi.clearMatch(library.id, itemRef),
+                        t("Your pick was cleared"),
+                      )
+                    }
+                  >
+                    {t("Clear my pick")}
+                  </Button>
+                ) : null}
+              </div>
+            </section>
+          ) : null}
 
           {data?.resolution ? (
             <section aria-label={t("Last played from")}>

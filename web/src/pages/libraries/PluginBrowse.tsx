@@ -9,6 +9,7 @@ import { t, tn } from "../../i18n";
 import { formatNumber } from "../../lib/format";
 import { useAsync, useDebouncedValue } from "../../lib/hooks";
 import { artUrl, formatItemDate, librariesApi, type KindItem, type Library } from "./api";
+import { PluginClientPlayer } from "./PluginClientPlayer";
 import { PluginItemDrawer } from "./PluginItemDrawer";
 import { PluginLiveTab } from "./PluginLiveTab";
 
@@ -58,6 +59,8 @@ export function PluginBrowse({
   const parentTitle = params.get("parentTitle") ?? "";
   const sort = params.get("sort") || kind?.browse.sorts?.[0] || "title";
   const selected = params.get("item") ?? "";
+  const playing = params.get("play") === "1";
+  const muted = params.get("mute") === "1";
   const facetValues = useMemo(() => {
     const out: Record<string, string> = {};
     for (const f of kind?.browse.facets ?? []) out[f] = params.get(`facet.${f}`) ?? "";
@@ -290,8 +293,18 @@ export function PluginBrowse({
             <PluginItemDrawer
               library={library}
               itemRef={selected}
-              onClose={() => update({ item: "" })}
-              onOpenItem={(ref) => update({ item: ref })}
+              onClose={() => update({ item: "", play: "" })}
+              onPlay={() => update({ play: "1" })}
+              onOpenItem={(ref) => update({ item: ref, play: "" })}
+            />
+          ) : null}
+          {selected && playing ? (
+            <PluginClientPlayer
+              libraryId={library.id}
+              itemRef={selected}
+              muted={muted}
+              title={shown.find((item) => item.ref === selected)?.title ?? t("Player")}
+              onClose={() => update({ play: "" })}
             />
           ) : null}
         </>

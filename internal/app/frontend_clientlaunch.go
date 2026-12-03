@@ -31,24 +31,44 @@ func (a *App) frontendClientLaunch(protocol frontend.Protocol, exp frontend.Expe
 	if protocol != "vela" || a.pluginsRT == nil {
 		return nil
 	}
-	return &surfaceClientLaunch{
-		app: a,
-		Service: &clientlaunch.Service{
-			Root: filepath.Join(a.opts.DataDir, "plugin-viewer-data"),
-			Check: func(ctx context.Context, viewerID int64, item string) error {
-				_, stored, _, err := a.launchItem(ctx, viewerID, item)
-				if err != nil {
+	a.pluginsRT.clientLaunchOnce.Do(func() {
+		if exp == nil {
+			var err error
+			exp, err = a.newSurfaceExperience("vela")
+			if err != nil {
+				return
+			}
+		}
+		a.pluginsRT.clientLaunch = &surfaceClientLaunch{
+			app: a,
+			Service: &clientlaunch.Service{
+				Root: filepath.Join(a.opts.DataDir, "plugin-viewer-data"),
+				Check: func(ctx context.Context, viewerID int64, item string) error {
+					_, stored, _, err := a.launchItem(ctx, viewerID, item)
+					if err != nil {
+						return err
+					}
+					viewer, err := a.users.PolicyUser(ctx, viewerID)
+					if err != nil || viewer == nil {
+						return core.ErrNotFound
+					}
+					_, err = exp.Item(ctx, frontend.ItemRequest{Viewer: viewer, Key: stored.Key})
 					return err
-				}
-				viewer, err := a.users.PolicyUser(ctx, viewerID)
-				if err != nil || viewer == nil {
-					return core.ErrNotFound
-				}
-				_, err = exp.Item(ctx, frontend.ItemRequest{Viewer: viewer, Key: stored.Key})
-				return err
+				},
+				Open: a.openLaunchResource,
 			},
-			Open: a.openLaunchResource,
-		},
+		}
+	})
+	if a.pluginsRT.clientLaunch == nil {
+		return nil
+	}
+	return a.pluginsRT.clientLaunch
+}
+
+func (a *App) mountClientLaunch(mux *http.ServeMux) {
+	if service := a.frontendClientLaunch("vela", nil); service != nil {
+		mux.Handle(clientlaunch.Prefix, service)
+		mux.Handle(clientlaunch.PadPrefix, service)
 	}
 }
 

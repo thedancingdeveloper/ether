@@ -45,19 +45,21 @@ import (
 
 // pluginRuntime is the plugin host and its adapters.
 type pluginRuntime struct {
-	mgr            *plugins.Manager
-	cat            *catalogue.Service
-	studio         *studio.Studio
-	tunnel         *remote.TunnelServer
-	pairing        *remote.Pairing
-	pluginHost     http.Handler
-	subtitleProbe  *adapters.SubtitleProbe
-	catalogImports *adapters.CatalogImporter
-	pluginitems    *pluginitems.Service
-	blobcache      *blobcache.Cache
-	kindCatalog    *adapters.KindCatalog
-	kindResolver   *adapters.KindResolver
-	screens        *screens.Service
+	clientLaunchOnce sync.Once
+	clientLaunch     *surfaceClientLaunch
+	mgr              *plugins.Manager
+	cat              *catalogue.Service
+	studio           *studio.Studio
+	tunnel           *remote.TunnelServer
+	pairing          *remote.Pairing
+	pluginHost       http.Handler
+	subtitleProbe    *adapters.SubtitleProbe
+	catalogImports   *adapters.CatalogImporter
+	pluginitems      *pluginitems.Service
+	blobcache        *blobcache.Cache
+	kindCatalog      *adapters.KindCatalog
+	kindResolver     *adapters.KindResolver
+	screens          *screens.Service
 	// adapterCtrl keeps plugin-provided frontend adapters registered with
 	// the frontend registry; adapterTickets mints the scoped stream tickets
 	// adapter responses embed.

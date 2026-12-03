@@ -13,9 +13,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/admin"
 	"github.com/braedonsaunders/ether/internal/blobcache"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/ids"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
 	"github.com/braedonsaunders/ether/internal/libraries"
 	"github.com/braedonsaunders/ether/internal/libraryfilter"
@@ -800,6 +803,7 @@ func (c *librariesConsole) handler() http.Handler {
 	mux.HandleFunc("DELETE /{id}/item/{ref}/match", c.handleMatchClear)
 	mux.HandleFunc("POST /{id}/item/{ref}/match", c.handleMatchRun)
 	mux.HandleFunc("GET /{id}/item/{ref}", c.handleItem)
+	mux.HandleFunc("POST /{id}/item/{ref}/launch", c.handleClientLaunch)
 	mux.HandleFunc("POST /{id}/sync", c.handleSync)
 	mux.HandleFunc("GET /{id}/cache", c.handleCacheGet)
 	mux.HandleFunc("PUT /{id}/cache", c.handleCachePut)
@@ -1091,6 +1095,58 @@ func (c *librariesConsole) handleItem(w http.ResponseWriter, r *http.Request) {
 		out["resolution"] = src
 	}
 	libJSON(w, http.StatusOK, out)
+}
+
+// handleClientLaunch keeps owner authentication on the console API and
+// delegates ticket issuance to the same service used by the viewer API.
+func (c *librariesConsole) handleClientLaunch(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ctx := r.Context()
+	access, _ := admin.RequestAccess(ctx)
+	if !access.Owner || c.app.users == nil {
+		libError(w, http.StatusForbidden, "Owner sign-in required")
+		return
+	}
+	lib, ok := c.library(w, r)
+	if !ok {
+		return
+	}
+	ref, items, ok := c.itemRef(w, r, lib)
+	if !ok {
+		return
+	}
+	item, _, err := items.GetByRef(ctx, ref)
+	if err != nil {
+		libError(w, http.StatusNotFound, "Item not found")
+		return
+	}
+	viewer, err := c.app.users.PolicyUser(ctx, access.OwnerID)
+	if err != nil || viewer == nil {
+		libError(w, http.StatusForbidden, "Owner sign-in required")
+		return
+	}
+	service := c.app.frontendClientLaunch("vela", nil)
+	origin, found := clientnet.Origin(r, c.app.trustedProxyPrefixes()...)
+	if service == nil || !found {
+		libError(w, http.StatusServiceUnavailable, "Player unavailable")
+		return
+	}
+	parentURL := origin
+	parentURL.Prefix = ""
+	parent := parentURL.BaseURL("")
+	if requestOrigin := r.Header.Get("Origin"); requestOrigin != "" && requestOrigin != parent {
+		libError(w, http.StatusForbidden, "Invalid player origin")
+		return
+	}
+	body, status, code := service.Launch(ctx, viewer, item.Key, ids.RatingKeyGUID(item.Key), origin, parent)
+	if status != http.StatusOK {
+		if status == http.StatusServiceUnavailable {
+			w.Header().Set("Retry-After", "3")
+		}
+		libJSON(w, status, map[string]string{"code": code, "error": "Could not start this player"})
+		return
+	}
+	libJSON(w, status, body)
 }
 
 func (c *librariesConsole) handleMatchGet(w http.ResponseWriter, r *http.Request) {
