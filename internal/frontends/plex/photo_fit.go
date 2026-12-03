@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"image/jpeg"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -19,10 +20,22 @@ func photoDimensions(r *http.Request) (int, int) {
 	return max(0, width), max(0, height)
 }
 
+type posterPhotoKey struct{}
+
 func (s *Server) transformPhoto(r *http.Request, data []byte, contentType string) ([]byte, string, error) {
 	width, height := photoDimensions(r)
 	q := r.URL.Query()
 	cover, upscale := photoQueryValue(q, "minSize") == "1", photoQueryValue(q, "upscale") == "1"
+	poster, _ := r.Context().Value(posterPhotoKey{}).(bool)
+	if poster && contentType == "image/jpeg" && width > 0 && !q.Has("minSize") && !upscale {
+		// A catalogue poster with no explicit fit mode uses the historical
+		// width-led resize. Keep nearby CDN widths to avoid re-encoding.
+		// The shared raster transform still bounds both output axes.
+		height = 0
+		if cfg, err := jpeg.DecodeConfig(bytes.NewReader(data)); err == nil && cfg.Width <= min(width, 4000)*115/100 {
+			width = max(width, cfg.Width)
+		}
+	}
 	quality, _ := strconv.Atoi(photoQueryValue(q, "quality"))
 	if quality < 1 || quality > 100 {
 		quality = 0

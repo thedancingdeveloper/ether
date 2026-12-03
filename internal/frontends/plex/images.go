@@ -154,6 +154,12 @@ func (s *Server) serveItemImage(w http.ResponseWriter, r *http.Request, key fron
 		s.serveRankedArtwork(w, r, key, width)
 		return
 	}
+	if r.URL.Path == "/photo/:/transcode" && (element == "thumb" || element == "poster") {
+		switch key.Kind() {
+		case frontend.KindMovie, frontend.KindShow, frontend.KindSeason:
+			r = r.WithContext(context.WithValue(r.Context(), posterPhotoKey{}, true))
+		}
+	}
 	if reader, ok := s.getHost().Artwork.(frontend.OwnerArtworkReader); ok {
 		kind := ""
 		switch element {
