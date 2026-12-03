@@ -75,7 +75,7 @@ func TestArrLibrarySync(t *testing.T) {
 				_, _ = fmt.Fprint(w, `[{"tmdbId":102}]`)
 			}
 		case "/sonarr/api/v3/series":
-			_, _ = fmt.Fprint(w, `[{"tvdbId":810},{"imdbId":"tt0000202"},{"tmdbId":203}]`)
+			_, _ = fmt.Fprint(w, `[{"tvdbId":810},{"imdbId":" tt0000202 "},{"tmdbId":203}]`)
 		default:
 			t.Errorf("unexpected Arr path %s", r.URL.Path)
 			http.NotFound(w, r)

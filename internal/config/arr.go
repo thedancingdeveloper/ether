@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -67,11 +66,6 @@ func (a ArrIntegration) ListURL() string {
 		resource = "series"
 	}
 	return a.URL + "/api/v3/" + resource
-}
-
-func (a ArrIntegration) SetHeaders(r *http.Request) {
-	r.Header.Set("X-Api-Key", a.APIKey)
-	r.Header.Set("Accept", "application/json")
 }
 
 func normalizeArrIntegrations(rows []ArrIntegration) error {

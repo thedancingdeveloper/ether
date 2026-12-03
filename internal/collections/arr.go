@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/config"
@@ -13,6 +14,8 @@ import (
 	"github.com/braedonsaunders/ether/internal/egress"
 	"github.com/braedonsaunders/ether/internal/httpclient"
 )
+
+const maxArrBodyBytes = 128 << 20
 
 var arrClient = newArrClient()
 
@@ -30,12 +33,15 @@ type arrItem struct {
 	IMDB string `json:"imdbId"`
 }
 
-func readArr(ctx context.Context, a config.ArrIntegration) ([]arrItem, error) {
+// arrGET performs a single authenticated list request. Errors leave the
+// URL and credentials out of the message shown to the owner.
+func arrGET(ctx context.Context, a config.ArrIntegration) ([]byte, error) {
 	req, err := http.NewRequestWithContext(egress.WithOperatorCredential(ctx), http.MethodGet, a.ListURL(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("Couldn't reach %s at that address", a.Brand())
 	}
-	a.SetHeaders(req)
+	req.Header.Set("X-Api-Key", a.APIKey)
+	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", httpclient.UserAgent())
 	resp, err := arrClient.Do(req)
 	if err != nil {
@@ -49,14 +55,24 @@ func readArr(ctx context.Context, a config.ArrIntegration) ([]arrItem, error) {
 	default:
 		return nil, fmt.Errorf("%s didn't return its library. Check the server address", a.Brand())
 	}
-	// Sonarr includes episode statistics and other fields we do not use.
-	// Reject an incomplete or invalid response before replacing membership.
-	dec := json.NewDecoder(io.LimitReader(resp.Body, 128<<20))
-	var items []arrItem
-	if err := dec.Decode(&items); err != nil || items == nil {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxArrBodyBytes+1))
+	if err != nil {
 		return nil, fmt.Errorf("%s didn't return a valid library", a.Brand())
 	}
-	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+	if len(data) > maxArrBodyBytes {
+		return nil, fmt.Errorf("%s sent a library response that was too large", a.Brand())
+	}
+	return data, nil
+}
+
+func readArr(ctx context.Context, a config.ArrIntegration) ([]arrItem, error) {
+	data, err := arrGET(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	// Reject malformed, truncated or null responses before changing membership.
+	var items []arrItem
+	if err := json.Unmarshal(data, &items); err != nil || items == nil {
 		return nil, fmt.Errorf("%s didn't return a valid library", a.Brand())
 	}
 	return items, nil
@@ -80,7 +96,7 @@ func (s *Service) GatherArrCatalogueSource(ctx context.Context, a config.ArrInte
 	for _, item := range items {
 		ref := ExternalRef{TMDB: item.TMDB, Type: a.MediaType()}
 		if a.Kind == "sonarr" {
-			ref.TVDB, ref.IMDB = item.TVDB, item.IMDB
+			ref.TVDB, ref.IMDB = item.TVDB, strings.TrimSpace(item.IMDB)
 		}
 		if ref.TMDB > 0 || ref.TVDB > 0 || ref.IMDB != "" {
 			refs = append(refs, ref)
