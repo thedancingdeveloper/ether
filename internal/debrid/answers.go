@@ -207,6 +207,26 @@ func (p *accountPacer) writeAnswer(ctx context.Context, key answerKey, a learned
 		a.files, files = nil, []byte("null")
 	}
 	p.mu.Lock()
+	p.cacheAnswerLocked(key, a, now)
+	p.mu.Unlock()
+	if p.answers == nil || p.answers.db == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	p.answers.mu.Lock()
+	defer p.answers.mu.Unlock()
+	tx, err := p.answers.db.BeginTx(ctx, nil)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	if p.persistAnswer(ctx, tx, key, a, files, now) == nil {
+		_ = tx.Commit()
+	}
+}
+
+func (p *accountPacer) cacheAnswerLocked(key answerKey, a learnedAnswer, now time.Time) {
 	if p.learned == nil {
 		p.learned = lru.New(lru.Options[answerKey, learnedAnswer]{MaxEntries: 256, MaxCost: 4 << 20, Cost: func(_ answerKey, a learnedAnswer) int64 {
 			cost := 128
@@ -221,26 +241,17 @@ func (p *accountPacer) writeAnswer(ctx context.Context, key answerKey, a learned
 		p.learned.RemoveFunc(func(_ answerKey, previous learnedAnswer) bool { return !now.Before(previous.expires) })
 	}
 	p.learned.Add(key, a)
-	p.mu.Unlock()
-	if p.answers == nil || p.answers.db == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	p.answers.mu.Lock()
-	defer p.answers.mu.Unlock()
-	tx, err := p.answers.db.BeginTx(ctx, nil)
-	if err != nil {
-		return
-	}
-	defer tx.Rollback()
+}
+
+func (p *accountPacer) persistAnswer(ctx context.Context, tx *sql.Tx, key answerKey, a learnedAnswer, files []byte, now time.Time) error {
 	if store.DialectOf(p.answers.db) == store.Postgres {
 		// Two nodes must not both prune an over-cap snapshot that cannot
 		// see the other's insert. Reads remain concurrent.
 		if _, err := tx.ExecContext(ctx, `LOCK TABLE debrid_answers IN SHARE ROW EXCLUSIVE MODE`); err != nil {
-			return
+			return err
 		}
 	}
+	var err error
 	if a.verdict == "" {
 		_, err = tx.ExecContext(ctx, `DELETE FROM debrid_answers WHERE account=? AND info_hash=? AND file_key=?`, p.identity, key.hash, key.file)
 	} else {
@@ -250,16 +261,15 @@ verdict=excluded.verdict,torrent_id=excluded.torrent_id,files=excluded.files,exp
 			p.identity, key.hash, key.file, a.verdict, a.torrentID, string(files), a.expires.Unix(), a.retryAfter)
 	}
 	if err != nil {
-		return
+		return err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM debrid_answers WHERE expires_at<=?`, now.Unix()); err != nil {
-		return
+		return err
 	}
 	// The LIMIT makes this statement portable across SQLite and PostgreSQL.
-	if _, err = tx.ExecContext(ctx, `DELETE FROM debrid_answers WHERE (account,info_hash,file_key) IN
-(SELECT account,info_hash,file_key FROM debrid_answers ORDER BY expires_at DESC,account DESC,info_hash DESC,file_key DESC LIMIT ? OFFSET ?)`, answerLimit, answerLimit); err == nil {
-		_ = tx.Commit()
-	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM debrid_answers WHERE (account,info_hash,file_key) IN
+(SELECT account,info_hash,file_key FROM debrid_answers ORDER BY expires_at DESC,account DESC,info_hash DESC,file_key DESC LIMIT ? OFFSET ?)`, answerLimit, answerLimit)
+	return err
 }
 
 func fileAnswerKey(hash, path string, size int64, id string) answerKey {
@@ -363,6 +373,8 @@ func (p *accountPacer) acquireRemembered(ctx context.Context, req AcquireRequest
 		if p.answer(ctx, file, now()).verdict != answerBlockedFile {
 			p.writeAnswer(ctx, file, learnedAnswer{verdict: answerBlockedFile}, now())
 		}
+	case errors.Is(err, errRDAddBlockedRecorded):
+		err = ErrBlockedHash // Recorded with the add pacing update.
 	case errors.Is(err, ErrBlockedHash) || errors.Is(err, ErrBlocked) && !errors.Is(err, ErrBlockedFile):
 		err = ErrBlockedHash
 		p.writeAnswer(ctx, key, learnedAnswer{verdict: answerBlockedHash}, now())

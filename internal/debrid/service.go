@@ -338,7 +338,7 @@ func NewService(cfg config.Debrid, opts Options) *Service {
 		opts.ProviderOptions.Now = opts.Now
 	}
 	s := &Service{opts: opts, log: opts.Logger, db: opts.DB, now: opts.Now, known: map[string]knownState{}, payloadMeta: map[string]CachedFileMeta{}}
-	s.opts.ProviderOptions.paces = &accountPaces{onPause: s.publishAccountPause, onAddPause: s.publishAccountAddPause, share: s.slotsFor, answers: &answerStore{db: opts.DB}}
+	s.opts.ProviderOptions.paces = &accountPaces{onPause: s.publishAccountPause, onAddPause: s.notifyChange, share: s.slotsFor, answers: &answerStore{db: opts.DB}}
 	s.direct.guard = opts.DirectGuard
 	s.UpdateConfig(cfg)
 	s.preloadPayloadMeta()

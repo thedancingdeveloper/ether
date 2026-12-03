@@ -102,6 +102,13 @@ func (p *realDebrid) request(ctx context.Context, r apiRequest, out any) error {
 		return err
 	}
 	if status >= 200 && status < 300 {
+		if r.path == "/torrents/addMagnet" {
+			if err := p.pace.noteRDAddSuccess(ctx); err != nil {
+				if d, ok := ctx.Value(diagnosticKey{}).(providerDiagnostic); ok {
+					d.log.Warn("reset Real-Debrid add decline history", "provider", cleanDiagnostic(d.provider, p.key), "err", err)
+				}
+			}
+		}
 		if out != nil && len(body) > 0 {
 			if err := decodeJSON("real-debrid", body, out); err != nil {
 				return fmt.Errorf("%w: %w", ErrTransport, err)
@@ -111,14 +118,18 @@ func (p *realDebrid) request(ctx context.Context, r apiRequest, out any) error {
 	}
 	var e rdError
 	_ = decodeJSON("real-debrid", body, &e)
-	if r.path == "/torrents/addMagnet" && (status == http.StatusUnavailableForLegalReasons || e.ErrorCode == 35) {
-		held, until := p.pace.noteRDAddDecline(time.Now(), normalizeBareHash(r.hash))
+	if r.path == "/torrents/addMagnet" && !lowPriority(ctx) && (status == http.StatusUnavailableForLegalReasons || e.ErrorCode == 35) {
+		held, until, err := p.pace.noteRDAddDecline(ctx, time.Now(), r.hash)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrTransient, err)
+		}
 		if held {
 			if !until.IsZero() && p.pace.onAddPause != nil {
-				p.pace.onAddPause(p.pace, until)
+				p.pace.onAddPause()
 			}
 			return errRDAddPaused
 		}
+		return errRDAddBlockedRecorded
 	}
 	code := ""
 	if e.ErrorCode != 0 {
@@ -458,6 +469,8 @@ func rdListOf(items []rdListItem) rdList {
 	}
 	return l
 }
+
+var errRDAddBlockedRecorded = fmt.Errorf("real-debrid: recorded add decline: %w", ErrBlockedHash)
 
 var errRDAddUnconfirmed = fmt.Errorf("real-debrid: torrent add could not be confirmed: %w", core.ErrSourceUnavailable)
 var errRDAddPaused = fmt.Errorf("real-debrid: adds may be temporarily paused for this account: %w: %w",
