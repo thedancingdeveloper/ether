@@ -1,7 +1,9 @@
 package personalize
 
 import (
+	"hash/fnv"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
@@ -22,6 +24,26 @@ type presentation struct {
 	seed int64
 	rows []presentedRow
 	at   time.Time
+}
+
+// rowDefinitions hashes the candidate roster, including owner-derived rows.
+// A new roster must draft before cards can be reserved in their old shelves.
+func rowDefinitions(section core.MediaType, groups ...[]*candRow) uint64 {
+	h := fnv.New64a()
+	for _, rows := range groups {
+		for _, row := range rows {
+			items := row.items
+			if typed, ok := row.typed[section]; ok {
+				items = typed
+			}
+			// A previously thin candidate can become eligible under the
+			// same ID. Track its growth up to the normal draft window.
+			size := strconv.Itoa(min(libraryCardWindow, len(items)))
+			_, _ = h.Write([]byte(row.kind + "\x00" + row.id + "\x00" + size + "\x00"))
+		}
+		_, _ = h.Write([]byte{0})
+	}
+	return h.Sum64()
 }
 
 func presentationKey(k memoKey, generic bool) memoKey {
@@ -70,7 +92,11 @@ func (e *Engine) assemblePage(a *assembly, key memoKey, draft bool) []core.HomeR
 			continue
 		}
 		r := presentedRow{id: row.HubID}
-		for _, t := range row.Items {
+		items := row.Items
+		if a.outputLimit > 0 {
+			items = items[:min(len(items), a.limit)]
+		}
+		for _, t := range items {
 			r.keys = append(r.keys, t.Key)
 		}
 		p.rows = append(p.rows, r)

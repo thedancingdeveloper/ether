@@ -343,3 +343,65 @@ func TestRecommendationRowParityAcrossFrontends(t *testing.T) {
 		t.Fatalf("Stremio flattened Home = %v, want %v", flattened, wantFlattened)
 	}
 }
+
+func TestLibraryRowSnapshotsFollowRecommendationRevision(t *testing.T) {
+	for _, protocol := range []core.Protocol{"jellyfin", "emby", "vela"} {
+		t.Run(string(protocol), func(t *testing.T) {
+			viewer := &core.User{ID: 11, IsOwner: true}
+			title := &core.Title{Key: core.MovieKey(1), Type: core.TypeMovie, Title: "Movie"}
+			revision := uint64(1)
+			calls := 0
+			rows, err := experience.NewRowsService(experience.RowServiceDeps{
+				Source: frontendtest.Experience{RowsFunc: func(context.Context, frontend.RowRequest) ([]frontend.Row, error) {
+					calls++
+					id := "movie.hiddengems"
+					if revision > 1 {
+						id = "movie.top10"
+					}
+					return []frontend.Row{{ID: id, Entries: []frontend.RowEntry{{Kind: frontend.RowEntryTitle, Title: title}}}}, nil
+				}},
+				Visibility: experience.Visibility{
+					GetTitle:   func(context.Context, core.RatingKey) (*core.Title, error) { return title, nil },
+					SectionFor: func(core.MediaType) (int, bool) { return 1, true },
+				},
+				Active:     func(context.Context, *core.User) bool { return true },
+				AllowRow:   func(context.Context, *core.User, frontend.Row) bool { return true },
+				AllowEntry: func(context.Context, *core.User, frontend.RowEntry) bool { return true },
+				Receipts:   &experience.Receipts{},
+				Situation: func(context.Context, frontend.RowRequest) (core.HomeSituation, error) {
+					return core.HomeSituation{}, nil
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			active := func(context.Context, int64) (*core.User, error) { return viewer, nil }
+			svc := &surfaceExperience{
+				Service:           experience.NewDirectService(experience.ServiceDeps{Rows: rows, Active: active, Protocol: protocol}),
+				active:            active,
+				protocol:          protocol,
+				recommendationGen: func(int64) uint64 { return revision },
+			}
+			req := frontend.RowRequest{Viewer: viewer, Device: core.Device{ID: "client"}, Placement: frontend.PlacementLibrary, ViewID: "1", Limit: 12}
+			read := func(want string, wantCalls int) {
+				t.Helper()
+				got, err := svc.SnapshotRows(t.Context(), req)
+				if err != nil || len(got) != 1 || got[0].ID != want || calls != wantCalls {
+					t.Fatalf("snapshot = %v, %v, builds = %d. Want %s after %d builds", got, err, calls, want, wantCalls)
+				}
+			}
+			read("movie.hiddengems", 1)
+			read("movie.hiddengems", 1)
+
+			key, _ := svc.rowCacheKey(req)
+			old := svc.rowCache[key].gen
+			revision++
+			svc.refreshRows(key, old, req, false)
+			if calls != 1 {
+				t.Fatalf("superseded refresh built rows %d times", calls)
+			}
+			read("movie.top10", 2)
+			read("movie.top10", 2)
+		})
+	}
+}

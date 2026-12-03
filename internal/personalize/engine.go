@@ -42,6 +42,7 @@ import (
 	"log/slog"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -729,7 +730,7 @@ func (e *Engine) home(ctx context.Context, user *core.User, hc core.HubContext, 
 func (e *Engine) homeWithPolicy(ctx context.Context, user *core.User, hc core.HubContext, section core.MediaType, limit int, wait bool, allow func(context.Context, *core.User, *core.Title) bool) core.HomePreview {
 	ctx = core.WithCatalogViewer(ctx, user)
 	if limit <= 0 {
-		limit = 12
+		limit = libraryCardWindow
 	}
 	if hc.Now.IsZero() {
 		hc.Now = e.now().In(e.loc)
@@ -786,13 +787,13 @@ func (e *Engine) homeWithPolicy(ctx context.Context, user *core.User, hc core.Hu
 		}
 		m = &model
 	}
+	layoutVer := e.layoutVersion()
 	pl := e.planFor(ctx, u.ID, e.sectionFor(section, hc))
 	owner, ownerVer := e.ownerRows(ctx, &u, hc, section, pl, wait)
 	// Rows the page builds for itself (another window, chosen libraries,
 	// one row per library) join the owner rows: the same gates, dedupe and
 	// ranking apply to them.
 	owner = append(owner, e.pageRows(ctx, pl, m, owner, &u, section)...)
-	layoutVer := e.layoutVersion()
 	day := dayOf(hc.Now, e.loc)
 	intent, intentVer := e.intentFor(u.ID, hc.Now)
 	tune := resolveTuning(pl)
@@ -801,7 +802,7 @@ func (e *Engine) homeWithPolicy(ctx context.Context, user *core.User, hc core.Hu
 	// viewer's Home, so they never dedupe against Home.
 	var lead *homeLead
 	if section != "" && !hc.HomeScoped && pl.skipHome() {
-		lead = e.homeLeadFor(ctx, &u, hc, limit, wait, allow)
+		lead = e.homeLeadFor(ctx, &u, hc, libraryCardWindow, wait, allow)
 	}
 	key := memoKey{user: u.ID, section: section, homeScoped: hc.HomeScoped, bucket: hc.Bucket(), day: day, hour: hc.Now.Hour(), limit: limit, model: m.version,
 		layout: layoutVer, stats: stats.at.UnixNano(), owner: ownerVer, cw: progressSig(inprog), nextUp: nextUp.String(),
@@ -813,7 +814,15 @@ func (e *Engine) homeWithPolicy(ctx context.Context, user *core.User, hc core.Hu
 	if lead != nil {
 		key.lead = lead.sig
 	}
-	_, draft := ctx.Value(draftPagesKey{}).(core.RowPage)
+	libraryPage := section != "" && !hc.HomeScoped
+	requestedLimit := limit
+	if libraryPage {
+		limit = max(limit, libraryCardWindow)
+		key.limit = limit
+		key.rowDefinitions = rowDefinitions(section, m.rows, owner)
+	}
+	draftPage, hasDraft := ctx.Value(draftPagesKey{}).(core.RowPage)
+	draft := hasDraft && draftPage.Key == pl.key
 	var policyContinue []candItem
 	if allow != nil && section == "" {
 		policyContinue = e.continueFrom(ctx, inprog)
@@ -916,6 +925,9 @@ func (e *Engine) homeWithPolicy(ctx context.Context, user *core.User, hc core.Hu
 	if ent, ok := e.memoGet(key); ok && !draft {
 		e.touchPresentation(key, m.generic)
 		p.Rows, p.HomeDeduped = ent.rows, ent.deduped
+		if libraryPage {
+			p.Rows = limitLibraryCards(p.Rows, requestedLimit, limit)
+		}
 		return p
 	}
 	a := &assembly{
@@ -925,6 +937,10 @@ func (e *Engine) homeWithPolicy(ctx context.Context, user *core.User, hc core.Hu
 		model: m, user: u, hc: hc, section: section, limit: limit, owner: owner,
 		global: stats.global, arms: stats.users[u.ID], allowed: e.allowedFor(&u), explore: e.opts.Exploration, day: day,
 		intent: intent, tune: &tune, lead: lead,
+	}
+	if libraryPage {
+		a.outputLimit = limit
+		a.limit = libraryCardWindow
 	}
 	a.explore = clamp(a.explore*tune.exploreScale(), 0, 1)
 	if section == "" {
@@ -955,7 +971,34 @@ func (e *Engine) homeWithPolicy(ctx context.Context, user *core.User, hc core.Hu
 	if !draft {
 		e.memoPut(key, memoEntry{rows: p.Rows, deduped: p.HomeDeduped})
 	}
+	if libraryPage {
+		p.Rows = limitLibraryCards(p.Rows, requestedLimit, limit)
+	}
 	return p
+}
+
+// A short response uses the same draft and memo as the normal card window.
+func limitLibraryCards(rows []core.HomeRow, requested, assembled int) []core.HomeRow {
+	if requested >= assembled {
+		return rows
+	}
+	out := slices.Clone(rows)
+	for i := range out {
+		r := &out[i]
+		if len(r.Items) > requested {
+			r.Items = r.Items[:requested]
+			r.Hub.Items = r.Items
+			r.Hub.More = true
+			reasons := make(map[core.RatingKey]string, len(r.Items))
+			for _, item := range r.Items {
+				if reason, ok := r.ItemReasons[item.Key]; ok {
+					reasons[item.Key] = reason
+				}
+			}
+			r.ItemReasons = reasons
+		}
+	}
+	return out
 }
 
 // ---- assembled-rows memo ------------------------------------------------------
@@ -964,26 +1007,27 @@ func (e *Engine) homeWithPolicy(ctx context.Context, user *core.User, hc core.Hu
 // new model, layout, statistics snapshot, owner rows or Continue Watching
 // change produces a new key, so entries never need invalidating.
 type memoKey struct {
-	user       int64
-	section    core.MediaType
-	homeScoped bool
-	library    core.LibraryID // the section's library; 0 = Home or unknown
-	libraryRev int64          // that library's membership/rules revision
-	bucket     string
-	day        int
-	hour       int // layout schedules have hour windows
-	limit      int
-	model      uint64
-	layout     uint64
-	stats      int64
-	owner      int64
-	cw         string
-	nextUp     string
-	limits     string
-	intent     uint64 // live session-intent version (#32); 0 = none
-	tuning     string // the page's resolved dials
-	lead       uint64 // what the Home leads with (library Home-dedupe); 0 = none
-	exclusions string // current explicit recommendation exclusions
+	user           int64
+	section        core.MediaType
+	homeScoped     bool
+	library        core.LibraryID // the section's library; 0 = Home or unknown
+	libraryRev     int64          // that library's membership/rules revision
+	bucket         string
+	day            int
+	hour           int // layout schedules have hour windows
+	limit          int
+	rowDefinitions uint64 // identity of the library page candidate definitions
+	model          uint64
+	layout         uint64
+	stats          int64
+	owner          int64
+	cw             string
+	nextUp         string
+	limits         string
+	intent         uint64 // live session-intent version (#32); 0 = none
+	tuning         string // the page's resolved dials
+	lead           uint64 // what the Home leads with (library Home-dedupe); 0 = none
+	exclusions     string // current explicit recommendation exclusions
 }
 
 type memoEntry struct {

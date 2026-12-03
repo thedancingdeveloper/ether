@@ -851,7 +851,7 @@ func (a *App) newSurfaceExperience(protocol core.Protocol, artwork ...frontend.A
 			return 0
 		}
 		return a.personalize.LayoutVersion()
-	}, rowGen: func() uint64 {
+	}, recommendationGen: a.recommendationRevision, rowGen: func() uint64 {
 		if stepAside == nil {
 			return 0
 		}
@@ -950,6 +950,7 @@ type surfaceExperience struct {
 	generation            func(context.Context) (int64, error)
 	rowGen                func() uint64
 	layoutGen             func() uint64
+	recommendationGen     func(int64) uint64
 	rowWatchlist          func(context.Context, int64) (experience.WatchlistRevision, error)
 	rowWatch              func(context.Context, int64) (experience.WatchRevision, error)
 	posters               func(context.Context, core.MediaType, int) ([]core.Title, error)
@@ -1547,12 +1548,20 @@ func (s *surfaceExperience) Item(ctx context.Context, req frontend.ItemRequest) 
 	return detail, nil
 }
 
+func (a *App) recommendationRevision(viewerID int64) uint64 {
+	if a.personalize == nil {
+		return 0
+	}
+	return a.personalize.RecommendationRevision(viewerID)
+}
+
 type rowCacheRevision struct {
-	layout    uint64
-	policy    int64
-	stepAside uint64
-	watchlist experience.WatchlistRevision
-	watch     experience.WatchRevision
+	recommendations uint64
+	layout          uint64
+	policy          int64
+	stepAside       uint64
+	watchlist       experience.WatchlistRevision
+	watch           experience.WatchRevision
 }
 
 type rowCacheSlot struct {
@@ -1595,7 +1604,7 @@ func (s *surfaceExperience) readRows(ctx context.Context, req frontend.RowReques
 		return s.loadRows(ctx, req, issue)
 	}
 	key, stepAside := s.rowCacheKey(req)
-	gen := rowCacheRevision{stepAside: stepAside}
+	gen := rowCacheRevision{stepAside: stepAside, recommendations: s.libraryRecommendationRevision(req)}
 	if s.layoutGen != nil {
 		gen.layout = s.layoutGen()
 	}
@@ -1643,14 +1652,24 @@ func (s *surfaceExperience) readRows(ctx context.Context, req frontend.RowReques
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkRowCacheRevision(ctx, gen); err != nil {
+	if err := s.checkRowCacheRevision(ctx, req, gen); err != nil {
 		return nil, err
 	}
 	s.storeRows(key, gen, rows)
 	return rows, nil
 }
 
-func (s *surfaceExperience) checkRowCacheRevision(ctx context.Context, gen rowCacheRevision) error {
+func (s *surfaceExperience) libraryRecommendationRevision(req frontend.RowRequest) uint64 {
+	if s.recommendationGen != nil && req.Viewer != nil && req.Placement == frontend.PlacementLibrary {
+		return s.recommendationGen(req.Viewer.ID)
+	}
+	return 0
+}
+
+func (s *surfaceExperience) checkRowCacheRevision(ctx context.Context, req frontend.RowRequest, gen rowCacheRevision) error {
+	if s.libraryRecommendationRevision(req) != gen.recommendations {
+		return viewerpolicy.ErrChanged
+	}
 	if s.layoutGen != nil && s.layoutGen() != gen.layout {
 		return viewerpolicy.ErrChanged
 	}
@@ -1672,13 +1691,17 @@ func (s *surfaceExperience) refreshRows(key string, gen rowCacheRevision, req fr
 	defer cancel()
 	defer func() {
 		s.rowMu.Lock()
-		slot := s.rowCache[key]
-		slot.busy = false
-		s.rowCache[key] = slot
+		if slot := s.rowCache[key]; slot.gen == gen {
+			slot.busy = false
+			s.rowCache[key] = slot
+		}
 		s.rowMu.Unlock()
 	}()
+	if s.libraryRecommendationRevision(req) != gen.recommendations {
+		return
+	}
 	rows, err := s.loadRows(ctx, req, issue)
-	if err != nil || s.checkRowCacheRevision(ctx, gen) != nil {
+	if err != nil || s.checkRowCacheRevision(ctx, req, gen) != nil {
 		return
 	}
 	s.storeRows(key, gen, rows)

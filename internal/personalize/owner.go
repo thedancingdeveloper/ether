@@ -88,11 +88,15 @@ func (e *Engine) PreviewHome(ctx context.Context, user *core.User, hc core.HubCo
 		if len(cw) > limit {
 			cw = cw[:limit]
 		}
-		head := []core.HomeRow{legacyRow(prefix+".inprogress."+sidStr, "Continue Watching", KindContinue,
-			"Titles you're part-way through in this library (Plex's own row).", cw)}
-		ra := e.recentlyAddedForSection(ctx, user, section, hc.SectionID, limit)
-		head = append(head, legacyRow(prefix+".recentlyadded."+sidStr, "Recently Added", KindRecentlyAdded,
-			"The newest additions to this library (Plex's own row).", ra))
+		var head []core.HomeRow
+		if len(cw) > 0 {
+			head = append(head, legacyRow(prefix+".inprogress."+sidStr, "Continue Watching", KindContinue,
+				"Titles you're part-way through in this library (Plex's own row).", cw))
+		}
+		if ra := e.recentlyAddedForSection(ctx, user, section, hc.SectionID, limit); len(ra) > 0 {
+			head = append(head, legacyRow(prefix+".recentlyadded."+sidStr, "Recently Added", KindRecentlyAdded,
+				"The newest additions to this library (Plex's own row).", ra))
+		}
 		p.Rows = append(head, p.Rows...)
 	}
 	if e.extraHomeRows != nil {
@@ -117,7 +121,7 @@ func (e *Engine) PreviewHome(ctx context.Context, user *core.User, hc core.HubCo
 			row.Items = items
 			row.Hub.Items = items
 			row.ItemReasons = reasons
-			if before > 0 && len(items) == 0 && row.Kind != KindContinue && row.Kind != KindPlaylists {
+			if before > 0 && len(items) == 0 && (section != "" || row.Kind != KindContinue) && row.Kind != KindPlaylists {
 				if row.Kind != "" {
 					emptiedByRestrictions[row.Kind] = true
 				}

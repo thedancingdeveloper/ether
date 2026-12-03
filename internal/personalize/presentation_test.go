@@ -90,7 +90,7 @@ func TestWatchRefreshKeepsUnchangedCardsInTheirShelves(t *testing.T) {
 }
 
 func TestPresentationScopesAndExplicitRefresh(t *testing.T) {
-	k := memoKey{user: 1, section: core.TypeMovie, limit: 25, day: 20261021, hour: 12, bucket: "web", layout: 1, owner: 2, limits: "PG", tuning: "a"}
+	k := memoKey{user: 1, section: core.TypeMovie, limit: 25, day: 20261021, hour: 12, bucket: "web", layout: 1, owner: 2, limits: "PG", tuning: "a", rowDefinitions: 1}
 	want := presentationKey(k, false)
 	dynamic := k
 	dynamic.model, dynamic.stats, dynamic.intent, dynamic.lead, dynamic.owner, dynamic.cw = 9, 9, 9, 9, 9, "cw"
@@ -100,8 +100,9 @@ func TestPresentationScopesAndExplicitRefresh(t *testing.T) {
 	for name, change := range map[string]func(*memoKey){
 		"viewer": func(k *memoKey) { k.user++ }, "section": func(k *memoKey) { k.section = core.TypeShow },
 		"device": func(k *memoKey) { k.bucket = "tv" }, "day": func(k *memoKey) { k.day++ },
-		"layout": func(k *memoKey) { k.layout++ },
-		"limits": func(k *memoKey) { k.limits = "R" }, "tuning": func(k *memoKey) { k.tuning = "b" },
+		"definitions": func(k *memoKey) { k.rowDefinitions++ },
+		"layout":      func(k *memoKey) { k.layout++ },
+		"limits":      func(k *memoKey) { k.limits = "R" }, "tuning": func(k *memoKey) { k.tuning = "b" },
 	} {
 		changed := k
 		change(&changed)

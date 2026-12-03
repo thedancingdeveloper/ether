@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -291,8 +292,14 @@ func TestPreviewMatchesHubs(t *testing.T) {
 		}
 	}
 	hubs, _ := h.e.SectionHubsFor(ctx, &u, core.TypeShow, sec, 12)
-	if len(hubs) != len(p.Rows)-2 {
-		t.Fatalf("section hubs %v vs preview %d rows", hubIDsOf(hubs), len(p.Rows))
+	var previewRecommendations []string
+	for _, row := range p.Rows {
+		if !row.Hidden && row.Kind != KindContinue && row.Kind != KindRecentlyAdded {
+			previewRecommendations = append(previewRecommendations, row.HubID)
+		}
+	}
+	if got := hubIDsOf(hubs); !slices.Equal(got, previewRecommendations) {
+		t.Fatalf("section hubs %v vs preview %v", got, previewRecommendations)
 	}
 	for _, hb := range hubs {
 		for _, it := range hb.Items {

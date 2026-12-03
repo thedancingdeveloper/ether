@@ -171,6 +171,21 @@ func (e *Engine) buildAndStore(ctx context.Context, userID int64) (*userModel, e
 	return m, nil
 }
 
+// RecommendationRevision identifies the installed candidate model without
+// requesting a build or consulting the catalog. A cold viewer follows the
+// generic model until their own model is published.
+func (e *Engine) RecommendationRevision(viewerID int64) uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if m := e.models[viewerID]; m != nil && viewerID > 0 {
+		return m.version
+	}
+	if m := e.models[genericID]; m != nil {
+		return m.version
+	}
+	return 0
+}
+
 // ModelReady reports whether a request can rank without waiting for a build.
 // A fresh viewer model or the generic model is enough. Plex still waits in
 // modelFor when neither exists; Jellyfin and Emby Next Up use this so a cold

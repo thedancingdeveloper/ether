@@ -14,25 +14,26 @@ import (
 // receives. It is pure: same inputs, same rows. Everything time-dependent
 // (rotation, exploration) is seeded by the local date.
 type assembly struct {
-	visit    int64 // fixed for this browsing visit; new visits vary discovery rows
-	hidden   map[core.RatingKey]bool
-	excluded excludedTitles
-	previous []presentedRow // currently browsed positions; never bypass eligibility
-	model    *userModel
-	owner    []*candRow // owner collection rows for this context
-	cw       []candItem // live Continue Watching items (Home only)
-	user     core.User  // the requesting viewer
-	hc       core.HubContext
-	section  core.MediaType // "" = Home
-	limit    int            // items per row
-	plan     *pagePlan      // the page, resolved for this viewer
-	global   map[string]arm // server-wide evidence by prior kind
-	arms     map[string]arm // this viewer's evidence by kind
-	allowed  func(core.MediaType) bool
-	maxRows  int
-	explore  float64
-	day      int
-	intent   *intentSnapshot // live session intent (#32); nil = none
+	visit       int64 // fixed for this browsing visit; new visits vary discovery rows
+	hidden      map[core.RatingKey]bool
+	excluded    excludedTitles
+	previous    []presentedRow // currently browsed positions; never bypass eligibility
+	model       *userModel
+	owner       []*candRow // owner collection rows for this context
+	cw          []candItem // live Continue Watching items (Home only)
+	user        core.User  // the requesting viewer
+	hc          core.HubContext
+	section     core.MediaType // "" = Home
+	limit       int            // items per row during the draft
+	outputLimit int            // library card window requested by the caller
+	plan        *pagePlan      // the page, resolved for this viewer
+	global      map[string]arm // server-wide evidence by prior kind
+	arms        map[string]arm // this viewer's evidence by kind
+	allowed     func(core.MediaType) bool
+	maxRows     int
+	explore     float64
+	day         int
+	intent      *intentSnapshot // live session intent (#32); nil = none
 
 	metadataRows func(string) bool
 
@@ -59,6 +60,7 @@ type assembly struct {
 type rankedRow struct {
 	c        *candRow
 	items    []candItem
+	tail     []candItem // full eligible pool when widening beyond the ranking window
 	hubID    string
 	score    float64
 	d        decision
@@ -70,6 +72,10 @@ const mmrLambda = 0.75
 
 // maxOwnerRows caps owner collection rows on one screen.
 const maxOwnerRows = 4
+
+// A library chooses its shelves at the same card window for every client.
+// The caller's count only changes how many cards those shelves return.
+const libraryCardWindow = 12
 
 func (a *assembly) run() []core.HomeRow {
 	var rows []*rankedRow
@@ -104,11 +110,11 @@ func (a *assembly) run() []core.HomeRow {
 			c = &live
 			a.weights[c] = w
 		}
-		items := a.contextItems(c)
+		items, tail := a.contextItemWindows(c)
 		if len(items) == 0 && c.kind != KindContinue {
 			continue
 		}
-		rr := &rankedRow{c: c, items: items, hubID: hubID}
+		rr := &rankedRow{c: c, items: items, tail: tail, hubID: hubID}
 		if p := a.plan.match(core.HomeRow{HubID: rr.hubID, Kind: c.kind}); p != nil {
 			rr.d.hidden = !p.active(a.user.ID, a.hc)
 			rr.d.pinned = !rr.d.hidden && p.Status == "always"
@@ -165,9 +171,11 @@ func (a *assembly) run() []core.HomeRow {
 	a.countHeld(out)
 	for _, r := range hidden {
 		items := r.items
-		if len(items) > a.limit {
-			items = items[:a.limit]
+		limit := a.limit
+		if a.outputLimit > 0 {
+			limit = a.itemCap(r.c, a.outputLimit)
 		}
+		items = items[:min(len(items), limit)]
 		hr := a.homeRow(r, items, len(r.items) > len(items))
 		hr.Hidden = true
 		out = append(out, hr)
@@ -506,15 +514,67 @@ func (a *assembly) fill(visible, pinned []*rankedRow, maxRows int) []core.HomeRo
 			ordered = order()
 			continue
 		}
-		out := make([]core.HomeRow, 0, len(sel))
-		for _, r := range sel {
+		kept := slices.DeleteFunc(sel, func(r *rankedRow) bool {
+			return behaviorForRowSource(r.c.source).requiresMinimum && (len(picked[r]) == 0 || short[r])
+		})
+		if a.outputLimit > a.limit {
+			a.extendLibraryCards(kept, picked, head)
+		}
+		out := make([]core.HomeRow, 0, len(kept))
+		for _, r := range kept {
 			items := picked[r]
-			if behaviorForRowSource(r.c.source).requiresMinimum && (len(items) == 0 || short[r]) {
-				continue
-			}
-			out = append(out, a.homeRow(r, items, len(r.items) > len(items)))
+			out = append(out, a.homeRow(r, items, max(len(r.items), len(r.tail)) > len(items)))
 		}
 		return out
+	}
+}
+
+// extendLibraryCards fills a larger card window after the draft has locked
+// shelf membership and the first cards. Rows cut by layout fill last.
+func (a *assembly) extendLibraryCards(rows []*rankedRow, picked map[*rankedRow][]candItem, head map[*rankedRow]bool) {
+	claimed := make(map[core.RatingKey]bool)
+	for _, r := range rows {
+		if !r.d.repeats {
+			for _, item := range picked[r] {
+				claimed[item.t.Key] = true
+			}
+		}
+	}
+	for _, phase := range []bool{true, false} {
+		for _, r := range rows {
+			if head != nil && head[r] != phase {
+				continue
+			}
+			limit := a.itemCap(r.c, a.outputLimit)
+			if len(picked[r]) >= limit {
+				continue
+			}
+			canRepeat := r.d.repeats || r.c.kind == KindFavorites || behaviorForRowSource(r.c.source).claimsFirst
+			onRow := make(map[core.RatingKey]bool, len(picked[r]))
+			for _, item := range picked[r] {
+				onRow[item.t.Key] = true
+			}
+			// Preserve the ranked prefix and use the eligible tail only
+			// after the normal draft's candidates have been exhausted.
+		fill:
+			for _, window := range [][]candItem{r.items, r.tail} {
+				for _, item := range window {
+					if len(picked[r]) >= limit {
+						break fill
+					}
+					if !onRow[item.t.Key] && (canRepeat || !claimed[item.t.Key]) {
+						picked[r] = append(picked[r], item)
+						onRow[item.t.Key] = true
+						if !r.d.repeats {
+							claimed[item.t.Key] = true
+						}
+					}
+				}
+			}
+		}
+		if head == nil {
+			break
+		}
 	}
 }
 
@@ -550,10 +610,14 @@ func (a *assembly) survivors(sel []*rankedRow) map[*rankedRow]bool {
 
 // rowCap is the most items a row shows on this screen.
 func (a *assembly) rowCap(c *candRow) int {
-	if c.maxItems > 0 && c.maxItems < a.limit {
-		return c.maxItems
+	return a.itemCap(c, a.limit)
+}
+
+func (a *assembly) itemCap(c *candRow, limit int) int {
+	if c.maxItems > 0 {
+		return min(c.maxItems, limit)
 	}
-	return a.limit
+	return limit
 }
 
 // newViewer reports whether the viewer's taste is still too thin for a
@@ -604,8 +668,13 @@ func (a *assembly) typeOK(t *core.Title) bool {
 // them for the context and orders them (MMR-diversified unless the row's
 // order is meaningful).
 func (a *assembly) contextItems(c *candRow) []candItem {
+	items, _ := a.contextItemWindows(c)
+	return items
+}
+
+func (a *assembly) contextItemWindows(c *candRow) ([]candItem, []candItem) {
 	if a.metadataRows != nil && !a.metadataRows(c.kind) {
-		return nil
+		return nil, nil
 	}
 	if c.relaxed != nil && a.ownerAlways(c, a.hubID(c)) {
 		// The owner placed this row: the language gate re-ranks it, never
@@ -644,10 +713,10 @@ func (a *assembly) contextItems(c *candRow) []candItem {
 		// defines (a franchise, an owner collection) keep their titles.
 		if c.collKey == 0 && c.source == core.RowSourceEngine {
 			if kept, _, demoted := a.holdBackHomeLead(c, out); !demoted {
-				return kept
+				return kept, nil
 			}
 		}
-		return out
+		return out, nil
 	}
 	sortItems(out)
 	n := a.limit
@@ -673,7 +742,11 @@ func (a *assembly) contextItems(c *candRow) []candItem {
 	if a.section == "" && discoveryPriority(c.kind) < 5 {
 		out = mixDiscoveryTypes(out)
 	}
-	return a.keepPreviouslyShown(c, eligible, out)
+	ranked := a.keepPreviouslyShown(c, eligible, out)
+	if a.outputLimit > a.limit && len(eligible) > len(ranked) {
+		return ranked, eligible
+	}
+	return ranked, nil
 }
 
 // adjust is the context-dependent part of an item's score.
