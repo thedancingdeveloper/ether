@@ -65,6 +65,12 @@ func TestControllerRelayScopesInputToAssignedSlot(t *testing.T) {
 		return event
 	}
 	host := socket(desc.URL, "null")
+	write(host, `{"type":"reserve","slot":2}`)
+	read(host, "reserved")
+	write(host, `{"type":"revoke","slot":2}`)
+	if event := read(host, "left"); event.Slot != 2 {
+		t.Fatal("pending slot was not released")
+	}
 	write(host, `{"type":"reserve","slot":3}`)
 	reserved := read(host, "reserved")
 	if reserved.Slot != 3 || !strings.HasPrefix(reserved.URL, server.URL+PadPrefix) {

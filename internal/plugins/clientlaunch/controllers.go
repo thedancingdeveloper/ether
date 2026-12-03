@@ -140,7 +140,7 @@ func (s *Service) controllerHost(w http.ResponseWriter, r *http.Request, token s
 		switch cmd.Type {
 		case "reserve":
 			if prior != nil {
-				if prior.phone != nil || s.now().Before(prior.expiry) {
+				if prior.phone != nil {
 					relay.mu.Unlock()
 					continue
 				}
@@ -155,9 +155,7 @@ func (s *Service) controllerHost(w http.ResponseWriter, r *http.Request, token s
 			if prior != nil {
 				relay.release(prior)
 			}
-			if prior != nil && prior.phone != nil {
-				next.send(controllerMessage{Type: "left", Slot: cmd.Slot})
-			}
+			next.send(controllerMessage{Type: "left", Slot: cmd.Slot})
 			relay.mu.Unlock()
 		default:
 			relay.mu.Unlock()
