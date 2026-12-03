@@ -371,6 +371,7 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 	live.manualSubtitle = planReq.Intent.SubtitleSet
 	live.decision = dec
 	live.versionHandle = normHandle
+	live.detailSource = ""
 	live.exactRelease = relID
 	live.autoRelease = isAuto
 	if !sameSource || pinned {

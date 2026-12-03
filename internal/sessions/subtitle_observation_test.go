@@ -211,6 +211,11 @@ func TestReportItemProgressObservesTracks(t *testing.T) {
 	ctx := context.Background()
 	db := store.OpenTest(t)
 	b, fp, access, sid := subtitleObservationBroker(t, db)
+	b.mu.Lock()
+	s := b.sessions[sid]
+	s.clientID, s.playbackID, s.format = clientKey(access.Protocol, access.Device), sid, frontend.StreamDirect
+	b.owners.BindFor("broker", access.Viewer.ID, s.clientID, s.public.Item, sid, s.playID, true, time.Now())
+	b.mu.Unlock()
 	key := core.MovieKey(42)
 	report := func(audio, subtitle int) {
 		t.Helper()

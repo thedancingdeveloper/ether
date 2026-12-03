@@ -184,11 +184,49 @@ func TestReportItemProgressStartsAutomaticSubtitles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { b.Close(ctx) })
+	const replacedID = "replaced-session"
+	b.mu.Lock()
+	live := b.sessions[opened.ID]
+	previousHandle := "e1000000-0000-4000-8000-000000000001"
+	live.versionHandle = "e1000000-0000-4000-8000-000000000002"
+	b.owners.BindFor("broker", viewer.ID, live.clientID, live.public.Item, replacedID, "old-source", true, time.Now())
+	b.owners.BindFor("broker", viewer.ID, live.clientID, live.public.Item, live.playbackID, live.playID, true, time.Now())
+	b.mu.Unlock()
 	p.mu.Lock()
 	for _, ps := range p.sessions {
 		ps.Source = &revisionSource{Reader: bytes.NewReader(nil), id: "release-1", name: "movie.mp4", size: 1 << 30}
 	}
 	p.mu.Unlock()
+	report := func(playbackID, handle string, defaultSource bool) {
+		t.Helper()
+		if err := b.ReportItemProgress(ctx, access, core.MovieKey(42), frontend.Timeline{
+			Position: time.Minute, Duration: time.Hour, State: "playing",
+			PlaybackID: playbackID, MediaSourceHandle: handle, DefaultSource: defaultSource,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertNoWork := func() {
+		t.Helper()
+		b.mu.Lock()
+		epoch := b.sessions[opened.ID].autoSubtitleEpoch
+		b.mu.Unlock()
+		if epoch != 0 {
+			t.Fatal("automatic subtitle work queued without a report for the current started source")
+		}
+	}
+	report("", "", false)
+	assertNoWork()
+	if _, err := b.StartStream(ctx, access, opened.ID, frontend.StreamRequest{Format: frontend.StreamDirect}); err != nil {
+		t.Fatal(err)
+	}
+	report(replacedID, "", false)
+	assertNoWork()
+	report("", previousHandle, false)
+	assertNoWork()
+	report("", "", true)
+	assertNoWork()
 	if err := b.ReportItemProgress(ctx, access, core.MovieKey(42), frontend.Timeline{Position: time.Minute, Duration: time.Hour, State: "playing"}); err != nil {
 		t.Fatal(err)
 	}

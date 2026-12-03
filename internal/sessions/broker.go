@@ -221,6 +221,7 @@ type brokerSession struct {
 	historyEpoch          int64
 	historySequence       int64
 	versionHandle         string
+	detailSource          string
 	exactRelease          string
 	autoRelease           bool
 	sourcePinned          bool
@@ -1348,7 +1349,7 @@ func (b *Broker) Open(ctx context.Context, req frontend.OpenRequest) (frontend.S
 	if deliverySession == "" {
 		deliverySession = id
 	}
-	s := &brokerSession{versionAdmission: p.versionAdmission, autoSubtitleIdentity: new(int), manualSubtitle: p.request.Intent.SubtitleSet || (p.request.Intent.Hints != nil && p.request.Intent.Hints.ManualSubtitle), public: copySession(session), grant: grant, playID: ps.ID, clientID: p.request.Caps.ClientID, playbackID: playbackID, caps: p.request.Caps, opts: p.request.Intent.Options, decision: p.decision, allowTranscoding: p.request.Intent.AllowTranscoding, versionHandle: p.versionHandle, exactRelease: p.exactRelease, autoRelease: p.autoRelease, sourcePinned: p.pinned, sourceETag: p.etag, clientCap: p.clientCap, deliverySession: deliverySession}
+	s := &brokerSession{versionAdmission: p.versionAdmission, autoSubtitleIdentity: new(int), manualSubtitle: p.request.Intent.SubtitleSet || (p.request.Intent.Hints != nil && p.request.Intent.Hints.ManualSubtitle), public: copySession(session), grant: grant, playID: ps.ID, clientID: p.request.Caps.ClientID, playbackID: playbackID, caps: p.request.Caps, opts: p.request.Intent.Options, decision: p.decision, allowTranscoding: p.request.Intent.AllowTranscoding, versionHandle: p.versionHandle, detailSource: normalizeVersionHandle(p.request.DetailSource), exactRelease: p.exactRelease, autoRelease: p.autoRelease, sourcePinned: p.pinned, sourceETag: p.etag, clientCap: p.clientCap, deliverySession: deliverySession}
 	barrier, barrierErr := b.admitSessionBarrier(ctx, v.ID, string(req.Protocol), p.request.Device.ID, p.request.Item, ps.ID, id)
 	if barrierErr != nil {
 		if errors.Is(barrierErr, errTransferCommitUnknown) {
@@ -1918,7 +1919,7 @@ func (b *Broker) keepItemSessionsActive(ctx context.Context, viewerID int64, a f
 // owner gate Report holds, so its track observation and automatic subtitle
 // start see the session as it is now.
 func (b *Broker) keepItemSessionActive(ctx context.Context, viewerID int64, id, clientID string, t frontend.Timeline) error {
-	unlock, err := b.gates.Acquire(ctx, fmt.Sprintf("broker/owner/%d/%s", viewerID, clientID))
+	unlock, err := b.gates.Acquire(ctx, ownerGateKey(viewerID, clientID))
 	if err != nil {
 		return err
 	}
@@ -1938,7 +1939,13 @@ func (b *Broker) keepItemSessionActive(ctx context.Context, viewerID int64, id, 
 	NotifyTranscodeActivity(b.deps.Transcoder, s.public.ID, t.State)
 	// Only the current playback takes the report's tracks: a superseded
 	// or not yet observed session keeps its own.
-	if s.live || s.queued || s.outgoing || s.public.Protocol == "vela" || b.owners.StaleFor("broker", s.public.ViewerID, s.clientID, s.public.Item, s.playbackID) {
+	if s.public.Protocol == "vela" || !b.isCurrentStartedSource(s) {
+		return nil
+	}
+	if t.PlaybackID != "" && t.PlaybackID != s.public.ID && t.PlaybackID != s.playbackID {
+		return nil
+	}
+	if !s.matchesMediaSource(t.MediaSourceHandle, t.DefaultSource) {
 		return nil
 	}
 	// The report's audio and subtitle indices follow the rules of a
@@ -1949,10 +1956,13 @@ func (b *Broker) keepItemSessionActive(ctx context.Context, viewerID int64, id, 
 		}
 		return err
 	}
-	// A client that reports progress without its play session id
-	// (Jellyfin Desktop) still gets the viewer's automatic subtitle.
+	// A source switch before the worker starts must not retarget this report.
 	if t.State == "playing" {
-		b.enqueueSubtitleWork(s)
+		if ps, ok := b.deps.Playback.Session(s.playID); ok && ps != nil {
+			if revision := core.SourceRevision(ps); revision != "" {
+				b.startSubtitleWork(s, frontend.SessionAccess{Viewer: &core.Viewer{ID: viewerID}, Device: s.public.Device, Protocol: s.public.Protocol}, revision, nil)
+			}
+		}
 	}
 	return nil
 }

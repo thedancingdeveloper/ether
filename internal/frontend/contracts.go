@@ -1451,8 +1451,11 @@ type Timeline struct {
 
 	// PlaybackID may be empty for clients that do not send one. The broker
 	// preserves its no-ID supersession semantics.
-	PlaybackID      string
-	ClientSessionID string
+	PlaybackID string
+	// MediaSourceHandle identifies a specific source in an item-only report.
+	MediaSourceHandle string
+	DefaultSource     bool
+	ClientSessionID   string
 	// Sequence is optional; zero preserves the legacy unordered behavior.
 	Sequence           uint64
 	Position, Duration time.Duration

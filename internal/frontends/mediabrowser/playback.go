@@ -1485,6 +1485,17 @@ func (i *instance) timeline(w http.ResponseWriter, r *http.Request, stopped, sta
 			http.Error(w, "Bad Request", 400)
 			return
 		}
+		if body.MediaSourceId != "" {
+			sourceKey, err := ids.ParseRatingKeyGUID(body.MediaSourceId)
+			report.DefaultSource = err == nil && sourceKey == item
+			if !report.DefaultSource {
+				report.MediaSourceHandle = body.MediaSourceId
+			}
+		} else if body.ItemId != "" {
+			if sourceKey, err := ids.ParseRatingKeyGUID(body.ItemId); err != nil || sourceKey != item {
+				report.MediaSourceHandle = body.ItemId
+			}
+		}
 		progress, ok := i.host.Sessions.(frontend.ItemProgress)
 		if !ok {
 			http.Error(w, "Unavailable", 503)

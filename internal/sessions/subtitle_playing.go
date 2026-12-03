@@ -17,26 +17,30 @@ type PlayingSubtitleSession struct {
 	Options                      core.DecideOptions
 	ManualSubtitle               bool
 	OnStartTrack                 func(core.StreamInfo)
+	requireCurrent               bool
 }
 
 // CurrentSubtitleSession revalidates viewer/session policy and gets the current
 // selected options. Call it from a worker, never while holding a database fence.
 func (b *Broker) CurrentSubtitleSession(ctx context.Context, a frontend.SessionAccess, id string) (PlayingSubtitleSession, error) {
-	return b.currentSubtitleSession(ctx, a, id, false)
+	return b.currentSubtitleSession(ctx, a, id, false, false)
 }
 
 // RevalidateSubtitleSession preserves the original worker's admission phase.
 func (b *Broker) RevalidateSubtitleSession(ctx context.Context, start PlayingSubtitleSession) (PlayingSubtitleSession, error) {
-	return b.currentSubtitleSession(ctx, start.Access, start.ID, start.OnStartTrack != nil)
+	return b.currentSubtitleSession(ctx, start.Access, start.ID, start.OnStartTrack != nil, start.requireCurrent)
 }
 
-func (b *Broker) currentSubtitleSession(ctx context.Context, a frontend.SessionAccess, id string, atStart bool) (PlayingSubtitleSession, error) {
+func (b *Broker) currentSubtitleSession(ctx context.Context, a frontend.SessionAccess, id string, atStart, requireCurrent bool) (PlayingSubtitleSession, error) {
 	s, v, err := b.access(ctx, a, id)
 	if err != nil {
 		return PlayingSubtitleSession{}, err
 	}
 	if v.ID != s.public.ViewerID || !b.currentMediaPolicy(ctx, v, s) {
 		return PlayingSubtitleSession{}, core.ErrUnauthorized
+	}
+	if requireCurrent && !b.isCurrentStartedSource(s) {
+		return PlayingSubtitleSession{}, core.ErrSourceChanged
 	}
 	ps, ok := b.deps.Playback.Session(s.playID)
 	if !ok || ps == nil || ps.UserID != v.ID || ps.Key != s.public.Item || (ps.ViewerState != "playing" && !(atStart && ps.ViewerState == "")) {
@@ -46,7 +50,24 @@ func (b *Broker) currentSubtitleSession(ctx context.Context, a frontend.SessionA
 	if revision == "" {
 		return PlayingSubtitleSession{}, core.ErrSourceChanged
 	}
-	return PlayingSubtitleSession{Access: frontend.SessionAccess{Viewer: v, Device: s.public.Device, Protocol: s.public.Protocol}, ID: id, SourceID: s.playID, SourceRevision: revision, Item: s.public.Item, Options: s.opts, ManualSubtitle: s.manualSubtitle}, nil
+	return PlayingSubtitleSession{Access: frontend.SessionAccess{Viewer: v, Device: s.public.Device, Protocol: s.public.Protocol}, ID: id, SourceID: s.playID, SourceRevision: revision, Item: s.public.Item, Options: s.opts, ManualSubtitle: s.manualSubtitle, requireCurrent: requireCurrent}, nil
+}
+
+// isCurrentStartedSource checks a session snapshot against the current owner.
+func (b *Broker) isCurrentStartedSource(s *brokerSession) bool {
+	return !s.live && !s.queued && !s.outgoing && s.format != "" &&
+		b.owners.isCurrent("broker", s.public.ViewerID, s.clientID, s.public.Item, s.playbackID, s.playID)
+}
+
+func (s *brokerSession) matchesMediaSource(handle string, defaultSource bool) bool {
+	if defaultSource {
+		return s.versionHandle == "" && s.detailSource == ""
+	}
+	if handle == "" {
+		return true
+	}
+	handle = normalizeVersionHandle(handle)
+	return handle != "" && (handle == s.versionHandle || handle == s.detailSource)
 }
 
 // enqueueSubtitleWork performs no network or SQL. It runs once per source generation of a broker
@@ -146,8 +167,8 @@ func (b *Broker) startSubtitleWork(s *brokerSession, access frontend.SessionAcce
 			}
 			b.mu.Unlock()
 		}()
-		snapshot, err := b.currentSubtitleSession(ctx, access, s.public.ID, atStart)
-		if err == nil && (!atStart || snapshot.SourceRevision == revision) {
+		snapshot, err := b.currentSubtitleSession(ctx, access, s.public.ID, atStart, !atStart && revision != "")
+		if err == nil && snapshot.SourceID == s.playID && (revision == "" || snapshot.SourceRevision == revision) {
 			if atStart {
 				snapshot.OnStartTrack = func(track core.StreamInfo) {
 					result <- copyStream(track)
