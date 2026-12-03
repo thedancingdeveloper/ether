@@ -11,7 +11,8 @@ describe("Newznab indexer request timeout field", () => {
     const first = renderApp("/sources/indexers", {}, (server) => {
       server.state.config.indexers = [
         {
-          id: "prowlarr-1",
+          id: "custom-id",
+          prowlarrImport: { enabled: true },
           name: "Prowlarr / Geek",
           url: "http://prowlarr:9696/1",
           apiKey: "secret",
@@ -34,6 +35,13 @@ describe("Newznab indexer request timeout field", () => {
     expect(input.placeholder).toBe("Automatic");
     expect(screen.getByText(/default 60s/i)).toBeVisible();
 
+    for (const value of ["-1", "1.5", "301"]) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Save indexer" }));
+      expect(screen.getByText(/between 0 and 300/i)).toBeVisible();
+      expect(calls(first.fake, "PUT", "/config/indexers")).toHaveLength(0);
+    }
+
     fireEvent.change(input, { target: { value: "90" } });
     fireEvent.click(screen.getByRole("button", { name: "Save indexer" }));
 
@@ -43,7 +51,7 @@ describe("Newznab indexer request timeout field", () => {
     // Reloading the page with the persisted config shows 90 in the drawer.
     cleanup();
     const savedIndexers = structuredClone(first.fake.state.config.indexers);
-    renderApp("/sources/indexers", {}, (server) => {
+    const second = renderApp("/sources/indexers", {}, (server) => {
       server.state.config.indexers = savedIndexers;
     });
 
@@ -56,7 +64,9 @@ describe("Newznab indexer request timeout field", () => {
 
     // Clearing back to blank saves 0 (Automatic).
     fireEvent.change(reloaded, { target: { value: "" } });
-    expect(reloaded.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Save indexer" }));
+    await waitFor(() => expect(calls(second.fake, "PUT", "/config/indexers")).toHaveLength(1), WAIT);
+    expect(second.fake.state.config.indexers?.[0]?.timeoutSeconds).toBe(0);
   });
 });
 

@@ -3,6 +3,7 @@ package admin_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -45,7 +46,7 @@ func TestSourcesFileConsoleRoundTrip(t *testing.T) {
 	path := write("sources.json", `{
 		"usenet":{"providers":[{"id":"p1","name":"Mounted news","host":"file.example.com","port":563,"tls":true,"password":"${ETHER_TEST_NEWS_PASSWORD}","connections":10,"priority":15}]},
 		"debrid":{"providers":[{"id":"account","name":"Mounted debrid","kind":"torbox","apiKeyFile":"account.key","priority":20}]},
-		"indexers":[{"id":"i1","name":"Mounted indexer","url":"https://file.example.com?apikey=mounted-url-key","apiKey":"mounted-indexer-key","priority":30},{"id":"torrent","name":"Mounted Torznab","url":"https://torrent.example.com","protocol":"torrent","priority":40}]
+		"indexers":[{"id":"i1","name":"Mounted indexer","url":"https://file.example.com?apikey=mounted-url-key","apiKey":"mounted-indexer-key","priority":30,"timeoutSeconds":75},{"id":"torrent","name":"Mounted Torznab","url":"https://torrent.example.com","protocol":"torrent","priority":40}]
 	}`)
 	t.Setenv(config.SourcesFileEnv, path)
 	store := open()
@@ -80,6 +81,22 @@ func TestSourcesFileConsoleRoundTrip(t *testing.T) {
 			t.Fatalf("%s lock response: %d %s", section, rec.Code, rec.Body)
 		}
 	}
+	var indexers []json.RawMessage
+	if err := json.Unmarshal(envelope.Config["indexers"], &indexers); err != nil {
+		t.Fatal(err)
+	}
+	if len(indexers) == 0 || !strings.Contains(string(indexers[0]), `"timeoutSeconds":75`) {
+		t.Fatalf("console did not receive the mounted indexer timeout: %s", envelope.Config["indexers"])
+	}
+	indexers[0] = mustReplace(t, indexers[0], "timeoutSeconds", 90)
+	edited, err := json.Marshal(indexers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected := serve(h, req(http.MethodPut, target+"/indexers", string(edited)))
+	if rejected.Code != http.StatusBadRequest || !strings.Contains(rejected.Body.String(), "set by the sources file") {
+		t.Fatalf("mounted timeout edit: %d %s", rejected.Code, rejected.Body)
+	}
 	// Echo the redacted rows unchanged alongside a real edit, as the console does.
 	envelope.Config["debrid"] = mustReplace(t, envelope.Config["debrid"], "cachedOnly", true)
 	body, err := json.Marshal(envelope.Config)
@@ -106,5 +123,45 @@ func TestSourcesFileConsoleRoundTrip(t *testing.T) {
 	t.Setenv(operatorpolicy.FileEnv, write("policy.json", `{"lock":{"usenet.providers":[]}}`))
 	if _, err := config.Open(dir); err == nil || !strings.Contains(err.Error(), "usenet.providers conflicts") {
 		t.Fatalf("competing whole-list lock did not fail at startup: %v", err)
+	}
+}
+
+func TestConsoleIndexerTimeoutPersistsAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	store, err := config.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(c *config.Config) error {
+		seededConfig(c)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := admin.NewHandler(admin.Deps{Config: store, IsOwnerToken: storedOwner(store)})
+	put := func(seconds int) *httptest.ResponseRecorder {
+		t.Helper()
+		rows := store.Get().Indexers
+		rows[0].TimeoutSeconds = seconds
+		body, err := json.Marshal(rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return serve(h, req(http.MethodPut, "/ether/api/config/indexers", string(body)))
+	}
+	for _, invalid := range []int{-1, 301} {
+		if rec := put(invalid); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "indexers[0].timeoutSeconds") {
+			t.Fatalf("timeout %d: %d %s", invalid, rec.Code, rec.Body)
+		}
+	}
+	if rec := put(75); rec.Code != http.StatusOK {
+		t.Fatalf("save timeout: %d %s", rec.Code, rec.Body)
+	}
+	reopened, err := config.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Get().Indexers[0].TimeoutSeconds; got != 75 {
+		t.Fatalf("timeout after restart = %d, want 75", got)
 	}
 }

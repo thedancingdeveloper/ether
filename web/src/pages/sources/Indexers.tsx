@@ -487,6 +487,17 @@ export function IndexerList({
       setErrors({ id: t("Required") });
       return;
     }
+    const timeout = editing.draft.timeoutSeconds ?? 0;
+    if (!Number.isInteger(timeout) || timeout < 0 || timeout > 300) {
+      setErrors({
+        timeoutSeconds: t("{field} between {min} and {max}", {
+          field: t("Request timeout (seconds)"),
+          min: 0,
+          max: 300,
+        }),
+      });
+      return;
+    }
     const { index } = editing;
     const draft = isStremio(editing.draft)
       ? {
@@ -1129,7 +1140,7 @@ export function IndexerList({
                         <span className="text-danger">{errors.timeoutSeconds}</span>
                       ) : (
                         t("Blank or 0 = automatic (default {seconds}s).", {
-                          seconds: draft.id.startsWith("prowlarr-") ? 60 : 30,
+                          seconds: draft.prowlarrImport || draft.id.startsWith("prowlarr-") ? 60 : 30,
                         })
                       )
                     }
@@ -1152,7 +1163,7 @@ export function IndexerList({
                           }
                           const n = Number(raw);
                           if (Number.isFinite(n)) {
-                            set({ timeoutSeconds: Math.max(0, Math.round(n)) });
+                            set({ timeoutSeconds: n });
                           }
                         }}
                       />
