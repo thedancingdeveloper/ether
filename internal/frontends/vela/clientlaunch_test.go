@@ -74,4 +74,11 @@ func TestClientLaunchUsesTitleAuthAndPreservesProxyPrefix(t *testing.T) {
 	if w.Code != 200 || backend.calls != 1 || backend.parent != "https://vela.example" || backend.origin.BaseURL("") != "https://ether.example/prefix" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("launch response: HTTP %d, origin %+v, parent %s", w.Code, backend.origin, backend.parent)
 	}
+	if w := request("Bearer tok", "vela-app://app", `{"parentOrigin":"vela-app://app"}`); w.Code != http.StatusOK || backend.parent != "vela-app://app" {
+		t.Fatalf("desktop did not launch: HTTP %d", w.Code)
+	}
+	if w := request("Bearer tok", "vela-app://elsewhere", `{"parentOrigin":"vela-app://elsewhere"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("unexpected custom frame parent accepted: HTTP %d", w.Code)
+	}
+
 }

@@ -88,7 +88,7 @@ func (s *Service) now() time.Time {
 }
 
 func (s *Service) Issue(viewer int64, item string, plan Plan, base, origin, parent string) (json.RawMessage, error) {
-	if !clientnet.ValidOrigin(parent) || origin == "" || !clientnet.ValidOrigin(origin) || plan.Script == "" || !validName(plan.Script) {
+	if !clientnet.ValidClientLaunchParent(parent) || origin == "" || !clientnet.ValidOrigin(origin) || plan.Script == "" || !validName(plan.Script) {
 		return nil, errors.New("invalid launch plan")
 	}
 	if plan.Controller != nil && (plan.Controller.Players < 1 || plan.Controller.Players > 8 || len(plan.Controller.Buttons) > 32 || !validName(plan.PadDir)) {

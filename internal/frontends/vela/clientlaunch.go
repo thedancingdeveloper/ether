@@ -39,7 +39,7 @@ func (i *instance) launchClient(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if (err != nil && !errors.Is(err, io.EOF)) ||
-		!clientnet.ValidOrigin(body.ParentOrigin) ||
+		!clientnet.ValidClientLaunchParent(body.ParentOrigin) ||
 		(body.ParentOrigin != "" && r.Header.Get("Origin") != body.ParentOrigin) {
 		problem(w, 400, "request", "invalid_parent_origin")
 		return
