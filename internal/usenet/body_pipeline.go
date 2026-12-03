@@ -30,6 +30,7 @@ type bodyFlight struct {
 	wire         int64 // bytes the BODY moved (worst case for an abandoned body); worker-owned until done
 	part         *yenc.Part
 	err          error
+	progress     *core.ArticleProgress // hears a live flight's own solo BODY
 }
 
 // body coalesces requests at the same priority. Live requests may also join an
@@ -76,6 +77,9 @@ func (p *pool) body(ctx context.Context, id string, groups []string, prio core.P
 		}
 		fctx, cancel := context.WithCancel(base)
 		f = &bodyFlight{key: key, ctx: fctx, cancel: cancel, done: make(chan struct{}), waiters: 1}
+		if prio == core.PriorityLive && p.articleProgress != nil && p.articleProgress.Load() {
+			f.progress = core.ArticleProgressFrom(ctx)
+		}
 		p.bodyFlights[key] = f
 		p.bodyQueue[prio] = append(p.bodyQueue[prio], f)
 		if p.bodyWorkers[prio] < p.targetLocked() {
@@ -209,7 +213,7 @@ func (p *pool) bodyWorker(prio core.Priority) {
 		}
 		batch := []*bodyFlight{f}
 		depth := p.o.BodyPipelineDepth
-		if prio == core.PriorityPrefetch || c.recoveryProbe != 0 || f.retrySolo {
+		if prio == core.PriorityPrefetch || c.recoveryProbe != 0 || f.retrySolo || f.progress != nil {
 			depth = 1
 		}
 		// Never add speculative work to an occupied socket while more urgent work
@@ -238,7 +242,7 @@ func (p *pool) bodyWorker(prio core.Priority) {
 		spare := min(p.bodyWorkers[prio]-p.bodyClaimed[prio], p.sem.available(prio, burstUntil(f.ctx)))
 		extra := len(q) - spare
 		for i := 0; i < len(q) && len(batch) < depth && len(batch) <= extra; {
-			if !q[i].retrySolo && q[i].key.group == f.key.group && q[i].ctx.Err() == nil {
+			if !q[i].retrySolo && q[i].progress == nil && q[i].key.group == f.key.group && q[i].ctx.Err() == nil {
 				batch = append(batch, q[i])
 				q = slices.Delete(q, i, i+1)
 			} else {
@@ -303,7 +307,14 @@ func (p *pool) runBodyBatch(c *Conn, batch []*bodyFlight, prio core.Priority) {
 	beforeWire := c.wireBytes()
 	mark := beforeWire
 	batchStart := time.Now()
-	c.bodyPipelineStarted(ctx, ids, &yenc.DecodeOptions{MaxSize: p.o.MaxArticleSize}, func() {
+	opt := &yenc.DecodeOptions{MaxSize: p.o.MaxArticleSize}
+	var report func(yenc.Header, []byte)
+	if progress := batch[0].progress; len(batch) == 1 && progress != nil {
+		report = func(h yenc.Header, decoded []byte) {
+			progress.Prefix(articlePart(&yenc.Part{Header: h}), decoded)
+		}
+	}
+	c.bodyPipelineStarted(ctx, ids, opt, report, func() {
 		p.bodyMu.Lock()
 		for _, f := range batch {
 			f.started = true

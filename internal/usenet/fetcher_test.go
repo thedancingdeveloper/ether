@@ -87,7 +87,7 @@ func TestFetchPostedFileTLSAuth(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := core.ArticlePart{Name: "Movie.2024.mkv", FileSize: int64(len(file)), Part: sg.Number, Total: len(segs), Begin: sg.Begin, End: sg.End}
+		want := core.ArticlePart{Name: "Movie.2024.mkv", FileSize: int64(len(file)), Part: sg.Number, Total: len(segs), Begin: sg.Begin, End: sg.End, CRCChecked: true}
 		if part != want {
 			t.Fatalf("part %+v, want %+v", part, want)
 		}
@@ -118,7 +118,7 @@ func TestSinglePartArticlePart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if part != (core.ArticlePart{Name: "h.txt", FileSize: 5, Part: 1, Total: 1, Begin: 1, End: 5}) {
+	if part != (core.ArticlePart{Name: "h.txt", FileSize: 5, Part: 1, Total: 1, Begin: 1, End: 5, CRCChecked: true}) {
 		t.Fatalf("part %+v", part)
 	}
 }

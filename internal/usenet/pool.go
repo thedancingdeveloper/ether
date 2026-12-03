@@ -120,6 +120,9 @@ type pool struct {
 	// article's bytes start to arrive, beside fetching (all of them).
 	firstByte ewma
 
+	// articleProgress is the fetcher's EnableArticleProgress (nil: off).
+	articleProgress *atomic.Bool
+
 	// Head-of-line hedges this provider served for another stalled live fetch.
 	hedges      atomic.Int64
 	hedgeWins   atomic.Int64

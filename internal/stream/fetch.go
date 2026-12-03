@@ -85,6 +85,7 @@ type fetchOpts struct {
 	cacheID        string         // release ID for the disk cache; "" = don't use it
 	noHot          bool           // don't fill the hot buffer (background prefetch)
 	meter          *deliveryMeter // the source this fetch delivers for; nil = none
+	prefix         *articlePrefix // a live flight this fetch starts publishes its decoded prefix here
 	// drain keeps a slot charged through persistence if the waiter started
 	// the flight or is its last waiter. Other waiters may still use the data.
 	drain bool
@@ -474,7 +475,19 @@ func (e *Engine) run(ctx context.Context, fl *flight, key flightKey, rel *releas
 		}
 		fl.cancel()
 	}()
-	seg, fromCache, err := e.loadFlight(ctx, fl, pf, i, id, key.seg, prio, fo)
+	fetchCtx := ctx
+	if fo.prefix != nil && prio == core.PriorityLive {
+		fetchCtx = core.WithArticleProgress(ctx, fo.prefix.progress())
+	}
+	seg, fromCache, err := e.loadFlight(fetchCtx, fl, pf, i, id, key.seg, prio, fo)
+	if err == nil && fo.prefix != nil && !fromCache && !seg.crcChecked {
+		// Bytes of this copy may have left before its trailer, and no CRC
+		// that applies to it vouches for them. It is not learned, cached
+		// or handed to waiters: they get an ordinary fetch, as with the
+		// setting off. The prefix caller's confirmation then fails.
+		fo.prefix = nil
+		seg, fromCache, err = e.loadFlight(ctx, fl, pf, i, id, key.seg, prio, fo)
+	}
 	if err == nil {
 		if !fromCache && prio == core.PriorityLive && rel.feedbackID != "" && !fo.layoutProbe {
 			rel.liveArticles.Add(1)
@@ -747,7 +760,7 @@ func (e *Engine) normalize(pf *postedFile, i int, data []byte, part core.Article
 	// Treat that per-segment wrapper as unranged so it neither pins slot i>0 at
 	// offset 0 nor poisons pf.Size() with one segment's byte count.
 	perSegSingle := pf.perSegmentWrapper(data, part)
-	seg := &segData{fileSize: part.FileSize, total: part.Total, name: part.Name}
+	seg := &segData{fileSize: part.FileSize, total: part.Total, name: part.Name, crcChecked: part.CRCChecked}
 	if !perSegSingle && part.Begin >= 1 && part.End >= part.Begin {
 		seg.begin = part.Begin - 1
 		want := part.End - part.Begin + 1

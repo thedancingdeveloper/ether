@@ -856,6 +856,10 @@ type ArticlePart struct {
 	Total    int    `json:"total"`
 	Begin    int64  `json:"begin"`
 	End      int64  `json:"end"`
+	// CRCChecked is set on a decoded article whose trailer carried a CRC
+	// that applies to the part (pcrc32, or crc32 of a whole-file part) and
+	// matched. It belongs to this copy alone and is never serialized.
+	CRCChecked bool `json:"-"`
 }
 
 // ArticlePartValidator checks whether a decoded article belongs to the requested
@@ -872,6 +876,27 @@ func WithArticlePartValidator(ctx context.Context, validate ArticlePartValidator
 func ArticleValidator(ctx context.Context) ArticlePartValidator {
 	validate, _ := ctx.Value(articlePartValidatorKey{}).(ArticlePartValidator)
 	return validate
+}
+
+// ArticleProgress hears a live article while its body arrives. Only a live
+// fetch that starts its own unpipelined BODY reports; a copy from another
+// provider or a retry reports into a new buffer. Whether the copy that is
+// finally returned passed a CRC is on its ArticlePart (CRCChecked).
+type ArticleProgress struct {
+	// Prefix gets the yEnc header and the bytes decoded so far, which are
+	// never rewritten. Nothing in them is checked yet.
+	Prefix func(ArticlePart, []byte)
+}
+
+type articleProgressKey struct{}
+
+func WithArticleProgress(ctx context.Context, progress *ArticleProgress) context.Context {
+	return context.WithValue(ctx, articleProgressKey{}, progress)
+}
+
+func ArticleProgressFrom(ctx context.Context) *ArticleProgress {
+	progress, _ := ctx.Value(articleProgressKey{}).(*ArticleProgress)
+	return progress
 }
 
 // ---------------------------------------------------------------------------

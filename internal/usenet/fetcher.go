@@ -195,6 +195,10 @@ type Fetcher struct {
 
 	bodyLogSeq atomic.Uint64
 
+	// articleProgress lets a live flight report its decoded prefix
+	// (core.ArticleProgress); off, flights never look for one.
+	articleProgress atomic.Bool
+
 	mu      sync.RWMutex
 	pools   []*pool // every enabled provider, in config order
 	sockets socketBudget
@@ -343,6 +347,7 @@ func (f *Fetcher) replacePoolsLocked(providers []config.UsenetProvider) []*pool 
 		if p == nil {
 			key := cmp.Or(cfg.ID, cfg.Host) + "#" + strconv.FormatUint(f.gen.Add(1), 10)
 			p = newPool(key, cfg, &f.o, f.log, f.minIdle, &f.sockets)
+			p.articleProgress = &f.articleProgress
 			created = append(created, p)
 			p.dialGen = f.dialGen
 			p.setShare(shareFor(f.share, p.size))
@@ -506,6 +511,10 @@ func articlePart(part *yenc.Part) core.ArticlePart {
 	if ap.Part == 0 {
 		ap.Part, ap.Total = 1, max(h.Total, 1)
 	}
+	// A decoded part is returned only after the CRCs that apply to it
+	// matched (yenc.VerifyChecksum); say whether there was one.
+	t := part.Trailer
+	ap.CRCChecked = t.HasPartCRC || t.HasCRC && (!h.Multipart || h.Begin == 1 && h.End == h.Size)
 	return ap
 }
 
@@ -1621,6 +1630,10 @@ func drainBodyBounded(c *Conn, reader *BodyReader, maxBytes int64) error {
 
 // OwnsArticleRetries signals that Fetcher enforces its own per-provider budget.
 func (*Fetcher) OwnsArticleRetries() {}
+
+// EnableArticleProgress lets live flights started from now on report their
+// decoded prefix to a core.ArticleProgress in their context. Off by default.
+func (f *Fetcher) EnableArticleProgress(on bool) { f.articleProgress.Store(on) }
 
 func evidencePoolHosts(pools []*pool) []string {
 	hosts := make([]string, 0, len(pools))

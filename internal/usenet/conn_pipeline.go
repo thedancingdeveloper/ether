@@ -14,7 +14,7 @@ import (
 // response. It has not consumed its own article retry budget.
 var errPipelineUnanswered = errors.New("nntp: pipeline reply not reached")
 
-func (c *Conn) bodyPipelineStarted(ctx context.Context, ids []string, opt *yenc.DecodeOptions, started func(), deliver func(int, *yenc.Part, error)) {
+func (c *Conn) bodyPipelineStarted(ctx context.Context, ids []string, opt *yenc.DecodeOptions, progress func(yenc.Header, []byte), started func(), deliver func(int, *yenc.Part, error)) {
 	fail := func(from int, err error) {
 		for i := from; i < len(ids); i++ {
 			replyErr := err
@@ -111,7 +111,14 @@ func (c *Conn) bodyPipelineStarted(ctx context.Context, ids []string, opt *yenc.
 			}
 			c.firstBody = time.Since(start)
 		}
-		part, derr := decodeBody(br, opt)
+		var part *yenc.Part
+		var derr error
+		if progress != nil && len(ids) == 1 && opt != nil {
+			// The portable decoder, so the prefix arrives line by line.
+			part, derr = yenc.DecodeLines(yenc.ProgressLines(br, opt.MaxSize, progress), opt)
+		} else {
+			part, derr = decodeBody(br, opt)
+		}
 		cerr := br.Close()
 		if br.ioErr != nil {
 			fail(i, br.ioErr)
