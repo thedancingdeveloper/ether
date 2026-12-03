@@ -167,6 +167,15 @@ certification and exact-build conformance remain pending.
 | M3U/XMLTV | Channels DVR or TiviMate with viewer-specific playlist and guide links | Live TV export; treat connection links as secrets |
 | DLNA | LAN televisions and players with a ContentDirectory browser | Uses the owner-selected guest viewer’s policy; no per-device login; device compatibility pending |
 
+### Plex monitoring and library tools
+
+Ether automatically omits its generated TMDB Movies and TV Shows sections from
+Tracearr so it skips catalogue scans and poster caching for those sections.
+Your local, plugin, and custom libraries still appear in Tracearr. Now Playing,
+session notifications, users, history, and playback artwork continue to work.
+Tautulli, Kometa (Plex Meta Manager), and PlexAPI scripts retain access to the
+generated sections.
+
 ## Set up
 
 The setup wizard starts with language, app selection, and owner-account setup. If you

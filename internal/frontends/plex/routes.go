@@ -179,7 +179,14 @@ func (s *Server) routesWithWildcardObserver(observe func(string)) chi.Router {
 		get("/library/sections/{section}", s.handleSection)
 		get("/library/sections/{section}/{sub}", s.handleSectionSub)
 		get("/library/sections/{section}/{sub}/{key}", s.handleSectionSubKey)
-		any("/library/sections/{section}/refresh", s.ownerOnly(s.handleUnsupportedManagement))
+		any("/library/sections/{section}/refresh", func(w http.ResponseWriter, r *http.Request) {
+			if monitoringOnlyClient(FromContext(r.Context())) {
+				if _, ok := s.sectionParam(w, r); !ok {
+					return
+				}
+			}
+			s.ownerOnly(s.handleUnsupportedManagement)(w, r)
+		})
 		get("/library/onDeck", s.handleOnDeck)
 		get("/library/recentlyAdded", s.handleRecentlyAdded)
 		get("/library/all", s.handleLibraryAll)

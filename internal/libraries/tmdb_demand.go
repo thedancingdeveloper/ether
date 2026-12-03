@@ -27,6 +27,14 @@ func drawsOnTMDB(lib core.Library) (movies, shows bool) {
 	return slices.Contains(lib.Sources, TMDBMoviesSource), slices.Contains(lib.Sources, TMDBShowsSource)
 }
 
+// IsGeneratedCatalogue reports whether a seeded library still includes its
+// full TMDB catalogue. Owner-created libraries have their own IDs, even when
+// they draw on the same source.
+func IsGeneratedCatalogue(lib core.Library) bool {
+	movies, shows := drawsOnTMDB(lib)
+	return lib.ID == core.LibraryMovies && movies || lib.ID == core.LibraryShows && shows
+}
+
 // TMDBDemand reports whether any live (not deleted) library draws on the
 // TMDB catalogue for movies and for shows. Background TMDB work follows it:
 // with no library for a type, that type is not indexed. A read error reports

@@ -18,6 +18,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/contentrating"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
+	"github.com/braedonsaunders/ether/internal/libraries"
 	"github.com/braedonsaunders/ether/internal/reqmemo"
 )
 
@@ -425,17 +426,18 @@ func (s *Service) storedViews(ctx context.Context, v *core.User) ([]frontend.Vie
 			revision = lib.UpdatedAt.UTC().Format("2006-01-02T15:04:05.999999999Z07:00")
 		}
 		view := frontend.View{
-			Revision:       revision,
-			ID:             strconv.FormatInt(int64(lib.ID), 10),
-			LibraryID:      lib.ID,
-			Name:           lib.Name,
-			Type:           mt,
-			Virtual:        true,
-			KindKey:        lib.KindKey,
-			PluginID:       lib.PluginID,
-			Native:         native,
-			Subset:         libraryIsRuleSubset(lib),
-			TabsCustomized: lib.TabsCustomized,
+			Revision:           revision,
+			ID:                 strconv.FormatInt(int64(lib.ID), 10),
+			LibraryID:          lib.ID,
+			GeneratedCatalogue: libraries.IsGeneratedCatalogue(lib),
+			Name:               lib.Name,
+			Type:               mt,
+			Virtual:            true,
+			KindKey:            lib.KindKey,
+			PluginID:           lib.PluginID,
+			Native:             native,
+			Subset:             libraryIsRuleSubset(lib),
+			TabsCustomized:     lib.TabsCustomized,
 		}
 		if lib.Source == core.LibraryPlugin {
 			if pres, hasPres := s.d.PluginLibraries.(PluginPresentationLibraries); hasPres {

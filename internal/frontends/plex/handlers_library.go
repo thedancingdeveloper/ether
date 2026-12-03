@@ -187,8 +187,9 @@ func (s *Server) sectionParam(w http.ResponseWriter, r *http.Request) (Section, 
 		writeHTTPError(w, 404)
 		return Section{}, false
 	}
+	pr := FromContext(r.Context())
 	sec, ok := s.sectionByID(id)
-	if !ok || !s.canSeeSection(FromContext(r.Context()).User, id) {
+	if !ok || sec.hiddenFrom(pr) || !s.canSeeSection(pr.User, id) {
 		writeHTTPError(w, http.StatusNotFound)
 		return Section{}, false
 	}
@@ -2117,7 +2118,7 @@ func (s *Server) handleRecentlyAdded(w http.ResponseWriter, r *http.Request) {
 	wantSection, _ := strconv.Atoi(rq.Get("sectionID"))
 	var selected []Section
 	hasKind := false
-	for _, sec := range s.userSections(pr.User) {
+	for _, sec := range s.browsableSections(pr) {
 		if wantSection > 0 && sec.ID != wantSection || wantType != "" && wantType != sec.Type {
 			continue
 		}
@@ -2125,6 +2126,14 @@ func (s *Server) handleRecentlyAdded(w http.ResponseWriter, r *http.Request) {
 		if isKindSection(sec) {
 			hasKind = true
 		}
+	}
+	if len(selected) == 0 && monitoringOnlyClient(pr) {
+		mc := libraryContainer()
+		mc.Title1 = "Recently Added"
+		mc.Mixed = model.Ptr(true)
+		mc.SetPage(max(pr.Start, 0), 0)
+		s.write(w, r, mc)
+		return
 	}
 	if len(selected) == 1 && (hasKind || s.sectionHasLibraryScope(ctx, selected[0], pr.User)) && s.exp() != nil {
 		sec := selected[0]
@@ -2303,7 +2312,8 @@ func (s *Server) handleLibraryAll(w http.ResponseWriter, r *http.Request) {
 	}
 	t := typeFromParam(q.Get("type"))
 	sec, ok := s.sectionFor(t)
-	if !ok || t == "" || !s.canSeeSection(FromContext(r.Context()).User, sec.ID) {
+	pr := FromContext(r.Context())
+	if !ok || t == "" || sec.hiddenFrom(pr) || !s.canSeeSection(pr.User, sec.ID) {
 		s.write(w, r, libraryContainer())
 		return
 	}

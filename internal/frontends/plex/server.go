@@ -49,7 +49,8 @@ type Section struct {
 	UUID     string // stable; derived from the machine identifier when empty
 	Language string
 	// LibraryID is the stable integer identity in the libraries store.
-	LibraryID frontend.LibraryID
+	LibraryID          frontend.LibraryID
+	GeneratedCatalogue bool
 	// PluginID and KindKey are set for plugin-provided libraries (empty for
 	// built-in and filter libraries).
 	PluginID     string
@@ -996,9 +997,9 @@ func (s *Server) buildSections() []Section {
 	}
 	secs := s.d.Sections
 	if len(secs) == 0 {
-		secs = []Section{{ID: 1, Type: frontend.TypeMovie}}
+		secs = []Section{{ID: 1, Type: frontend.TypeMovie, GeneratedCatalogue: true}}
 		if !s.cfg().Spike.Enabled {
-			secs = append(secs, Section{ID: 2, Type: frontend.TypeShow})
+			secs = append(secs, Section{ID: 2, Type: frontend.TypeShow, GeneratedCatalogue: true})
 		}
 	}
 	out := make([]Section, len(secs))

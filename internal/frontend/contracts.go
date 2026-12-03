@@ -62,6 +62,8 @@ type View struct {
 	Virtual bool
 	// LibraryID is the stable integer identity in the libraries store.
 	LibraryID core.LibraryID
+	// GeneratedCatalogue identifies a seeded Movies or TV Shows catalogue.
+	GeneratedCatalogue bool `json:"-"`
 	// KindKey and PluginID are set for plugin-provided libraries (empty for
 	// built-in and filter libraries).
 	KindKey  string
