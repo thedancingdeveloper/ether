@@ -26,16 +26,21 @@ type SubtitleSource struct {
 
 // LeaseSubtitleSource never resolves, prepares, probes or reads source bytes.
 func (m *Manager) LeaseSubtitleSource(ctx context.Context, id, revision string) (*SubtitleSource, error) {
-	return m.leaseSubtitleSource(ctx, id, revision, false)
+	return m.leaseSubtitleSource(ctx, id, revision, "playing")
 }
 
 // LeaseStartingSubtitleSource also permits an opened source before the first
 // playing report. Only the foreground playback subtitle worker uses it.
 func (m *Manager) LeaseStartingSubtitleSource(ctx context.Context, id, revision string) (*SubtitleSource, error) {
-	return m.leaseSubtitleSource(ctx, id, revision, true)
+	return m.leaseSubtitleSource(ctx, id, revision, "")
 }
 
-func (m *Manager) leaseSubtitleSource(ctx context.Context, id, revision string, atStart bool) (*SubtitleSource, error) {
+// LeaseManualSubtitleSource also permits a paused viewer to add a subtitle.
+func (m *Manager) LeaseManualSubtitleSource(ctx context.Context, id, revision string) (*SubtitleSource, error) {
+	return m.leaseSubtitleSource(ctx, id, revision, "paused")
+}
+
+func (m *Manager) leaseSubtitleSource(ctx context.Context, id, revision, allowedState string) (*SubtitleSource, error) {
 	s := m.lookup(id)
 	if s == nil || revision == "" {
 		return nil, core.ErrSourceChanged
@@ -51,7 +56,7 @@ func (m *Manager) leaseSubtitleSource(ctx context.Context, id, revision string, 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	g := s.cur
-	if s.closed || (s.viewerState != "playing" && !(atStart && s.viewerState == "")) || g == nil || !g.acquire() {
+	if s.closed || (s.viewerState != "playing" && s.viewerState != allowedState) || g == nil || !g.acquire() {
 		return nil, core.ErrSourceChanged
 	}
 	if err := ctx.Err(); err != nil {

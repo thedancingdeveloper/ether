@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"slices"
@@ -251,9 +250,8 @@ func lookupPlaySession(p playSessionFinder, surface string, userID int64, client
 	}
 	if sessionSurface(surface) != "" {
 		// The broker opens a Jellyfin or Emby play under the protocol-scoped
-		// client key (len:protocol+device), not the raw device id adapters
-		// hand in.
-		for _, id := range []string{clientID, fmt.Sprintf("%d:%s%s", len(surface), surface, clientID)} {
+		// client key, not the raw device id adapters hand in.
+		for _, id := range []string{clientID, frontend.PlaybackClientID(frontend.Protocol(surface), clientID)} {
 			if sess, ok := p.SessionForSurfaceClient(surface, userID, id, key); ok && sess != nil && !sess.PreparedOnly {
 				return sess
 			}

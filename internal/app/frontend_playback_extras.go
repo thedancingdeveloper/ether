@@ -356,13 +356,14 @@ func (s extraSurface) OpenCachedExtra(ctx context.Context, key core.RatingKey) (
 	return f, cached.MIMEType, err
 }
 
-// publishOnPlay adds a downloaded sidecar to the viewer's open play, as the
-// automatic subtitle work does. False when nothing is playing.
+// publishOnPlay adds a downloaded sidecar to the exact source of the
+// viewer's open play, playing or paused, as the automatic subtitle work
+// does. False when nothing is open.
 func (a *App) publishOnPlay(ctx context.Context, sess *core.PlaySession, track core.StreamInfo) (core.StreamInfo, bool) {
 	if a == nil || a.playback == nil || sess == nil {
 		return core.StreamInfo{}, false
 	}
-	lease, err := a.playback.LeaseSubtitleSource(ctx, sess.ID, core.SourceRevision(sess))
+	lease, err := a.playback.LeaseManualSubtitleSource(ctx, sess.ID, core.SourceRevision(sess))
 	if err != nil {
 		return core.StreamInfo{}, false
 	}

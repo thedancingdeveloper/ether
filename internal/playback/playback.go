@@ -1765,17 +1765,25 @@ func (m *Manager) SessionForSurface(surface string, userID int64, clientID strin
 }
 
 // SessionForSurfaceClient finds the live session for this surface and
-// client, including variant-scoped identities that SessionFor misses.
+// client, including variant-scoped identities that SessionFor misses. A
+// client can hold a prepared variant next to the source it opened: the
+// opened one wins, and among several the latest started.
 func (m *Manager) SessionForSurfaceClient(surface string, userID int64, clientID string, key core.RatingKey) (*core.PlaySession, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	surf := m.playbackSurface(surface)
+	now := m.now()
+	var best *core.PlaySession
 	for _, s := range m.byIdent {
-		if s != nil && s.ident.userID == userID && s.ident.clientID == clientID && s.ident.key == key && s.ident.surface == surf {
-			return s.snapshot(m.now()), true
+		if s == nil || s.ident.userID != userID || s.ident.clientID != clientID || s.ident.key != key || s.ident.surface != surf {
+			continue
+		}
+		snap := s.snapshot(now)
+		if best == nil || (best.PreparedOnly && !snap.PreparedOnly) || (best.PreparedOnly == snap.PreparedOnly && snap.StartedAt.After(best.StartedAt)) {
+			best = snap
 		}
 	}
-	return nil, false
+	return best, best != nil
 }
 
 // MarkSurfaceOpened changes Activity visibility only after broker admission.
