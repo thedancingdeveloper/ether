@@ -57,8 +57,17 @@ func TestExecuteBenchDirectPlayWithSeeks(t *testing.T) {
 			fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[{"title":"Seek Movie","duration":3600000,"Media":[{"videoResolution":"4k","container":"mkv","bitrate":20000,"Part":[{"key":"/library/parts/1/file.mkv","size":%d}]}]}]}}`, fileSize)
 		case "/library/parts/1/file.mkv":
 			rangeCalls.Add(1)
+			var first, last int64
+			if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &first, &last); err != nil {
+				http.Error(w, "range required", http.StatusBadRequest)
+				return
+			}
+			if last >= fileSize {
+				last = fileSize - 1
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, int64(fileSize)))
 			w.WriteHeader(http.StatusPartialContent)
-			_, _ = w.Write(make([]byte, 64<<10))
+			_, _ = w.Write(make([]byte, last-first+1))
 		case "/:/timeline":
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{}`))

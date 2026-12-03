@@ -4,7 +4,7 @@
 //
 // Example:
 //
-//	go run ./cmd/plexbench \
+//	go run ./tools/plexbench \
 //	  -url https://ether.int.sprooty.com \
 //	  -token-file /path/to/plex.token \
 //	  -section Radarr \
@@ -40,6 +40,7 @@ type benchConfig struct {
 	Token          string
 	Section        string
 	RatingKeys     []string
+	DiscoverLimit  int
 	Mode           string // "auto", "directplay", or "hls"
 	MaxBitrateKbps int
 	Concurrency    int
@@ -63,40 +64,41 @@ type benchConfig struct {
 }
 
 type streamReport struct {
-	StreamIndex   int            `json:"streamIndex"`
-	SessionID     string         `json:"sessionId"`
-	Mode          string         `json:"mode"`
-	RatingKey     string         `json:"ratingKey"`
-	Title         string         `json:"title"`
-	Resolution    string         `json:"resolution,omitempty"`
-	Container     string         `json:"container,omitempty"`
-	FileSizeBytes int64          `json:"fileSizeBytes,omitempty"`
-	DurationMS    int64          `json:"durationMs,omitempty"`
-	BitrateKbps   int            `json:"bitrateKbps,omitempty"`
-	StartedAt     time.Time      `json:"startedAt"`
-	DecisionMS    float64        `json:"decisionMs"`
-	ManifestMS    float64        `json:"manifestMs,omitempty"`
-	TTFBMS        float64        `json:"ttfbMs"`
-	HeadMS        float64        `json:"headMs,omitempty"`
-	TailMS        float64        `json:"tailMs,omitempty"`
-	ChunksOK      int            `json:"chunksOk"`
-	BytesRead     int64          `json:"bytesRead"`
-	AvgMbps       float64        `json:"avgMbps"`
-	ChunkP50MS    float64        `json:"chunkP50Ms"`
-	ChunkP95MS    float64        `json:"chunkP95Ms"`
-	ChunkMaxMS    float64        `json:"chunkMaxMs"`
-	SeeksOK       int            `json:"seeksOk,omitempty"`
-	SeekP50MS     float64        `json:"seekP50Ms,omitempty"`
-	SeekP95MS     float64        `json:"seekP95Ms,omitempty"`
-	SeekMaxMS     float64        `json:"seekMaxMs,omitempty"`
-	SwitchesOK    int            `json:"switchesOk,omitempty"`
-	SwitchP50MS   float64        `json:"switchP50Ms,omitempty"`
-	SwitchP95MS   float64        `json:"switchP95Ms,omitempty"`
-	Stalls        int            `json:"stalls"`
-	StallMS       float64        `json:"stallMs"`
-	StatusCounts  map[int]int    `json:"statusCounts,omitempty"`
-	Error         string         `json:"error,omitempty"`
-	Passed        bool           `json:"passed"`
+	StreamIndex     int         `json:"streamIndex"`
+	SessionID       string      `json:"sessionId"`
+	Mode            string      `json:"mode"`
+	RatingKey       string      `json:"ratingKey"`
+	Title           string      `json:"title"`
+	Resolution      string      `json:"resolution,omitempty"`
+	Container       string      `json:"container,omitempty"`
+	FileSizeBytes   int64       `json:"fileSizeBytes,omitempty"`
+	DurationMS      int64       `json:"durationMs,omitempty"`
+	BitrateKbps     int         `json:"bitrateKbps,omitempty"`
+	StartedAt       time.Time   `json:"startedAt"`
+	DecisionMS      float64     `json:"decisionMs"`
+	ManifestMS      float64     `json:"manifestMs,omitempty"`
+	TTFBMS          float64     `json:"ttfbMs"`
+	HeadMS          float64     `json:"headMs,omitempty"`
+	TailMS          float64     `json:"tailMs,omitempty"`
+	ChunksOK        int         `json:"chunksOk"`
+	BytesRead       int64       `json:"bytesRead"`
+	AvgMbps         float64     `json:"avgMbps"`
+	ChunkP50MS      float64     `json:"chunkP50Ms"`
+	ChunkP95MS      float64     `json:"chunkP95Ms"`
+	ChunkMaxMS      float64     `json:"chunkMaxMs"`
+	SeeksOK         int         `json:"seeksOk,omitempty"`
+	SeekP50MS       float64     `json:"seekP50Ms,omitempty"`
+	SeekP95MS       float64     `json:"seekP95Ms,omitempty"`
+	SeekMaxMS       float64     `json:"seekMaxMs,omitempty"`
+	SeekLatenciesMS []float64   `json:"seekLatenciesMs,omitempty"`
+	SwitchesOK      int         `json:"switchesOk,omitempty"`
+	SwitchP50MS     float64     `json:"switchP50Ms,omitempty"`
+	SwitchP95MS     float64     `json:"switchP95Ms,omitempty"`
+	Stalls          int         `json:"stalls"`
+	StallMS         float64     `json:"stallMs"`
+	StatusCounts    map[int]int `json:"statusCounts,omitempty"`
+	Error           string      `json:"error,omitempty"`
+	Passed          bool        `json:"passed"`
 }
 
 type summaryReport struct {
@@ -136,16 +138,17 @@ func main() {
 
 func run() error {
 	var (
-		cfg             benchConfig
-		tokenFile       string
-		ratingKeys      string
-		seeksSpec       string
-		switchBitrates  string
+		cfg            benchConfig
+		tokenFile      string
+		ratingKeys     string
+		seeksSpec      string
+		switchBitrates string
 	)
 	flag.StringVar(&cfg.BaseURL, "url", "", "Ether base URL (e.g. https://ether.int.sprooty.com)")
 	flag.StringVar(&tokenFile, "token-file", "", "path to file containing Plex X-Plex-Token (or use PLEX_TOKEN env)")
 	flag.StringVar(&cfg.Section, "section", "", "Plex library section title or key to sample titles from (default first video section)")
 	flag.StringVar(&ratingKeys, "rating-keys", "", "comma-separated Plex ratingKeys to stream (overrides section discovery)")
+	flag.IntVar(&cfg.DiscoverLimit, "discover-limit", 20, "maximum number of titles sampled during section discovery (paged requests)")
 	flag.StringVar(&cfg.Mode, "mode", "auto", "playback mode: auto (directplay with HLS fallback), directplay, or hls")
 	flag.IntVar(&cfg.MaxBitrateKbps, "max-bitrate", 0, "optional maxVideoBitrate in kbps for HLS transcode mode")
 	flag.IntVar(&cfg.Concurrency, "concurrency", 1, "total parallel streams to run")
@@ -236,6 +239,7 @@ func run() error {
 	defer stop()
 
 	httpClient := &http.Client{
+		CheckRedirect: originScopedRedirect(cfg.BaseURL),
 		Transport: &http.Transport{
 			MaxIdleConns:        cfg.Concurrency * 4,
 			MaxIdleConnsPerHost: cfg.Concurrency * 4,
@@ -352,46 +356,87 @@ func discoverPlayableKeys(ctx context.Context, client *http.Client, cfg benchCon
 		return nil, fmt.Errorf("section %q not found", cfg.Section)
 	}
 
-	var allResp struct {
+	limit := cfg.DiscoverLimit
+	if limit <= 0 {
+		limit = defaultDiscoverLimit
+	}
+	type metaPage struct {
 		MediaContainer struct {
-			Metadata []struct {
+			TotalSize int `json:"totalSize"`
+			Size      int `json:"size"`
+			Metadata  []struct {
 				RatingKey string `json:"ratingKey"`
 				Type      string `json:"type"`
 			} `json:"Metadata"`
 		} `json:"MediaContainer"`
 	}
-	if err := plexJSON(ctx, client, cfg, "plexbench-discover", "/library/sections/"+chosenKey+"/all", &allResp); err != nil {
-		return nil, err
-	}
-	var keys []string
-	for _, m := range allResp.MediaContainer.Metadata {
-		if m.RatingKey == "" {
-			continue
+	// page fetches one bounded page of a listing; Plex honours the
+	// X-Plex-Container-Start/Size query parameters.
+	page := func(path string, start, size int) (metaPage, error) {
+		var p metaPage
+		q := url.Values{
+			"X-Plex-Container-Start": {strconv.Itoa(start)},
+			"X-Plex-Container-Size":  {strconv.Itoa(size)},
 		}
-		if chosenType == "show" || m.Type == "show" {
-			var leaves struct {
-				MediaContainer struct {
-					Metadata []struct {
-						RatingKey string `json:"ratingKey"`
-					} `json:"Metadata"`
-				} `json:"MediaContainer"`
+		err := plexJSON(ctx, client, cfg, "plexbench-discover", path+"?"+q.Encode(), &p)
+		return p, err
+	}
+	pageSize := func(remaining int) int {
+		if remaining > discoverPageSize {
+			return discoverPageSize
+		}
+		return remaining
+	}
+
+	var keys []string
+	scanned := 0 // titles examined, bounds work on large libraries
+	for start := 0; len(keys) < limit && scanned < limit; {
+		want := pageSize(limit - scanned)
+		p, err := page("/library/sections/"+chosenKey+"/all", start, want)
+		if err != nil {
+			return nil, err
+		}
+		items := p.MediaContainer.Metadata
+		if len(items) == 0 {
+			break
+		}
+		for _, m := range items {
+			if len(keys) >= limit || scanned >= limit {
+				break
 			}
-			if err := plexJSON(ctx, client, cfg, "plexbench-discover", "/library/metadata/"+m.RatingKey+"/allLeaves", &leaves); err == nil {
-				for _, ep := range leaves.MediaContainer.Metadata {
-					if ep.RatingKey != "" {
+			scanned++
+			if m.RatingKey == "" {
+				continue
+			}
+			if chosenType == "show" || m.Type == "show" {
+				lp, lerr := page("/library/metadata/"+m.RatingKey+"/allLeaves", 0, pageSize(limit-len(keys)))
+				if lerr != nil {
+					continue
+				}
+				for _, ep := range lp.MediaContainer.Metadata {
+					if ep.RatingKey != "" && len(keys) < limit {
 						keys = append(keys, ep.RatingKey)
 					}
 				}
+			} else {
+				keys = append(keys, m.RatingKey)
 			}
-			if len(keys) >= cfg.Concurrency*2 {
-				break
-			}
-		} else {
-			keys = append(keys, m.RatingKey)
+		}
+		start += len(items)
+		if len(items) < want {
+			break // short page: end of listing
+		}
+		if total := p.MediaContainer.TotalSize; total > 0 && start >= total {
+			break
 		}
 	}
 	return keys, nil
 }
+
+const (
+	defaultDiscoverLimit = 20
+	discoverPageSize     = 50
+)
 
 type decisionResponse struct {
 	MediaContainer struct {
@@ -577,6 +622,7 @@ func runDirectPlayStream(ctx context.Context, client *http.Client, cfg benchConf
 			offset = newOffset + sn
 			curPosMS = targetMS
 			seekLatencies = append(seekLatencies, ms(seekDur))
+			rep.SeekLatenciesMS = seekLatencies
 			rep.SeeksOK++
 			sendTimeline(ctx, client, cfg, sessID, ratingKey, "playing", curPosMS, meta.Duration)
 			continue
@@ -724,12 +770,126 @@ func rangeRead(ctx context.Context, client *http.Client, cfg benchConfig, sessID
 	defer resp.Body.Close()
 	ttfb = time.Since(t0)
 	status = resp.StatusCode
-	if status != http.StatusOK && status != http.StatusPartialContent {
+	if status != http.StatusPartialContent {
 		_, _ = io.Copy(io.Discard, resp.Body)
+		if status == http.StatusOK {
+			return ttfb, time.Since(t0), 0, status, errors.New("HTTP 200: server ignored Range request (want 206)")
+		}
 		return ttfb, time.Since(t0), 0, status, fmt.Errorf("HTTP %d", status)
 	}
 	n, err = io.Copy(io.Discard, resp.Body)
-	return ttfb, time.Since(t0), n, status, err
+	total = time.Since(t0)
+	if err != nil {
+		return ttfb, total, n, status, err
+	}
+	if verr := verifyRangeResponse(status, resp.Header.Get("Content-Range"), start, end, n); verr != nil {
+		return ttfb, total, n, status, verr
+	}
+	return ttfb, total, n, status, nil
+}
+
+// verifyRangeResponse checks that a ranged response really carries the bytes
+// that were requested: HTTP 206, a parseable "bytes first-last/size"
+// Content-Range starting at the requested offset and not past the requested
+// end, and a body length matching that range. A server that ignores Range and
+// returns the whole file (200) must not count as a successful seek or read.
+func verifyRangeResponse(status int, contentRange string, start, end, got int64) error {
+	if status != http.StatusPartialContent {
+		return fmt.Errorf("HTTP %d: want 206 for range request", status)
+	}
+	first, last, err := parseContentRange(contentRange)
+	if err != nil {
+		return err
+	}
+	if first != start {
+		return fmt.Errorf("Content-Range starts at %d, requested %d", first, start)
+	}
+	if last > end {
+		return fmt.Errorf("Content-Range ends at %d, past requested %d", last, end)
+	}
+	if want := last - first + 1; got != want {
+		return fmt.Errorf("body is %d bytes, Content-Range %q covers %d", got, contentRange, want)
+	}
+	return nil
+}
+
+// parseContentRange parses "bytes first-last/size" (size may be "*").
+func parseContentRange(v string) (first, last int64, err error) {
+	v = strings.TrimSpace(v)
+	rest, ok := strings.CutPrefix(v, "bytes ")
+	if !ok {
+		return 0, 0, fmt.Errorf("missing or invalid Content-Range %q", v)
+	}
+	span, size, ok := strings.Cut(rest, "/")
+	if !ok {
+		return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+	}
+	a, b, ok := strings.Cut(span, "-")
+	if !ok {
+		return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+	}
+	if first, err = strconv.ParseInt(strings.TrimSpace(a), 10, 64); err != nil {
+		return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+	}
+	if last, err = strconv.ParseInt(strings.TrimSpace(b), 10, 64); err != nil {
+		return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+	}
+	if size = strings.TrimSpace(size); size != "*" {
+		total, perr := strconv.ParseInt(size, 10, 64)
+		if perr != nil || total <= last {
+			return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+		}
+	}
+	if first < 0 || last < first {
+		return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+	}
+	return first, last, nil
+}
+
+// originScopedRedirect returns a CheckRedirect func that keeps the Plex token
+// on the configured origin: on a redirect to a different scheme/host/port it
+// removes the X-Plex-Token header and any token query parameter.
+func originScopedRedirect(baseURL string) func(*http.Request, []*http.Request) error {
+	base, _ := url.Parse(baseURL)
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		if base == nil || !sameOrigin(base, req.URL) {
+			stripPlexToken(req)
+		}
+		return nil
+	}
+}
+
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		originPort(a) == originPort(b)
+}
+
+func originPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+func stripPlexToken(req *http.Request) {
+	req.Header.Del("X-Plex-Token")
+	q := req.URL.Query()
+	changed := false
+	for k := range q {
+		if strings.EqualFold(k, "X-Plex-Token") || strings.EqualFold(k, "token") {
+			q.Del(k)
+			changed = true
+		}
+	}
+	if changed {
+		req.URL.RawQuery = q.Encode()
+	}
 }
 
 func sendTimeline(ctx context.Context, client *http.Client, cfg benchConfig, sessID, ratingKey, state string, posMS, durMS int64) {
@@ -766,9 +926,6 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 			sum.PassedStreams++
 			decs = append(decs, s.DecisionMS)
 			ttfbs = append(ttfbs, s.TTFBMS)
-			if s.SeeksOK > 0 {
-				seeks = append(seeks, s.SeekP50MS)
-			}
 			if s.SwitchesOK > 0 {
 				switches = append(switches, s.SwitchP95MS)
 			}
@@ -776,6 +933,7 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 			sum.FailedStreams++
 		}
 		sum.TotalSeeks += s.SeeksOK
+		seeks = append(seeks, s.SeekLatenciesMS...)
 		sum.TotalSwitches += s.SwitchesOK
 		sum.TotalBytesRead += s.BytesRead
 		sum.TotalStalls += s.Stalls

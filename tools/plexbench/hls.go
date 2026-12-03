@@ -351,6 +351,7 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 				seqBytes += n
 			}
 			seekLatencies = append(seekLatencies, ms(time.Since(seekStart)))
+			rep.SeekLatenciesMS = seekLatencies
 			rep.SeeksOK++
 			curPosMS = targetMS
 			sendTimeline(ctx, client, cfg, sessID, ratingKey, "playing", curPosMS, durMS)
