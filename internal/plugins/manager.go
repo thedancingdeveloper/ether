@@ -881,6 +881,13 @@ func (m *Manager) callOnce(ctx context.Context, pluginID string, req Request) (R
 			deadline = max(time.Until(dl), time.Millisecond)
 		}
 	}
+	// Tell the guest an honest deadline: a caller context (for example the
+	// resolver chain's total cap) that expires before the slice deadline wins.
+	if cd, ok := ctx.Deadline(); ok {
+		if left := cd.Sub(start).Truncate(time.Millisecond); left > 0 && left < deadline {
+			deadline = left
+		}
+	}
 	req.Deadline = deadline
 	req.Headers = cloneHeaders(req.Headers)
 	vctx, releaseViewer := m.bindAdapterViewer(ctx, pluginID, &req, deadline)
