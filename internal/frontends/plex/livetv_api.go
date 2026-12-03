@@ -1186,7 +1186,7 @@ func (s *Server) writeChannelLogo(w http.ResponseWriter, r *http.Request, c fron
 		data, ct, err = s.channelLogos.GetUntrustedURL(fetchCtx, src)
 	}
 	if (src == "" || err != nil || len(data) == 0) && s.svc().liveTV != nil && s.channelLogos != nil && c.GuideID != "" {
-		if guideLogo := s.svc().liveTV.GuideChannelLogo(r.Context(), c); guideLogo != "" && guideLogo != c.Logo {
+		if guideLogo := s.guideChannelLogo(r.Context(), c); guideLogo != "" && guideLogo != c.Logo {
 			src = guideLogo
 			fetchCtx := r.Context()
 			if trust, ok := s.svc().liveTV.(frontend.LiveTVLogoContext); ok {

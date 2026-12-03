@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/lru"
 	"github.com/braedonsaunders/ether/internal/frontends/plex/model"
 )
 
@@ -59,6 +61,13 @@ func (s *Server) applyGuideChannelThumb(r *http.Request, md *model.Metadata, c f
 
 type guideLogosKey struct{}
 
+func (s *Server) guideChannelLogo(ctx context.Context, c frontend.LiveTVChannel) string {
+	if logos, batched := ctx.Value(guideLogosKey{}).(map[string]string); batched {
+		return logos[c.ID]
+	}
+	return s.svc().liveTV.GuideChannelLogo(ctx, c)
+}
+
 func (s *Server) withGuideLogos(r *http.Request, channels []frontend.LiveTVChannel) *http.Request {
 	ctx := r.Context()
 	if !cloudGuideLogoClient(FromContext(ctx)) || r.Host == "" || s.svc().liveTV == nil {
@@ -101,23 +110,11 @@ func (s *Server) withProgrammeGuideLogos(r *http.Request, programmes []frontend.
 // token-free logo URL on its public address when remote access publishes
 // one, or on origin.
 func (s *Server) cloudGuideLogo(ctx context.Context, c frontend.LiveTVChannel, origin string) string {
-	if publicLogoURL(c.Logo) {
-		return c.Logo
-	}
-	if path, _, ok := frontend.ShowcaseLogo(c); ok && s.getHost().RepoFileURL != nil {
-		if u := s.getHost().RepoFileURL(path); u != "" {
-			return u
+	if logo, _ := s.publicGuideLogo(ctx, c); logo != "" {
+		if viewer := FromContext(ctx).User; viewer != nil {
+			s.publishedLogos.add(publishedLiveLogoKey{viewer.ID, logo}, c.ID)
 		}
-	}
-	if c.Logo == "" && s.svc().liveTV != nil {
-		logos, batched := ctx.Value(guideLogosKey{}).(map[string]string)
-		guide := logos[c.ID]
-		if !batched {
-			guide = s.svc().liveTV.GuideChannelLogo(ctx, c)
-		}
-		if publicLogoURL(guide) {
-			return guide
-		}
+		return logo
 	}
 	base := origin
 	if s.getHost().PublicOrigin != nil {
@@ -126,6 +123,23 @@ func (s *Server) cloudGuideLogo(ctx context.Context, c frontend.LiveTVChannel, o
 		}
 	}
 	return base + signedLogoPrefix + url.PathEscape(c.ID) + "/" + s.liveLogoSignature(c.ID) + ".png"
+}
+
+func (s *Server) publicGuideLogo(ctx context.Context, c frontend.LiveTVChannel) (logo string, matchedGuide bool) {
+	if publicLogoURL(c.Logo) {
+		return c.Logo, false
+	}
+	if path, _, ok := frontend.ShowcaseLogo(c); ok && s.getHost().RepoFileURL != nil {
+		if u := s.getHost().RepoFileURL(path); u != "" {
+			return u, false
+		}
+	}
+	if c.Logo == "" && s.svc().liveTV != nil {
+		if guide := s.guideChannelLogo(ctx, c); publicLogoURL(guide) {
+			return guide, true
+		}
+	}
+	return "", false
 }
 
 // publicLogoURL reports an http(s) image URL on a public host that Plex's
@@ -154,59 +168,72 @@ func publicLogoURL(raw string) bool {
 	return true
 }
 
-// servePublishedLiveLogo accepts a URL only if the server could have
-// advertised that exact logo for a channel visible to the authenticated
-// viewer. The channel's regular logo pipeline still guards the source fetch.
+type publishedLiveLogoKey struct {
+	viewerID int64
+	url      string
+}
+
+// Viewers can receive the same URL for different channels. Scope entries to
+// the viewer so one lineup cannot overwrite the channel in another lineup.
+type publishedLiveLogoIndex struct {
+	mu    sync.Mutex
+	items *lru.Cache[publishedLiveLogoKey, string]
+}
+
+func (i *publishedLiveLogoIndex) add(key publishedLiveLogoKey, channelID string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.items == nil {
+		i.items = lru.New(lru.Options[publishedLiveLogoKey, string]{
+			MaxEntries: 64 * 1024,
+			MaxCost:    16 * 1024 * 1024,
+			Cost:       func(k publishedLiveLogoKey, id string) int64 { return int64(len(k.url) + len(id)) },
+		})
+	}
+	i.items.Add(key, channelID)
+}
+
+func (i *publishedLiveLogoIndex) channel(key publishedLiveLogoKey) string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.items == nil {
+		return ""
+	}
+	id, _ := i.items.Get(key)
+	return id
+}
+
+// A published URL locates a single channel, whose access and current logo
+// are checked before the regular logo pipeline fetches anything.
 func (s *Server) servePublishedLiveLogo(w http.ResponseWriter, r *http.Request, raw string) bool {
-	pr := FromContext(r.Context())
-	if pr.User == nil || !publicLogoURL(raw) || !s.liveTVEnabled() {
+	ctx := r.Context()
+	pr := FromContext(ctx)
+	if pr.User == nil {
 		return false
 	}
-	live := s.svc().liveTV
-	if !live.VisibleTo(r.Context(), pr.User) {
+	id := s.publishedLogos.channel(publishedLiveLogoKey{pr.User.ID, raw})
+	if id == "" || !publicLogoURL(raw) || !s.liveTVEnabled() {
 		return false
 	}
 	if p, ok := s.policy().(frontend.PlaybackAccessPolicy); ok && !p.CanPlay(pr.User, pr.Remote, s.now()) {
 		return false
 	}
-	channels, err := live.AllowedChannels(r.Context(), pr.User)
-	if err != nil {
+	// A single-ID permission lookup checks the channel and current airing.
+	// AllowedChannel also accepts channel numbers and scans on an ID miss.
+	channels, err := s.svc().liveTV.PermittedChannels(ctx, pr.User, []string{id})
+	c, allowed := channels[id]
+	if err != nil || !allowed {
 		return false
 	}
-	var missing []frontend.LiveTVChannel
-	repoFile := s.getHost().RepoFileURL
-	for _, c := range channels {
-		if raw == c.Logo {
-			s.writeChannelLogo(w, r, c, true, "private, max-age=300")
-			return true
-		}
-		if c.Logo != "" {
-			continue
-		}
-		if path, _, ok := frontend.ShowcaseLogo(c); ok && repoFile != nil {
-			if published := repoFile(path); published != "" {
-				if raw == published {
-					s.writeChannelLogo(w, r, c, true, "private, max-age=300")
-					return true
-				}
-				continue
-			}
-		}
-		if c.GuideID != "" {
-			missing = append(missing, c)
-		}
-	}
-	if len(missing) == 0 {
+	logo, matchedGuide := s.publicGuideLogo(ctx, c)
+	if logo != raw {
 		return false
 	}
-	logos := live.GuideChannelLogos(r.Context(), missing)
-	for _, c := range missing {
-		if logos[c.ID] == raw {
-			s.writeChannelLogo(w, r, c, true, "private, max-age=300")
-			return true
-		}
+	if matchedGuide {
+		r = r.WithContext(context.WithValue(ctx, guideLogosKey{}, map[string]string{id: logo}))
 	}
-	return false
+	s.writeChannelLogo(w, r, c, true, "private, max-age=300")
+	return true
 }
 
 // liveLogoSignature authorizes signedLogoPrefix for one channel. The key is

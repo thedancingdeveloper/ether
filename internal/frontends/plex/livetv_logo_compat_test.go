@@ -49,6 +49,16 @@ func TestPlexWebGuideLogoUsesServerOriginAndViewer(t *testing.T) {
 	}
 }
 
+type pointLookupLogoLiveTV struct{ frontend.LiveTV }
+
+func (pointLookupLogoLiveTV) AllowedChannels(context.Context, *frontend.User) ([]frontend.LiveTVChannel, error) {
+	return nil, errors.New("logo fetch must not read the lineup")
+}
+
+func (pointLookupLogoLiveTV) GuideChannelLogos(context.Context, []frontend.LiveTVChannel) map[string]string {
+	panic("logo fetch must not read guide logos in bulk")
+}
+
 func TestPhotoTranscodeAcceptsPublishedLiveLogos(t *testing.T) {
 	f, service, channel := liveFixture(t)
 	const sourceLogo = "https://cdn.example.org/channel.png"
@@ -62,6 +72,30 @@ func TestPhotoTranscodeAcceptsPublishedLiveLogos(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	photo := func(logo string) string {
+		return "/photo/:/transcode?width=4&format=png&url=" + url.QueryEscape(logo)
+	}
+	if rec := f.get(t, photo(sourceLogo)); rec.Code != http.StatusForbidden {
+		t.Fatalf("unpublished logo: got %d, want 403", rec.Code)
+	}
+	lineup := f.get(t, liveProviderPath+"/lineups/dvr/channels", "Accept", "application/json", "X-Plex-Product", "Plex for Android (Mobile)")
+	byLogo := map[string]string{}
+	for _, raw := range decodeJSON(t, lineup)["Channel"].([]any) {
+		c := raw.(map[string]any)
+		byLogo[c["thumb"].(string)] = c["id"].(string)
+	}
+	if byLogo[sourceLogo] == "" || byLogo[guideLogo] == "" {
+		t.Fatal("lineup did not publish the source and guide logo URLs")
+	}
+	friendLineup := f.get(t, liveProviderPath+"/lineups/dvr/channels", "X-Plex-Token", friendToken, "X-Plex-Product", "Plex for Android (Mobile)")
+	if friendLineup.Code != http.StatusOK || !strings.Contains(friendLineup.Body.String(), sourceLogo) {
+		t.Fatal("friend lineup did not publish the source logo")
+	}
+	if err := service.SetChannelViewers(context.Background(), byLogo[sourceLogo], livetv.ChannelViewers{Deny: []int64{friendUser.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.setLiveTV(pointLookupLogoLiveTV{service.Frontend()})
 
 	var data bytes.Buffer
 	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
@@ -77,13 +111,13 @@ func TestPhotoTranscodeAcceptsPublishedLiveLogos(t *testing.T) {
 	}{
 		{sourceLogo, ownerToken, http.StatusOK},
 		{guideLogo, ownerToken, http.StatusOK},
+		{sourceLogo, friendToken, http.StatusForbidden},
 		{sourceLogo + "?other=1", ownerToken, http.StatusForbidden},
 		{sourceLogo, "", http.StatusUnauthorized},
 		{signed, "", http.StatusOK},
 		{strings.TrimSuffix(signed, ".png") + "x.png", "", http.StatusNotFound},
 	} {
-		target := "/photo/:/transcode?width=4&format=png&url=" + url.QueryEscape(tc.target)
-		rec := f.get(t, target, "X-Plex-Token", tc.token, "X-Plex-Client-Identifier", "")
+		rec := f.get(t, photo(tc.target), "X-Plex-Token", tc.token, "X-Plex-Client-Identifier", "")
 		if rec.Code != tc.status {
 			t.Fatalf("%s: got %d, want %d", tc.target, rec.Code, tc.status)
 		}

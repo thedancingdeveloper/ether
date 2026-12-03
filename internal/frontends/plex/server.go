@@ -157,6 +157,7 @@ type Server struct {
 	guidResolveMu    sync.Mutex
 	liveLogoKeyOnce  sync.Once
 	liveLogoKey      []byte
+	publishedLogos   publishedLiveLogoIndex
 	guidResolving    map[string]bool
 	home             *homeCache
 
