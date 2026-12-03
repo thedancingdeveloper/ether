@@ -18,8 +18,8 @@ type preparedDeviceResolver struct {
 	ranker *resolver.Service
 }
 
-func (r preparedDeviceResolver) BetterPreparedReleases(ctx context.Context, req core.ResolveRequest, profile core.QualityProfile, primary *core.Resolution) []core.Release {
-	return r.ranker.BetterPreparedReleases(ctx, req, profile, primary)
+func (r preparedDeviceResolver) BetterPreparedReleases(ctx context.Context, req core.ResolveRequest, profile core.QualityProfile, primary *core.Resolution, probe core.MediaInfo) []core.Release {
+	return r.ranker.BetterPreparedReleases(ctx, req, profile, primary, probe)
 }
 
 func TestPreparedAutoRanksRokuFitBeforeOpenAndAdoptsEchoedRelease(t *testing.T) {

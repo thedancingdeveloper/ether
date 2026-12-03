@@ -2352,8 +2352,15 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 	if dec.VideoCopy {
 		resumeHint = s.resumeStartHint(ctx, pr, p, entry, priorEntry)
 	}
-	var segmentDuration time.Duration
-	if isRokuClient(startPR.Platform, startPR.Product) && dec.EncodesVideo(ps.Info) {
+	startAt := ps.SourcePosition(p.offset)
+	var firstSegmentAt, segmentDuration time.Duration
+	roku := isRokuClient(startPR.Platform, startPR.Product)
+	if roku && dec.VideoCopy {
+		// Roku seeks to the resume point on the playlist's clock. Preserve
+		// the full media timeline so the player doesn't apply the offset twice.
+		startAt, firstSegmentAt = 0, startAt
+	}
+	if roku && dec.EncodesVideo(ps.Info) {
 		// Roku needs four ready segments before it can drain the opening
 		// burst. A short continuous encode keeps that buffer to four seconds.
 		segmentDuration = time.Second
@@ -2368,7 +2375,8 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 		NoVideoTranscode:    entry.caps.NoVideoTranscode,
 		Info:                ps.Info,
 		Decision:            dec,
-		StartOffset:         ps.SourcePosition(p.offset),
+		StartOffset:         startAt,
+		FirstSegmentAt:      firstSegmentAt,
 		ResumeHint:          resumeHint,
 		StartupSegments:     rokuVODStartupSegments(startPR),
 		SegmentDuration:     segmentDuration,
@@ -2430,8 +2438,9 @@ func singleRungHLSClient(r *http.Request, entry *transcodeEntry, dec frontend.De
 	}
 	if isRokuClient(strings.TrimSpace(platform), product) {
 		// Roku can switch to an unbuffered rendition before showing a frame.
-		// Keep copy and tone-mapped delivery on the negotiated rendition.
-		return dec.VideoCopy || dec.ToneMap
+		// Local sessions can stay on the negotiated rendition. Keep ABR
+		// for remote encodes where it can react to bandwidth changes.
+		return entry != nil && !entry.caps.Remote || dec.VideoCopy || dec.ToneMap
 	}
 	return false
 }

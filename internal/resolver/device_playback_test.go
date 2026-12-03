@@ -11,7 +11,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 )
 
-func TestBetterPreparedReleasesIncludesHDAfterLargeUHDSearch(t *testing.T) {
+func TestBetterPreparedReleasesIncludesCompatibleHDAfterLargeSearch(t *testing.T) {
 	cfg := testCfg()
 	cfg.Resolver.PreferDirectVersions = "off"
 	svc := New(nil, nil, nil, cfg, Options{})
@@ -20,11 +20,14 @@ func TestBetterPreparedReleasesIncludesHDAfterLargeUHDSearch(t *testing.T) {
 	primary := rel("uhd", "The.Signal.1999.2160p.UHD.BluRay.HDR10.x265-GRP", 20000)
 	hd := rel("hd", "The.Signal.1999.1080p.WEB-DL.H264.AAC-GRP", 4000)
 	primary.Info, hd.Info = releaseparse.Parse(primary.Name), releaseparse.Parse(hd.Name)
-	releases := make([]core.Release, 0, 141)
+	hdHEVC := rel("hd-hevc", "The.Signal.1999.1080p.BluRay.x265-GRP", 8000)
+	hdHEVC.Info = releaseparse.Parse(hdHEVC.Name)
+	releases := make([]core.Release, 0, 281)
 	for i := 0; i < 140; i++ {
-		copy := primary
-		copy.ID = fmt.Sprintf("uhd-%d", i)
-		releases = append(releases, copy)
+		uhd, incompatibleHD := primary, hdHEVC
+		uhd.ID = fmt.Sprintf("uhd-%d", i)
+		incompatibleHD.ID = fmt.Sprintf("hd-%d", i)
+		releases = append(releases, uhd, incompatibleHD)
 	}
 	releases = append(releases, hd)
 	svc.searchCache[searchCacheKey(svc.cachedSearchRequest(title))] = searchCacheEntry{
@@ -32,9 +35,35 @@ func TestBetterPreparedReleasesIncludesHDAfterLargeUHDSearch(t *testing.T) {
 	}
 	req := core.ResolveRequest{Title: title, Client: core.ClientCaps{PreferredSourceHeight: 1080, VideoCodecs: []string{"h264"}}}
 	profile := core.QualityProfile{MaxHeight: 2160, AllowHDR: true}
-	better := svc.BetterPreparedReleases(t.Context(), req, profile, &core.Resolution{Release: primary})
+	better := svc.BetterPreparedReleases(t.Context(), req, profile, &core.Resolution{Release: primary}, core.MediaInfo{})
+	if len(better) == 0 || better[0].ID != hd.ID {
+		t.Fatalf("first fitting release missing from %d prepared alternates", len(better))
+	}
+}
+
+func TestBetterPreparedReleasesUsesResumeProbeAndInFlightSearch(t *testing.T) {
+	cfg := testCfg()
+	cfg.Resolver.PreferDirectVersions = "off"
+	svc := New(nil, nil, nil, cfg, Options{})
+	t.Cleanup(func() { _ = svc.Close() })
+	title := matrixTitle()
+	primary := rel("remux", "The.Signal.1999.1080p.BluRay.REMUX.AVC-GRP", 25000)
+	primary.Info = releaseparse.Parse(primary.Name)
+	hd := rel("hd", "The.Signal.1999.1080p.WEB-DL.H264.AAC-GRP", 4000)
+	search := svc.beginLiveSearch(svc.cachedSearchRequest(title))
+	search.add(svc, []core.Release{hd})
+	t.Cleanup(func() { svc.finishLiveSearch(search, nil) })
+	req := core.ResolveRequest{Title: title, Client: core.ClientCaps{PreferredSourceHeight: 1080, VideoCodecs: []string{"h264"}}}
+	profile := core.QualityProfile{MaxHeight: 2160}
+	probe := core.MediaInfo{Container: "mkv", Streams: []core.StreamInfo{{Type: "video", Codec: "vc1", Width: 1920, Height: 1080}}}
+
+	better := svc.BetterPreparedReleases(t.Context(), req, profile, &core.Resolution{Release: primary}, probe)
 	if len(better) != 1 || better[0].ID != hd.ID {
 		t.Fatalf("better prepared releases = %v, want only %s", better, hd.ID)
+	}
+	probe.Streams[0].Codec = "h264"
+	if got := svc.BetterPreparedReleases(t.Context(), req, profile, &core.Resolution{Release: primary}, probe); len(got) != 0 {
+		t.Fatalf("compatible prepared source was displaced by %v", got)
 	}
 }
 

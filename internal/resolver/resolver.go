@@ -2523,6 +2523,7 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 	preferOriginal := original != "" && releasepolicy.PrefersOriginalAudio(profile, req.User)
 	preferSubs := prefersViewerSubtitles(profile, req.User)
 	var cands []candidate
+	prepared, _ := ctx.Value(preparedVideoKey{}).(preparedVideo)
 	clientRejected := false
 	// For a known catalogue namesake, a corroborated result makes name-only
 	// results ambiguous. Other series keep their ordinary quality fallbacks.
@@ -2646,6 +2647,9 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		if (reason == "" || (videoOff && reason == ReasonAboveProfileMaxResolution)) &&
 			(videoOff || rcfg.PreferDirectVersions != "off" || menu || req.Client.PreferredSourceHeight >= 720) {
 			videoPenalty, audio = releaseDevicePenalties(rel, t, deviceCaps, deviceRemoteCap, probe, probed, rcfg.PreferDirectVersions != "off", wanted)
+			if prepared.releaseID != "" && rel.ID == prepared.releaseID {
+				videoPenalty = releaseVideoPenalty(rel, t, deviceCaps, deviceRemoteCap, prepared.info, true)
+			}
 			if videoOff && videoPenalty > 0 && !menu {
 				reason = ReasonNeedsVideoTranscode
 			}

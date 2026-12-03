@@ -246,11 +246,15 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				res = &copy
 			}
 		} else if ranker, ok := m.deps.Resolver.(interface {
-			BetterPreparedReleases(context.Context, core.ResolveRequest, core.QualityProfile, *core.Resolution) []core.Release
+			BetterPreparedReleases(context.Context, core.ResolveRequest, core.QualityProfile, *core.Resolution, core.MediaInfo) []core.Release
 		}); ok {
 			u := m.effectiveResolveUser(ctx, s.user)
 			req := core.ResolveRequest{Title: s.title, Client: s.caps, User: &u}
-			if better := ranker.BetterPreparedReleases(ctx, req, profile, res); len(better) > 0 {
+			var facts core.MediaInfo
+			if cached != nil {
+				facts = cached.info
+			}
+			if better := ranker.BetterPreparedReleases(ctx, req, profile, res, facts); len(better) > 0 {
 				var attempted []string
 				tryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 				limit := 1

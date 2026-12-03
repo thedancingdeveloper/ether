@@ -15,15 +15,26 @@ func (s *Service) PlaybackAlternates(ctx context.Context, req core.ResolveReques
 
 // BetterPreparedReleases rechecks Auto's prepared winner against known
 // candidates for this play. It does not discover or validate new releases.
-func (s *Service) BetterPreparedReleases(ctx context.Context, req core.ResolveRequest, profile core.QualityProfile, primary *core.Resolution) []core.Release {
+func (s *Service) BetterPreparedReleases(ctx context.Context, req core.ResolveRequest, profile core.QualityProfile, primary *core.Resolution, probe core.MediaInfo) []core.Release {
+	if !probe.Estimated && probe.Video() != nil {
+		ctx = context.WithValue(ctx, preparedVideoKey{}, preparedVideo{releaseID: primary.Release.ID, info: probe})
+	}
 	return s.playbackAlternates(ctx, req, profile, primary, true)
+}
+
+type preparedVideoKey struct{}
+
+type preparedVideo struct {
+	releaseID string
+	info      core.MediaInfo
 }
 
 func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveRequest, profile core.QualityProfile, primary *core.Resolution, betterOnly bool) []core.Release {
 	const maxPool = 128
 	req = s.withClientDeliveryBudget(req)
 	search := s.cachedSearchRequest(req.Title)
-	cached, _ := s.peekSearchCache(searchCacheKey(search))
+	key := searchCacheKey(search)
+	cached, _ := s.peekSearchCache(key)
 	preferredHeight := req.Client.PreferredSourceHeight
 	var library []core.Release
 	if !betterOnly || preferredHeight >= 720 {
@@ -32,18 +43,20 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 		library, _, _, _ = s.libraryCandidates(ctx, libraryReq, search, profile, "", nil, true)
 	}
 
+	results := [][]core.Release{primary.Alternates, library, cached}
+	if betterOnly && preferredHeight >= 720 {
+		results = append(results, s.peekLiveSearch(key))
+	}
 	pool := []core.Release{primary.Release}
 	seen := map[string]bool{primary.Release.ID: true}
-	add := func(requestedHeightOnly bool) {
-		for _, releases := range [][]core.Release{primary.Alternates, library, cached} {
+	add := func(include func(core.Release) bool) {
+		for _, releases := range results {
 			for _, r := range releases {
 				if ctx.Err() != nil || len(pool) >= maxPool {
 					return
 				}
-				if requestedHeightOnly && (r.Info.Height < 720 || r.Info.Height > preferredHeight) {
-					continue
-				}
-				if r.ID == "" || seen[r.ID] || r.Info.Edition != primary.Release.Info.Edition || slices.Contains(req.Exclude, r.ID) {
+				if r.ID == "" || seen[r.ID] || r.Info.Edition != primary.Release.Info.Edition || slices.Contains(req.Exclude, r.ID) ||
+					(include != nil && !include(r)) {
 					continue
 				}
 				seen[r.ID] = true
@@ -52,11 +65,25 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 		}
 	}
 	if betterOnly && preferredHeight >= 720 {
-		// Keep room for fitting releases even when search and failover
-		// supplied more than a full pool of higher-resolution candidates.
-		add(true)
+		hd := func(r core.Release) bool { return r.Info.Height >= 720 && r.Info.Height <= preferredHeight }
+		if len(req.Client.VideoCodecs) > 0 {
+			// A large queue of HD encodes must not fill the pool before
+			// we see the releases that could copy video on this device.
+			add(func(r core.Release) bool {
+				if !hd(r) {
+					return false
+				}
+				if info, ok := s.probedMediaFor(r); ok {
+					if v := info.Video(); v != nil {
+						return req.Client.SupportsVideo(v.Codec)
+					}
+				}
+				return r.Info.VideoCodec != "" && req.Client.SupportsVideo(r.Info.VideoCodec)
+			})
+		}
+		add(hd)
 	}
-	add(false)
+	add(nil)
 	mode := s.resolverCfg().PreferDirectVersions
 	rankCtx := core.WithLocalResponse(ctx)
 	if betterOnly && mode == "only" {

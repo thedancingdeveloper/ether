@@ -193,7 +193,7 @@ func TestRokuHLSReleaseSelectionUsesDeclaredTarget(t *testing.T) {
 	}
 }
 
-func TestRokuSingleRungForCopyAndToneMappedHLS(t *testing.T) {
+func TestRokuSingleRungForLocalPlaybackAndRemoteCopyOrToneMap(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/video/:/transcode/universal/start.m3u8", nil)
 	entry := &transcodeEntry{caps: core.ClientCaps{Product: "Plex for Roku", Platform: "Roku"}}
 	if !singleRungHLSClient(r, entry, core.Decision{VideoCopy: true}) {
@@ -202,8 +202,15 @@ func TestRokuSingleRungForCopyAndToneMappedHLS(t *testing.T) {
 	if !singleRungHLSClient(r, entry, core.Decision{ToneMap: true}) {
 		t.Fatal("Roku tone-mapped session exposed cold variants")
 	}
+	if !singleRungHLSClient(r, entry, core.Decision{VideoCopy: false}) {
+		t.Fatal("local Roku transcode exposed cold variants")
+	}
+	entry.caps.Remote = true
 	if singleRungHLSClient(r, entry, core.Decision{VideoCopy: false}) {
-		t.Fatal("Roku full transcode session lost its adaptive variants")
+		t.Fatal("remote Roku full transcode session lost its adaptive variants")
+	}
+	if !singleRungHLSClient(r, entry, core.Decision{ToneMap: true}) {
+		t.Fatal("remote Roku tone mapping exposed cold variants")
 	}
 	if !rokuCopyNeedsContinuousHLS(&Request{Product: "Plex for Roku", Platform: "Roku"}, core.Decision{VideoCopy: true}) {
 		t.Fatal("Roku copy session retained its encoded fast-start handoff")
