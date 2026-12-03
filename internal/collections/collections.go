@@ -104,7 +104,7 @@ type Service struct {
 	remoteGate chan struct{} // bounds concurrent background remote-list builds
 	members    map[int64]*memberSet
 	failed     map[buildKey]time.Time
-	flights    flight.Group[buildKey, *memberSet]
+	flights    flight.Group[buildKey, *buildFlightResult]
 	personal   map[string]personalEntry
 
 	invalMu       sync.Mutex
@@ -546,25 +546,48 @@ type buildKey struct {
 
 var errBuildSuperseded = errors.New("collection changed during build")
 
+type buildFlightResult struct {
+	members *memberSet
+	fresh   bool
+}
+
 // build evaluates a row and persists the result. Concurrent builds of the
-// same row share one evaluation.
+// same row share one evaluation. A fresh rebuild waits for an older cached
+// evaluation to finish before fetching, so the two cannot race to publish.
 func (s *Service) build(ctx context.Context, row *specRow) (*memberSet, error) {
-	// The evaluation is shared, so it must not die with the first caller.
 	bk := buildKey{row.id, row.rawSpec}
-	return s.flights.DoDetached(ctx, bk, func(ctx context.Context) (*memberSet, error) {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		defer cancel()
-		ms, err := s.buildNow(ctx, row)
-		s.mu.Lock()
-		if err == nil {
-			s.members[row.id] = ms
-			delete(s.failed, bk)
-		} else if !errors.Is(err, context.Canceled) {
-			s.failed[bk] = s.now()
+	fresh := freshLists(ctx)
+	for {
+		result, err := s.flights.DoDetached(ctx, bk, func(ctx context.Context) (*buildFlightResult, error) {
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			defer cancel()
+			ms, err := s.buildNow(ctx, row)
+			s.mu.Lock()
+			if err == nil {
+				s.members[row.id] = ms
+				delete(s.failed, bk)
+			} else if !errors.Is(err, context.Canceled) {
+				s.failed[bk] = s.now()
+			}
+			s.mu.Unlock()
+			return &buildFlightResult{members: ms, fresh: fresh}, err
+		})
+		if result == nil {
+			return nil, err
 		}
-		s.mu.Unlock()
-		return ms, err
-	})
+		if !fresh || result.fresh {
+			return result.members, err
+		}
+		// A completed evaluation can resolve a source and rewrite the spec.
+		current, err := s.rowByID(ctx, idString(row.id))
+		if err != nil {
+			return nil, err
+		}
+		if current.rawSpec != row.rawSpec {
+			return nil, errBuildSuperseded
+		}
+		row = current
+	}
 }
 
 func (s *Service) buildNow(ctx context.Context, row *specRow) (*memberSet, error) {

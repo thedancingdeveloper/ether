@@ -662,10 +662,18 @@ export const api = {
         signal,
       })
     )?.uses ?? [],
-  rebuildCollection: (id: string) =>
-    post<{ itemCount: number; lastBuiltAt: string }>(
+  rebuildCollection: async (id: string) => {
+    const job = await post<{ job: string; id: string }>(
       `/collections/${encodeURIComponent(id)}/rebuild`,
-    ),
+    );
+    const path = `/collections/${encodeURIComponent(job.id)}/rebuild${qs({ job: job.job, wait: 1 })}`;
+    for (;;) {
+      const result = await apiFetch<
+        { status: "running" } | { itemCount: number; lastBuiltAt: string }
+      >(path);
+      if ("itemCount" in result) return result;
+    }
+  },
   templates: async () =>
     (await apiFetch<{ templates: CollectionTemplate[] | null }>("/collections/templates"))
       .templates ?? [],

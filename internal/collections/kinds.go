@@ -720,6 +720,10 @@ func (k externalKind) Validate(ve *ValidationError, path string, src core.Collec
 }
 func (k externalKind) Gather(g *Gather) {
 	refs, err := k.fetch(g.Svc, g.Ctx, g.Src)
+	if err != nil && k.id == "mdblist" && freshLists(g.Ctx) {
+		g.Fail(err)
+		return
+	}
 	var partial *partialListError
 	if !g.Strict && errors.As(err, &partial) && len(refs) > 0 {
 		g.Warn("%v", err)

@@ -74,6 +74,7 @@ func (h *Handler) collectionRoutes(mux *route.Mux, api func(string, http.Handler
 	api("PUT /api/collections/{id}", h.handleUpdateCollection)
 	api("DELETE /api/collections/{id}", h.handleDeleteCollection)
 	api("POST /api/collections/{id}/rebuild", h.handleRebuildCollection)
+	api("GET /api/collections/{id}/rebuild", h.handleCollectionRebuildStatus)
 	mux.HandleFunc("GET /api/collections/{id}/artwork", h.handleCollectionArtwork)
 
 	api("POST /api/catalog/visibility/preview", h.handleVisibilityPreview)
@@ -364,16 +365,6 @@ func (h *Handler) handlePreviewCollection(w http.ResponseWriter, r *http.Request
 		took = time.Since(started).Milliseconds()
 	}
 	writeJSON(w, http.StatusOK, previewResponse{Total: p.Total, Items: cardsFor(p.Items), Warnings: warnings, TookMs: took})
-}
-
-func (h *Handler) handleRebuildCollection(w http.ResponseWriter, r *http.Request) {
-	s, err := h.deps.Collections.Rebuild(r.Context(), r.PathValue("id"))
-	if err != nil {
-		h.writeServiceError(w, err)
-		return
-	}
-	h.invalidateOwnerRows()
-	writeJSON(w, http.StatusOK, map[string]any{"itemCount": s.ItemCount, "lastBuiltAt": s.LastBuiltAt, "warnings": s.Warnings})
 }
 
 func (h *Handler) handleCollectionTemplates(w http.ResponseWriter, r *http.Request) {

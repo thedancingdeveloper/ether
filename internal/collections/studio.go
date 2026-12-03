@@ -322,6 +322,7 @@ func (s *Service) Rebuild(ctx context.Context, id string) (*core.CollectionSpec,
 	}
 	s.invalidate(row.id)
 	s.invalidateBuildIndex()
+	ctx = context.WithValue(ctx, freshListContextKey{}, true)
 	if _, err := s.build(ctx, row); err != nil {
 		return nil, err
 	}

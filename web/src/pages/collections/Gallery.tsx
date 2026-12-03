@@ -313,6 +313,7 @@ export default function CollectionsGallery({
     )
       return;
     setBusy(true);
+    const progress = action === "rebuild" ? toast.loading(t("Rebuilding…")) : undefined;
     try {
       if (action === "delete") {
         await api.deleteCollection(c.id);
@@ -326,6 +327,7 @@ export default function CollectionsGallery({
           ),
         );
         toast.success(t("Rebuilt"), {
+          id: progress,
           description: tn(r.itemCount, "{name}: {count} title.", "{name}: {count} titles.", {
             name: c.name,
           }),
@@ -341,7 +343,7 @@ export default function CollectionsGallery({
         });
       }
     } catch (e) {
-      toast.error(t("That didn't work"), { description: errorMessage(e) });
+      toast.error(t("That didn't work"), { id: progress, description: errorMessage(e) });
     } finally {
       setBusy(false);
     }

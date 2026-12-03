@@ -7260,7 +7260,10 @@ export function createFakeServer(opts: FakeOptions = {}) {
         const r = evaluate(current);
         current.itemCount = r.total;
         current.lastBuiltAt = new Date().toISOString();
-        return json({ itemCount: r.total, lastBuiltAt: current.lastBuiltAt });
+        return json({ job: id, id });
+      }
+      if (seg[2] === "rebuild" && method === "GET") {
+        return json({ itemCount: current.itemCount, lastBuiltAt: current.lastBuiltAt });
       }
       if (method === "GET") return json(current);
       if (method === "PUT") {

@@ -317,15 +317,17 @@ export default function CollectionEditor() {
   const rebuild = async () => {
     if (!id) return;
     setRebuilding(true);
+    const progress = toast.loading(t("Rebuilding…"));
     try {
       const r = await api.rebuildCollection(id);
       setBaseline((b) => (b ? { ...b, itemCount: r.itemCount, lastBuiltAt: r.lastBuiltAt } : b));
       history.reset({ ...spec, itemCount: r.itemCount, lastBuiltAt: r.lastBuiltAt });
       toast.success(t("Rebuilt"), {
+        id: progress,
         description: tn(r.itemCount, "{count} title.", "{count} titles."),
       });
     } catch (e) {
-      toast.error(t("Rebuild failed"), { description: errorMessage(e) });
+      toast.error(t("Rebuild failed"), { id: progress, description: errorMessage(e) });
     } finally {
       setRebuilding(false);
     }
@@ -496,7 +498,7 @@ export default function CollectionEditor() {
                   label: t("Rebuild now"),
                   icon: RefreshCw,
                   onSelect: () => void rebuild(),
-                  disabled: isNew || dirty,
+                  disabled: isNew || dirty || rebuilding,
                 },
                 {
                   key: "unpublish",

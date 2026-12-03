@@ -32,6 +32,7 @@ func (e flagErr) Upstream() bool      { return e.upstr }
 type fakeStudio struct {
 	specs    map[string]core.CollectionSpec
 	lastPrev core.CollectionSpec
+	rebuild  func(context.Context, string) (*core.CollectionSpec, error)
 }
 
 func newFakeStudio() *fakeStudio {
@@ -96,6 +97,9 @@ func (f *fakeStudio) BulkAction(_ context.Context, ids []string, _ string) []err
 }
 
 func (f *fakeStudio) Rebuild(ctx context.Context, id string) (*core.CollectionSpec, error) {
+	if f.rebuild != nil {
+		return f.rebuild(ctx, id)
+	}
 	return f.GetSpec(ctx, id)
 }
 
@@ -232,10 +236,6 @@ func TestCollectionsAPI(t *testing.T) {
 		t.Fatalf("rule value not passed through: %s", st.lastPrev.Rules[0].Value)
 	}
 
-	rec = serve(h, authed(req(http.MethodPost, "/ether/api/collections/1/rebuild", "")))
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"itemCount"`) || !strings.Contains(rec.Body.String(), `"lastBuiltAt"`) {
-		t.Fatalf("rebuild: %d %s", rec.Code, rec.Body)
-	}
 	rec = serve(h, authed(req(http.MethodGet, "/ether/api/collections/templates", "")))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"templates":[{"id":"t1"`) {
 		t.Fatalf("templates: %d %s", rec.Code, rec.Body)
@@ -460,5 +460,42 @@ func TestCatalogTitlePluginKeys(t *testing.T) {
 	hNoPlugin, _, _ := studioHandler(t)
 	if rec := serve(hNoPlugin, authed(req(http.MethodPost, "/ether/api/catalog/title/"+trackKey.String(), ""))); rec.Code != http.StatusNotFound {
 		t.Fatalf("unwired plugin title: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCollectionRebuildStatus(t *testing.T) {
+	h, studio, _ := studioHandler(t)
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	studio.rebuild = func(ctx context.Context, id string) (*core.CollectionSpec, error) {
+		close(started)
+		<-finish
+		return studio.GetSpec(ctx, id)
+	}
+	path := "/ether/api/collections/1/rebuild"
+	rec := serve(h, authed(req(http.MethodPost, path, "")))
+	if rec.Code != http.StatusAccepted {
+		close(finish)
+		t.Fatalf("start rebuild: %d %s", rec.Code, rec.Body)
+	}
+	var job struct {
+		Job string `json:"job"`
+		ID  string `json:"id"`
+	}
+	decode(t, rec, &job)
+	<-started
+	rec = serve(h, authed(req(http.MethodGet, path+"?job="+job.Job, "")))
+	close(finish)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"running"`) {
+		t.Fatalf("running rebuild: %d %s", rec.Code, rec.Body)
+	}
+	if job.Job == "" || job.ID != "1" {
+		t.Fatalf("invalid rebuild job: %+v", job)
+	}
+	// A short status wait allows the API to report completion without the
+	// browser having to poll on a fixed interval.
+	rec = serve(h, authed(req(http.MethodGet, path+"?job="+job.Job+"&wait=1", "")))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"itemCount":3`) || !strings.Contains(rec.Body.String(), `"lastBuiltAt"`) {
+		t.Fatalf("completed rebuild: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -355,12 +355,12 @@ func TestMDBListPaginationAndPartialErrors(t *testing.T) {
 func TestMDBListDefaultPageSizeOver1000Items(t *testing.T) {
 	var requests []string
 	ext := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		requests = append(requests, q.Get("limit")+":"+q.Get("offset"))
 		if r.URL.Path != "/lists/bob/large/json" {
 			http.NotFound(w, r)
 			return
 		}
+		q := r.URL.Query()
+		requests = append(requests, q.Get("limit")+":"+q.Get("offset"))
 		var off, lim int
 		fmt.Sscanf(q.Get("offset"), "%d", &off)
 		fmt.Sscanf(q.Get("limit"), "%d", &lim)

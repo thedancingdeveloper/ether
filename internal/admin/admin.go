@@ -397,6 +397,7 @@ type Handler struct {
 	loginBodySlots chan struct{}
 	proxyHintNames proxyHintCache
 	imports        providerImports
+	rebuilds       collectionRebuilds
 }
 
 // NewHandler builds the admin handler. It panics when Deps.Config is nil.

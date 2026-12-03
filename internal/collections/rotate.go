@@ -141,6 +141,9 @@ func (s *Service) RunDue(ctx context.Context) int {
 			indexInvalidated = true
 		}
 		bctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		if forced {
+			bctx = context.WithValue(bctx, freshListContextKey{}, true)
+		}
 		_, err := s.build(bctx, row)
 		cancel()
 		if addonID != "" {
