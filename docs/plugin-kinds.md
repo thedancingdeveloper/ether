@@ -1976,3 +1976,59 @@ id?, payload?}`. Receivers accept only the message types for their direction.
   disconnect. For `button` and `axis` events, send a strictly increasing
   integer `seq` within the join, and use the declared `button` label and
   boolean `down` or the axis fields above.
+
+#### Automatic resume
+
+A launch plan can opt in with `resume: {format, compatibilityKey, maxStateBytes}`.
+The format identifies the runtime's state format. The compatibility key identifies
+a build and item that can restore those bytes. Both are nonempty plain strings up
+to 128 UTF-8 bytes. The state limit is at most 32 MiB. The launch response
+advertises `supportsSuspend: true`. The plugin exposes the scoped URLs it uses in
+its opaque descriptor. Renew those URLs with the ordinary launch renewal flow.
+
+The same viewer and title share a single committed checkpoint across devices.
+These routes are relative to the launch ticket and separate from ordinary
+storage. Requests omit credentials and use the player ticket.
+
+- `GET resume` returns `{generation, format, compatibilityKey, savedAt,
+  deviceName?}` and an `ETag`, or 404 before the first commit. `savedAt` is
+  RFC 3339 and assigned by Ether at commit. A generation is a 32-character
+  lowercase hexadecimal string.
+- `GET resume/state` requires the committed `If-Match` ETag and returns
+  `application/octet-stream`. Ether returns 412 for a stale revision and 409
+  for a state incompatible with this launch. The player falls back to
+  ordinary startup with a brief notice if the state cannot load.
+- `PUT resume/staging/{generation}` takes multipart form data with a JSON
+  `metadata` part (`{format, compatibilityKey, deviceName?}`), a binary
+  `state` part, and an optional JPEG `thumbnail` part of at most 256 KiB and
+  640×360 pixels. Device names are plain text of up to 80 Unicode characters.
+  The state declarations must match the ticket. Success returns 204 and leaves
+  the committed state available. Keep at most one staged generation.
+- `POST resume/commit` takes JSON `{generation}` with `If-Match` for the
+  old revision or `If-None-Match: *` for the first. Success returns 204 and
+  the new ETag. Repeating a commit of the already committed generation
+  returns the same ETag. A stale precondition returns 412 and preserves the
+  committed checkpoint. Ether publishes state and thumbnail together.
+
+A Vela title can expose `clientLaunch: {version: 1, resume?: {savedAt,
+deviceName?, thumbnail?}}`. The thumbnail is one ordinary authenticated
+`ArtworkRef` with kind `resume`. The host can show titles with committed
+checkpoints in its existing Home rows. On title launch, `init` may include
+`resumeMode: "resume" | "restart"` (default `resume`) and optional
+`deviceName`. Restore before revealing the runtime's first visible frame.
+Starting over keeps the saved checkpoint until the new session commits one.
+
+If `supportsSuspend` is present, the embedder sends `suspend` with
+`{reason, close}`; reasons are `quit`, `back`, `background`, `hidden`, or
+`pagehide`. For a regular suspend, the player checkpoints and flushes its
+other persistent data, then answers with `ack` or `error`. `close: true`
+closes the player. Otherwise the player pauses and accepts `resume`.
+An embedder can leave after a bounded wait for the acknowledgement. On
+`pagehide`, only the small commit of a successfully staged generation may
+use keepalive. While active, checkpoint changed state at least every 60
+seconds and before ticket expiry. Skip a checkpoint while the previous one
+is in flight. An interrupted or failed checkpoint leaves the last committed
+generation usable. The player may emit `notice` with
+`{code: "resume_incompatible" | "checkpoint_failed", message}` for a quiet
+plain-text status message. The host uses the title's resume mode to show
+resuming progress while the player initializes.
