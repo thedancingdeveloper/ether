@@ -1469,7 +1469,7 @@ func (m *Manager) CheckHealth(ctx context.Context, id string) (Health, error) {
 		return m.liveHealth(rec, h), nil
 	}
 	resp, err := m.Call(ctx, id, Request{Method: "GET", Path: "/ether/health"})
-	if err != nil {
+	if err != nil || resp.Failure.IsRetryable() {
 		h, herr := m.store.health(ctx, id)
 		if herr != nil {
 			return Health{}, herr

@@ -47,6 +47,7 @@ type Fetcher interface {
 type HTTPError struct {
 	Status     int
 	RetryAfter string
+	Cause      error
 }
 
 func (e *HTTPError) Error() string {
@@ -55,6 +56,8 @@ func (e *HTTPError) Error() string {
 	}
 	return fmt.Sprintf("the add-on answered HTTP %d", e.Status)
 }
+
+func (e *HTTPError) Unwrap() error { return e.Cause }
 
 // RateLimited reports an answer that asks Ether to slow down.
 func (e *HTTPError) RateLimited() bool {

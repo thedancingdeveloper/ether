@@ -129,7 +129,7 @@ See the complete content-kind guide below. Start with a bounded browse page, sta
 
 ### Reporting a route failure
 
-Return a non-2xx response with a body such as `{"error":{"code":"rate_limited","message":"The catalogue service is rate limiting requests","retryAfterSeconds":300}}`. Ether recognizes `auth`, `rate_limited`, `upstream_unavailable`, `not_found` and `invalid_settings`. Use one owner-facing sentence and omit credentials and URLs. Map upstream 401/403 to `auth` even if the route itself returns 502. Send `Retry-After` or a positive `retryAfterSeconds` when known. Return 501 if the optional changes route is unimplemented.
+Return a non-2xx response with a body such as `{"error":{"code":"rate_limited","message":"The catalogue service is rate limiting requests","retryAfterSeconds":300}}`. Ether recognizes `auth`, `rate_limited`, `upstream_unavailable`, `not_found` and `invalid_settings`. Use one owner-facing sentence and omit credentials and URLs. Map upstream 401/403 to `auth` even if the route itself returns 502. HTTP 429, HTTP 503, either upstream code, or `error.retryable: true` marks a temporary upstream failure. Ether shows the message in plugin health and backs off without counting the response toward auto-disable. Send `Retry-After` (seconds or HTTP date) or a positive `error.retryAfterSeconds` when known. Ether caps the backoff at five minutes. Return 501 if the optional changes route is unimplemented.
 
 ## Screens and surfaces
 
@@ -1203,6 +1203,13 @@ message. The hosted ABI uses the same JSON as the response's `body`.
 | `upstream_unavailable` | The upstream is temporarily unavailable. Include a retry hint if known. |
 | `not_found` | The requested resource does not exist. |
 | `invalid_settings` | The owner needs to correct plugin settings. |
+
+HTTP 429, HTTP 503, `error.code` of `rate_limited` or `upstream_unavailable`,
+or `error.retryable: true` marks a temporary upstream failure. The JSON flag
+can also be set at the top level. Ether marks plugin health as degraded with
+the redacted message and applies a retry delay capped at five minutes.
+`Retry-After` takes precedence over `error.retryAfterSeconds`. Temporary
+upstream responses do not count toward auto-disable.
 
 Ether displays the redacted message to owners and keeps bounded diagnostic
 details. Keep the message to one sentence and leave credentials, URLs and
@@ -11925,9 +11932,9 @@ func (m *Manager) runOnce(ctx context.Context, lastHealth map[string]time.Time) 
 			interval = d
 		}
 		if _, hasRuntime := m.factoryFor(r); hasRuntime && now.Sub(lastHealth[r.ID]) >= interval {
-			lastHealth[r.ID] = now
 			h, _ := m.store.health(ctx, r.ID)
 			if h.NextRetry.IsZero() || !now.Before(h.NextRetry) || h.Status != "error" {
+				lastHealth[r.ID] = now
 				_, _ = m.CheckHealth(ctx, r.ID)
 			}
 		}
@@ -44914,7 +44921,11 @@ helpful. Supported codes are `auth` (upstream rejected credentials or access),
 `rate_limited`, `upstream_unavailable`, `not_found` and `invalid_settings`.
 Report upstream 401/403 as `auth` even if your route sends a 502. Send an optional
 positive integer `retryAfterSeconds` or an HTTP `Retry-After` header for a
-temporary failure. Use 501 for an unimplemented optional catalogue changes feed.
+temporary failure. HTTP 429, HTTP 503, either upstream code, or
+`"retryable":true` in the error body marks a temporary upstream failure.
+Ether shows the message in plugin health and applies up to five minutes of
+backoff without counting the response toward auto-disable. Use 501 for an
+unimplemented optional catalogue changes feed.
 
 In TypeScript, throw `new PluginHttpError(429, "rate_limited", message, 300)`.
 In Python, raise `PluginHttpError(429, "rate_limited", message, retry_after_seconds=300)`.
@@ -71980,6 +71991,8 @@ type RawResponse struct {
 // RouteError represents a structured HTTP error returned by a plugin handler.
 // Ether recognizes auth, rate_limited, upstream_unavailable, not_found and
 // invalid_settings. Use an owner-facing, credential-free Message.
+// HTTP 429 and 503, rate_limited and upstream_unavailable apply backoff
+// without counting toward auto-disable. RetryAfterSeconds is optional.
 type RouteError struct {
 	Status            int    `json:"-"`
 	Code              string `json:"code"`
@@ -72300,6 +72313,8 @@ class PluginHttpError(Exception):
 
     Ether recognizes auth, rate_limited, upstream_unavailable, not_found and
     invalid_settings. Use a message that contains no credentials.
+    HTTP 429 and 503, rate_limited and upstream_unavailable apply backoff
+    without counting toward auto-disable. retry_after_seconds is optional.
     """
 
     def __init__(
@@ -84920,7 +84935,9 @@ export interface RawResponse {
 }
 
 /** Report auth, rate_limited, upstream_unavailable, not_found or invalid_settings
- * with an owner-facing message that contains no credentials. */
+ * with an owner-facing message that contains no credentials.
+ * HTTP 429 and 503, rate_limited and upstream_unavailable apply backoff
+ * without counting toward auto-disable. retryAfterSeconds is optional. */
 export class PluginHttpError extends Error {
   readonly status: number;
   readonly code: string;

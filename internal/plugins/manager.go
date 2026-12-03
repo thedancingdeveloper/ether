@@ -353,6 +353,14 @@ func (m *Manager) RecordFailure(ctx context.Context, pluginID, reason string) {
 	m.recordFailure(ctx, pluginID, reason, false)
 }
 
+// RecordResponseFailure reports a response rejected by an adapter. Call
+// already recorded its health impact if the response was retryable.
+func (m *Manager) RecordResponseFailure(ctx context.Context, pluginID string, resp Response, reason string) {
+	if !resp.Failure.IsRetryable() {
+		m.RecordFailure(ctx, pluginID, reason)
+	}
+}
+
 // RegisterRuntime adds a runtime factory for a runtime kind ("hosted" or
 // "remote"). WS8 calls it at wiring time. Safe to call after Start.
 func (m *Manager) RegisterRuntime(kind string, f RuntimeFactory) {
@@ -1038,11 +1046,11 @@ func (m *Manager) callOnce(ctx context.Context, pluginID string, req Request) (R
 		resp.Status = http.StatusOK
 		rec.Status = resp.Status
 	}
-	diagnostic := resp
-	if private {
-		diagnostic.Body = nil
+	rec.Failure = DiagnoseRouteResponse(req.Path, resp, m.now(), redact)
+	if private && rec.Failure != nil {
+		rec.Failure.Body = ""
+		rec.Failure.Message = ""
 	}
-	rec.Failure = DiagnoseRouteResponse(req.Path, diagnostic, m.now(), redact)
 	if rec.Failure == nil && req.CheckResponse != nil {
 		if err := req.CheckResponse(resp.Body); err != nil {
 			rec.Failure = &RouteFailure{Code: "malformed", Route: cleanRoutePath(req.Path, redact), Status: resp.Status}
@@ -1059,12 +1067,15 @@ func (m *Manager) callOnce(ctx context.Context, pluginID string, req Request) (R
 	}
 	resp.Failure = rec.Failure
 	m.recordCall(ctx, rec)
+	if rec.Failure.IsRetryable() {
+		m.recordUnhealthy(ctx, pluginID, rec.Failure.Error(), false, max(time.Second, rec.Failure.RetryAfter()))
+	}
 	var pending PendingReply
 	_ = json.Unmarshal(resp.Body, &pending)
 	if !pending.Pending && ms > deadline.Milliseconds()/2 && ms > 1000 {
 		m.RecordSlow(ctx, pluginID, 1)
 	}
-	if resp.Status < 400 {
+	if resp.Status < 400 && !rec.Failure.IsRetryable() {
 		m.recoverHealth(ctx, pluginID)
 	}
 	return resp, nil
@@ -1143,10 +1154,15 @@ func redactValue(v any) any {
 // from 1s to 5 minutes, and five failures in ten minutes disables the
 // plugin with a console notice.
 func (m *Manager) recordFailure(ctx context.Context, pluginID, reason string, restart bool) {
+	m.recordUnhealthy(ctx, pluginID, reason, restart, 0)
+}
+
+// A positive upstream delay records degradation without spending the fault budget.
+func (m *Manager) recordUnhealthy(ctx context.Context, pluginID, reason string, restart bool, upstreamDelay time.Duration) {
 	// A cancelled call (Ether shutting down or restarting the plugin, or a
 	// caller that stopped waiting) says nothing about the plugin; counting it
 	// switched plugins off on every restart that interrupted a sync.
-	if errors.Is(ctx.Err(), context.Canceled) || strings.Contains(reason, context.Canceled.Error()) {
+	if errors.Is(ctx.Err(), context.Canceled) || upstreamDelay == 0 && strings.Contains(reason, context.Canceled.Error()) {
 		return
 	}
 	// A timed-out call still needs its health failure persisted.
@@ -1166,16 +1182,23 @@ func (m *Manager) recordFailure(ctx context.Context, pluginID, reason string, re
 			kept = append(kept, t)
 		}
 	}
-	kept = append(kept, now.Unix())
+	if upstreamDelay == 0 {
+		kept = append(kept, now.Unix())
+	} else if h.Status == "disabled" {
+		return
+	}
 	h.Failures = kept
 	if restart {
 		h.Restarts++
 	}
-	backoff := time.Second << min(len(kept)-1, 8)
-	if backoff > 5*time.Minute {
-		backoff = 5 * time.Minute
+	if upstreamDelay > 0 {
+		if next := now.Add(upstreamDelay); next.After(h.NextRetry) {
+			h.NextRetry = next
+		}
+	} else {
+		backoff := min(time.Second<<min(len(kept)-1, 8), maxPluginBackoff)
+		h.NextRetry = now.Add(backoff)
 	}
-	h.NextRetry = now.Add(backoff)
 	h.LastError = reason
 	h.Status = "error"
 	h.Reason = reason
@@ -1187,7 +1210,7 @@ func (m *Manager) recordFailure(ctx context.Context, pluginID, reason string, re
 	_ = m.store.putHealth(ctx, pluginID, h)
 	pluginName := m.pluginDisplayName(ctx, pluginID)
 	autoDisabled := false
-	if len(kept) >= 5 {
+	if upstreamDelay == 0 && len(kept) >= 5 {
 		// A Stremio add-on is one of the owner's sources, edited in Studio
 		// or not: an outage backs it off and shows on its health, but never
 		// switches it off.

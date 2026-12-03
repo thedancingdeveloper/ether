@@ -295,6 +295,13 @@ message. The hosted ABI uses the same JSON as the response's `body`.
 | `not_found` | The requested resource does not exist. |
 | `invalid_settings` | The owner needs to correct plugin settings. |
 
+HTTP 429, HTTP 503, `error.code` of `rate_limited` or `upstream_unavailable`,
+or `error.retryable: true` marks a temporary upstream failure. The JSON flag
+can also be set at the top level. Ether marks plugin health as degraded with
+the redacted message and applies a retry delay capped at five minutes.
+`Retry-After` takes precedence over `error.retryAfterSeconds`. Temporary
+upstream responses do not count toward auto-disable.
+
 Ether displays the redacted message to owners and keeps bounded diagnostic
 details. Keep the message to one sentence and leave credentials, URLs and
 response dumps out of it. See the [SDK guide](../sdk/AGENTS.md#report-route-failures-to-the-owner)

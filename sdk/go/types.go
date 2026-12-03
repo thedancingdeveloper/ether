@@ -1385,6 +1385,8 @@ type RawResponse struct {
 // RouteError represents a structured HTTP error returned by a plugin handler.
 // Ether recognizes auth, rate_limited, upstream_unavailable, not_found and
 // invalid_settings. Use an owner-facing, credential-free Message.
+// HTTP 429 and 503, rate_limited and upstream_unavailable apply backoff
+// without counting toward auto-disable. RetryAfterSeconds is optional.
 type RouteError struct {
 	Status            int    `json:"-"`
 	Code              string `json:"code"`

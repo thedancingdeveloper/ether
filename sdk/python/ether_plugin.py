@@ -141,6 +141,8 @@ class PluginHttpError(Exception):
 
     Ether recognizes auth, rate_limited, upstream_unavailable, not_found and
     invalid_settings. Use a message that contains no credentials.
+    HTTP 429 and 503, rate_limited and upstream_unavailable apply backoff
+    without counting toward auto-disable. retry_after_seconds is optional.
     """
 
     def __init__(

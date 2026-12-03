@@ -2207,7 +2207,9 @@ export interface RawResponse {
 }
 
 /** Report auth, rate_limited, upstream_unavailable, not_found or invalid_settings
- * with an owner-facing message that contains no credentials. */
+ * with an owner-facing message that contains no credentials.
+ * HTTP 429 and 503, rate_limited and upstream_unavailable apply backoff
+ * without counting toward auto-disable. retryAfterSeconds is optional. */
 export class PluginHttpError extends Error {
   readonly status: number;
   readonly code: string;

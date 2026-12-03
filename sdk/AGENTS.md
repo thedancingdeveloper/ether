@@ -921,7 +921,11 @@ helpful. Supported codes are `auth` (upstream rejected credentials or access),
 `rate_limited`, `upstream_unavailable`, `not_found` and `invalid_settings`.
 Report upstream 401/403 as `auth` even if your route sends a 502. Send an optional
 positive integer `retryAfterSeconds` or an HTTP `Retry-After` header for a
-temporary failure. Use 501 for an unimplemented optional catalogue changes feed.
+temporary failure. HTTP 429, HTTP 503, either upstream code, or
+`"retryable":true` in the error body marks a temporary upstream failure.
+Ether shows the message in plugin health and applies up to five minutes of
+backoff without counting the response toward auto-disable. Use 501 for an
+unimplemented optional catalogue changes feed.
 
 In TypeScript, throw `new PluginHttpError(429, "rate_limited", message, 300)`.
 In Python, raise `PluginHttpError(429, "rate_limited", message, retry_after_seconds=300)`.

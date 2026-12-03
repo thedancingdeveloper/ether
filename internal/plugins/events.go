@@ -616,9 +616,9 @@ func (m *Manager) runOnce(ctx context.Context, lastHealth map[string]time.Time) 
 			interval = d
 		}
 		if _, hasRuntime := m.factoryFor(r); hasRuntime && now.Sub(lastHealth[r.ID]) >= interval {
-			lastHealth[r.ID] = now
 			h, _ := m.store.health(ctx, r.ID)
 			if h.NextRetry.IsZero() || !now.Before(h.NextRetry) || h.Status != "error" {
+				lastHealth[r.ID] = now
 				_, _ = m.CheckHealth(ctx, r.ID)
 			}
 		}
