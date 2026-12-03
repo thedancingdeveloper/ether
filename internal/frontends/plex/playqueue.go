@@ -724,12 +724,17 @@ func (s *Server) writePlayQueue(w http.ResponseWriter, r *http.Request, pq playQ
 	if len(rows) > 0 {
 		mc.Metadata = make([]model.Metadata, len(rows))
 	}
+	catalogCtx := s.exp().NoProviderWait(ctx)
 	for i, row := range rows {
 		md := &mc.Metadata[i]
 		if row.extra != nil {
 			*md = *row.extra
 		} else {
-			s.metadataInto(ctx, pr, row.t, renderOpts{detail: true, media: true, playbackResponse: true, listRender: len(rows) > 1 && row.it.ID != selItem.ID, state: state, slotPage: slotPage}, md)
+			rowCtx := catalogCtx
+			if row.t.Key.IsPluginKey() {
+				rowCtx = ctx
+			}
+			s.metadataInto(rowCtx, pr, row.t, renderOpts{detail: true, media: true, playbackResponse: true, listRender: len(rows) > 1 && row.it.ID != selItem.ID, state: state, slotPage: slotPage}, md)
 		}
 		md.PlayQueueItemID = row.it.ID
 	}

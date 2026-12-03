@@ -22,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/reqmemo"
 	"github.com/braedonsaunders/ether/internal/frontends/plex/model"
 )
 
@@ -1629,6 +1630,14 @@ func decisionItem(md *model.Metadata) {
 }
 
 func (s *Server) decisionContainer(ctx context.Context, pr *Request, t *frontend.Title, ps *frontend.PlaySession, dec frontend.Decision, p playRequest) *model.MediaContainer {
+	if !t.Key.IsPluginKey() {
+		// The source is already admitted. Use the same local menu as item
+		// detail instead of verifying unrelated releases while the player waits.
+		ctx = s.exp().NoProviderWait(ctx)
+	}
+	if !reqmemo.Active(ctx) {
+		ctx = reqmemo.With(ctx)
+	}
 	mc := s.titleContainer(ctx, t)
 	md := s.metadata(ctx, pr, t, renderOpts{detail: true, media: true, playbackResponse: true})
 	decisionItem(&md)
