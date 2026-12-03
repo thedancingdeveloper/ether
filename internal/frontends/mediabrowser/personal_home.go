@@ -450,7 +450,7 @@ func shelvesFromRows(v *frontend.Viewer, rows []frontend.Row, placement frontend
 		}
 		if playlists > 0 {
 			shelf.count = playlists
-			shelf.kind = "mixed"
+			shelf.kind = "playlists"
 		}
 		out = append(out, shelf)
 	}

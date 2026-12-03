@@ -228,9 +228,12 @@ func (i *instance) bootstrap(w http.ResponseWriter, r *http.Request) {
 		// second). Rows, cursors and policy still match, so the payload is
 		// served, but it is not cached under a revision it may not reflect.
 		playheadMoved := false
+		// Validate with fresh request reads, independent from assembly and
+		// previous attempts. Share those reads across the revision and rows.
+		finalCtx := reqmemo.With(request.Context())
 		if buildErr == nil && cacheable {
-			after, available, revisionErr := source.HomeRevision(request.Context(), v)
-			afterSpoilerFree, sfErr := i.viewerSpoilerFree(request.Context(), v)
+			after, available, revisionErr := source.HomeRevision(finalCtx, v)
+			afterSpoilerFree, sfErr := i.viewerSpoilerFree(finalCtx, v)
 			if revisionErr != nil {
 				buildErr = revisionErr
 			} else if sfErr != nil {
@@ -245,9 +248,7 @@ func (i *instance) bootstrap(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if buildErr == nil {
-			// Use the original context so the final check reads current
-			// policy rather than the proof memoized during assembly.
-			buildErr = i.validateBootstrapRows(request.Context(), lease.rows, lease.expires)
+			buildErr = i.validateBootstrapRows(finalCtx, lease.rows, lease.expires)
 		}
 		if pending != nil {
 			i.bootstrapMu.Lock()

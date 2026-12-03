@@ -24,6 +24,9 @@ func (a *App) newRowViews(protocol core.Protocol, rows *experience.RowsService, 
 	}
 	if a.availability != nil {
 		d.CurrentAvailable = a.availability.FilterDiscoveryCurrent
+		if protocol == "vela" {
+			d.HomeRowsRevision = a.availability.HomeRowsRevision
+		}
 	}
 	if a.episodeorder != nil {
 		d.CachedVirtualSeason = a.episodeorder.CachedVirtualSeason

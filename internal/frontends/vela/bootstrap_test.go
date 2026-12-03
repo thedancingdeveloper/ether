@@ -705,3 +705,42 @@ func TestBootstrapCollectionCardsThroughArtworkPolicy(t *testing.T) {
 	}
 
 }
+
+func TestVelaBootstrapPublishesPlaylistCards(t *testing.T) {
+	ctx := t.Context()
+	pl := frontend.Playlist{Key: core.PlaylistKey(23), Title: "Favorites"}
+	mounted, err := (Frontend{ReplayKey: make([]byte, 32)}).Mount(ctx, frontend.Host{
+		Identity: identityFake{}, Sessions: frontendtest.Sessions{},
+		Experience: frontendtest.Experience{RowsFunc: func(_ context.Context, req frontend.RowRequest) ([]frontend.Row, error) {
+			if req.HomeFallbackOnly {
+				return nil, nil
+			}
+			return []frontend.Row{{
+				ID: "playlists", Title: "Recent Playlists", Purpose: "playlist",
+				Entries: []frontend.RowEntry{{Kind: frontend.RowEntryPlaylist, Playlist: &pl, Handle: "playlist-receipt"}},
+			}}, nil
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mounted.Close(context.Background()) })
+	req := httptest.NewRequest(http.MethodGet, "/vela/v0/bootstrap", nil)
+	req.Header.Set("Authorization", "Bearer token")
+	req.Header.Set("X-Vela-Device-Id", "device")
+	w := httptest.NewRecorder()
+	mounted.Handler().ServeHTTP(w, req)
+	var body struct {
+		Rows []struct {
+			Name  string
+			Items []struct{ Kind, Name, ID, TargetID, ReceiptToken string }
+		}
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Rows) != 1 || len(body.Rows[0].Items) != 1 {
+		t.Fatalf("bootstrap: %d %s", w.Code, w.Body.String())
+	}
+	row, item := body.Rows[0], body.Rows[0].Items[0]
+	if row.Name != "Recent Playlists" || item.Kind != "playlist" || item.Name != pl.Title || item.ID != ids.RatingKeyGUID(pl.Key) || item.TargetID != item.ID || item.ReceiptToken != "playlist-receipt" {
+		t.Fatalf("row=%q card=%+v", row.Name, item)
+	}
+}

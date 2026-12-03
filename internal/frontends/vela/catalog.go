@@ -843,11 +843,14 @@ func (i *instance) rowWire(r *http.Request, v *frontend.Viewer, token string, ro
 	row = tracksEntries(row)
 	ts := []frontend.Title{}
 	cols := []frontend.Collection{}
+	var playlists []frontend.Playlist
 	for _, e := range row.Entries {
 		if e.Kind == frontend.RowEntryTitle && e.Title != nil {
 			ts = append(ts, *e.Title)
 		} else if e.Kind == frontend.RowEntryCollection && e.Collection != nil {
 			cols = append(cols, *e.Collection)
+		} else if e.Kind == frontend.RowEntryPlaylist && e.Playlist != nil {
+			playlists = append(playlists, *e.Playlist)
 		}
 	}
 	if len(row.Entries) == 0 {
@@ -871,6 +874,16 @@ func (i *instance) rowWire(r *http.Request, v *frontend.Viewer, token string, ro
 		}
 		for _, c := range convertedCols {
 			colByID[c["id"].(string)] = c
+		}
+	}
+	var playlistArt map[frontend.RatingKey][]object
+	if len(playlists) > 0 {
+		// Sign the covers without loading per-image metadata on Home.
+		artRequest := r.WithContext(frontend.WithoutArtworkMetadata(r.Context()))
+		var err error
+		playlistArt, err = i.playlistArtwork(artRequest, v, token, playlists)
+		if err != nil {
+			return nil, err
 		}
 	}
 	entries := []object{}
@@ -902,6 +915,18 @@ func (i *instance) rowWire(r *http.Request, v *frontend.Viewer, token string, ro
 				base["itemCount"] = e.Collection.ChildCount
 			}
 			base["artwork"] = colByID[colID]["artwork"]
+		case e.Playlist != nil:
+			pl := e.Playlist
+			id := ids.RatingKeyGUID(pl.Key)
+			art := playlistArt[pl.Key]
+			if art == nil {
+				art = []object{}
+			}
+			base["id"] = id
+			base["kind"] = "playlist"
+			base["targetId"] = id
+			base["name"] = pl.Title
+			base["artwork"] = art
 		case e.LiveChannel != nil:
 			c := e.LiveChannel
 			base["id"] = c.ID

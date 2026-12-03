@@ -21,6 +21,7 @@ type RuntimeRowViews struct {
 	DB                  *sql.DB
 	PendingWatch        func(int64) uint64
 	CurrentAvailable    func(context.Context, []core.Title) []core.Title
+	HomeRowsRevision    func(context.Context) string
 	Protocol            core.Protocol
 	Receipts            *Receipts
 	Visibility          Visibility
@@ -35,6 +36,13 @@ type RuntimeRowViews struct {
 	Live                SnapshotLiveSource
 	Situation           func(frontend.RowRequest) core.HomeSituation
 	Snapshot            func(context.Context, frontend.RowRequest, core.HomeSituation) ([]frontend.Row, error)
+}
+
+func (d RuntimeRowViews) placementRevision(ctx context.Context, placement frontend.Placement, viewerRevision string) string {
+	if placement == frontend.PlacementHome && d.HomeRowsRevision != nil {
+		return viewerRevision + "." + d.HomeRowsRevision(ctx)
+	}
+	return viewerRevision
 }
 
 // rowViewRevision reads watch, preference and layout versions, so snapshots
@@ -200,6 +208,7 @@ func NewRuntimeRowViews(d RuntimeRowViews) (*RowViewService, error) {
 			if err != nil {
 				return nil, err
 			}
+			before = d.placementRevision(ctx, request.Placement, before)
 			fresh, err := bootstrapActive(ctx, d.Active, request.Viewer.ID)
 			if err != nil || fresh == nil {
 				return nil, ErrRowViewStale
@@ -215,6 +224,7 @@ func NewRuntimeRowViews(d RuntimeRowViews) (*RowViewService, error) {
 			if err != nil {
 				return nil, err
 			}
+			after = d.placementRevision(ctx, request.Placement, after)
 			if before != after {
 				return nil, ErrRowViewStale
 			}
@@ -240,7 +250,7 @@ func NewRuntimeRowViews(d RuntimeRowViews) (*RowViewService, error) {
 			} else {
 				revision, err = d.rowViewRevision(ctx, u)
 			}
-			if err != nil || revision != s.Revision {
+			if err != nil || d.placementRevision(ctx, s.Placement, revision) != s.Revision {
 				return false
 			}
 			switch s.Placement {

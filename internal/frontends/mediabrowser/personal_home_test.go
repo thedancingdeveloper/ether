@@ -13,10 +13,49 @@ import (
 	"testing"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/frontendtest"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/ids"
 )
+
+func TestHomePlaylistViewAdvertisesPlaylistCollectionType(t *testing.T) {
+	for _, dialect := range []string{"jellyfin", "emby"} {
+		t.Run(dialect, func(t *testing.T) {
+			playlist := frontend.Playlist{Key: core.PlaylistKey(23), Title: "Favorites"}
+			inst := mountDialect(t, dialect, frontendtest.Experience{RowsFunc: func(context.Context, frontend.RowRequest) ([]frontend.Row, error) {
+				return []frontend.Row{{
+					ID: "home.playlists", Title: "Recent Playlists", Purpose: "playlist",
+					Entries: []frontend.RowEntry{{Kind: frontend.RowEntryPlaylist, Playlist: &playlist}},
+				}}, nil
+			}})
+			t.Cleanup(func() { _ = inst.Close(context.Background()) })
+			read := func(path string, out any) {
+				t.Helper()
+				r := httptest.NewRequest(http.MethodGet, path, nil)
+				r.Header.Set("X-Emby-Token", "grant")
+				r.Header.Set("X-Emby-Device-Id", "playlist-test")
+				w := httptest.NewRecorder()
+				inst.Handler().ServeHTTP(w, r)
+				if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), out) != nil {
+					t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+				}
+			}
+			var views struct {
+				Items []struct{ ID, Name, CollectionType string }
+			}
+			read("/UserViews", &views)
+			if len(views.Items) != 1 || views.Items[0].Name != "Recent Playlists" || views.Items[0].CollectionType != "playlists" {
+				t.Fatalf("views: %+v", views)
+			}
+			var latest []struct{ Type, Name string }
+			read("/Items/Latest?ParentId="+views.Items[0].ID, &latest)
+			if len(latest) != 1 || latest[0].Type != "Playlist" || latest[0].Name != playlist.Title {
+				t.Fatalf("latest: %+v", latest)
+			}
+		})
+	}
+}
 
 func TestPersonalHomeViewsAreStableRankedAndAttributed(t *testing.T) {
 	played := map[frontend.RatingKey]bool{2: true}

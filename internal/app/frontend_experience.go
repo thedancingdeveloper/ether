@@ -798,6 +798,11 @@ func (a *App) newSurfaceExperience(protocol core.Protocol, artwork ...frontend.A
 				revision.Viewer += "." + strconv.FormatUint(pending, 36)
 				revision.Listing += "." + strconv.FormatUint(pending, 36)
 			}
+			if err == nil && protocol == "vela" && a.availability != nil {
+				availability := a.availability.HomeRowsRevision(ctx)
+				revision.Viewer += "." + availability
+				revision.Listing += "." + availability
+			}
 			return revision, err
 		}
 		deps.NoProviderWait = func(ctx context.Context) context.Context {

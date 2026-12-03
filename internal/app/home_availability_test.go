@@ -32,7 +32,8 @@ func TestNewlyAvailableHomeRowsAcrossProtocols(t *testing.T) {
 	movie := core.Title{Key: core.MovieKey(80702), Type: core.TypeMovie, Title: "Verified movie", Released: released}
 	episode := core.Title{Key: core.EpisodeKey(80701, 1, 1), Type: core.TypeEpisode, ShowKey: show, Season: 1, Episode: 1, Title: "Verified episode", Released: released}
 	excluded := core.Title{Key: core.MovieKey(80703), Type: core.TypeMovie, Title: "Excluded verified movie", Released: released}
-	for _, title := range []core.Title{{Key: show, Type: core.TypeShow, Title: "Verified show", Released: released}, movie, episode, excluded} {
+	newMovie := core.Title{Key: core.MovieKey(80704), Type: core.TypeMovie, Title: "More recently verified movie", Released: released}
+	for _, title := range []core.Title{{Key: show, Type: core.TypeShow, Title: "Verified show", Released: released}, movie, episode, excluded, newMovie} {
 		if err := a.catalog.UpsertTitle(ctx, title, true); err != nil {
 			t.Fatal(err)
 		}
@@ -45,14 +46,17 @@ func TestNewlyAvailableHomeRowsAcrossProtocols(t *testing.T) {
 		t.Fatal(err)
 	}
 	stamp := fmt.Sprintf("%x", sha256.Sum256(policy))
-	for index, title := range []core.Title{movie, episode, excluded} {
-		at := now.Add(time.Duration(index-5) * time.Minute).Unix()
+	verify := func(t *testing.T, title core.Title, at int64) {
+		t.Helper()
 		if _, err := a.db.ExecContext(ctx, `INSERT INTO availability_releases
 			(id,rating_key,source_id,generation,payload,title,name,protocol,first_seen,last_seen,first_verified,verified_at,policy,state)
 			VALUES(?,?,'fixture','','{}',?,?,'usenet',?,?,?,?,?,'verified')`,
 			title.Key.String(), title.Key, title.Title, title.Title, at, at, at, at, stamp); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for index, title := range []core.Title{movie, episode, excluded} {
+		verify(t, title, now.Add(time.Duration(index-5)*time.Minute).Unix())
 	}
 	if _, err := a.notInterested.Set(ctx, viewer, excluded.Key, true); err != nil {
 		t.Fatal(err)
@@ -74,7 +78,7 @@ func TestNewlyAvailableHomeRowsAcrossProtocols(t *testing.T) {
 		Items    []struct{ Title wireItem }
 		Metadata []wireItem
 	}
-	read := func(handler http.Handler, path string, out any) {
+	read := func(handler http.Handler, path string, out any, etags ...string) string {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx)
 		r.Header.Set("Accept", "application/json")
@@ -83,6 +87,9 @@ func TestNewlyAvailableHomeRowsAcrossProtocols(t *testing.T) {
 		r.Header.Set("X-Emby-Token", "fixture")
 		r.Header.Set("X-Emby-Device-Id", "newly-available-fixture")
 		r.Header.Set("X-Vela-Device-Id", "newly-available-fixture")
+		if len(etags) > 0 {
+			r.Header.Set("If-None-Match", etags[0])
+		}
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
 		if w.Code != http.StatusOK {
@@ -91,6 +98,7 @@ func TestNewlyAvailableHomeRowsAcrossProtocols(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
 			t.Fatal(err)
 		}
+		return w.Header().Get("ETag")
 	}
 	check := func(names, items []string) {
 		t.Helper()
@@ -141,7 +149,7 @@ func TestNewlyAvailableHomeRowsAcrossProtocols(t *testing.T) {
 	t.Run("Vela", func(t *testing.T) {
 		handler := mount("vela", vela.Frontend{DB: a.db, ReplayKey: make([]byte, 32)})
 		var body struct{ Rows []wireRow }
-		read(handler, "/vela/v0/bootstrap", &body)
+		etag := read(handler, "/vela/v0/bootstrap", &body)
 		var names, items []string
 		for _, row := range body.Rows {
 			names = append(names, row.Name)
@@ -150,6 +158,20 @@ func TestNewlyAvailableHomeRowsAcrossProtocols(t *testing.T) {
 			}
 		}
 		check(names, items)
+
+		verify(t, newMovie, now.Unix())
+		t.Cleanup(func() {
+			if _, err := a.db.ExecContext(ctx, "DELETE FROM availability_releases WHERE rating_key=?", newMovie.Key); err != nil {
+				t.Error(err)
+			}
+		})
+		body.Rows = nil
+		if freshETag := read(handler, "/vela/v0/bootstrap", &body, etag); etag == "" || freshETag == "" || etag == freshETag {
+			t.Fatalf("bootstrap ETag did not refresh: %q -> %q", etag, freshETag)
+		}
+		if len(body.Rows) != 2 || body.Rows[1].Name != want[1] || len(body.Rows[1].Items) != 2 || body.Rows[1].Items[0].Title.Name != newMovie.Title {
+			t.Fatalf("bootstrap kept stale availability rows: %+v", body.Rows)
+		}
 	})
 	for _, tc := range []struct {
 		protocol core.Protocol
