@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 )
 
 // maxCursors is how many independent sequential readers a source tracks
@@ -183,7 +183,7 @@ func (s *source) Close() error {
 	s.mu.Unlock()
 	s.cancel()
 	s.raWG.Wait()
-	if s.e.log.Enabled(context.Background(), slog.LevelDebug) {
+	if debuggate.Enabled(context.Background(), s.e.log) {
 		s.e.log.Debug("stream: source closed",
 			"release", s.fo.cacheID,
 			"size", s.plan.size,

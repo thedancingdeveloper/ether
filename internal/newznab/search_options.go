@@ -12,6 +12,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 )
 
 const (
@@ -607,7 +608,9 @@ waitLoop:
 			opts.ContinueSearch(snapshot)
 		}
 		if m.log != nil {
-			m.log.Debug("newznab manager search", append([]any{"active", active, "skipped", len(skipIDs), "results", len(result.Releases), "pending", len(result.Pending), "duration_ms", time.Since(searchStart).Milliseconds(), "early_return", earlyReturn}, safeRequestLogAttrs(req)...)...)
+			if debuggate.Enabled(ctx, m.log) {
+				m.log.Debug("newznab manager search", append([]any{"active", active, "skipped", len(skipIDs), "results", len(result.Releases), "pending", len(result.Pending), "duration_ms", time.Since(searchStart).Milliseconds(), "early_return", earlyReturn}, safeRequestLogAttrs(req)...)...)
+			}
 		}
 		go func(rem int) {
 			defer func() {
@@ -634,7 +637,9 @@ waitLoop:
 	finishBG()
 	m.recordSlotsAfterWait(ctx, req, slots, hitCeiling)
 	if m.log != nil {
-		m.log.Debug("newznab manager search", append([]any{"active", active, "skipped", len(skipIDs), "results", len(merged), "duration_ms", time.Since(searchStart).Milliseconds(), "early_return", earlyReturn, "ceiling_hit", hitCeiling}, safeRequestLogAttrs(req)...)...)
+		if debuggate.Enabled(ctx, m.log) {
+			m.log.Debug("newznab manager search", append([]any{"active", active, "skipped", len(skipIDs), "results", len(merged), "duration_ms", time.Since(searchStart).Milliseconds(), "early_return", earlyReturn, "ceiling_hit", hitCeiling}, safeRequestLogAttrs(req)...)...)
+		}
 	}
 	return SearchResult{Releases: merged, Indexers: statuses}, nil
 }

@@ -32,6 +32,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	disccache "github.com/braedonsaunders/ether/internal/disc/cache"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/vault"
@@ -474,7 +475,7 @@ func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, 
 		})
 	}
 	if p.kind == kindArchiveRaw {
-		if e.log.Enabled(ctx, slog.LevelDebug) {
+		if debuggate.Enabled(ctx, e.log) {
 			e.log.Debug("stream: release opened",
 				"release", releaseID,
 				"kind", p.kind,
@@ -487,7 +488,7 @@ func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, 
 	}
 	src := newSource(e, rel, p, releaseID)
 	src.liveStart, src.missingStart = liveStart, missingStart
-	if e.log.Enabled(ctx, slog.LevelDebug) {
+	if debuggate.Enabled(ctx, e.log) {
 		e.log.Debug("stream: release opened",
 			"release", releaseID,
 			"kind", p.kind,

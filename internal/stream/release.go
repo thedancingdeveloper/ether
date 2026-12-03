@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/archive"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 	"github.com/braedonsaunders/ether/internal/vault"
@@ -145,7 +145,7 @@ func (r *release) ensurePlanWithCandidate(ctx context.Context, prio core.Priorit
 			// records retain their fast restore path.
 			if !isRestoredDiscCandidate(p) {
 				r.plan = p
-				if r.e.log.Enabled(ctx, slog.LevelDebug) {
+				if debuggate.Enabled(ctx, r.e.log) {
 					r.e.log.Debug("stream: restored saved plan", "release", cacheID, "kind", p.kind, "size", p.size, "volumes", len(p.vols))
 				}
 				return p, nil
@@ -219,7 +219,9 @@ func (b *builder) build(ctx context.Context) (*plan, error) {
 	hint, nonVideo := b.rel.doc.NonVideoHint()
 	cands := b.candidates(b.rel.files)
 	if !hint.ExplicitFile && b.shouldProbe(cands) {
-		b.e.log.Debug("stream: probing obfuscated release", "release", b.fo.cacheID, "files", len(b.rel.files), "candidates", len(cands))
+		if debuggate.Enabled(ctx, b.e.log) {
+			b.e.log.Debug("stream: probing obfuscated release", "release", b.fo.cacheID, "files", len(b.rel.files), "candidates", len(cands))
+		}
 		if err := b.identifyObfuscated(ctx); err != nil {
 			return nil, err
 		}
@@ -277,7 +279,7 @@ func (b *builder) build(ctx context.Context) (*plan, error) {
 					return nil, err
 				}
 			}
-			if b.e.log.Enabled(ctx, slog.LevelDebug) {
+			if debuggate.Enabled(ctx, b.e.log) {
 				b.e.log.Debug("stream plan",
 					"release", b.fo.cacheID,
 					"kind", p.kind,
@@ -323,7 +325,9 @@ func (b *builder) build(ctx context.Context) (*plan, error) {
 			if firstErr == nil || errors.Is(firstErr, ErrNoPlayableFile) {
 				firstErr = err
 			}
-			b.e.log.Debug("stream: candidate rejected; trying next", "release", b.fo.cacheID, "candidate_index", i, "kind", c.kind, "err", err)
+			if debuggate.Enabled(ctx, b.e.log) {
+				b.e.log.Debug("stream: candidate rejected; trying next", "release", b.fo.cacheID, "candidate_index", i, "kind", c.kind, "err", err)
+			}
 			continue
 		}
 		if firstErr == nil {

@@ -24,6 +24,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/yenc"
 )
@@ -554,7 +555,7 @@ func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, pri
 			if prio == core.PriorityLive {
 				p.noteLiveFetch(d)
 			}
-			if f.log.Enabled(ctx, slog.LevelDebug) {
+			if debuggate.Enabled(ctx, f.log) {
 				if n := f.bodyLogSeq.Add(1); n%50 == 1 || d >= 500*time.Millisecond {
 					f.log.Debug("usenet: body fetched",
 						"provider", providerLabel(p.cfg),
@@ -987,12 +988,12 @@ func (f *Fetcher) each(ctx context.Context, id, kind string, req routeReq, op fu
 				}
 			}
 			if candidate == nil {
-				if f.log.Enabled(ctx, slog.LevelDebug) {
+				if debuggate.Enabled(ctx, f.log) {
 					f.log.Debug("usenet: breaker recovery unavailable", "pass", pass+1)
 				}
 				break
 			}
-			if f.log.Enabled(ctx, slog.LevelDebug) {
+			if debuggate.Enabled(ctx, f.log) {
 				f.log.Debug("usenet: breaker recovery wait",
 					"provider", providerLabel(candidate.cfg),
 					"pass", pass+1,
@@ -1053,7 +1054,7 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 			continue
 		}
 		if prevProvider != "" {
-			if f.log.Enabled(ctx, slog.LevelDebug) {
+			if debuggate.Enabled(ctx, f.log) {
 				f.log.Debug("usenet: provider failover",
 					"kind", kind,
 					"from", prevProvider,

@@ -3,11 +3,11 @@ package resolver
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 )
 
 const (
@@ -315,7 +315,7 @@ func summarizeRejections(candidates []CandidateTrace) (int, map[string]int) {
 
 func (s *Service) logResolveEnd(tr Trace, resolved *core.Resolution, resolveErr error) {
 	log := s.logger()
-	if !log.Enabled(context.Background(), slog.LevelDebug) {
+	if !debuggate.Enabled(context.Background(), log) {
 		return
 	}
 	rejected, summary := summarizeRejections(tr.Candidates)

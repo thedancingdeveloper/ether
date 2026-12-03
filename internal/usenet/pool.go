@@ -16,6 +16,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 )
 
 // pool holds the connections of one provider. At most target() connections
@@ -258,18 +259,18 @@ func (p *pool) dialOptionsTracked() (DialOptions, *dialAttempt) {
 		},
 		OnIPv4Fallback: func(err error) {
 			attempt.ipv4Fallback = true
-			if p.log.Enabled(context.Background(), slog.LevelDebug) {
+			if debuggate.Enabled(context.Background(), p.log) {
 				p.log.Debug("usenet: ipv4 dial fallback", "err", err)
 			}
 		},
 		OnStatus: func(line string) {
-			if p.o.TraceProtocol && p.log.Enabled(context.Background(), slog.LevelDebug) {
+			if p.o.TraceProtocol && debuggate.Enabled(context.Background(), p.log) {
 				code, _, _ := strings.Cut(strings.TrimSpace(line), " ")
 				p.log.Debug("nntp status", "connection", connID, "code", code)
 			}
 		},
 		OnCommand: func(line string) {
-			if p.o.TraceProtocol && p.log.Enabled(context.Background(), slog.LevelDebug) {
+			if p.o.TraceProtocol && debuggate.Enabled(context.Background(), p.log) {
 				verb, _, _ := strings.Cut(strings.TrimSpace(line), " ")
 				p.log.Debug("nntp command", "connection", connID, "verb", strings.ToUpper(verb))
 			}
@@ -297,7 +298,7 @@ func (p *pool) get(ctx context.Context, prio core.Priority) (*Conn, error) {
 		}
 		waitStart := time.Now()
 		err := p.sem.Acquire(ctx, prio)
-		if wait := time.Since(waitStart); wait >= 10*time.Millisecond {
+		if wait := time.Since(waitStart); wait >= 10*time.Millisecond && debuggate.Enabled(ctx, p.log) {
 			p.log.Debug("usenet: pool acquire wait", "prio", prio, "wait", wait, "err", err)
 		}
 		if err != nil {
@@ -338,7 +339,7 @@ func (p *pool) checkout(ctx context.Context) (*Conn, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		if probe {
+		if probe && debuggate.Enabled(ctx, p.log) {
 			p.log.Debug("usenet: breaker admitting recovery probe")
 		}
 		c, err = p.dialConn(ctx, probe, false, true)
@@ -589,7 +590,7 @@ func (p *pool) dialConn(ctx context.Context, probe uint64, hedge, wakeIdle bool)
 	}
 	p.dials.Add(1)
 	p.dialSucceeded()
-	if p.log.Enabled(ctx, slog.LevelDebug) {
+	if debuggate.Enabled(ctx, p.log) {
 		p.log.Debug("usenet: connection dialed",
 			"tcp", attempt.tcp,
 			"tls", attempt.tls,
@@ -1284,14 +1285,16 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 	case usedSequential:
 		mode = "sequential"
 	}
-	p.log.Debug("usenet: stat batch",
-		"mode", mode,
-		"batch_size", len(ids),
-		"batches", batches,
-		"found", found,
-		"missing", missing,
-		"duration", time.Since(statStart),
-	)
+	if debuggate.Enabled(ctx, p.log) {
+		p.log.Debug("usenet: stat batch",
+			"mode", mode,
+			"batch_size", len(ids),
+			"batches", batches,
+			"found", found,
+			"missing", missing,
+			"duration", time.Since(statStart),
+		)
+	}
 	p.latMu.Lock()
 	p.latency.add(rtt)
 	p.latMu.Unlock()
@@ -1303,9 +1306,11 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 // the next probe; any other error retries after the minimum delay.
 func (p *pool) authProbe() {
 	defer p.wg.Done()
-	p.log.Debug("usenet: starting auth recovery probe")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	if debuggate.Enabled(ctx, p.log) {
+		p.log.Debug("usenet: starting auth recovery probe")
+	}
 	go func() {
 		select {
 		case <-p.stop:
@@ -1321,14 +1326,16 @@ func (p *pool) authProbe() {
 		p.dials.Add(1)
 		p.brk.authRecovered()
 		p.log.Info("usenet: provider accepted credentials again; re-enabled")
-		p.log.Debug("usenet: auth recovery probe dialed",
-			"tcp", attempt.tcp,
-			"tls", attempt.tls,
-			"greeting", attempt.greeting,
-			"auth", attempt.auth,
-			"total", time.Since(dialStart),
-			"ipv4_fallback", attempt.ipv4Fallback,
-		)
+		if debuggate.Enabled(ctx, p.log) {
+			p.log.Debug("usenet: auth recovery probe dialed",
+				"tcp", attempt.tcp,
+				"tls", attempt.tls,
+				"greeting", attempt.greeting,
+				"auth", attempt.auth,
+				"total", time.Since(dialStart),
+				"ipv4_fallback", attempt.ipv4Fallback,
+			)
+		}
 		go c.Quit()
 	case ctx.Err() != nil:
 		p.brk.authProbeInconclusive(err)

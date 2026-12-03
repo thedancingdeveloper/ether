@@ -11,6 +11,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 )
 
 type capturedLog struct {
@@ -145,5 +146,39 @@ func TestSearchDebugLoggingAndNoAPIKeyLeak(t *testing.T) {
 	}
 	if !sawBudgetSkip {
 		t.Error("expected 'newznab search skipped' budget_exhausted debug log")
+	}
+}
+
+// At the configured Info level the app's gate is closed even though the
+// logger's own handler (the console buffer) accepts Debug: no debug record may
+// be built, then Debug at the configured level must flow again.
+func TestSearchDebugLoggingFollowsConfiguredLevelGate(t *testing.T) {
+	srv := newFakeIndexer(t, "")
+	defer srv.server.Close()
+	defer debuggate.Set(nil)
+
+	handler, records := newCaptureHandler()
+	clk := &fakeClock{t: time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)}
+	cl := New(config.Indexer{ID: "idx1", Name: "TestIndexer", URL: srv.server.URL, APIKey: "k", Enabled: true},
+		nil, Options{Logger: slog.New(handler), Now: clk.now, SearchCacheTTL: time.Minute})
+	req := core.SearchRequest{Type: core.MediaMovie, Title: "The Matrix", Year: 1999, IDs: core.IDs{IMDB: "tt0133093"}}
+
+	debuggate.Set(func(context.Context) bool { return false })
+	if _, err := cl.Search(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cl.Search(context.Background(), req); err != nil { // cache hit path
+		t.Fatal(err)
+	}
+	if n := len(*records); n != 0 {
+		t.Fatalf("%d debug records built with the configured level at Info: %+v", n, *records)
+	}
+
+	debuggate.Set(func(context.Context) bool { return true })
+	if _, err := cl.Search(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(*records) == 0 {
+		t.Fatal("expected debug records once the configured level allows Debug")
 	}
 }

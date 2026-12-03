@@ -10,6 +10,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/usenet/nntptest"
 	"github.com/braedonsaunders/ether/internal/yenc"
 )
@@ -110,5 +111,41 @@ func TestDebugLoggingObservabilityAndCredentialRedaction(t *testing.T) {
 		if strings.Contains(out, secret) {
 			t.Fatalf("debug log leaked sensitive or source-identifying value %q:\n%s", secret, out)
 		}
+	}
+}
+
+func TestUsenetDebugLoggingFollowsConfiguredLevelGate(t *testing.T) {
+	defer debuggate.Set(nil)
+	srv := nntptest.Start(t, nntptest.Options{Username: "u", Password: "p"})
+	if _, err := srv.AddYenc("g1@example", []byte("gate-body"), yenc.EncodeOptions{Name: "g1.bin"}); err != nil {
+		t.Fatal(err)
+	}
+	var logBuf syncBuffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	f := New([]config.UsenetProvider{srv.Provider("p", 2)}, Options{
+		Logger: logger, MinIdle: -1, KeepAlive: -1, TraceProtocol: true,
+	})
+	defer f.Close()
+	ctx := context.Background()
+
+	debuggate.Set(func(context.Context) bool { return false })
+	if _, err := f.StatMany(ctx, []string{"g1@example"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Body(ctx, "g1@example", nil, core.PriorityLive); err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range []string{"usenet: connection dialed", "usenet: stat batch", "usenet: body fetched", "nntp command", "nntp status"} {
+		if strings.Contains(logBuf.String(), msg) {
+			t.Fatalf("debug record %q built with the configured level at Info:\n%s", msg, logBuf.String())
+		}
+	}
+
+	debuggate.Set(func(context.Context) bool { return true })
+	if _, err := f.StatMany(ctx, []string{"g1@example"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logBuf.String(), "usenet: stat batch") {
+		t.Fatalf("expected stat batch debug record at configured Debug:\n%s", logBuf.String())
 	}
 }

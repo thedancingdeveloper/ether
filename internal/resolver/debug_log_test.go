@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 )
 
 type capturedLog struct {
@@ -138,5 +139,42 @@ func TestResolverDebugLoggingLifecycle(t *testing.T) {
 	}
 	if !sawEnd {
 		t.Error("expected 'resolver: resolve end' debug log")
+	}
+}
+
+func TestResolverDebugLoggingFollowsConfiguredLevelGate(t *testing.T) {
+	defer debuggate.Set(nil)
+	handler, records := newCaptureHandler()
+	idx := &fakeIndexer{releases: []core.Release{{
+		ID: "rel-winner", Name: "The.Matrix.1999.1080p.BluRay.x264-GOOD", Indexer: "idx", Size: 10 << 30,
+		Info: core.ReleaseInfo{Title: "The Matrix", Year: 1999, Height: 1080, VideoCodec: "x264"},
+	}}}
+	svc := New(idx, fakeHealth{}, nil, testCfg(), Options{
+		Logger: slog.New(handler),
+		Now:    func() time.Time { return time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC) },
+	})
+	title := &core.Title{Key: 42, Type: core.MediaMovie, Title: "The Matrix", Year: 1999, IDs: core.IDs{IMDB: "tt0133093"}}
+	req := core.ResolveRequest{Title: title, Client: core.ClientCaps{MaxHeight: 1080}}
+
+	debuggate.Set(func(context.Context) bool { return false })
+	if _, err := svc.Resolve(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range *records {
+		if rec.level == slog.LevelDebug {
+			t.Fatalf("debug record built with the configured level at Info: %+v", rec)
+		}
+	}
+
+	debuggate.Set(func(context.Context) bool { return true })
+	if _, err := svc.Resolve(context.Background(), core.ResolveRequest{Title: &core.Title{Key: 43, Type: core.MediaMovie, Title: "The Matrix", Year: 1999, IDs: core.IDs{IMDB: "tt0133093"}}, Client: core.ClientCaps{MaxHeight: 1080}}); err != nil {
+		t.Fatal(err)
+	}
+	var sawDebug bool
+	for _, rec := range *records {
+		sawDebug = sawDebug || rec.level == slog.LevelDebug
+	}
+	if !sawDebug {
+		t.Fatal("expected debug records once the configured level allows Debug")
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/par2"
 )
@@ -380,12 +381,14 @@ func (e *Engine) repairArticle(parent context.Context, r *release, pf *postedFil
 		return nil, false
 	}
 	e.repairAttempts.Add(1)
-	e.log.Debug("stream: repair triggered",
-		"release", fo.cacheID,
-		"file", pf.Name(),
-		"slot", slot,
-		"prio", prio,
-	)
+	if debuggate.Enabled(ctx, e.log) {
+		e.log.Debug("stream: repair triggered",
+			"release", fo.cacheID,
+			"file", pf.Name(),
+			"slot", slot,
+			"prio", prio,
+		)
+	}
 	success := false
 	defer func() {
 		if !success {
@@ -617,14 +620,16 @@ func (e *Engine) repairArticle(parent context.Context, r *release, pf *postedFil
 	}
 	success = true
 	e.repairSuccesses.Add(1)
-	e.log.Debug("stream: repair succeeded",
-		"release", fo.cacheID,
-		"file", pf.Name(),
-		"slot", slot,
-		"span_first", first,
-		"span_last", last,
-		"bytes", len(data),
-	)
+	if debuggate.Enabled(ctx, e.log) {
+		e.log.Debug("stream: repair succeeded",
+			"release", fo.cacheID,
+			"file", pf.Name(),
+			"slot", slot,
+			"span_first", first,
+			"span_last", last,
+			"bytes", len(data),
+		)
+	}
 	return seg, true
 }
 

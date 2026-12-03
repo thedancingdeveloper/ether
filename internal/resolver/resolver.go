@@ -24,6 +24,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/clusterbus"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/releasehealth"
@@ -1001,7 +1002,9 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 		s.flightMu.Lock()
 		if f, ok := s.flights[key]; ok {
 			s.flightMu.Unlock()
-			s.logger().Debug("resolver: joined inflight", "title_key", req.Title.Key, "profile", profile.Name, "playback", playback)
+			if debuggate.Enabled(ctx, s.logger()) {
+				s.logger().Debug("resolver: joined inflight", "title_key", req.Title.Key, "profile", profile.Name, "playback", playback)
+			}
 			if core.ExplicitPlay(ctx) {
 				f.play() // a Play joined: what the search prepares from now on is for a Play
 			}
@@ -1115,15 +1118,17 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	}
 	var choiceReason string
 	trace.Limits = &TraceLimits{ProfileMinHeight: profile.MinHeight, ProfileMaxHeight: profile.MaxHeight, ProfileConfiguredMaxHeight: traceConfiguredMaxHeight(profile), ClientMaxHeight: req.Client.MaxHeight, ClientMaxBitrateKbps: req.Client.MaxBitrateKbps, AllowHDR: profile.AllowHDR, AllowDolbyVision: profile.AllowDolbyVision}
-	s.logger().Debug("resolver: resolve start",
-		"title_key", t.Key,
-		"title", trace.TitleName,
-		"profile", profile.Name,
-		"speculative", trace.Speculative,
-		"failover", hasExclude,
-		"prefer", req.Prefer,
-		"preferred_only", req.PreferredOnly,
-	)
+	if debuggate.Enabled(ctx, s.logger()) {
+		s.logger().Debug("resolver: resolve start",
+			"title_key", t.Key,
+			"title", trace.TitleName,
+			"profile", profile.Name,
+			"speculative", trace.Speculative,
+			"failover", hasExclude,
+			"prefer", req.Prefer,
+			"preferred_only", req.PreferredOnly,
+		)
+	}
 	defer func() {
 		if resolved != nil && req.Client.Protocol == "vela" {
 			copy := *resolved
@@ -1452,13 +1457,15 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		trace.Discovery = append(trace.Discovery, DiscoveryTrace{Path: path, Count: len(results)})
 	}
 	trace.SearchDuration = time.Since(searchStart)
-	s.logger().Debug("resolver: search completed",
-		"title_key", t.Key,
-		"path", path,
-		"results", len(results),
-		"duration_ms", trace.SearchDuration.Milliseconds(),
-		"err", searchErr,
-	)
+	if debuggate.Enabled(ctx, s.logger()) {
+		s.logger().Debug("resolver: search completed",
+			"title_key", t.Key,
+			"path", path,
+			"results", len(results),
+			"duration_ms", trace.SearchDuration.Milliseconds(),
+			"err", searchErr,
+		)
+	}
 	if searchErr != nil {
 		core.NoteSearchIncomplete(ctx) // the search did not finish
 		if prepared == nil && pin == nil && len(discovered) == 0 && len(library) == 0 {

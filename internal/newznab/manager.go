@@ -14,6 +14,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/vault"
 )
 
@@ -472,7 +473,9 @@ func (m *Manager) SearchWith(ctx context.Context, req core.SearchRequest, arrive
 	}
 	out, err := classifySearchOutcomes(ctx, outcomes)
 	if m.log != nil {
-		m.log.Debug("newznab manager search", append([]any{"indexers", len(clients), "results", len(out), "duration_ms", time.Since(searchStart).Milliseconds(), "err", err}, safeRequestLogAttrs(req)...)...)
+		if debuggate.Enabled(ctx, m.log) {
+			m.log.Debug("newznab manager search", append([]any{"indexers", len(clients), "results", len(out), "duration_ms", time.Since(searchStart).Milliseconds(), "err", err}, safeRequestLogAttrs(req)...)...)
+		}
 	}
 	return out, err
 }
