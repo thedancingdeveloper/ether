@@ -106,6 +106,8 @@ type Binding struct {
 	// RequiresBDJ records a late HDMV-to-BD-J transfer against the retained
 	// release so it is no longer advertised as a standard Blu-ray menu.
 	RequiresBDJ func()
+	// AuthorizeBDJ checks the current video encode policy before Java starts.
+	AuthorizeBDJ func() error
 	// Retry opens the next bounded authored-disc candidate. It is present only
 	// for automatic selection and never falls back to ordinary video.
 	Retry func(context.Context, context.Context) (Binding, error)
@@ -439,6 +441,11 @@ func (s *Service) installBinding(ss *session, b Binding) {
 }
 
 func (s *Service) startMounted(ctx context.Context, ss *session) (DiscState, error) {
+	if check := ss.binding.AuthorizeBDJ; ss.mounted.Format == BDJ && check != nil {
+		if err := check(); err != nil {
+			return DiscState{}, err
+		}
+	}
 	factory := s.opts.Factories[ss.mounted.Format]
 	if factory == nil {
 		return DiscState{}, ErrUnsupported
@@ -463,8 +470,14 @@ func (s *Service) handleBDJTransfer(ctx context.Context, ss *session, cause erro
 	if ss.binding.RequiresBDJ != nil {
 		ss.binding.RequiresBDJ()
 	}
+	var policyErr error
+	if check := ss.binding.AuthorizeBDJ; check != nil {
+		policyErr = check()
+	}
 	bdjAvailable := false
-	if factory := s.opts.Factories[BDJ]; factory != nil {
+	if policyErr != nil {
+		cause = policyErr
+	} else if factory := s.opts.Factories[BDJ]; factory != nil {
 		engine := factory()
 		if engine != nil {
 			if available, ok := engine.(FeatureAvailability); !ok || available.DiscMenuAvailable() {
@@ -493,6 +506,9 @@ func (s *Service) handleBDJTransfer(ctx context.Context, ss *session, cause erro
 	}
 	if state, err := s.retryMounted(ctx, ss, cause); err == nil {
 		return state, nil
+	}
+	if policyErr != nil {
+		return DiscState{Mode: Ended, Reason: "error", Message: policyErr.Error(), PreparationError: policyErr}, nil
 	}
 	if bdjAvailable {
 		return DiscState{}, cause

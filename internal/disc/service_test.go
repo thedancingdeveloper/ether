@@ -190,6 +190,37 @@ func TestHDMVTransferUnavailableEndsClearlyAndMarksCandidate(t *testing.T) {
 	}
 }
 
+func TestHDMVTransferChecksJavaPolicyBeforeStartingEngine(t *testing.T) {
+	encodeOff := errors.New("video encoding is off for this viewer")
+	s := NewService(t.Context(), ServiceOptions{Factories: map[DiscFormat]Factory{
+		HDMV: func() Engine { return &transferTestEngine{} },
+		BDJ: func() Engine {
+			t.Error("denied transfer must not instantiate the Java engine")
+			return &startCaptureEngine{available: true}
+		},
+	}})
+	t.Cleanup(s.Close)
+	owner := Owner{Viewer: 1}
+	created, err := s.Create(t.Context(), owner, DiscSessionRequest{
+		TitleID: "movie", Start: "firstPlay", Viewport: Viewport{Width: 1920, Height: 1080},
+	}, func(context.Context, context.Context) (Binding, error) {
+		return Binding{Format: HDMV, AuthorizeBDJ: func() error { return encodeOff }}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, err := s.Poll(t.Context(), owner, created.ID, &created.Revision)
+	if err != nil || ready.State.Mode != Scene {
+		t.Fatalf("ready = %+v, %v", ready, err)
+	}
+	got, err := s.Input(t.Context(), owner, created.ID, DiscInput{
+		IdempotencyKey: "jump", Revision: ready.Revision, Action: "activate", Button: "play",
+	})
+	if err != nil || got.Format != HDMV || got.State.Mode != Ended || !errors.Is(got.State.PreparationError, encodeOff) {
+		t.Fatalf("denied transfer = %+v, %v", got, err)
+	}
+}
+
 func TestHDMVTransferRetriesNextAutomaticDiscCandidate(t *testing.T) {
 	marked, retried := false, false
 	s := NewService(t.Context(), ServiceOptions{Factories: map[DiscFormat]Factory{

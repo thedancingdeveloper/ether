@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -107,8 +108,7 @@ type discMenuStillCall struct {
 const discPrewarmTTL = 3 * time.Minute
 
 type discPrewarm struct {
-	item    core.RatingKey
-	version string
+	request frontend.PlanRequest
 	start   string
 	source  frontend.DiscSource
 	timer   *time.Timer
@@ -140,6 +140,14 @@ func (b *Broker) openDiscColdExcluding(ctx, lifetime context.Context, req fronte
 	var discReleaseID string
 	var attempt *discOpenAttempt
 	var operationCtx context.Context
+	authorizeBDJ := func() error {
+		caps := req.Caps
+		b.stampViewerTranscoding(req.Viewer, &caps)
+		if b.videoOff(caps) {
+			return frontend.ErrVideoTranscodingDisabled
+		}
+		return nil
+	}
 	capture := func(ps *core.PlaySession) error {
 		src, ok := ps.Source.(core.DiscMediaSource)
 		if !ok {
@@ -153,9 +161,11 @@ func (b *Broker) openDiscColdExcluding(ctx, lifetime context.Context, req fronte
 		if m, ok := ps.Source.(interface{ DiscMenus() iso.Menus }); ok {
 			format = m.DiscMenus().Engine(start)
 		}
-		if format == disc.BDJ && b.videoOff(req.Caps) {
-			_ = media.Close()
-			return frontend.ErrVideoTranscodingDisabled
+		if format == disc.BDJ {
+			if err := authorizeBDJ(); err != nil {
+				_ = media.Close()
+				return err
+			}
 		}
 		if format == "" {
 			_ = media.Close()
@@ -238,8 +248,9 @@ func (b *Broker) openDiscColdExcluding(ctx, lifetime context.Context, req fronte
 
 	opened := frontend.DiscSource{
 		Binding: disc.Binding{
-			Format: format,
-			Source: media,
+			Format:       format,
+			Source:       media,
+			AuthorizeBDJ: authorizeBDJ,
 			MenuStill: func(ctx context.Context, target disc.PlaybackTarget) (string, []byte, error) {
 				maxW, maxH := discMenuStillBounds(req)
 				startSec := target.StartSeconds
@@ -335,12 +346,14 @@ func (b *Broker) PrewarmDisc(req frontend.PlanRequest, start string) {
 	}
 	// Reserve the viewer slot before launching so concurrent detail and
 	// versions requests cannot create duplicate provider/debrid work.
-	b.discPrewarms[req.Viewer.ID] = &discPrewarm{item: req.Item, version: req.Version, start: start}
+	reserved := &discPrewarm{request: copyRequest(req), start: start}
+	b.discPrewarms[req.Viewer.ID] = reserved
 	b.mu.Unlock()
-	go b.runDiscPrewarm(copyRequest(req), start)
+	go b.runDiscPrewarm(reserved)
 }
 
-func (b *Broker) runDiscPrewarm(req frontend.PlanRequest, start string) {
+func (b *Broker) runDiscPrewarm(reserved *discPrewarm) {
+	req := reserved.request
 	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), discPrewarmTTL)
 	ctx, cancel := context.WithCancel(timeoutCtx)
 	ctx = core.WithDiscPrewarm(ctx)
@@ -350,20 +363,25 @@ func (b *Broker) runDiscPrewarm(req frontend.PlanRequest, start string) {
 	go b.watchDiscPrewarmGate(ctx, cancel, gateDone)
 	defer close(gateDone)
 	lifetime, lifetimeCancel := context.WithCancel(context.Background())
-	source, err := b.openDiscCold(ctx, lifetime, req, start)
+	source, err := b.openDiscCold(ctx, lifetime, req, reserved.start)
 	if err == nil && !b.discPrewarmAllowed(source.Format) {
 		err = disc.ErrUnsupported
 	}
 	if err == nil {
 		err = warmDiscNavigation(ctx, source.Format, source.Source)
 	}
+	if err == nil {
+		err = ctx.Err()
+	}
 	viewer := req.Viewer.ID
 	b.mu.Lock()
-	reserved := b.discPrewarms[viewer]
-	if err != nil || reserved == nil || reserved.item != req.Item || reserved.version != req.Version || b.closed {
-		delete(b.discPrewarms, viewer)
+	current := b.discPrewarms[viewer]
+	if err != nil || current != reserved || b.closed {
+		if current == reserved {
+			delete(b.discPrewarms, viewer)
+		}
 		b.mu.Unlock()
-		if err == nil && source.Close != nil {
+		if source.Close != nil {
 			source.Close()
 		}
 		lifetimeCancel()
@@ -422,7 +440,11 @@ func (b *Broker) takeDiscPrewarm(req frontend.PlanRequest, start string) (fronte
 	}
 	b.mu.Lock()
 	warm := b.discPrewarms[req.Viewer.ID]
-	if warm == nil || warm.source.Source == nil || warm.item != req.Item || warm.version != req.Version || warm.start != start {
+	if warm == nil || warm.source.Source == nil || warm.start != start ||
+		warm.request.Protocol != req.Protocol || warm.request.Device != req.Device ||
+		warm.request.Item != req.Item || warm.request.Version != req.Version ||
+		warm.request.ResolvedRelease != req.ResolvedRelease || warm.request.ExpectedSourceETag != req.ExpectedSourceETag ||
+		!reflect.DeepEqual(warm.request.Caps, req.Caps) {
 		b.mu.Unlock()
 		return frontend.DiscSource{}, false
 	}

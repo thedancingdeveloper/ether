@@ -497,7 +497,10 @@ func copyRequest(r frontend.PlanRequest) frontend.PlanRequest {
 	}
 	r.Caps.VideoCodecs = slices.Clone(r.Caps.VideoCodecs)
 	r.Caps.AudioCodecs = slices.Clone(r.Caps.AudioCodecs)
+	r.Caps.TranscodeVideoCodecs = slices.Clone(r.Caps.TranscodeVideoCodecs)
 	r.Caps.TranscodeAudioCodecs = slices.Clone(r.Caps.TranscodeAudioCodecs)
+	r.Caps.AudioLimits = slices.Clone(r.Caps.AudioLimits)
+	r.Caps.BroadcastExclude = slices.Clone(r.Caps.BroadcastExclude)
 	r.Caps.Containers = slices.Clone(r.Caps.Containers)
 	r.Caps.HLSContainers = slices.Clone(r.Caps.HLSContainers)
 	r.Caps.SubtitleCodecs = slices.Clone(r.Caps.SubtitleCodecs)

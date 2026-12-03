@@ -195,16 +195,22 @@ func (b *builder) expandISO(ctx context.Context, first *plan, siblings func(cont
 	if len(files) == 0 {
 		return nil, fmt.Errorf("%w: disc image %s holds no video (%d files)", ErrNoPlayableFile, first.name, len(d0.an.Files))
 	}
-	return b.discFeaturePlan(d0, group, name, discFiles(0, files, d0.an))
+	return b.discFeaturePlan(d0, []*disc{d0}, name, discFiles(0, files, d0.an))
 }
 
 func (b *builder) discFeaturePlan(d *disc, group []*disc, name string, files []isoFile) (*plan, error) {
 	p, err := b.isoPlan(group, name, files)
 	if err == nil {
 		p.disc = d
-		if d.an.DurationTicks > 0 {
-			p.authoredDuration = time.Duration(d.an.DurationTicks) * time.Second / 45000
+		var durationTicks int64
+		for _, part := range group {
+			if part.an.DurationTicks <= 0 {
+				durationTicks = 0
+				break
+			}
+			durationTicks += part.an.DurationTicks
 		}
+		p.authoredDuration = time.Duration(durationTicks/45000)*time.Second + time.Duration(durationTicks%45000)*time.Second/45000
 	}
 	return p, err
 }

@@ -23,6 +23,7 @@ type pendingFrame struct {
 	inputSeq    uint64
 	inputSentAt time.Time
 	overlayAt   time.Time
+	frameFedAt  time.Time
 }
 
 // latencyTracker tracks exact glass-to-glass latency from viewer input through
@@ -121,6 +122,7 @@ func (t *latencyTracker) RecordFrameFed(frameIdx uint64, inputSeq uint64, inputS
 	if overlayAt.IsZero() {
 		overlayAt = time.Now()
 	}
+	frameFedAt := time.Now()
 	if t.log != nil {
 		t.log.Debug("BD-J menu input frame fed to encoder", "input", inputSeq, "frame", frameIdx)
 	}
@@ -129,6 +131,7 @@ func (t *latencyTracker) RecordFrameFed(frameIdx uint64, inputSeq uint64, inputS
 		inputSeq:    inputSeq,
 		inputSentAt: inputSentAt,
 		overlayAt:   overlayAt,
+		frameFedAt:  frameFedAt,
 	})
 	if len(t.pendingFrames) > maxPendingInputs {
 		t.pendingFrames = t.pendingFrames[len(t.pendingFrames)-maxPendingInputs:]
@@ -156,7 +159,9 @@ func (t *latencyTracker) RecordFragmentPublished(endFrame uint64, publishedAt ti
 	for _, pf := range t.pendingFrames {
 		if pf.frameIdx <= endFrame {
 			if t.log != nil {
-				t.log.Debug("BD-J menu input fragment published", "input", pf.inputSeq, "published_at", publishedAt, "msn", msn, "part", part)
+				t.log.Debug("BD-J menu input fragment published", "input", pf.inputSeq,
+					"received_at", pf.inputSentAt, "flushed_at", pf.overlayAt, "frame_fed_at", pf.frameFedAt,
+					"published_at", publishedAt, "msn", msn, "part", part)
 			}
 			if d := publishedAt.Sub(pf.overlayAt); d >= 0 {
 				t.lastOverlayToSegment = d

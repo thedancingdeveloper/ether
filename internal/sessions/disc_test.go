@@ -56,6 +56,88 @@ type fakeDiscMedia struct {
 	payload []byte
 }
 
+type trackedDiscMedia struct {
+	fakeDiscMedia
+	closes int
+}
+
+func (m *trackedDiscMedia) Close() error {
+	m.closes++
+	return nil
+}
+
+func TestDiscPrewarmMatchesDeviceAndCapabilities(t *testing.T) {
+	req := frontend.PlanRequest{
+		Protocol: "vela", Viewer: &core.Viewer{ID: 1}, Device: core.Device{ID: "tv"},
+		Item: core.MovieKey(1), Caps: core.ClientCaps{VideoCodecs: []string{"hevc"}},
+	}
+	source := fakeDiscMedia{}
+	warm := &discPrewarm{request: copyRequest(req), start: "topMenu", source: frontend.DiscSource{
+		Binding: disc.Binding{Source: source},
+	}}
+	b := &Broker{discPrewarms: map[int64]*discPrewarm{req.Viewer.ID: warm}}
+	otherDevice := req
+	otherDevice.Device.ID = "tablet"
+	otherCaps := req
+	otherCaps.Caps.VideoCodecs = []string{"h264"}
+	for _, unmatched := range []frontend.PlanRequest{otherDevice, otherCaps} {
+		if _, ok := b.takeDiscPrewarm(unmatched, "topMenu"); ok {
+			t.Fatalf("reused preload for device %q and codecs %v", unmatched.Device.ID, unmatched.Caps.VideoCodecs)
+		}
+	}
+	opened, ok := b.takeDiscPrewarm(req, "topMenu")
+	if !ok || opened.Source == nil {
+		t.Fatal("preload lost for the originating client")
+	}
+	opened.Close()
+}
+
+func TestDiscPrewarmClosesAfterNavigationError(t *testing.T) {
+	b, playback := newTestDiscBroker(t, core.MediaInfo{
+		Container: "mpegts", Duration: time.Minute,
+		Streams: []core.StreamInfo{{Type: "video", Codec: "h264", Width: 1280, Height: 720}},
+	}, false)
+	media := &trackedDiscMedia{}
+	src := playback.openSession.Source.(fakeDiscMediaSource)
+	src.media = media
+	playback.openSession.Source = src
+	req := frontend.PlanRequest{
+		Protocol: "vela", Viewer: &core.Viewer{ID: 1}, Device: core.Device{ID: "tv"},
+		Item: core.MovieKey(1), Caps: testDiscClientCaps(),
+	}
+	reserved := &discPrewarm{request: req, start: "topMenu"}
+	b.discPrewarms[req.Viewer.ID] = reserved
+	b.runDiscPrewarm(reserved)
+	if media.closes != 1 || b.discPrewarms[req.Viewer.ID] != nil {
+		t.Fatalf("navigation error left closes=%d, reserved=%v", media.closes, b.discPrewarms[req.Viewer.ID] != nil)
+	}
+}
+
+func TestHDMVDiscBindingChecksCurrentJavaEncodePolicy(t *testing.T) {
+	b, _ := newTestDiscBroker(t, core.MediaInfo{
+		Container: "mpegts", Duration: time.Minute,
+		Streams: []core.StreamInfo{{Type: "video", Codec: "h264", Width: 1280, Height: 720}},
+	}, false)
+	var encodeOff bool
+	b.deps.ViewerVideoTranscodingOff = func(*core.Viewer) bool { return encodeOff }
+	req := frontend.PlanRequest{
+		Protocol: "vela", Viewer: &core.Viewer{ID: 1}, Device: core.Device{ID: "tv"},
+		Item: core.MovieKey(1), Caps: testDiscClientCaps(),
+	}
+	opened, err := b.OpenDisc(t.Context(), t.Context(), req, "topMenu")
+	if err != nil || opened.Format != disc.HDMV || opened.AuthorizeBDJ == nil {
+		t.Fatalf("OpenDisc format=%q, authorize installed=%v, err=%v", opened.Format, opened.AuthorizeBDJ != nil, err)
+	}
+	defer opened.Close()
+	if err := opened.AuthorizeBDJ(); err != nil {
+		t.Fatal(err)
+	}
+	encodeOff = true
+	if err := opened.AuthorizeBDJ(); !errors.Is(err, frontend.ErrVideoTranscodingDisabled) {
+		t.Fatalf("AuthorizeBDJ after policy changed = %v", err)
+	}
+}
+
 func (fakeDiscMedia) Open(context.Context, string) (disc.File, error) { return nil, io.EOF }
 func (fakeDiscMedia) OpenImage(context.Context) (disc.File, error)    { return nil, io.EOF }
 func (fakeDiscMedia) Close() error                                    { return nil }
