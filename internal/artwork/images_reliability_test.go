@@ -224,9 +224,13 @@ func TestPendingFetchesAreCappedCoalescedAndCancelledOnClose(t *testing.T) {
 	defer close(release)
 
 	im := NewImages(ImagesOptions{
-		HTTPClient: srv.Client(),
-		ImageURL:   func(path, size string) string { return srv.URL + "/t/p/" + size + path },
+		Dir:         t.TempDir(),
+		MemoryBytes: 1,
+		HTTPClient:  srv.Client(),
+		ImageURL:    func(path, size string) string { return srv.URL + "/t/p/" + size + path },
 	})
+	cached := testPNG(t, color.RGBA{R: 255, A: 255})
+	im.writeDisk("w500/retained.png", cached)
 	ctx := context.Background()
 	errs := make(chan error, maxImmutablePending+1)
 	for i := 0; i < maxImmutablePending; i++ {
@@ -248,6 +252,12 @@ func TestPendingFetchesAreCappedCoalescedAndCancelledOnClose(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if got := int(peak.Load()); got > maxImmutableFetches {
 		t.Fatalf("upstream saw %d concurrent fetches, want <= %d", got, maxImmutableFetches)
+	}
+
+	diskCtx, cancelDisk := context.WithTimeout(ctx, time.Second)
+	defer cancelDisk()
+	if got, _, err := im.Get(diskCtx, "/retained.png", 500); err != nil || !bytes.Equal(got, cached) {
+		t.Fatalf("cached poster failed with a full download queue: %v", err)
 	}
 
 	// A new distinct key is refused at once, not parked for 30 s.
@@ -278,8 +288,8 @@ func TestPendingFetchesAreCappedCoalescedAndCancelledOnClose(t *testing.T) {
 	for i := 0; i < maxImmutablePending+1; i++ {
 		select {
 		case err := <-errs:
-			if err == nil {
-				t.Fatal("cancelled fetch returned no error")
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, errClosed) {
+				t.Fatalf("admitted fetch was not cancelled: %v", err)
 			}
 		case <-time.After(10 * time.Second):
 			t.Fatal("waiter was not released by Close")

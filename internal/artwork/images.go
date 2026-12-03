@@ -513,7 +513,19 @@ func (im *Images) getImmutableURL(ctx context.Context, key string, client *http.
 		im.mu.Unlock()
 		return nil, "", err
 	}
+	if im.closed {
+		im.mu.Unlock()
+		return nil, "", errClosed
+	}
 	im.mu.Unlock()
+
+	// A disk hit needs no download slot, even when the CDN queue is full.
+	if data, ct, ok := im.readDisk(key); ok {
+		im.mu.Lock()
+		im.addLocked(&memImage{key: key, data: data, ct: ct})
+		im.mu.Unlock()
+		return data, ct, nil
+	}
 
 	img, err := im.inflight.DoDetachedLimit(ctx, key, maxImmutablePending, func(ctx context.Context) (*memImage, error) {
 		im.mu.Lock()
@@ -535,6 +547,7 @@ func (im *Images) getImmutableURL(ctx context.Context, key string, client *http.
 		im.mu.Unlock()
 		defer im.bg.Done()
 
+		// A previous flight may have filled the disk cache before we joined.
 		if data, ct, ok := im.readDisk(key); ok {
 			img := &memImage{key: key, data: data, ct: ct}
 			im.mu.Lock()
