@@ -2270,6 +2270,7 @@
   "m_065f566fa80992": "Hvilke kanaler virker ikke?",
   "m_066010a7717f8b": "Tilføj en adresse",
   "m_0661b37b52c9bc": "Søg i udgivelseshistorik",
+  "m_06623f0551a4b9": "Alle, der opretter direkte forbindelse fra dit lokalnetværk uden et Plex-token, får denne seers adgang. Lad feltet stå tomt for at kræve Plex-login.",
   "m_06644ba81599f3": "Droslebuffer (sekunder)",
   "m_0664fa511def66": "Maksimalt antal elementer",
   "m_06650c1d458558": "Vægt",
@@ -3264,6 +3265,7 @@
     "other": "{count} gendannet"
   },
   "m_093c803b88903e": "Skift titel",
+  "m_093c8c7537a67c": "Log ind uden plex.tv",
   "m_093d8987687454": {
     "one": "Senest set af {count} husstandsmedlem",
     "other": "Senest set af {count} husstandsmedlemmer"

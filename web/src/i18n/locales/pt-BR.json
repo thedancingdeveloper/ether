@@ -2315,6 +2315,7 @@
   "m_065f566fa80992": "Quais canais estão falhando?",
   "m_066010a7717f8b": "Adicionar um endereço",
   "m_0661b37b52c9bc": "Pesquisar histórico de releases",
+  "m_06623f0551a4b9": "Quem se conectar diretamente pela sua rede local sem um token do Plex terá as permissões deste perfil. Deixe o campo vazio para exigir login no Plex.",
   "m_06644ba81599f3": "Buffer de limitação (segundos)",
   "m_0664fa511def66": "Máximo de itens",
   "m_06650c1d458558": "Peso",
@@ -3336,6 +3337,7 @@
     "other": "{count} restauradas"
   },
   "m_093c803b88903e": "Trocar título",
+  "m_093c8c7537a67c": "Entrar sem o plex.tv",
   "m_093d8987687454": {
     "many": "Visto recentemente por {count} membros da casa",
     "one": "Visto recentemente por {count} membro da casa",

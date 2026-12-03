@@ -2270,6 +2270,7 @@
   "m_065f566fa80992": "Welche Kanäle fallen aus?",
   "m_066010a7717f8b": "Adresse hinzufügen",
   "m_0661b37b52c9bc": "Release-Verlauf durchsuchen",
+  "m_06623f0551a4b9": "Wer sich direkt aus deinem lokalen Netzwerk ohne Plex-Token verbindet, erhält die Zugriffsrechte dieses Zuschauers. Lass das Feld leer, um eine Plex-Anmeldung zu verlangen.",
   "m_06644ba81599f3": "Drosselungspuffer (Sekunden)",
   "m_0664fa511def66": "Maximale Anzahl an Einträgen",
   "m_06650c1d458558": "Gewichtung",
@@ -3264,6 +3265,7 @@
     "other": "{count} wiederhergestellt"
   },
   "m_093c803b88903e": "Titel ändern",
+  "m_093c8c7537a67c": "Ohne plex.tv anmelden",
   "m_093d8987687454": {
     "one": "Zuletzt von {count} Haushaltsmitglied angesehen",
     "other": "Zuletzt von {count} Haushaltsmitgliedern angesehen"

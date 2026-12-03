@@ -2315,6 +2315,7 @@
   "m_065f566fa80992": "Quali canali non funzionano?",
   "m_066010a7717f8b": "Aggiungi un indirizzo",
   "m_0661b37b52c9bc": "Cerca nella cronologia delle release",
+  "m_06623f0551a4b9": "Chiunque si colleghi direttamente dalla rete locale senza un token Plex ottiene i permessi di questo profilo. Lascia il campo vuoto per richiedere l’accesso a Plex.",
   "m_06644ba81599f3": "Buffer di limitazione (secondi)",
   "m_0664fa511def66": "Numero massimo di elementi",
   "m_06650c1d458558": "Peso",
@@ -3336,6 +3337,7 @@
     "other": "{count} ripristinate"
   },
   "m_093c803b88903e": "Cambia titolo",
+  "m_093c8c7537a67c": "Accedi senza plex.tv",
   "m_093d8987687454": {
     "many": "Visto di recente da {count} membri della famiglia",
     "one": "Visto di recente da {count} membro della famiglia",

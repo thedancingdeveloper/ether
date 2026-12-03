@@ -2,26 +2,27 @@ package plex
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
 )
 
-// lanSignIn is Plex Media Server's "networks allowed without auth": a local
-// request that carries no token is served as the viewer the owner chose on
-// the Plex app page. With no viewer chosen, or from outside the local
-// network, it returns nil and the request needs a plex.tv sign-in as before.
-// Plex Web served from this server then opens without app.plex.tv.
+// lanSignIn resolves the configured viewer for a credential-free local request.
 func (s *Server) lanSignIn(r *http.Request, pr *Request) *frontend.User {
 	host := s.getHost()
-	if pr.Token != "" || pr.Remote || host.LANViewer == nil {
+	if pr.Token != "" || carriesPlexToken(r) || pr.Remote || host.LANViewer == nil {
 		return nil
 	}
 	u, err := host.LANViewer(r.Context(), r)
-	if err != nil || u == nil {
+	if err != nil || u == nil || u.IsOwner {
 		return nil
 	}
 	if policy, ok := s.policy().(frontend.UserPolicySource); ok {
 		u = policy.UserPolicy(u)
+	}
+	if u == nil || u.IsOwner {
+		return nil
 	}
 	// A transcode belongs to the viewer that started it, as with a token.
 	if id := transcodeSessionID(r.URL.Path); id != "" {
@@ -30,4 +31,24 @@ func (s *Server) lanSignIn(r *http.Request, pr *Request) *frontend.User {
 		}
 	}
 	return u
+}
+
+// carriesPlexToken checks presence so empty, whitespace-only and repeated
+// credentials cannot activate the tokenless sign-in path.
+func carriesPlexToken(r *http.Request) bool {
+	for name := range r.Header {
+		if strings.EqualFold(name, "X-Plex-Token") || strings.EqualFold(name, "Authorization") {
+			return true
+		}
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return true
+	}
+	for name := range query {
+		if strings.EqualFold(name, "X-Plex-Token") {
+			return true
+		}
+	}
+	return false
 }

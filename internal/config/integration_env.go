@@ -12,6 +12,7 @@ import (
 )
 
 const PublishedAddressesEnv = "ETHER_PUBLISHED_ADDRESSES"
+const PlexLANViewerEnv = "ETHER_PLEX_LAN_VIEWER_ID"
 const PlexClaimEnv = "ETHER_PLEX_CLAIM"
 
 // UsenetServeArticlePrefixEnv fixes usenet.serveArticlePrefix (true or false).
@@ -78,6 +79,15 @@ func integrationEnvironmentLocks() (map[string]settingLock, error) {
 			return nil, fmt.Errorf("%s: expected HH:MM", variable)
 		}
 		if err := add(path, variable, value); err != nil {
+			return nil, err
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv(PlexLANViewerEnv)); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id < 0 || id > 9007199254740991 {
+			return nil, fmt.Errorf("%s: expected a viewer ID or 0 to disable", PlexLANViewerEnv)
+		}
+		if err := add("plex.lanViewerId", PlexLANViewerEnv, id); err != nil {
 			return nil, err
 		}
 	}

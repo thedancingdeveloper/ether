@@ -2360,6 +2360,7 @@
   "m_065f566fa80992": "Které kanály selhávají?",
   "m_066010a7717f8b": "Přidat adresu",
   "m_0661b37b52c9bc": "Hledat v historii vydání",
+  "m_06623f0551a4b9": "Každý, kdo se připojí přímo z místní sítě bez tokenu Plex, získá přístup tohoto diváka. Prázdná volba vyžaduje přihlášení k Plexu.",
   "m_06644ba81599f3": "Vyrovnávací paměť omezení (sekundy)",
   "m_0664fa511def66": "Maximální počet položek",
   "m_06650c1d458558": "Váha",
@@ -3408,6 +3409,7 @@
     "other": "{count} obnoveno"
   },
   "m_093c803b88903e": "Změnit titul",
+  "m_093c8c7537a67c": "Přihlášení bez plex.tv",
   "m_093d8987687454": {
     "few": "Nedávné sledování od {count} členů domácnosti",
     "many": "Nedávné sledování od {count} člena domácnosti",

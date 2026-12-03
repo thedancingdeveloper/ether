@@ -2315,6 +2315,7 @@
   "m_065f566fa80992": "Quelles chaînes sont en échec ?",
   "m_066010a7717f8b": "Ajouter une adresse",
   "m_0661b37b52c9bc": "Rechercher dans l’historique des releases",
+  "m_06623f0551a4b9": "Toute personne qui se connecte directement depuis votre réseau local sans jeton Plex bénéficie des droits de ce profil. Laissez ce champ vide pour exiger une connexion à Plex.",
   "m_06644ba81599f3": "Tampon de régulation (secondes)",
   "m_0664fa511def66": "Nombre maximal d’éléments",
   "m_06650c1d458558": "Poids",
@@ -3336,6 +3337,7 @@
     "other": "{count} restaurées"
   },
   "m_093c803b88903e": "Changer de titre",
+  "m_093c8c7537a67c": "Se connecter sans plex.tv",
   "m_093d8987687454": {
     "many": "Vu récemment par {count} membres du foyer",
     "one": "Vu récemment par {count} membre du foyer",

@@ -2273,6 +2273,7 @@
   "m_065f566fa80992": "Which channels are failing?",
   "m_066010a7717f8b": "Add an address",
   "m_0661b37b52c9bc": "Search release history",
+  "m_06623f0551a4b9": "Anyone connecting directly from your local network without a Plex token gets this viewer's access. Leave it empty to require Plex sign-in.",
   "m_06644ba81599f3": "Throttle buffer (seconds)",
   "m_0664fa511def66": "Maximum items",
   "m_06650c1d458558": "Weight",
@@ -3267,6 +3268,7 @@
     "other": "restored {count}"
   },
   "m_093c803b88903e": "Change title",
+  "m_093c8c7537a67c": "Sign in without plex.tv",
   "m_093d8987687454": {
     "one": "Recent viewing from {count} household viewer",
     "other": "Recent viewing from {count} household viewers"

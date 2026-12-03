@@ -2360,6 +2360,7 @@
   "m_065f566fa80992": "Które kanały nie działają?",
   "m_066010a7717f8b": "Dodaj adres",
   "m_0661b37b52c9bc": "Szukaj w historii wydań",
+  "m_06623f0551a4b9": "Każdy, kto łączy się bezpośrednio z sieci lokalnej bez tokena Plex, otrzymuje uprawnienia tego widza. Pozostaw pole puste, aby wymagać logowania do Plex.",
   "m_06644ba81599f3": "Bufor ograniczania (sekundy)",
   "m_0664fa511def66": "Maksymalna liczba pozycji",
   "m_06650c1d458558": "Waga",
@@ -3408,6 +3409,7 @@
     "other": "przywrócono {count}"
   },
   "m_093c803b88903e": "Zmień tytuł",
+  "m_093c8c7537a67c": "Logowanie bez plex.tv",
   "m_093d8987687454": {
     "few": "Ostatnio oglądane przez {count} członków gospodarstwa",
     "many": "Ostatnio oglądane przez {count} członków gospodarstwa",

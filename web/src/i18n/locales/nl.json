@@ -2270,6 +2270,7 @@
   "m_065f566fa80992": "Welke zenders werken niet?",
   "m_066010a7717f8b": "Adres toevoegen",
   "m_0661b37b52c9bc": "Releasegeschiedenis doorzoeken",
+  "m_06623f0551a4b9": "Iedereen die rechtstreeks vanaf je lokale netwerk verbinding maakt zonder Plex-token krijgt de toegangsrechten van deze kijker. Laat het veld leeg om aanmelden bij Plex te verplichten.",
   "m_06644ba81599f3": "Beperkingsbuffer (seconden)",
   "m_0664fa511def66": "Maximum aantal items",
   "m_06650c1d458558": "Gewicht",
@@ -3264,6 +3265,7 @@
     "other": "{count} hersteld"
   },
   "m_093c803b88903e": "Titel wijzigen",
+  "m_093c8c7537a67c": "Aanmelden zonder plex.tv",
   "m_093d8987687454": {
     "one": "Onlangs bekeken door {count} huishoudlid",
     "other": "Onlangs bekeken door {count} huishoudleden"

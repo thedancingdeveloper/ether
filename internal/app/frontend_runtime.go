@@ -479,6 +479,7 @@ func newFrontendRuntime(a *App, cfg config.Config) (*frontendRuntime, error) {
 	})
 	r.control = newFrontendControl(r.registry, a.cfg)
 	r.control.db = a.db
+	r.control.plexViewer = a.users.PolicyUser
 	r.control.portChanged = func() {
 		time.AfterFunc(time.Second, func() { a.requestRestart("listening port changed") })
 	}

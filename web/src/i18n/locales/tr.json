@@ -2270,6 +2270,7 @@
   "m_065f566fa80992": "Hangi kanallar çalışmıyor?",
   "m_066010a7717f8b": "Adres ekle",
   "m_0661b37b52c9bc": "Sürüm geçmişinde ara",
+  "m_06623f0551a4b9": "Yerel ağınızdan Plex belirteci olmadan doğrudan bağlanan herkes bu izleyicinin erişim haklarını alır. Plex oturum açmayı zorunlu kılmak için alanı boş bırakın.",
   "m_06644ba81599f3": "Kısıtlama arabelleği (saniye)",
   "m_0664fa511def66": "En fazla öğe",
   "m_06650c1d458558": "Ağırlık",
@@ -3264,6 +3265,7 @@
     "other": "{count} geri yüklendi"
   },
   "m_093c803b88903e": "Başlığı değiştir",
+  "m_093c8c7537a67c": "plex.tv olmadan oturum aç",
   "m_093d8987687454": {
     "one": "Son olarak {count} hane üyesi tarafından izlendi",
     "other": "Son olarak {count} hane üyesi tarafından izlendi"

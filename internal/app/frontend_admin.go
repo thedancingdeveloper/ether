@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/admin"
 	"github.com/braedonsaunders/ether/internal/config"
+	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontends/vela"
 	"github.com/braedonsaunders/ether/internal/remote"
@@ -39,6 +41,7 @@ type frontendControl struct {
 	streamCounts func(context.Context) (map[frontend.Protocol]int, bool)
 	sharedStatus func(frontend.Protocol, *frontend.Status)
 	portChanged  func()
+	plexViewer   func(context.Context, int64) (*core.Viewer, error)
 }
 type listenerSettings struct{ Port, Discovery, ServeOnMainPort any }
 
@@ -164,8 +167,8 @@ func (f *frontendControl) Settings(_ context.Context, id frontend.Protocol) (fro
 	if frontendHostPolicy(id).MainListener {
 		out := frontend.Settings{"port": float64(cfg.Server.Port)}
 		// The viewer local Plex apps sign in as without a token.
-		if v, ok := cfg.Frontends[string(id)].Settings["viewerId"]; ok {
-			out["viewerId"] = v
+		if cfg.Plex.LANViewerID > 0 {
+			out["viewerId"] = float64(cfg.Plex.LANViewerID)
 		}
 		return out, nil
 	}
@@ -244,6 +247,11 @@ func (f *frontendControl) PutSettings(ctx context.Context, id frontend.Protocol,
 	}
 	// The LAN viewer is host-owned, independent of a plugin's settings schema.
 	protocolSettings := s
+	// An explicit null clears the Plex viewer. A port-only save preserves it.
+	if viewer, present := s["viewerId"]; id == "plex" && present && viewer == nil {
+		protocolSettings = maps.Clone(s)
+		delete(protocolSettings, "viewerId")
+	}
 	if descriptor.Auth == "none_lan" {
 		protocolSettings = make(frontend.Settings, len(s))
 		for key, value := range s {
@@ -276,6 +284,23 @@ func (f *frontendControl) PutSettings(ctx context.Context, id frontend.Protocol,
 				return fmt.Errorf("unsupported Plex setting %s", key)
 			}
 		}
+		rawViewer, supplied := s["viewerId"]
+		value, _ := rawViewer.(float64)
+		viewerLocked := f.config.EnvironmentLock("plex.lanViewerId") != ""
+		switch {
+		case viewerLocked:
+			if supplied && value != float64(f.config.Read().Plex.LANViewerID) {
+				return errors.New("ETHER_PLEX_LAN_VIEWER_ID controls local Plex sign-in")
+			}
+		case supplied && rawViewer != nil:
+			if !validPlexLANViewerID(value) || f.plexViewer == nil {
+				return errors.New("choose an active non-owner viewer for local Plex sign-in")
+			}
+			viewer, err := f.plexViewer(ctx, int64(value))
+			if err != nil || viewer == nil || viewer.IsOwner {
+				return errors.New("choose an active non-owner viewer for local Plex sign-in")
+			}
+		}
 		oldPort := f.config.Read().Server.Port
 		if f.config.EnvironmentLock("server.port") != "" {
 			if port, supplied := s["port"]; supplied && port != float64(oldPort) {
@@ -295,23 +320,9 @@ func (f *frontendControl) PutSettings(ctx context.Context, id frontend.Protocol,
 				c.Server.Port = int(port)
 				c.Server.PortExplicit = true
 			}
-			// A save without viewerId turns local sign-in off.
-			if c.Frontends == nil {
-				c.Frontends = map[string]config.Frontend{}
+			if !viewerLocked && supplied {
+				c.Plex.LANViewerID = int64(value)
 			}
-			v, ok := c.Frontends[string(id)]
-			if !ok {
-				v = config.Frontend{Enabled: true}
-			}
-			if viewer, has := s["viewerId"]; has {
-				if v.Settings == nil {
-					v.Settings = map[string]any{}
-				}
-				v.Settings["viewerId"] = viewer
-			} else {
-				delete(v.Settings, "viewerId")
-			}
-			c.Frontends[string(id)] = v
 			return nil
 		})
 		if err == nil && oldPort != f.config.Get().Server.Port && f.portChanged != nil {

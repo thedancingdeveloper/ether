@@ -113,3 +113,43 @@ func TestMaintenanceEnvironmentLocks(t *testing.T) {
 		t.Fatal("accepted an invalid clock time")
 	}
 }
+
+func TestPlexLANViewerEnvironmentOverride(t *testing.T) {
+	dir := t.TempDir()
+	saved, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saved.Update(func(c *Config) error {
+		c.Plex.LANViewerID = 42
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(PlexLANViewerEnv, "0")
+	locked, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := locked.Read().Plex.LANViewerID; got != 0 {
+		t.Fatalf("environment did not disable the saved viewer: %d", got)
+	}
+	if err := locked.Update(func(c *Config) error {
+		c.Server.FriendlyName = "Updated server name"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(PlexLANViewerEnv, "")
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Read().Plex.LANViewerID; got != 42 {
+		t.Fatalf("saved viewer after unsetting the variable = %d, want 42", got)
+	}
+	t.Setenv(PlexLANViewerEnv, "-1")
+	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), PlexLANViewerEnv) {
+		t.Fatalf("invalid environment ID was accepted: %v", err)
+	}
+}

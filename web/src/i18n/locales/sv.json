@@ -2270,6 +2270,7 @@
   "m_065f566fa80992": "Vilka kanaler fungerar inte?",
   "m_066010a7717f8b": "Lägg till en adress",
   "m_0661b37b52c9bc": "Sök i releasehistoriken",
+  "m_06623f0551a4b9": "Alla som ansluter direkt från ditt lokala nätverk utan en Plex-token får den här tittarens åtkomst. Lämna fältet tomt för att kräva Plex-inloggning.",
   "m_06644ba81599f3": "Begränsningsbuffert (sekunder)",
   "m_0664fa511def66": "Maximalt antal objekt",
   "m_06650c1d458558": "Vikt",
@@ -3264,6 +3265,7 @@
     "other": "{count} återställda"
   },
   "m_093c803b88903e": "Byt titel",
+  "m_093c8c7537a67c": "Logga in utan plex.tv",
   "m_093d8987687454": {
     "one": "Senast sedd av {count} hushållsmedlem",
     "other": "Senast sedd av {count} hushållsmedlemmar"

@@ -4,9 +4,13 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
 	"github.com/braedonsaunders/ether/internal/identity"
 )
 
@@ -30,19 +34,69 @@ func (a *App) lanViewer(ctx context.Context, req *http.Request, settings fronten
 	return viewer, nil
 }
 
-// plexLANViewer signs a Plex request that carries no token in as the
-// owner-selected viewer, like Plex Media Server's "networks allowed without
-// auth": Plex Web on the local network then opens without a plex.tv sign-in.
-// A request relayed by a proxy Ether does not trust is refused, because its
-// real client cannot be told apart from the proxy's local address.
+// plexLANViewer authenticates only direct LAN requests using the current viewer policy.
 func (a *App) plexLANViewer(ctx context.Context, req *http.Request, settings frontend.Settings) (*core.Viewer, error) {
-	trusted := identity.ProxyPrefixes(a.cfg.Read().Server.TrustedProxyCIDRs)
-	if !identity.TrustedPeer(req, trusted...) && forwardedRequest(req) {
+	id, ok := settings["viewerId"].(float64)
+	if !ok || !validPlexLANViewerID(id) || !a.directPlexLAN(req) {
 		return nil, core.ErrUnauthorized
 	}
-	return a.lanViewer(ctx, req, settings)
+	viewer, err := a.users.PolicyUser(ctx, int64(id))
+	if err != nil || viewer == nil || viewer.IsOwner {
+		return nil, core.ErrUnauthorized
+	}
+	return viewer, nil
 }
 
-func forwardedRequest(r *http.Request) bool {
-	return r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "" || r.Header.Get("Forwarded") != ""
+func validPlexLANViewerID(id float64) bool {
+	return id >= 1 && id <= 9007199254740991 && math.Trunc(id) == id
+}
+
+func (a *App) directPlexLAN(r *http.Request) bool {
+	trusted := a.trustedProxyPrefixes()
+	_, lan := identity.ClientNet(r, trusted...)
+	if !lan || identity.TrustedPeer(r, trusted...) || r.URL.IsAbs() ||
+		!sameOriginRequest(r) || strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+		return false
+	}
+	for name := range r.Header {
+		name = strings.ToLower(name)
+		switch name {
+		case "forwarded", "via", "x-real-ip", "x-client-ip", "true-client-ip", "cf-connecting-ip",
+			"x-plex-relay", "x-plex-relayed", "x-ether-delivery-hop":
+			return false
+		}
+		if strings.HasPrefix(name, "x-forwarded-") {
+			return false
+		}
+	}
+
+	// Require a LAN destination too. A public hostname can arrive from a
+	// private peer, for example through hairpin NAT or a reverse proxy.
+	host := clientnet.SanitizeHost(r.Host)
+	target, err := url.Parse("http://" + host)
+	if err != nil || target.Hostname() == "" {
+		return false
+	}
+	name := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
+	dst, err := netip.ParseAddr(name)
+	if err != nil {
+		ip, _, ok := clientnet.ParsePlexDirectHost(name)
+		if !ok {
+			return false
+		}
+		dst, _ = netip.AddrFromSlice(ip)
+	}
+	if !identity.LAN(dst.Unmap()) {
+		return false
+	}
+	plex := a.cfg.Read().Plex
+	for _, published := range append(validPlexCustomURLs(plex.EffectiveCustomURLs()), plex.EffectivePublicHost()) {
+		if !strings.Contains(published, "://") {
+			published = "http://" + published
+		}
+		if u, err := url.Parse(published); err == nil && strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), name) {
+			return false
+		}
+	}
+	return true
 }

@@ -2270,6 +2270,7 @@
   "m_065f566fa80992": "Mitkä kanavat eivät toimi?",
   "m_066010a7717f8b": "Lisää osoite",
   "m_0661b37b52c9bc": "Hae julkaisuhistoriasta",
+  "m_06623f0551a4b9": "Jokainen suoraan lähiverkostasi ilman Plex-tunnistetta yhdistävä saa tämän katsojan käyttöoikeudet. Jätä kenttä tyhjäksi, jos haluat vaatia Plex-kirjautumisen.",
   "m_06644ba81599f3": "Rajoituspuskuri (sekuntia)",
   "m_0664fa511def66": "Kohteiden enimmäismäärä",
   "m_06650c1d458558": "Paino",
@@ -3264,6 +3265,7 @@
     "other": "{count} palautettu"
   },
   "m_093c803b88903e": "Vaihda nimike",
+  "m_093c8c7537a67c": "Kirjaudu ilman plex.tv:tä",
   "m_093d8987687454": {
     "one": "Äskettäin katsonut {count} kotitalouden jäsen",
     "other": "Äskettäin katsoneet {count} kotitalouden jäsentä"
