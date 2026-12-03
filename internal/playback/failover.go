@@ -423,8 +423,6 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	morePasses := 0
 	continuing := false
 	var continuation *core.ValidationContinuation
-	var lastCapErr error
-	capFallbackAttempted := false
 	for attempt := 0; !capFallbackAttempted && (m.attemptAllowed(attempt) || res == nil && preparedFallback != nil) && ctx.Err() == nil && !audioSearch.Exhausted(); attempt++ {
 		if res == nil && preparedFallback != nil && (!hdrAuto || len(alternates) == 0) {
 			res, cached, fromResume = preparedFallback, preparedFacts, preparedResume
