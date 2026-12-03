@@ -1957,6 +1957,28 @@ func (c *KindCatalog) FacetsAtLevel(ctx context.Context, lib core.Library, level
 	return out, nil
 }
 
+// HasNamedFacet probes one exact value in each declared facet field and level.
+func (c *KindCatalog) HasNamedFacet(ctx context.Context, lib core.Library, kind, name string) (bool, error) {
+	rec, err := c.items.GetKindByLibrary(ctx, lib.ID)
+	if err != nil {
+		return false, err
+	}
+	fields := resolveFacetFields(rec.Decl, kind)
+	levels := []string{""}
+	for _, level := range rec.Decl.Levels {
+		levels = append(levels, level.Key)
+	}
+	for _, field := range fields {
+		for _, level := range levels {
+			found, err := c.items.HasFacetValue(ctx, lib.ID, level, field, name)
+			if err != nil || found {
+				return found, err
+			}
+		}
+	}
+	return false, nil
+}
+
 // Search implements experience.PluginLibraries: local FTS5/tsvector search plus
 // optional 2-second bounded live plugin search with background upsert (§15.4).
 func (c *KindCatalog) Search(ctx context.Context, lib core.Library, query string, q frontend.ItemQuery, limit int) ([]core.Title, error) {

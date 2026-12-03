@@ -652,6 +652,9 @@ func (i *instance) browseRoutes() error {
 				if i.writePersonItem(w, r, v, wireID) {
 					return
 				}
+				if i.writeFacetItem(w, r, v, wireID) {
+					return
+				}
 				http.NotFound(w, r)
 				return
 			}
@@ -1024,9 +1027,6 @@ sortKeys:
 			case "isunplayed":
 				v := false
 				q.Watched = &v
-			case "isfavorite":
-				v := true
-				q.Favorite = &v
 			}
 		}
 	}
@@ -1038,6 +1038,7 @@ sortKeys:
 			}
 		}
 	}
+	q.Favorite = favoriteFilter(r)
 	q.ProviderIDs, q.FilterByProviderIDs = parseAnyProviderIDEquals(route.Query(r.URL.Query(), "AnyProviderIdEquals"))
 	return q
 }
@@ -1446,7 +1447,7 @@ func (i *instance) items(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := itemQuery(r)
-	if !q.FilterByProviderIDs && i.writeLiveSearchItems(w, r, v) {
+	if q.Favorite == nil && !q.FilterByProviderIDs && i.writeLiveSearchItems(w, r, v) {
 		return
 	}
 	if liveChannelTypesOnly(r) {
@@ -1542,10 +1543,13 @@ func (i *instance) items(w http.ResponseWriter, r *http.Request) {
 		// filtered by name.
 		q.Filter.Query = ""
 		_, token, _ := i.viewer(r)
-		live, e := i.liveSearchItems(r, v, token, search, len(parent) == 0 || parent[0] == "")
-		if e != nil {
-			http.Error(w, "Unavailable", 503)
-			return
+		var live []any
+		if q.Favorite == nil || !*q.Favorite {
+			live, err = i.liveSearchItems(r, v, token, search, len(parent) == 0 || parent[0] == "")
+			if err != nil {
+				http.Error(w, "Unavailable", 503)
+				return
+			}
 		}
 		extra := paging.Slice(live, q.Offset, q.Limit)
 		catalogQuery := q

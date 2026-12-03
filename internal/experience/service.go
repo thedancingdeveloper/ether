@@ -115,6 +115,7 @@ type ServiceDeps struct {
 	// stored studio, or the credited person's TMDB id, a facet identifier
 	// names. ok is false when no title carries it. Optional.
 	StudioByFacetID func(context.Context, string) (string, bool, error)
+	HasNamedFacet   func(context.Context, string, string) (bool, error)
 	PersonByFacetID func(context.Context, string) (int64, bool, error)
 	// CountBrowsable is the indexed library size. The view list uses it instead
 	// of browsing titles.

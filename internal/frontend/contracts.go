@@ -1660,6 +1660,11 @@ type RowReceiptIssuer interface {
 	IssueRowReceipts(context.Context, RowRequest, []Row) ([]Row, error)
 }
 
+// NamedFacetLookup probes one exact facet name without listing facet values.
+type NamedFacetLookup interface {
+	LookupNamedFacet(context.Context, *Viewer, string, string, string) (FacetValue, error)
+}
+
 // FilterFacetReader supplies bounded indexed filter values without a title walk.
 type FilterFacetReader interface {
 	FilterFacets(context.Context, *Viewer, Device, string, string) ([]FacetValue, error)

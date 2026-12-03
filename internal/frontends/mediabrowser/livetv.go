@@ -327,6 +327,16 @@ func (i *instance) writeLiveChannelItems(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	q := itemQuery(r)
+	if q.Favorite != nil {
+		filtered := make([]frontend.LiveChannel, 0, len(channels))
+		term := strings.ToLower(q.Filter.Query)
+		for _, channel := range channels {
+			if channel.Favorite == *q.Favorite && strings.Contains(strings.ToLower(channel.Name), term) {
+				filtered = append(filtered, channel)
+			}
+		}
+		channels = filtered
+	}
 	if q.Sort == frontend.SortTitle {
 		channels = append([]frontend.LiveChannel(nil), channels...)
 		sort.SliceStable(channels, func(a, b int) bool {

@@ -1468,6 +1468,22 @@ func (s *Service) Facets(ctx context.Context, libraryID core.LibraryID, level, f
 	return page, nil
 }
 
+// HasFacetValue looks up one exact text value in the field tally.
+func (s *Service) HasFacetValue(ctx context.Context, libraryID core.LibraryID, level, field, value string) (bool, error) {
+	query := `SELECT EXISTS(SELECT 1 FROM plugin_item_field_tally
+		WHERE library_id=? AND level=? AND field=? AND v_text=? AND cnt>0)`
+	if store.DialectOf(s.db) == store.Postgres {
+		query = `SELECT EXISTS(SELECT 1 FROM plugin_item_field_tally
+			WHERE library_id=? AND level=? AND field=? AND v_text=? AND md5(v_text)=md5(?) AND cnt>0)`
+		var exists bool
+		err := s.db.QueryRowContext(ctx, query, libraryID, level, field, value, value).Scan(&exists)
+		return exists, err
+	}
+	var exists bool
+	err := s.db.QueryRowContext(ctx, query, libraryID, level, field, value).Scan(&exists)
+	return exists, err
+}
+
 // FacetBuckets returns discrete filter buckets for a declared or envelope facet
 // field on libraryID, respecting library visibility policy:
 //   - date (and envelope released): UTC years ("2024"), newest year first
