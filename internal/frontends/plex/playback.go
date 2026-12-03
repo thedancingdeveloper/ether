@@ -981,14 +981,23 @@ func (p *playRequest) sourceSelectionCaps() frontend.ClientCaps {
 		caps.PreferredSourceHeight = p.opts.MaxHeight
 	}
 	if !p.opts.DirectPlay && p.protocol == "hls" && isRokuClient(caps.Platform, caps.Product) {
-		// The Roku registry covers models with HEVC. For this request, rank
-		// with the codecs it actually accepts in its declared HLS target.
-		if target := streamingVideoTarget(p.client.profileExtra, p.protocol); len(target) > 0 {
-			target = slices.DeleteFunc(target, func(codec string) bool {
-				return len(caps.VideoCodecs) > 0 && !caps.SupportsVideo(codec)
+		// Profile extras can append codecs without replacing the built-in
+		// target. Rank with the same merged target used for delivery.
+		pr := &Request{Platform: caps.Platform, Device: caps.Device, ProfileName: p.client.profileName, ProfileExtra: p.client.profileExtra}
+		codecs := streamingVideoTarget(pr.ProfileExtra, p.protocol)
+		if rule, ok := deviceProfile(pr); ok {
+			if target := profileTarget(rule, pr, p.protocol); target != nil && target.video != "" {
+				codecs = splitList(target.video)
+			}
+		}
+		if len(codecs) > 0 {
+			hlsCaps := caps
+			hlsCaps.TranscodeVideoCodecs = codecs
+			copyCodecs := slices.DeleteFunc(slices.Clone(codecs), func(codec string) bool {
+				return (len(caps.VideoCodecs) > 0 && !caps.SupportsVideo(codec)) || !frontend.HLSVideoCopyOK(hlsCaps, codec)
 			})
-			if len(target) > 0 {
-				caps.VideoCodecs = target
+			if len(copyCodecs) > 0 {
+				caps.VideoCodecs = copyCodecs
 			}
 		}
 	}
@@ -2355,7 +2364,7 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 	startAt := ps.SourcePosition(p.offset)
 	var firstSegmentAt, segmentDuration time.Duration
 	roku := isRokuClient(startPR.Platform, startPR.Product)
-	if roku && dec.VideoCopy {
+	if roku {
 		// Roku seeks to the resume point on the playlist's clock. Preserve
 		// the full media timeline so the player doesn't apply the offset twice.
 		startAt, firstSegmentAt = 0, startAt

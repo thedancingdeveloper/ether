@@ -21,6 +21,10 @@ func sourceBandwidthFit(r core.Release, caps core.ClientCaps, title *core.Title)
 	return -1
 }
 
+func (c candidate) knownVideoCopy() bool {
+	return c.videoPenalty == 0 && (c.videoProbed || c.rel.Info.VideoCodec != "")
+}
+
 func favorRequestedSource(cands []candidate, caps core.ClientCaps) {
 	// A quality change may prefer a known HD source that saves decoding work.
 	// This is a soft preference: never promote unknown/SD, ambiguous, starved,
@@ -33,7 +37,7 @@ func favorRequestedSource(cands []candidate, caps core.ClientCaps) {
 			if !suitable(c) {
 				return 2
 			}
-			if c.videoPenalty > 0 {
+			if !c.knownVideoCopy() {
 				return 1
 			}
 			return 0

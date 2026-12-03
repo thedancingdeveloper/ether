@@ -173,23 +173,26 @@ func TestRokuHLSMDEAppendedAV1KeepsH264VideoCopy(t *testing.T) {
 	}
 }
 
-func TestRokuHLSReleaseSelectionUsesDeclaredTarget(t *testing.T) {
-	p := playRequest{
-		client: requestClient{
-			profileExtra: "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mp4&videoCodec=h264&audioCodec=aac&replace=true)" +
-				"+append-transcode-target-codec(type=videoProfile&context=streaming&protocol=hls&videoCodec=av1)",
-		},
-		protocol: "hls",
-		caps:     core.ClientCaps{Platform: "Roku", VideoCodecs: []string{"h264", "hevc", "av1"}},
-		opts:     core.DecideOptions{DirectStream: true, MaxHeight: 1080},
-	}
-	got := p.sourceSelectionCaps()
-	if got.PreferredSourceHeight != 1080 || got.SupportsVideo("hevc") || !got.SupportsVideo("h264") || !got.SupportsVideo("av1") {
-		t.Fatalf("source selection caps = %+v", got)
-	}
-	p.opts.DirectPlay = true
-	if !p.sourceSelectionCaps().SupportsVideo("hevc") {
-		t.Fatal("HLS target restricted an original-file request")
+func TestRokuHLSReleaseSelectionUsesMergedCopyTarget(t *testing.T) {
+	appendAV1 := "append-transcode-target-codec(type=videoProfile&context=streaming&protocol=hls&videoCodec=av1)"
+	for _, extra := range []string{
+		appendAV1,
+		"add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mp4&videoCodec=h264&audioCodec=aac&replace=true)+" + appendAV1,
+	} {
+		p := playRequest{
+			client:   requestClient{profileExtra: extra},
+			protocol: "hls",
+			caps:     core.ClientCaps{Platform: "Roku", VideoCodecs: []string{"h264", "hevc", "av1"}},
+			opts:     core.DecideOptions{DirectStream: true, MaxHeight: 1080},
+		}
+		got := p.sourceSelectionCaps()
+		if got.PreferredSourceHeight != 1080 || got.SupportsVideo("hevc") || !got.SupportsVideo("h264") || got.SupportsVideo("av1") {
+			t.Fatalf("source selection caps for %q = %+v", extra, got)
+		}
+		p.opts.DirectPlay = true
+		if !p.sourceSelectionCaps().SupportsVideo("hevc") || !p.sourceSelectionCaps().SupportsVideo("av1") {
+			t.Fatal("HLS target restricted an original-file request")
+		}
 	}
 }
 

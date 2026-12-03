@@ -51,7 +51,8 @@ func TestBetterPreparedReleasesUsesResumeProbeAndInFlightSearch(t *testing.T) {
 	primary.Info = releaseparse.Parse(primary.Name)
 	hd := rel("hd", "The.Signal.1999.1080p.WEB-DL.H264.AAC-GRP", 4000)
 	search := svc.beginLiveSearch(svc.cachedSearchRequest(title))
-	search.add(svc, []core.Release{hd})
+	unknown := rel("unknown", "The.Signal.1999.1080p.BluRay.REMUX.TrueHD-GRP", 26000)
+	search.add(svc, []core.Release{unknown, hd})
 	t.Cleanup(func() { svc.finishLiveSearch(search, nil) })
 	req := core.ResolveRequest{Title: title, Client: core.ClientCaps{PreferredSourceHeight: 1080, VideoCodecs: []string{"h264"}}}
 	profile := core.QualityProfile{MaxHeight: 2160}

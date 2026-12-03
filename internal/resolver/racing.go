@@ -49,6 +49,7 @@ type candidate struct {
 	deliveryDemotion     core.AutoSelectionReason
 	autoReason           core.AutoSelectionReason
 	videoPenalty         int
+	videoProbed          bool
 	audio                audioFit
 	audioPenalty         int
 	deviceRank           int

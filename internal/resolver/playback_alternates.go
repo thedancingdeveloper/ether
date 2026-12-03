@@ -123,12 +123,15 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 			compact := hd && caps.MaxBitrateKbps > 0 && caps.MaxBitrateKbps <= 12000 && !caps.DefaultRemoteBitrate
 			requestedHeight := c.rel.Info.Height >= 720 && c.rel.Info.Height <= preferredHeight && baseline.rel.Info.Height > preferredHeight
 			if !requestedHeight && preferredHeight >= 720 && c.rel.Info.Height >= 720 && c.rel.Info.Height <= preferredHeight {
-				requestedHeight = c.videoPenalty == 0 && baseline.videoPenalty > 0
+				requestedHeight = c.knownVideoCopy() && baseline.videoPenalty > 0
 			}
 			// An audio-only improvement is worth switching a usable
 			// source when the alternative already has health evidence.
-			betterFit := c.videoPenalty < baseline.videoPenalty ||
-				c.verified && c.audio == audioCopies && baseline.audio == audioConverts
+			betterVideo := c.videoPenalty < baseline.videoPenalty
+			if preferredHeight >= 720 && c.videoPenalty == 0 {
+				betterVideo = c.knownVideoCopy() && baseline.videoPenalty > 0
+			}
+			betterFit := betterVideo || c.verified && c.audio == audioCopies && baseline.audio == audioConverts
 			if !compact && !requestedHeight && (mode == "off" || !betterFit) {
 				continue
 			}
