@@ -59,9 +59,11 @@ own public address settings. Configure the corresponding routes in your proxy.
 
 On an installation without an owner, set `ETHER_PLEX_CLAIM` to a fresh code
 from [plex.tv/claim](https://plex.tv/claim). Ether tries the code on startup
-and saves the resulting Plex connection. Remove the variable after the
-claim succeeds. The Plex account page shows that the claim came from the
-environment.
+and saves the resulting Plex connection. If the code has expired, replace it
+with a fresh one and restart. Later starts use the saved connection even if
+the variable is still set. Remove the variable after the claim succeeds. The
+Plex account page shows that the claim came from the environment, and the
+claim code itself stays out of the saved config and logs.
 
 The [environment table](install.md#environment-overrides) lists the
 integration credentials and Prowlarr connection settings available to
@@ -355,13 +357,34 @@ reads the file at startup and keeps its rows and credentials out of
 to restore the saved row, or remove the row from the list if it existed only
 in the file.
 
-Under **Sources › Usenet**, **Debrid**, and **Indexers**, these rows are
+### Provider declarations in the environment
+
+For deployments without a sources mount, `ETHER_USENET_PROVIDERS` and
+`ETHER_DEBRID_PROVIDERS` accept the same JSON arrays as `usenet.providers` and
+`debrid.providers` in the example. For example, in a shell:
+
+```sh
+export ETHER_DEBRID_PROVIDERS='[{"id":"torbox-primary","kind":"torbox","name":"TorBox","apiKeyFile":"/run/secrets/torbox","priority":10}]'
+```
+
+Environment rows take precedence over mounted rows with the same ID.
+Mounted rows in turn take precedence over saved console rows. Removing an
+environment declaration and restarting reveals the mounted or saved row
+with that ID, if one exists. Environment declarations use the same secret
+references. Use absolute paths for secret files in environment declarations.
+The console displays the environment variable that locks each row.
+
+### Viewing and ordering declared sources
+
+Under **Sources › Usenet**, **Debrid**, and **Indexers**, mounted rows are
 labelled **From the sources file**. Open **View** to see their settings and
 masked credentials. Lower priority values run first. Mounted indexers share
 one search order with console indexers and plugin sources, and the file fixes
 the priority of its rows. Leave gaps between file priorities if you want to
-move other rows between them in the console. Keep Prowlarr sync configured
-in the console. The `prowlarr-` and `plugin:` indexer ID prefixes are reserved.
+move other rows between them in the console. Prowlarr continues to sync its
+own indexers. Set its connection in the console or with `ETHER_PROWLARR_URL`
+and `ETHER_PROWLARR_API_KEY`. The `prowlarr-` and `plugin:` indexer ID prefixes
+are reserved.
 
 ## Provision Radarr and Sonarr connections
 

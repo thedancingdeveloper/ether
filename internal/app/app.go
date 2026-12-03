@@ -500,12 +500,12 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	if declarations := a.cfg.DeclaredSources(); len(declarations.Usenet.Providers)+len(declarations.Debrid.Providers)+len(declarations.Indexers) > 0 {
 		if problems := admin.ValidateConfigSections(declarations, []string{"usenet", "debrid", "indexers"}); len(problems) > 0 {
 			p := problems[0]
-			return nil, startFail(startup.FailConfig, fmt.Errorf("%s: %s %s", config.SourcesFileEnv, p.Field, p.Message))
+			return nil, startFail(startup.FailConfig, fmt.Errorf("declared sources: %s %s", p.Field, p.Message))
 		}
 		for i, p := range declarations.Debrid.Providers {
 			if !a.cfg.OperatorPolicy().AllowsDebridKind(p.Kind) {
 				err := &config.DebridKindPolicyError{Index: i, Kind: p.Kind}
-				return nil, startFail(startup.FailConfig, fmt.Errorf("%s: %w", config.SourcesFileEnv, err))
+				return nil, startFail(startup.FailConfig, fmt.Errorf("declared sources: %w", err))
 			}
 		}
 	}

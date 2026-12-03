@@ -928,7 +928,13 @@ export interface Bootstrap {
   capabilities?: Record<string, boolean>;
   locked?: string[];
   environmentLocks?: Record<string, string>;
-  sourcesFile?: { usenet?: string[]; debrid?: string[]; indexers?: string[] };
+  sourcesFile?: {
+    usenet?: string[];
+    debrid?: string[];
+    indexers?: string[];
+    usenetEnvironment?: string[];
+    debridEnvironment?: string[];
+  };
   setupPresets?: string[] | null;
   debridKinds?: string[] | null;
   debridDefaultUrls?: Record<string, { url: string; locked?: boolean }> | null;

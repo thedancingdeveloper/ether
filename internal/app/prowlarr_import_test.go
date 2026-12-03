@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -237,6 +239,11 @@ func enabledIDs(store *config.Store) []string {
 // or disappearing from Prowlarr, disables that indexer so it is not used.
 // A manual indexer and a later re-tag are picked up without deleting rows.
 func TestProwlarrTagSyncStopsUntaggedAndRemoved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sources.json")
+	if err := os.WriteFile(path, []byte(`{"indexers":[{"id":"mounted","url":"https://indexer.example.com","protocol":"torrent","timeoutSeconds":75}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(config.SourcesFileEnv, path)
 	body := `[{"id":4,"name":"News","enable":true,"protocol":"usenet","tags":[1]},{"id":5,"name":"Other","enable":true,"protocol":"usenet","tags":[2]}]`
 	status := http.StatusOK
 	a, store, url := prowlarrTestApp(t, &body, &status, "")
@@ -252,7 +259,7 @@ func TestProwlarrTagSyncStopsUntaggedAndRemoved(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("import code=%d body=%s", w.Code, w.Body.String())
 	}
-	if got := enabledIDs(store); !slices.Equal(got, []string{"manual-1", prefix + "4"}) {
+	if got := enabledIDs(store); !slices.Equal(got, []string{"manual-1", prefix + "4", "mounted"}) {
 		t.Fatalf("enabled=%v", got)
 	}
 	if saved := store.Get().Prowlarr.Tags; !slices.Equal(saved, []int{1}) || store.Get().Prowlarr.APIKey != "k" {
@@ -273,7 +280,7 @@ func TestProwlarrTagSyncStopsUntaggedAndRemoved(t *testing.T) {
 	if out.Stopped != 1 {
 		t.Fatalf("stopped=%d body=%s", out.Stopped, w.Body.String())
 	}
-	if got := enabledIDs(store); !slices.Equal(got, []string{"manual-1", prefix + "9"}) {
+	if got := enabledIDs(store); !slices.Equal(got, []string{"manual-1", prefix + "9", "mounted"}) {
 		t.Fatalf("after removal enabled=%v all=%v", got, storedIDs(store))
 	}
 	disabled := false
@@ -291,8 +298,13 @@ func TestProwlarrTagSyncStopsUntaggedAndRemoved(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("retag code=%d body=%s", w.Code, w.Body.String())
 	}
-	if got := enabledIDs(store); !slices.Equal(got, []string{"manual-1", prefix + "4", prefix + "9"}) {
+	if got := enabledIDs(store); !slices.Equal(got, []string{"manual-1", prefix + "4", prefix + "9", "mounted"}) {
 		t.Fatalf("after retag enabled=%v", got)
+	}
+	for _, ix := range store.Get().Indexers {
+		if ix.ID == "mounted" && (ix.ProwlarrImport != nil || ix.TimeoutSeconds != 75) {
+			t.Fatal("Prowlarr changed the mounted indexer")
+		}
 	}
 }
 
