@@ -503,3 +503,37 @@ func TestDialIPv4FallbackTriesAddressesBeyondFirstRace(t *testing.T) {
 		}
 	}
 }
+
+func TestSTATRejectsMismatchedEcho(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code int
+		text string
+	}{
+		{"present", 223, "0 <different@test>"},
+		{"absent", 430, "no such article <different@test>"},
+		{"absent number", 423, "0 <different@test>"},
+		{"taken down", 451, "0 <different@test>"},
+		{"missing success echo", 223, "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := nntptest.Start(t, nntptest.Options{})
+			s.SetFault(func(cmd, arg string) nntptest.Fault {
+				if cmd == "STAT" && arg == "asked@test" {
+					return nntptest.Fault{Code: tc.code, Text: tc.text}
+				}
+				return nntptest.Fault{}
+			})
+			ctx := context.Background()
+			pipelined := dialServer(t, s)
+			got, err := pipelined.StatMany(ctx, []string{"asked@test", "second@test"})
+			if err == nil || len(got) != 0 || !pipelined.Broken() {
+				t.Fatalf("pipelined STAT = (%v, %v), broken=%v", got, err, pipelined.Broken())
+			}
+			sequential := dialServer(t, s)
+			if _, err := sequential.Stat(ctx, "asked@test"); err == nil || !sequential.Broken() {
+				t.Fatalf("sequential STAT error = %v, broken=%v", err, sequential.Broken())
+			}
+		})
+	}
+}

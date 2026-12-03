@@ -74,8 +74,8 @@ type Conn struct {
 	commandTimeout  time.Duration
 	statIdleTimeout time.Duration
 	onPhase         func(string, time.Duration)
-	onStatus       func(string)
-	onCommand      func(string)
+	onStatus        func(string)
+	onCommand       func(string)
 
 	recoveryProbe uint64 // pool-owned half-open breaker lease: the probe ID, 0 when none
 	bodyStarted   bool   // current command or pipeline reply accepted BODY (222)
@@ -500,13 +500,26 @@ func (c *Conn) Stat(ctx context.Context, messageID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return c.statReply(id, code, msg)
+}
+
+func (c *Conn) statReply(id string, code int, msg string) (bool, error) {
 	switch code {
-	case 223:
-		return true, nil
-	case 430, 423, 451:
-		return false, nil
+	case 223, 430, 423, 451:
+		// A success must echo the message ID. A miss may be plain text,
+		// but any ID the server supplies must match the request.
+		if _, echoed, ok := strings.Cut(msg, "<"); ok {
+			if value, _, closed := strings.Cut(echoed, ">"); closed && value == id[1:len(id)-1] {
+				return code == 223, nil
+			}
+		} else if code != 223 {
+			return false, nil
+		}
+		c.broken = true
+		return false, fmt.Errorf("nntp: STAT reply message ID does not match %s: %q", id, msg)
+	default:
+		return false, &ProtocolError{Cmd: "STAT", Code: code, Msg: msg}
 	}
-	return false, &ProtocolError{Cmd: "STAT", Code: code, Msg: msg}
 }
 
 // StatMany pipelines STAT commands on this connection: all commands are
@@ -555,15 +568,12 @@ func (c *Conn) StatMany(ctx context.Context, messageIDs []string) (map[string]bo
 			c.broken = true
 			return out, fmt.Errorf("nntp: STAT pipeline reply %d/%d: %w", i+1, len(ids), end(readErr))
 		}
-		switch code {
-		case 223:
-			out[messageIDs[i]] = true
-		case 430, 423, 451:
-			out[messageIDs[i]] = false
-		default:
+		present, replyErr := c.statReply(ids[i], code, msg)
+		if replyErr != nil {
 			c.broken = true
-			return out, fmt.Errorf("nntp: STAT pipeline: %w", end(&ProtocolError{Cmd: "STAT", Code: code, Msg: msg}))
+			return out, fmt.Errorf("nntp: STAT pipeline reply %d/%d: %w", i+1, len(ids), end(replyErr))
 		}
+		out[messageIDs[i]] = present
 	}
 	c.lastRTT = time.Since(start)
 	if err := end(nil); err != nil {

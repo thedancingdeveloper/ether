@@ -80,7 +80,7 @@ func pipelineDialGate(tb testing.TB, window int, replies []string, observed chan
 			}
 			// A following STAT proves the previous body framing was completely drained.
 			if line, err := r.ReadString('\n'); err == nil && strings.HasPrefix(line, "STAT ") {
-				io.WriteString(server, "223 yes\r\n")
+				io.WriteString(server, "223 0 "+strings.TrimSpace(strings.TrimPrefix(line, "STAT "))+"\r\n")
 			}
 		}()
 		return client, nil
