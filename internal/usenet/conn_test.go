@@ -459,3 +459,47 @@ func TestDialIPv4FallbackSkipsAddressesAlreadyTried(t *testing.T) {
 		t.Fatalf("IPv4 address dialed %d times, want 1 (attempts: %v)", n, attempts)
 	}
 }
+
+func TestDialIPv4FallbackTriesAddressesBeyondFirstRace(t *testing.T) {
+	ips := []netip.Addr{
+		netip.MustParseAddr("192.0.2.1"),
+		netip.MustParseAddr("192.0.2.2"),
+		netip.MustParseAddr("192.0.2.3"),
+		netip.MustParseAddr("192.0.2.4"),
+		netip.MustParseAddr("192.0.2.5"),
+		netip.MustParseAddr("192.0.2.6"),
+		netip.MustParseAddr("192.0.2.7"),
+		netip.MustParseAddr("2001:db8::1"),
+	}
+	const reachable = "192.0.2.7:119"
+	ap := newAddrPlan("news.example.net", 119, false)
+	ap.lookup = func(context.Context, string) ([]netip.Addr, error) { return ips, nil }
+	var mu sync.Mutex
+	attempts := make(map[string]int)
+	ap.dial = func(_ context.Context, network, addr string) (net.Conn, error) {
+		mu.Lock()
+		attempts[addr]++
+		mu.Unlock()
+		if network == "tcp4" && addr == reachable {
+			client, server := net.Pipe()
+			go func() {
+				defer server.Close()
+				_, _ = io.WriteString(server, "200 ready\r\n")
+			}()
+			return client, nil
+		}
+		return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("network is unreachable")}
+	}
+	c, err := Dial(context.Background(), DialOptions{Host: ap.host, Timeout: time.Second, DialContext: ap.dialContext})
+	if err != nil {
+		t.Fatalf("fallback skipped the reachable seventh IPv4 address: %v", err)
+	}
+	_ = c.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	for addr, n := range attempts {
+		if n != 1 {
+			t.Errorf("%s dialed %d times, want 1", addr, n)
+		}
+	}
+}

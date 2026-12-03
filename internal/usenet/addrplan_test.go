@@ -65,10 +65,10 @@ func TestAddrPlanRaceAndFamilyBlacklist(t *testing.T) {
 	}
 	// Make only v6a fail when dialed alone via noteFamilyFailure.
 	ap2.noteFamilyFailure([]netip.Addr{v6a}) // pre-populate addrs first
-	_, _ = ap2.candidates(context.Background())
+	_, _ = ap2.candidates(context.Background(), "tcp")
 	ap2.noteFamilyFailure([]netip.Addr{v6a})
 
-	cands, err := ap2.candidates(context.Background())
+	cands, err := ap2.candidates(context.Background(), "tcp")
 	if err != nil {
 		t.Fatalf("candidates: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestAddrPlanRaceAndFamilyBlacklist(t *testing.T) {
 
 	// If v4 also gets blacklisted, both blacklists reset so we never brick the pool.
 	ap2.noteFamilyFailure([]netip.Addr{v4a})
-	cands, err = ap2.candidates(context.Background())
+	cands, err = ap2.candidates(context.Background(), "tcp")
 	if err != nil {
 		t.Fatalf("candidates after both families blacklisted: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestAddrPlanBodyRateRepinning(t *testing.T) {
 	ap.lookup = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{ipSlow, ipFast}, nil
 	}
-	_, _ = ap.candidates(context.Background())
+	_, _ = ap.candidates(context.Background(), "tcp")
 
 	// Seed 4 warm transfers on ipSlow at 1 MiB/s.
 	for i := 0; i < addrRepinMinSamples; i++ {
@@ -129,7 +129,7 @@ func TestAddrPlanBodyRateRepinning(t *testing.T) {
 	}
 
 	// Candidates should now rank ipFast first.
-	cands, err := ap.candidates(context.Background())
+	cands, err := ap.candidates(context.Background(), "tcp")
 	if err != nil {
 		t.Fatalf("candidates: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestAddrPlanBalancesIPv4AndIPv6Candidates(t *testing.T) {
 		return append(append([]netip.Addr{}, v4s...), v6), nil
 	}
 
-	cands, err := ap.candidates(context.Background())
+	cands, err := ap.candidates(context.Background(), "tcp")
 	if err != nil {
 		t.Fatalf("candidates: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestAddrPlanPrefersIPv4HeadStart(t *testing.T) {
 	ap.lookup = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{v6, v4}, nil
 	}
-	cands, err := ap.candidates(context.Background())
+	cands, err := ap.candidates(context.Background(), "tcp")
 	if err != nil {
 		t.Fatalf("candidates: %v", err)
 	}

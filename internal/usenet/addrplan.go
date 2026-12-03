@@ -69,7 +69,7 @@ func newAddrPlan(host string, port int, tls bool) *addrPlan {
 	}
 }
 
-func (ap *addrPlan) candidates(ctx context.Context) ([]netip.Addr, error) {
+func (ap *addrPlan) candidates(ctx context.Context, network string) ([]netip.Addr, error) {
 	now := ap.now()
 	ap.mu.Lock()
 	stale := len(ap.addrs) == 0 || now.Sub(ap.resolvedAt) >= addrRefreshTTL
@@ -119,19 +119,33 @@ func (ap *addrPlan) candidates(ctx context.Context) ([]netip.Addr, error) {
 	if len(ap.addrs) == 0 {
 		return nil, &net.DNSError{Err: "no addresses found", Name: ap.host, IsNotFound: true}
 	}
-	v4OK := now.After(ap.v4DeadUntil)
-	v6OK := now.After(ap.v6DeadUntil)
 	var out []netip.Addr
-	for _, ip := range ap.addrs {
-		if (ip.Is4() && v4OK) || (ip.Is6() && v6OK) {
-			out = append(out, ip)
+	if network == "tcp4" || network == "tcp6" {
+		// An explicit family can retry after the mixed race marked it dead.
+		// Select from all DNS records before capping the untried addresses.
+		wantV4 := network == "tcp4"
+		for _, ip := range ap.addrs {
+			if ip.Is4() == wantV4 && (!wantV4 || !wasTriedIPv4(ctx, ip)) {
+				out = append(out, ip)
+			}
 		}
-	}
-	if len(out) == 0 {
-		// Both families marked dead: clear family blacklists and try all.
-		ap.v4DeadUntil = time.Time{}
-		ap.v6DeadUntil = time.Time{}
-		out = slices.Clone(ap.addrs)
+		if len(out) == 0 {
+			return nil, &net.DNSError{Err: "no suitable address found", Name: ap.host, IsNotFound: true}
+		}
+	} else {
+		v4OK := now.After(ap.v4DeadUntil)
+		v6OK := now.After(ap.v6DeadUntil)
+		for _, ip := range ap.addrs {
+			if (ip.Is4() && v4OK) || (ip.Is6() && v6OK) {
+				out = append(out, ip)
+			}
+		}
+		if len(out) == 0 {
+			// Both families marked dead: clear family blacklists and try all.
+			ap.v4DeadUntil = time.Time{}
+			ap.v6DeadUntil = time.Time{}
+			out = slices.Clone(ap.addrs)
+		}
 	}
 	pref := ap.preferred
 	rates := ap.rates
@@ -194,19 +208,9 @@ func selectRaceCandidates(out []netip.Addr, limit int) []netip.Addr {
 // dials directly; with multiple candidates, it races up to 6 in parallel,
 // returning the first TCP connection to complete and cancelling the losers.
 func (ap *addrPlan) dialContext(ctx context.Context, network, _ string) (net.Conn, error) {
-	cands, err := ap.candidates(ctx)
+	cands, err := ap.candidates(ctx, network)
 	if err != nil {
 		return nil, err
-	}
-	if network == "tcp4" || network == "tcp6" {
-		wantV4 := network == "tcp4"
-		cands = ap.filterFamily(cands, wantV4)
-		if wantV4 {
-			cands = slices.DeleteFunc(cands, func(ip netip.Addr) bool { return wasTriedIPv4(ctx, ip) })
-		}
-		if len(cands) == 0 {
-			return nil, &net.DNSError{Err: "no suitable address found", Name: ap.host, IsNotFound: true}
-		}
 	}
 	portStr := strconv.Itoa(ap.port)
 	if len(cands) == 1 {
@@ -224,29 +228,6 @@ func (ap *addrPlan) dialContext(ctx context.Context, network, _ string) (net.Con
 func (ap *addrPlan) dialAddr(ctx context.Context, network string, ip netip.Addr, portStr string) (net.Conn, error) {
 	noteTriedIPv4(ctx, ip)
 	return ap.dial(ctx, network, net.JoinHostPort(ip.String(), portStr))
-}
-
-func (ap *addrPlan) filterFamily(cands []netip.Addr, wantV4 bool) []netip.Addr {
-	var filtered []netip.Addr
-	for _, ip := range cands {
-		if ip.Is4() == wantV4 {
-			filtered = append(filtered, ip)
-		}
-	}
-	if len(filtered) > 0 {
-		return filtered
-	}
-	ap.mu.Lock()
-	defer ap.mu.Unlock()
-	for _, ip := range ap.addrs {
-		if ip.Is4() == wantV4 {
-			filtered = append(filtered, ip)
-			if len(filtered) >= addrMaxRaceCandidates {
-				break
-			}
-		}
-	}
-	return filtered
 }
 
 func (ap *addrPlan) race(ctx context.Context, network string, cands []netip.Addr, portStr string) (net.Conn, error) {
