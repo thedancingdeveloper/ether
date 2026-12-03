@@ -7,6 +7,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/extend"
+	"github.com/braedonsaunders/ether/internal/libraries"
 	"github.com/braedonsaunders/ether/internal/tvdb"
 )
 
@@ -44,8 +45,8 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 	config := c.app.cfg.Read()
 	cfg := config.Catalog
 	out := []catalogueSource{
-		{ID: "tmdb-movies", Name: "TMDB Movies", Owner: "Built in", Group: "builtin", MediaTypes: []string{"movie"}, Enabled: !cfg.TMDBDisabled, Health: "ok", Libraries: []catalogueLibrary{}},
-		{ID: "tmdb-tv", Name: "TMDB TV shows", Owner: "Built in", Group: "builtin", MediaTypes: []string{"show"}, Enabled: !cfg.TMDBDisabled, Health: "ok", Libraries: []catalogueLibrary{}},
+		{ID: libraries.TMDBMoviesSource, Name: "TMDB Movies", Owner: "Built in", Group: "builtin", MediaTypes: []string{"movie"}, Enabled: !cfg.TMDBDisabled, Health: "ok", Libraries: []catalogueLibrary{}},
+		{ID: libraries.TMDBShowsSource, Name: "TMDB TV shows", Owner: "Built in", Group: "builtin", MediaTypes: []string{"show"}, Enabled: !cfg.TMDBDisabled, Health: "ok", Libraries: []catalogueLibrary{}},
 		{ID: "manual", Name: "Manual titles", Owner: "Built in", Group: "builtin", MediaTypes: []string{"movie"}, Enabled: true, Health: "ok", Libraries: []catalogueLibrary{}},
 		{ID: "tvdb", Name: "TheTVDB", Owner: "TheTVDB", Group: "builtin", MediaTypes: []string{"show"}, Enabled: tvdb.ResolveKey(cfg.TVDBKey) != "", Health: "unknown", Libraries: []catalogueLibrary{}},
 	}
@@ -62,16 +63,34 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 			out[1].ItemCount = &stats.BrowsableShows
 		}
 	}
+	picker := r.URL.Query().Get("picker") == "true"
 	var libs []core.Library
 	if c.app.libraries != nil {
 		var err error
+		if picker {
+			// A deleted default is selectable through the ordinary TMDB row.
+			// Keep its source ID so a plain create restores the original library.
+			for i, builtin := range []struct {
+				mediaType core.MediaType
+				name      string
+			}{{core.TypeMovie, "Movies"}, {core.TypeShow, "TV Shows"}} {
+				_, deleted, err := c.app.libraries.DeletedBuiltin(r.Context(), builtin.mediaType)
+				if err != nil {
+					libError(w, http.StatusInternalServerError, "Could not list libraries")
+					return
+				}
+				if deleted {
+					out[i].Name = builtin.name
+				}
+			}
+		}
 		libs, err = c.app.libraries.List(r.Context())
 		if err != nil {
 			libError(w, 500, "Could not list libraries")
 			return
 		}
 	}
-	out = append(out, libraryCatalogueSources(libs, r.URL.Query().Get("picker") == "true")...)
+	out = append(out, libraryCatalogueSources(libs, picker)...)
 	if c.app.pluginsRT != nil && c.app.pluginsRT.mgr != nil {
 		includeDisabled := r.URL.Query().Get("includeDisabled") == "true"
 		recs, err := c.app.pluginsRT.mgr.List(r.Context())

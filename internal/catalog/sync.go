@@ -166,13 +166,12 @@ func (c *Catalog) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		// A library added for a type that had none brings the type back:
 		// the next pass is now, and it catches the type up.
-		if d := c.tmdbDemand(); (d.Movies && !seenDemand.Movies) || (d.Shows && !seenDemand.Shows) {
+		d := c.tmdbDemand()
+		if (d.Movies && !seenDemand.Movies) || (d.Shows && !seenDemand.Shows) {
 			full = schedule.New(c.now(), 0)
 			recent = schedule.New(c.now(), 0)
-			seenDemand = d
-		} else {
-			seenDemand = d
 		}
+		seenDemand = d
 		if full.Remaining(c.now()) == 0 {
 			err := c.Sync(ctx)
 			delay := c.refreshInterval()

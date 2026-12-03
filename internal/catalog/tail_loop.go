@@ -58,6 +58,7 @@ func (c *Catalog) RunTail(ctx context.Context) {
 	}
 	c.tail.loadOnce.Do(c.loadNewestTail)
 	for ctx.Err() == nil {
+		built := c.tmdbDemand()
 		if err := c.refreshTail(ctx); err != nil && ctx.Err() == nil {
 			c.log.Warn("catalog: long-tail index", "err", err)
 		}
@@ -68,9 +69,8 @@ func (c *Catalog) RunTail(ctx context.Context) {
 		}
 		// A library added for a type that had none ends the wait: the
 		// index catches up now, not at the next hour.
-		built := demandTypes(c.tmdbDemand())
 		due := schedule.New(c.now(), interval)
-		for due.Remaining(c.now()) > 0 && demandTypes(c.tmdbDemand()) == built {
+		for due.Remaining(c.now()) > 0 && c.tmdbDemand() == built {
 			if !schedule.Wait(ctx, c.now, min(due.Remaining(c.now()), time.Minute)) {
 				return
 			}

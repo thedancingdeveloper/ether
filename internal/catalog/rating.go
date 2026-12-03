@@ -410,7 +410,8 @@ func tvCertifications(cr *tmdb.ContentRatings) []contentrating.Certification {
 // so a type brought back later resumes where its own sweep stopped.
 // It returns how many titles it checked.
 func (c *Catalog) RefreshRatings(ctx context.Context, limit int) (int, error) {
-	if _, ok := c.tmdb().(ratingsTMDB); !ok || !c.TMDBConfigured() || limit <= 0 {
+	src, ok := c.tmdb().(ratingsTMDB)
+	if !ok || !c.TMDBConfigured() || limit <= 0 {
 		return 0, nil
 	}
 	total := 0
@@ -419,7 +420,7 @@ func (c *Catalog) RefreshRatings(ctx context.Context, limit int) (int, error) {
 		if total >= limit || !demand.of(tv) || c.ratingsDone(ctx, tv) {
 			continue
 		}
-		n, err := c.refreshTypeRatings(ctx, tv, limit-total)
+		n, err := c.refreshTypeRatings(ctx, src, tv, limit-total)
 		total += n
 		if err != nil {
 			return total, err
@@ -442,8 +443,7 @@ func (c *Catalog) ratingsPending(ctx context.Context) bool {
 	return !c.ratingsDone(ctx, false) || !c.ratingsDone(ctx, true)
 }
 
-func (c *Catalog) refreshTypeRatings(ctx context.Context, tv bool, limit int) (int, error) {
-	src, _ := c.tmdb().(ratingsTMDB)
+func (c *Catalog) refreshTypeRatings(ctx context.Context, src ratingsTMDB, tv bool, limit int) (int, error) {
 	if err := c.rankRatings(ctx); err != nil {
 		return 0, err
 	}
@@ -457,8 +457,7 @@ func (c *Catalog) refreshTypeRatings(ctx context.Context, tv bool, limit int) (i
 			break
 		}
 	}
-	rows, err := c.db.QueryContext(ctx, `SELECT key,type,tmdb_id FROM catalog_titles
-		WHERE key>? AND type=? AND detail=1 AND tmdb_id>0 AND manual_type=''
+	rows, err := c.db.QueryContext(ctx, `SELECT key,type,tmdb_id FROM catalog_titles`+c.indexedBy("catalog_titles_rating_sweep")+` WHERE key>? AND type=? AND detail=1 AND tmdb_id>0 AND manual_type=''
 		ORDER BY key ASC LIMIT ?`, cursor, demandMediaType(tv), limit)
 	if err != nil {
 		return 0, err

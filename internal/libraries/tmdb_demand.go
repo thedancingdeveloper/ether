@@ -32,18 +32,11 @@ func drawsOnTMDB(lib core.Library) (movies, shows bool) {
 // with no library for a type, that type is not indexed. A read error reports
 // both, so a database fault never stops indexing.
 func (s *Service) TMDBDemand(ctx context.Context) (movies, shows bool) {
-	libs, err := s.cached(ctx)
+	snap, err := s.loadSnapshot(ctx)
 	if err != nil {
 		return true, true
 	}
-	for _, lib := range libs {
-		m, t := drawsOnTMDB(lib)
-		movies, shows = movies || m, shows || t
-		if movies && shows {
-			break
-		}
-	}
-	return movies, shows
+	return snap.tmdbMovies, snap.tmdbShows
 }
 
 // DeletedBuiltin is the id of a deleted built-in Movies or TV Shows library
@@ -71,15 +64,24 @@ func (s *Service) RestoreBuiltin(ctx context.Context, mt core.MediaType) (core.L
 	if !ok {
 		return core.Library{}, ErrInvalid
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE libraries SET deleted=0, updated_at=? WHERE id=? AND deleted=1`, s.now().Unix(), int64(id))
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return core.Library{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	defer tx.Rollback()
+	lib, err := scanLibrary(tx.QueryRowContext(ctx, `UPDATE libraries SET deleted=0, updated_at=? WHERE id=? AND deleted=1 RETURNING `+libraryCols,
+		s.now().Unix(), int64(id)))
+	if errors.Is(err, sql.ErrNoRows) {
 		return core.Library{}, core.ErrNotFound
 	}
+	if err != nil {
+		return core.Library{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return core.Library{}, err
+	}
 	s.gen.Add(1)
-	return s.Get(ctx, id)
+	return lib, nil
 }
 
 func builtinID(mt core.MediaType) (core.LibraryID, bool) {

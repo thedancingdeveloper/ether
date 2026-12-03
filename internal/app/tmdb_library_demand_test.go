@@ -28,9 +28,9 @@ func TestDeletedBuiltinLibraryIsRestoredFromTheSourceList(t *testing.T) {
 		h.ServeHTTP(w, req)
 		return w
 	}
-	sources := func() map[string][]catalogueLibrary {
+	sources := func() map[string]catalogueSource {
 		t.Helper()
-		w := call(http.MethodGet, "/catalogue-sources", "")
+		w := call(http.MethodGet, "/catalogue-sources?picker=true", "")
 		if w.Code != http.StatusOK {
 			t.Fatalf("catalogue sources: %d %s", w.Code, w.Body)
 		}
@@ -40,9 +40,9 @@ func TestDeletedBuiltinLibraryIsRestoredFromTheSourceList(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		out := map[string][]catalogueLibrary{}
+		out := map[string]catalogueSource{}
 		for _, s := range body.Sources {
-			out[s.ID] = s.Libraries
+			out[s.ID] = s
 		}
 		return out
 	}
@@ -56,13 +56,29 @@ func TestDeletedBuiltinLibraryIsRestoredFromTheSourceList(t *testing.T) {
 	if d := a.tmdbLibraryDemand(); d.Movies || !d.Shows {
 		t.Fatalf("demand after deleting Movies = %+v", d)
 	}
+	if w := call(http.MethodDelete, "/2", ""); w.Code != http.StatusNoContent {
+		t.Fatalf("delete built-in TV Shows: %d %s", w.Code, w.Body)
+	}
+	if d := a.tmdbLibraryDemand(); d.Movies || d.Shows {
+		t.Fatalf("demand after deleting both defaults = %+v", d)
+	}
 	src := sources()
-	if libs, ok := src["tmdb-movies"]; !ok || len(libs) != 0 {
-		t.Fatalf("deleted Movies source must be listed with no library: %v %v", libs, ok)
+	for id, name := range map[string]string{"tmdb-movies": "Movies", "tmdb-tv": "TV Shows"} {
+		if row := src[id]; row.Name != name || row.Group != "builtin" || !row.Enabled || len(row.Libraries) != 0 {
+			t.Fatalf("deleted default should be a selectable source: %+v", row)
+		}
+	}
+	w := call(http.MethodPost, "/", `{"name":"TV Shows","mediaType":"show","sources":["tmdb-tv"]}`)
+	var restoredShow libraryDTO
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &restoredShow) != nil || restoredShow.ID != core.LibraryShows {
+		t.Fatalf("restore TV Shows: %d %s", w.Code, w.Body)
+	}
+	if d := a.tmdbLibraryDemand(); d.Movies || !d.Shows {
+		t.Fatalf("demand after restoring TV Shows = %+v", d)
 	}
 
 	// Narrowed by rules it is a new library, and the built-in stays deleted.
-	w := call(http.MethodPost, "/", `{"name":"Action","mediaType":"movie","sources":["tmdb-movies"],"rules":[{"name":"No JP","mediaType":"movie","match":"all","rules":[{"field":"language","op":"is","value":"ja"}]}]}`)
+	w = call(http.MethodPost, "/", `{"name":"Action","mediaType":"movie","sources":["tmdb-movies"],"rules":[{"name":"No JP","mediaType":"movie","match":"all","rules":[{"field":"language","op":"is","value":"ja"}]}]}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create narrowed: %d %s", w.Code, w.Body)
 	}
@@ -98,7 +114,7 @@ func TestDeletedBuiltinLibraryIsRestoredFromTheSourceList(t *testing.T) {
 	if _, deleted, err := a.libraries.DeletedBuiltin(context.Background(), core.TypeMovie); err != nil || deleted {
 		t.Fatalf("tombstone kept: %t %v", deleted, err)
 	}
-	if libs := sources()["tmdb-movies"]; len(libs) != 1 || libs[0].ID != core.LibraryMovies {
+	if libs := sources()["tmdb-movies"].Libraries; len(libs) != 1 || libs[0].ID != core.LibraryMovies {
 		t.Fatalf("restored library not listed on its source: %v", libs)
 	}
 

@@ -521,7 +521,17 @@ func (c *librariesConsole) handler() http.Handler {
 		}
 		var lib core.Library
 		var err error
-		if restore, ok := c.builtinToRestore(r.Context(), body.Sources, body.Rules, body.CollectionID); ok {
+		var restore core.MediaType
+		if body.CollectionID == 0 && len(body.Rules) == 0 && strings.TrimSpace(body.Name) != "" &&
+			body.CardShape == nil && body.Present == nil && body.Tabs == nil && body.MetadataSource == nil &&
+			(body.VisibilityDefault == "" || body.VisibilityDefault == "show") {
+			restore, err = c.builtinToRestore(r.Context(), body.Sources)
+			if err != nil {
+				libError(w, http.StatusInternalServerError, "Could not check for a deleted library")
+				return
+			}
+		}
+		if restore != "" {
 			// The owner is adding back a built-in Movies or TV Shows
 			// library they deleted: the original returns and its
 			// tombstone is cleared, not a second copy.
@@ -1934,14 +1944,13 @@ func resolveSchemaText(v any, resolve func(string) string) any {
 	}
 }
 
-// builtinToRestore reports the media type of a deleted built-in library that
-// a create request is asking for: the plain TMDB source on its own, with no
-// rules and no collection. A request that narrows the source with rules is a
-// new library of its own.
-func (c *librariesConsole) builtinToRestore(ctx context.Context, sources []string, rules []core.LibraryExclusion, collectionID int64) (core.MediaType, bool) {
-	if collectionID > 0 || len(rules) > 0 || len(sources) != 1 {
-		return "", false
+// builtinToRestore identifies a deleted built-in for a plain, single-source
+// create request. Customized requests follow the regular create path.
+func (c *librariesConsole) builtinToRestore(ctx context.Context, sources []string) (core.MediaType, error) {
+	if len(sources) != 1 {
+		return "", nil
 	}
+
 	var mt core.MediaType
 	switch sources[0] {
 	case libraries.TMDBMoviesSource:
@@ -1949,10 +1958,10 @@ func (c *librariesConsole) builtinToRestore(ctx context.Context, sources []strin
 	case libraries.TMDBShowsSource:
 		mt = core.TypeShow
 	default:
-		return "", false
+		return "", nil
 	}
 	if _, deleted, err := c.app.libraries.DeletedBuiltin(ctx, mt); err != nil || !deleted {
-		return "", false
+		return "", err
 	}
-	return mt, true
+	return mt, nil
 }
