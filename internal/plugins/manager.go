@@ -174,6 +174,8 @@ type Manager struct {
 	feedLogs     sync.Map // feed key -> *faillog.Tracker
 	notifyLocks  sync.Map // plugin id -> *sync.Mutex
 
+	connectionEndpoint func(Record) string
+
 	settingsPrepareOnce sync.Once
 	settingsPrepareErr  error
 	settingsQuarantine  sync.Map // plugin ID -> settingsRetryState
@@ -1313,6 +1315,13 @@ type SidecarState func(Record) (needsSidecar, connected bool)
 func (m *Manager) SetSidecarState(f SidecarState) {
 	m.mu.Lock()
 	m.sidecarState = f
+	m.mu.Unlock()
+}
+
+// SetConnectionEndpoint installs the remote runtime's display origin lookup.
+func (m *Manager) SetConnectionEndpoint(f func(Record) string) {
+	m.mu.Lock()
+	m.connectionEndpoint = f
 	m.mu.Unlock()
 }
 

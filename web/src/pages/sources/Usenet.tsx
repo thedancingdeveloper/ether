@@ -1,3 +1,4 @@
+import { SourceConnection } from "../../components/ProxyRules";
 import {
   providerSpeedMetric,
   ProviderSpeedButton,
@@ -760,6 +761,12 @@ export function UsenetProviders({
                 title={name}
                 description={draft.host ? `${draft.host}:${draft.port}` : t("No host")}
               />
+              {savedProvider?.host && (
+                <SourceConnection
+                  address={`nntp://${savedProvider.host.includes(":") && !savedProvider.host.startsWith("[") ? `[${savedProvider.host}]` : savedProvider.host}:${savedProvider.port}`}
+                  route="usenet"
+                />
+              )}
               <SourceEditorMetrics
                 items={[
                   {

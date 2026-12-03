@@ -598,6 +598,8 @@ func (h *Handler) routes() *route.Mux {
 	api("POST /api/test/introdb", h.handleTestIntroDB)
 	api("POST /api/test/skipdb", h.handleTestSkipDB)
 	api("POST /api/outbound/check", h.handleOutboundCheck)
+	api("GET /api/outbound/connection", h.handleOutboundConnection)
+	api("PUT /api/outbound/rules", h.handleOutboundRule)
 
 	api("GET /api/dashboard", h.handleDashboard)
 	api("GET /api/system/load", h.handleSystemLoad)

@@ -26,11 +26,12 @@ type Capabilities struct {
 // Blurb is an English source string; the console translates the blurbs
 // it knows and shows this text for kinds it does not.
 type KindInfo struct {
-	Kind         string       `json:"kind"`
-	Label        string       `json:"label"`
-	TokenURL     string       `json:"tokenUrl,omitempty"`
-	Blurb        string       `json:"blurb,omitempty"`
-	Capabilities Capabilities `json:"capabilities"`
+	Kind           string       `json:"kind"`
+	Label          string       `json:"label"`
+	DefaultBaseURL string       `json:"defaultBaseUrl,omitempty"`
+	TokenURL       string       `json:"tokenUrl,omitempty"`
+	Blurb          string       `json:"blurb,omitempty"`
+	Capabilities   Capabilities `json:"capabilities"`
 	// NeedsBaseURL: the kind runs against an operator-chosen endpoint,
 	// so DebridProvider.BaseURL is shown in the console and required
 	// before the provider can be constructed.
@@ -108,42 +109,48 @@ func simpleFactory(build func(key string, opts ProviderOptions) Provider) func(c
 
 func init() {
 	RegisterKind(KindInfo{
-		Kind: config.DebridRealDebrid, Label: "Real-Debrid",
+		DefaultBaseURL: realDebridBase,
+		Kind:           config.DebridRealDebrid, Label: "Real-Debrid",
 		TokenURL:     "https://real-debrid.com/apitoken",
 		Blurb:        "Stream torrents Real-Debrid already has.",
 		Capabilities: Capabilities{TorrentList: true},
 		factory:      simpleFactory(func(key string, opts ProviderOptions) Provider { return newRealDebrid(key, opts) }),
 	})
 	RegisterKind(KindInfo{
-		Kind: config.DebridTorBox, Label: "TorBox",
+		DefaultBaseURL: torBoxBase,
+		Kind:           config.DebridTorBox, Label: "TorBox",
 		TokenURL:     "https://torbox.app/settings",
 		Blurb:        "Stream torrents TorBox already has.",
 		Capabilities: Capabilities{BulkCacheCheck: true, TorrentList: true},
 		factory:      simpleFactory(func(key string, opts ProviderOptions) Provider { return newTorBox(key, opts) }),
 	})
 	RegisterKind(KindInfo{
-		Kind: config.DebridAllDebrid, Label: "AllDebrid",
+		DefaultBaseURL: allDebridBase,
+		Kind:           config.DebridAllDebrid, Label: "AllDebrid",
 		TokenURL:     "https://alldebrid.com/apikeys",
 		Blurb:        "Stream torrents AllDebrid already has.",
 		Capabilities: Capabilities{TorrentList: true},
 		factory:      simpleFactory(func(key string, opts ProviderOptions) Provider { return newAllDebrid(key, opts) }),
 	})
 	RegisterKind(KindInfo{
-		Kind: config.DebridPremiumize, Label: "Premiumize",
+		DefaultBaseURL: premiumizeBase,
+		Kind:           config.DebridPremiumize, Label: "Premiumize",
 		TokenURL:     "https://www.premiumize.me/account",
 		Blurb:        "Stream torrents Premiumize already has.",
 		Capabilities: Capabilities{BulkCacheCheck: true},
 		factory:      simpleFactory(func(key string, opts ProviderOptions) Provider { return newPremiumize(key, opts) }),
 	})
 	RegisterKind(KindInfo{
-		Kind: config.DebridDebridLink, Label: "Debrid-Link",
+		DefaultBaseURL: debridLinkBase,
+		Kind:           config.DebridDebridLink, Label: "Debrid-Link",
 		TokenURL:     "https://debrid-link.com/webapp/apikey",
 		Blurb:        "Stream torrents Debrid-Link already has.",
 		Capabilities: Capabilities{TorrentList: true},
 		factory:      simpleFactory(func(key string, opts ProviderOptions) Provider { return newDebridLink(key, opts) }),
 	})
 	RegisterKind(KindInfo{
-		Kind: config.DebridOffcloud, Label: "Offcloud",
+		DefaultBaseURL: offcloudBase,
+		Kind:           config.DebridOffcloud, Label: "Offcloud",
 		TokenURL:     "https://offcloud.com/#/account",
 		Blurb:        "Stream torrents Offcloud already has.",
 		Capabilities: Capabilities{BulkCacheCheck: true, TorrentList: true},

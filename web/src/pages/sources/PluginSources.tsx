@@ -1,3 +1,4 @@
+import { PluginConnections } from "../../components/ProxyRules";
 import { Badge, Button, SettingsSection, toast } from "@braedonsaunders/appkit-ui";
 import { Puzzle } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -355,6 +356,7 @@ export function PluginSourceCards({
               title={t("Plugin ID")}
               control={<span className="font-mono text-xs text-fg-muted">{active.owner}</span>}
             />
+            <PluginConnections pluginId={active.owner} />
             <SettingsRow title={t("Status")} control={<PluginStateBadge plugin={activePlugin} />} />
             {activeAbilities.length > 0 ? (
               <SettingsRow

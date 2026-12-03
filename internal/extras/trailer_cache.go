@@ -567,7 +567,7 @@ func (s *Service) muxExtra(ctx context.Context, r Resolved, output *os.File, lim
 	if err != nil {
 		return err
 	}
-	pAudio, _, _, err := extrasProxyFor(r.AudioURL)
+	pAudio, audioPolicyEnabled, _, err := extrasProxyFor(r.AudioURL)
 	if err != nil {
 		return err
 	}
@@ -586,7 +586,7 @@ func (s *Service) muxExtra(ctx context.Context, r Resolved, output *os.File, lim
 	args = append(args, inputArgs...)
 	args = append(args, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "-fs", fmt.Sprint(softLimit), "-f", "mp4", output.Name())
 	proc := mediaproc.CommandContext(ctx, 90*time.Second, ff, args...)
-	if env := subprocessEnv(nil, nil, policyEnabled, nil, false); env != nil {
+	if env := subprocessEnv(nil, nil, policyEnabled || audioPolicyEnabled, nil, false); env != nil {
 		proc.Env = env
 	}
 	serr := &cappedBuffer{max: maxResolverStderr}

@@ -129,3 +129,37 @@ func TestOutboundProxyURLStripsUserinfo(t *testing.T) {
 		t.Fatalf("url %s", u)
 	}
 }
+
+func TestOutboundRuleEnvironment(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "rules")
+	if err := os.WriteFile(file, []byte(".example.com=socks5://file-user:file-password@broker:1080\nlocal.test=direct,other.test=https://proxy:443\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(OutboundProxyRulesFileEnv, file)
+	t.Setenv(OutboundProxyRulesEnv, "")
+	locks, err := EnvOutboundLocks()
+	if err != nil || locks["outbound.rules..example.com"] != "socks5://file-user:file-password@broker:1080" ||
+		locks["outbound.rules.local.test"] != "direct" || locks["outbound.rules.other.test"] != "https://proxy:443" {
+		t.Fatalf("file rules not loaded: %v", err)
+	}
+	t.Setenv(OutboundProxyRulesEnv, "EXAMPLE.COM.=direct")
+	locks, err = EnvOutboundLocks()
+	if err != nil || len(locks) != 1 || locks["outbound.rules.example.com"] != "direct" {
+		t.Fatalf("direct environment rules did not supersede file: %v", err)
+	}
+
+	for _, entry := range []string{
+		"example.com=http://secret-user:secret-password@bad",
+		"http://secret-user:secret-password@bad",
+		"*.example.com=http://secret-user:secret-password@broker:8888",
+		"example.com=http://secret-user:secret-password@broker:8888/path",
+		"example.com:80=direct",
+		"example.com=direct,EXAMPLE.COM=direct",
+	} {
+		t.Setenv(OutboundProxyRulesEnv, entry)
+		if err := ValidateOperatorPolicy(); err == nil || strings.Contains(err.Error(), "secret-") ||
+			!strings.Contains(err.Error(), OutboundProxyRulesEnv+" entry ") {
+			t.Fatalf("invalid entry error = %v", err)
+		}
+	}
+}

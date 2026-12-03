@@ -1664,6 +1664,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
       kinds: [
         {
           kind: "realdebrid",
+          defaultBaseUrl: "https://api.real-debrid.com",
           label: "Real-Debrid",
           tokenUrl: "https://real-debrid.com/apitoken",
           blurb: "Stream torrents Real-Debrid already has.",
@@ -1672,6 +1673,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
         },
         {
           kind: "torbox",
+          defaultBaseUrl: "https://api.torbox.app",
           label: "TorBox",
           tokenUrl: "https://torbox.app/settings",
           blurb: "Stream torrents TorBox already has.",
@@ -1680,6 +1682,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
         },
         {
           kind: "alldebrid",
+          defaultBaseUrl: "https://api.alldebrid.com",
           label: "AllDebrid",
           tokenUrl: "https://alldebrid.com/apikeys",
           blurb: "Stream torrents AllDebrid already has.",
@@ -1688,6 +1691,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
         },
         {
           kind: "premiumize",
+          defaultBaseUrl: "https://www.premiumize.me",
           label: "Premiumize",
           tokenUrl: "https://www.premiumize.me/account",
           blurb: "Stream torrents Premiumize already has.",
@@ -1696,6 +1700,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
         },
         {
           kind: "debridlink",
+          defaultBaseUrl: "https://debrid-link.com",
           label: "Debrid-Link",
           tokenUrl: "https://debrid-link.com/webapp/apikey",
           blurb: "Stream torrents Debrid-Link already has.",
@@ -1704,6 +1709,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
         },
         {
           kind: "offcloud",
+          defaultBaseUrl: "https://offcloud.com",
           label: "Offcloud",
           tokenUrl: "https://offcloud.com/#/account",
           blurb: "Stream torrents Offcloud already has.",
@@ -5079,6 +5085,103 @@ export function createFakeServer(opts: FakeOptions = {}) {
       }
       case "GET /system/load":
         return json(mockSystemLoad(Date.now()));
+      case "GET /outbound/connection": {
+        const outbound = state.config.outbound;
+        const host = q.get("host") ?? "";
+        const route = q.get("route") ?? "";
+        const rule =
+          outbound?.rules?.find((r) => r.host === host) ??
+          outbound?.rules
+            ?.filter(
+              (r) => r.host.startsWith(".") && (host === r.host.slice(1) || host.endsWith(r.host)),
+            )
+            .sort((a, b) => b.host.length - a.host.length)[0];
+        const cap = ["plugins", "remotePlugin", "remoteStremio"].includes(route)
+          ? "stremio"
+          : route;
+        const selected =
+          rule?.proxy ??
+          (outbound?.enabled && outbound[cap as keyof typeof outbound] ? outbound.url : "");
+        return json({
+          proxy: selected === "direct" ? "" : selected.replace(/(:\/\/)[^/]*@/, "$1"),
+          rule: rule?.host ?? "",
+          locked: state.boot.environmentLocks?.[`outbound.rules.${rule?.host ?? host}`] ?? "",
+          unavailable: false,
+        });
+      }
+      case "PUT /outbound/rules": {
+        const edit = body as import("../lib/types").ProxyRuleEdit;
+        const outbound = (state.config.outbound ??= {
+          enabled: false,
+          url: "",
+          indexers: true,
+          stremio: true,
+          liveTV: true,
+          debrid: true,
+          usenet: true,
+          metadata: false,
+        });
+        const current = outbound.rules ?? [];
+        const host = edit.host.trim().toLowerCase().replace(/\.$/, "");
+        const valid = (field: string, message: string) =>
+          json(
+            {
+              error: {
+                code: "validation",
+                message: "configuration is invalid",
+                fields: [{ field, message }],
+              },
+            },
+            400,
+          );
+        if (
+          !/^\.?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/.test(
+            host,
+          ) &&
+          !(/^[0-9a-f:]+$/.test(host) && host.includes(":"))
+        ) {
+          return valid("host", "enter a hostname or a domain starting with a dot");
+        }
+        for (const pattern of [host, edit.previousHost]) {
+          const path = `outbound.rules.${pattern}`;
+          if (state.boot.locked?.includes(path)) return valid(path, "set by environment");
+        }
+        if (!edit.remove && edit.previousHost !== host && current.some((r) => r.host === host)) {
+          return valid("host", "a rule already exists for this host");
+        }
+        const proxy =
+          (edit.fromRule
+            ? current.find((r) => r.host === edit.fromRule)?.proxy
+            : edit.fromRoute
+              ? outbound.url
+              : edit.proxy
+          )?.trim() ?? "";
+        if (!edit.remove && proxy !== "direct") {
+          try {
+            const url = new URL(proxy);
+            if (
+              !["http:", "https:", "socks5:"].includes(url.protocol) ||
+              !/^.*:\d+\/?$/.test(proxy) ||
+              !url.hostname ||
+              (url.pathname && url.pathname !== "/") ||
+              url.search ||
+              url.hash
+            )
+              throw new Error();
+          } catch {
+            return valid(
+              "proxy",
+              "enter direct or an http://, https://, or socks5:// proxy with a host and port",
+            );
+          }
+        }
+        outbound.rules = current.filter(
+          (rule) => rule.host !== host && rule.host !== edit.previousHost,
+        );
+        if (!edit.remove)
+          outbound.rules.push({ host, proxy: proxy.replace(/(:\/\/)[^/]*@/, "$1xxxxx:xxxxx@") });
+        return json({ config: state.config });
+      }
       case "POST /outbound/check": {
         const posted = body as {
           enabled?: boolean;

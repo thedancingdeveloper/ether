@@ -357,6 +357,7 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 	factory := &remote.Factory{Tunnel: tunnel, TrustedLAN: remote.GrantsLAN(mgr.GrantsOf), LocalHosts: remote.GrantsLocalHosts(mgr.GrantsOf), CheckHost: mgr.CheckIndexerNetwork, Logger: log}
 	mgr.RegisterRuntime("remote", factory.RuntimeFactory())
 	mgr.SetSidecarState(factory.SidecarState)
+	mgr.SetConnectionEndpoint(factory.ConnectionEndpoint)
 	// A sidecar that (re)connects is checked at once, so the console does
 	// not keep showing the failures recorded while it was away.
 	tunnel.SetOnConnect(func(pluginID string) {

@@ -45,7 +45,9 @@ type Outbound struct {
 	Extras bool `json:"extras"`
 	// Bypass are extra hostnames that stay on the normal route.
 	// Loopback and literal private addresses always do.
-	Bypass []string `json:"bypass,omitempty"`
+	Bypass      []string       `json:"bypass,omitempty"`
+	Rules       []OutboundRule `json:"rules,omitempty"`
+	lockedRules []string
 }
 
 const (
@@ -125,10 +127,26 @@ func EnvOutboundLocks() (map[string]any, error) {
 			locks["outbound."+field] = selected[route]
 		}
 	}
+	rules, err := outboundEnvRules()
+	if err != nil {
+		return nil, err
+	}
+	for _, rule := range rules {
+		if locks == nil {
+			locks = map[string]any{}
+		}
+		locks[OutboundRuleLockPrefix+rule.Host] = rule.Proxy
+	}
 	return locks, nil
 }
 
 func outboundEnvSource(path string) string {
+	if strings.HasPrefix(path, OutboundRuleLockPrefix) {
+		if strings.TrimSpace(os.Getenv(OutboundProxyRulesEnv)) != "" {
+			return OutboundProxyRulesEnv
+		}
+		return OutboundProxyRulesFileEnv
+	}
 	switch path {
 	case "outbound.enabled", "outbound.preset", "outbound.url", "outbound.username", "outbound.password":
 		if strings.TrimSpace(os.Getenv(OutboundProxyEnv)) != "" {
@@ -212,7 +230,7 @@ func (o Outbound) Problems() []OutboundProblem {
 			break
 		}
 	}
-	return out
+	return append(out, outboundRuleProblems(o.Rules)...)
 }
 
 // ProxyURL is the proxy Ether dials, with username and password attached

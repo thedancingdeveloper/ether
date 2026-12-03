@@ -128,6 +128,23 @@ func loadOperatorPolicy(dataDir string) (operatorpolicy.Policy, []settingLock, e
 
 func compileSettingLock(path string, raw json.RawMessage) (settingLock, error) {
 	lock := settingLock{path: path}
+	if host, ok := strings.CutPrefix(path, OutboundRuleLockPrefix); ok {
+		var proxy string
+		rule := OutboundRule{Host: host}
+		if host != OutboundHost(host) || json.Unmarshal(raw, &proxy) != nil || proxy == "" {
+			return lock, fmt.Errorf("invalid outbound proxy rule")
+		}
+		rule.Proxy = proxy
+		if len(outboundRuleProblems([]OutboundRule{rule})) != 0 {
+			return lock, fmt.Errorf("invalid outbound proxy rule")
+		}
+		lock.value = proxy
+		lock.get = func(c Config) any { return c.Outbound.Rule(host).Proxy }
+		lock.set = func(c *Config, value any) {
+			c.Outbound.SetRule(OutboundRule{Host: host, Proxy: value.(string)})
+		}
+		return lock, nil
+	}
 	parts := strings.Split(path, ".")
 	if len(parts) == 3 && parts[0] == "frontends" && parts[1] != "" && parts[2] == "enabled" {
 		id := parts[1]
@@ -277,6 +294,9 @@ func (s *Store) effectiveConfig(raw Config) Config {
 	effective.Indexers = overlaySourceRows(effective.Indexers, s.sources.Indexers, indexerSourceID)
 	for _, lock := range s.settingLocks {
 		lock.set(&effective, lock.value)
+		if host, ok := strings.CutPrefix(lock.path, OutboundRuleLockPrefix); ok {
+			effective.Outbound.lockedRules = append(effective.Outbound.lockedRules, host)
+		}
 		if lock.path == "llm.enabled" {
 			effective.LLM.lockedOff = !lock.value.(bool)
 		}

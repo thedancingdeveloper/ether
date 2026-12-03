@@ -1,5 +1,5 @@
 // Package egress routes Ether's outbound dials. One optional, node-local
-// proxy is off by default. While it is off, clients follow the process
+// route proxy is off by default. Host rules can override a route. While it is off, clients follow the process
 // environment the way they did before the setting existed, while still
 // honoring outbound.bypass in addition to standard environment proxy rules. While it is on,
 // source traffic uses that proxy and does not fall back to a direct route,
@@ -73,6 +73,7 @@ type Policy struct {
 	Extras   bool
 	PlexTV   bool
 	Bypass   []string
+	rules    []hostRule
 }
 
 var current atomic.Pointer[Policy]
@@ -130,6 +131,10 @@ func PolicyFrom(o config.Outbound) Policy {
 		PlexTV:   o.PlexTV,
 		Bypass:   append([]string(nil), o.Bypass...),
 	}
+	for _, rule := range o.Rules {
+		proxy, err := rule.ProxyURL()
+		p.rules = append(p.rules, hostRule{config.OutboundHost(rule.Host), proxy, err, o.RuleLocked(rule.Host)})
+	}
 	if !o.Enabled {
 		return p
 	}
@@ -163,18 +168,29 @@ func ProxyURL(cap Capability, targetURL string) (*url.URL, error) {
 
 // ProxyURL resolves the outbound proxy for cap and targetURL against p.
 func (p Policy) ProxyURL(cap Capability, targetURL string) (*url.URL, error) {
-	if !p.Enabled || !p.routes(cap) {
-		return nil, nil
-	}
-	if targetURL != "" {
-		if u, err := url.Parse(targetURL); err == nil && (bypass(u.Hostname(), p.Bypass) || envNoProxyMatches(u)) {
-			return nil, nil
+	proxy, _, err := p.ToolProxy(cap, targetURL)
+	return proxy, err
+}
+
+// ToolProxy also reports whether a subprocess must replace its ambient proxy
+// settings. A direct host rule suppresses those settings for its invocation.
+func (p Policy) ToolProxy(cap Capability, targetURL string) (*url.URL, bool, error) {
+	target, _ := url.Parse(targetURL)
+	if targetURL != "" && target != nil {
+		if proxy, rule, err := p.selectRule(target.Hostname()); rule != "" {
+			return cloneURL(proxy), true, err
 		}
 	}
-	if p.Proxy == nil || p.Proxy.Hostname() == "" {
-		return nil, ErrNotConfigured
+	if !p.Enabled || !p.routes(cap) {
+		return nil, p.Enabled, nil
 	}
-	return cloneURL(p.Proxy), nil
+	if targetURL != "" && target != nil && (bypass(target.Hostname(), p.Bypass) || envNoProxyMatches(target)) {
+		return nil, true, nil
+	}
+	if p.Proxy == nil || p.Proxy.Hostname() == "" {
+		return nil, true, ErrNotConfigured
+	}
+	return cloneURL(p.Proxy), true, nil
 }
 
 // ScrubProxy replaces proxy URL credentials in s so subprocess stderr or
@@ -262,7 +278,13 @@ func operatorProxy(target *url.URL) (*url.URL, error) {
 
 func (p Policy) selectProxy(req *http.Request, cap Capability) (*url.URL, error) {
 	if req != nil && req.Context().Value(operatorRouteKey{}) == true {
+		if proxy, rule, err := p.matchRule(requestHost(req), true); rule != "" {
+			return proxy, err
+		}
 		return operatorProxy(req.URL)
+	}
+	if proxy, rule, err := p.selectRule(requestHost(req)); rule != "" {
+		return proxy, err
 	}
 	if !p.Enabled {
 		if req == nil || req.URL == nil || bypassListed(req.URL.Hostname(), p.Bypass) {

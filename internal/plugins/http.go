@@ -303,9 +303,10 @@ func (m *Manager) handleIcon(w http.ResponseWriter, r *http.Request) {
 // privacy label and impact.
 type Detail struct {
 	Summary
-	DurableQuota  *blobcache.DurableQuota `json:"durableQuota,omitempty"`
-	Manifest      Manifest                `json:"manifest"`
-	RuntimeLimits *RuntimeLimits          `json:"runtimeLimits,omitempty"`
+	ConnectionEndpoint string                  `json:"connectionEndpoint,omitempty"`
+	DurableQuota       *blobcache.DurableQuota `json:"durableQuota,omitempty"`
+	Manifest           Manifest                `json:"manifest"`
+	RuntimeLimits      *RuntimeLimits          `json:"runtimeLimits,omitempty"`
 	// ListItems is how many titles one sync of each of its lists reads.
 	ListItems   *ListItemsGrant `json:"listItems,omitempty"`
 	Permissions struct {
@@ -435,6 +436,12 @@ func (m *Manager) handleGet(w http.ResponseWriter, r *http.Request) {
 	h = m.liveHealth(rec, h)
 	g, _ := m.store.grants(r.Context(), id)
 	d := Detail{Summary: m.summary(rec, h), Manifest: m.localizedKindLibraries(r.Context(), id, rec.Manifest), RuntimeLimits: m.grantedRuntimeLimits(rec.Manifest), HealthDetail: h}
+	m.mu.Lock()
+	endpoint := m.connectionEndpoint
+	m.mu.Unlock()
+	if endpoint != nil {
+		d.ConnectionEndpoint = endpoint(rec)
+	}
 	d.DurableQuota = m.grantedDurableQuota(rec.Manifest)
 	d.Permissions.Lines, d.Permissions.NeedsViewers, d.Permissions.NeedsFolders = PermissionSheet(rec.Manifest)
 	if rec.Manifest.Ether != nil {

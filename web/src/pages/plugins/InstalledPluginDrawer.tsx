@@ -1,3 +1,4 @@
+import { PluginConnections } from "../../components/ProxyRules";
 import {
   Button,
   Dialog,
@@ -474,6 +475,7 @@ export function InstalledPluginDrawer({
         <ErrorPanel error={loadError} onRetry={() => pluginId && void loadDetail(pluginId)} />
       ) : detail ? (
         <div className="space-y-5">
+          {active === "overview" && <PluginConnections pluginId={detail.id} detail={detail} />}
           {active !== "setup" && detail.pendingOperatorHosts?.length
             ? detail.pendingOperatorHosts.map((host) => (
                 <Banner

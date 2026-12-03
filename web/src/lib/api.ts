@@ -514,6 +514,16 @@ export const api = {
   llmModels: (cfg: EtherConfig["llm"], signal?: AbortSignal) =>
     post<{ models: LLMModel[]; error?: string }>("/llm/models", cfg, signal),
   testTrakt: (cfg: EtherConfig["trakt"]) => post<TestResult>("/test/trakt", cfg),
+  outboundConnection: (
+    target: { host: string; route: string; scheme: string; port: string },
+    signal?: AbortSignal,
+  ) =>
+    apiFetch<{ proxy: string; rule: string; locked: string; unavailable: boolean }>(
+      `/outbound/connection?${new URLSearchParams(target)}`,
+      { signal },
+    ),
+  saveProxyRule: async (edit: import("./types").ProxyRuleEdit) =>
+    (await put<{ config: EtherConfig }>("/outbound/rules", edit)).config,
   checkOutbound: (cfg: EtherConfig["outbound"]) =>
     post<{
       sourceIp?: string;

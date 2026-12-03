@@ -138,9 +138,10 @@ func isSecretMap(parent, k string) bool {
 }
 
 // secretChild covers secrets whose key is only sensitive in context, such as
-// the database connection URL (which embeds a password).
+// the database and per-host outbound proxy URLs that can embed credentials.
 func secretChild(parent, k string) bool {
-	return strings.EqualFold(parent, "database") && strings.EqualFold(k, "url")
+	return (strings.EqualFold(parent, "database") && strings.EqualFold(k, "url")) ||
+		(parent == "rules" && k == "proxy")
 }
 
 // secretIn reports whether member k of object m is a credential. Beyond
@@ -467,6 +468,7 @@ func clone(c Config) Config {
 	_ = json.Unmarshal(b, &out)
 	syncDerived(&out)
 	out.operatorPolicy = c.operatorPolicy
+	out.Outbound.lockedRules = slices.Clone(c.Outbound.lockedRules)
 	if c.sourceFileLocks != nil {
 		locks := *c.sourceFileLocks
 		locks.Usenet = slices.Clone(locks.Usenet)

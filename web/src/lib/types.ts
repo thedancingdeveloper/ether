@@ -245,6 +245,7 @@ export type DebridKind = string;
 
 /** One registered debrid service, as GET /status/debrid reports it. */
 export interface DebridKindInfo {
+  defaultBaseUrl?: string;
   kind: string;
   label: string;
   tokenUrl?: string;
@@ -414,6 +415,20 @@ export interface ConsoleListenerStatus {
   error?: string;
 }
 
+export interface ProxyRule {
+  host: string;
+  proxy: string;
+}
+
+export interface ProxyRuleEdit {
+  host: string;
+  previousHost?: string;
+  proxy?: string;
+  fromRule?: string;
+  fromRoute?: boolean;
+  remove?: boolean;
+}
+
 export interface EtherConfig {
   frontends?: Record<
     string,
@@ -519,6 +534,7 @@ export interface EtherConfig {
     plextv?: boolean;
     extras?: boolean;
     bypass?: string[] | null;
+    rules?: ProxyRule[];
   };
   sharedCache?: EtherConfig["cache"];
   cache: {

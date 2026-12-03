@@ -212,6 +212,24 @@ mounted value is a proxy URL with credentials. The environment-owned address,
 credentials, enable switch, and complete route list are read-only in the
 console; unset the variables to restore the saved owner settings.
 
+## Per-host egress
+
+Set `ETHER_OUTBOUND_PROXY_RULES` to send an add-on through a broker and
+Plex account requests through WARP:
+
+```sh
+ETHER_OUTBOUND_PROXY_RULES=torrentio.strem.fun=http://user:pass@broker:8888,plex.tv=http://warp:8888
+```
+
+Each request uses the most specific matching host rule before the route
+settings. Use `.example.com` for a domain and its subdomains, or
+`example.com=direct` to use the normal connection. Requests without a host
+rule retain the existing route behavior. Use `ETHER_OUTBOUND_PROXY_RULES_FILE`
+for mounted secrets. The file takes the same entries separated by commas
+or newlines. A non-empty environment value takes precedence. The console
+shows environment rules as locked and masks their credentials. Requests
+carrying an operator credential only use operator-supplied rules.
+
 ## Pre-seeded clients
 
 `ETHER_CLIENTS_DIR` defaults to `<data dir>/clients`. For read-only hosting,

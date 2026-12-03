@@ -273,6 +273,8 @@ from support bundles.
 | `ETHER_OUTBOUND_PROXY` | HTTP, HTTPS, or SOCKS5 proxy address for Ether's selective outbound routes. May include credentials; use the file variable for mounted secrets. |
 | `ETHER_OUTBOUND_PROXY_FILE` | Path to a file containing one proxy URL, including optional credentials. A direct `ETHER_OUTBOUND_PROXY` value takes precedence. |
 | `ETHER_OUTBOUND_PROXY_ROUTES` | Comma-separated routes controlled by the operator: `indexers`, `stremio`, `livetv`, `debrid`, `usenet`, `metadata`, `extras`, and `plextv`. Unlisted routes stay direct. |
+| `ETHER_OUTBOUND_PROXY_RULES` | Comma-separated `host=proxyURL` or `host=direct` rules. A leading dot includes the domain and its subdomains. Each proxy URL may contain credentials. |
+| `ETHER_OUTBOUND_PROXY_RULES_FILE` | Path to a mounted file containing the same rules, separated by commas or newlines. A non-empty `ETHER_OUTBOUND_PROXY_RULES` takes precedence. |
 | `ETHER_RELEASE_BLOCKLIST_URLS` | Up to eight Usenet release blocklist URLs separated by commas or newlines. Overrides and locks the console's URL field. |
 | `ETHER_RELEASE_HEALTH_HUB_URL` | Base URL for an optional Usenet release health hub. Overrides and locks the URL field. |
 | `ETHER_RELEASE_HEALTH_DEFAULTS` | Comma-separated release-health switches to enable before the owner sets a preference. Accepts `lookup`, `report`, and `playEvents`. |
@@ -604,6 +606,24 @@ resources, presence, friends/shares and access tokens, and plex.direct
 certificate issuance. It never includes debrid or Usenet traffic, stream
 relays, or requests served by Ether's Plex frontend. **Test connection** shows
 the public address plex.tv account calls use when this route is enabled.
+
+Under **Settings › Outbound internet › Proxy rules**, choose a separate
+connection for a hostname. A host rule overrides the request's route even
+when the route proxy is off. Use an exact hostname or a leading dot
+(`.example.com` matches `example.com` and its subdomains). An exact match wins,
+then the longest matching domain. Use `direct` to bypass the route proxy.
+Unmatched hosts keep their usual connection. HTTP redirects are checked
+again by Ether’s HTTP clients, and private-network protections still apply.
+External tools such as yt-dlp and FFmpeg use the proxy selected for their
+input URL when they manage their own requests.
+
+Rule proxy URLs use `http://`, `https://`, or `socks5://` with an explicit
+port. Percent-encode delimiter characters in credentials, such as a comma
+as `%2C`. A mounted rules file accepts the same format with commas or
+newlines between rules. Rules supplied by the environment are read-only
+in the console. The console masks credentials in both saved and locked
+rules. A source's **Connection** control edits the same hostname rule.
+
 
 ```yaml
 services:

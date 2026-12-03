@@ -36,8 +36,8 @@ func runnerProxyFrom(ctx context.Context) (runnerProxyConfig, bool) {
 // returns egress.ErrNotConfigured so callers fail closed.
 func extrasProxyFor(targetURL string) (*url.URL, bool, []string, error) {
 	p := egress.Current()
-	proxy, err := p.ProxyURL(egress.CapExtras, targetURL)
-	return proxy, p.Enabled, p.Bypass, err
+	proxy, managed, err := p.ToolProxy(egress.CapExtras, targetURL)
+	return proxy, managed, p.Bypass, err
 }
 
 // subprocessEnv constructs a child process environment honoring Ether's

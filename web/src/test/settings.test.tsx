@@ -79,6 +79,41 @@ describe("Settings", () => {
     expect(screen.getByLabelText("Plex account services (plex.tv)")).toBeDisabled();
     expect(screen.getByLabelText("Names that stay on this network")).toBeEnabled();
   });
+  it("validates proxy rules and keeps environment rules masked and read-only", async () => {
+    const { fake } = renderApp("/server", {}, (f) => {
+      f.state.config.outbound = {
+        enabled: false,
+        url: "",
+        indexers: true,
+        stremio: true,
+        liveTV: true,
+        debrid: true,
+        usenet: true,
+        metadata: false,
+        rules: [{ host: "plex.tv", proxy: "http://xxxxx:xxxxx@warp:8888" }],
+      };
+      f.state.boot.locked = ["outbound.rules.plex.tv"];
+      f.state.boot.environmentLocks = { "outbound.rules.plex.tv": "ETHER_OUTBOUND_PROXY_RULES" };
+    });
+    expect(await screen.findByText("Set by the environment", {}, WAIT)).toBeVisible();
+    expect(screen.getByText(/http:\/\/warp:8888/)).toBeVisible();
+    expect(screen.queryByText(/xxxxx/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add rule" }));
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "https://addon.example" } });
+    fireEvent.change(screen.getByLabelText("Proxy URL or direct"), { target: { value: "direct" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
+    expect(
+      await screen.findByText("Enter a hostname or a domain starting with a dot."),
+    ).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: ".addon.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
+    expect(await screen.findByText(".addon.example")).toBeVisible();
+    expect(fake.state.config.outbound?.rules).toContainEqual({
+      host: ".addon.example",
+      proxy: "direct",
+    });
+  });
+
   it("removes How apps connect from General and saves dedicated app ports on the app page", async () => {
     const general = renderApp("/server", {}, (f) => {
       f.state.config.frontends = {

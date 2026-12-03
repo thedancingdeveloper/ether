@@ -3,6 +3,7 @@ package admin
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -98,6 +99,10 @@ func RedactConfig(cfg config.Config) config.Config {
 	}
 	out.LLM = redactLLM(out.LLM)
 	out.Outbound.Password = redact(out.Outbound.Password)
+	out.Outbound.Rules = slices.Clone(cfg.Outbound.Rules)
+	for i, rule := range cfg.Outbound.Rules {
+		out.Outbound.Rules[i] = rule.Masked()
+	}
 	out.Prowlarr.APIKey = redact(out.Prowlarr.APIKey)
 	out.ArrIntegrations = nil // The dedicated integrations API exposes masked connection details.
 	out.ClientIdentity.Rules = redactIdentityRules(cfg.ClientIdentity.Rules)
@@ -336,6 +341,17 @@ func UnredactConfig(next, prev config.Config) (config.Config, []FieldError) {
 	}
 	out.LLM = errs.unredactLLM(next.LLM, prev.LLM)
 	out.Outbound.Password = errs.restore("outbound.password", next.Outbound.Password, prev.Outbound.Password, strings.TrimSpace(next.Outbound.URL) == strings.TrimSpace(prev.Outbound.URL))
+	out.Outbound.Rules = slices.Clone(next.Outbound.Rules)
+	for i, rule := range next.Outbound.Rules {
+		if strings.Contains(rule.Proxy, "://xxxxx:xxxxx@") || rule.Proxy == "xxxxx" {
+			old := prev.Outbound.Rule(rule.Host)
+			if old.Masked().Proxy == rule.Proxy {
+				out.Outbound.Rules[i].Proxy = old.Proxy
+			} else {
+				errs.add(fmt.Sprintf("outbound.rules.%d.proxy", i))
+			}
+		}
+	}
 	out.Prowlarr.APIKey = errs.restore("prowlarr.apiKey", next.Prowlarr.APIKey, prev.Prowlarr.APIKey, sameProwlarrURL(next.Prowlarr.URL, prev.Prowlarr.URL))
 	out.ClientIdentity.Rules = errs.unredactIdentityRules(next.ClientIdentity.Rules, prev.ClientIdentity.Rules)
 	if next.Usenet.Providers != nil {

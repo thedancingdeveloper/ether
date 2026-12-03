@@ -378,7 +378,16 @@ func (h *Handler) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	hasCache, hasPlexServers, hasLLM := false, false, false
+	hasCache, hasPlexServers, hasLLM, hasOutboundRules := false, false, false, false
+	for field, raw := range fields {
+		if strings.EqualFold(field, "outbound") {
+			var section map[string]json.RawMessage
+			_ = json.Unmarshal(raw, &section)
+			for key := range section {
+				hasOutboundRules = hasOutboundRules || strings.EqualFold(key, "rules")
+			}
+		}
+	}
 	for field := range fields {
 		hasCache = hasCache || strings.EqualFold(field, "cache")
 		hasPlexServers = hasPlexServers || strings.EqualFold(field, "plexServers")
@@ -396,6 +405,9 @@ func (h *Handler) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if !present {
 			candidate.Plex.Claimed = prev.Plex.Claimed
+		}
+		if !hasOutboundRules {
+			candidate.Outbound.Rules = prev.Outbound.Rules
 		}
 		candidate, errs := UnredactConfig(candidate, prev)
 		if !hasLLM && prev.LLM.UsingBuiltIn() {

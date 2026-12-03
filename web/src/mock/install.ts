@@ -108,7 +108,11 @@ export function installMockBackend(): void {
     envBuiltInAI: params.get("ai") === "builtin",
   });
   // `?outbound=plextv|locked` previews the selective Plex account route.
-  if (params.get("outbound") === "plextv" || params.get("outbound") === "locked") {
+  if (
+    params.get("outbound") === "plextv" ||
+    params.get("outbound") === "locked" ||
+    params.get("outbound") === "rules"
+  ) {
     fake.state.config.outbound = {
       enabled: true,
       preset: "custom",
@@ -125,6 +129,14 @@ export function installMockBackend(): void {
       plextv: true,
       bypass: [],
     };
+    if (params.get("outbound") === "rules") {
+      fake.state.config.outbound.rules = [
+        { host: "plex.tv", proxy: "http://xxxxx:xxxxx@warp:8888" },
+        { host: "addon.example", proxy: "http://broker:8888" },
+      ];
+      fake.state.boot.locked = ["outbound.rules.plex.tv"];
+      fake.state.boot.environmentLocks = { "outbound.rules.plex.tv": "ETHER_OUTBOUND_PROXY_RULES" };
+    }
     if (params.get("outbound") === "locked") {
       fake.state.boot.locked = [
         "outbound.enabled",

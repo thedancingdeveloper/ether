@@ -32,6 +32,7 @@ admin/admin.go routes GET /api/me/favorite-episode-alert | read
 admin/admin.go routes GET /api/me/favorites-mirror | read
 admin/admin.go routes GET /api/me/identities | read
 admin/admin.go routes GET /api/metadata/sources | read
+admin/admin.go routes GET /api/outbound/connection | read
 admin/admin.go routes GET /api/plex/status | read
 admin/admin.go routes GET /api/poster-folders | read
 admin/admin.go routes GET /api/posters/status | read

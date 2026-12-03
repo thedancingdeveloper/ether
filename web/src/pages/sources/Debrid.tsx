@@ -1,3 +1,4 @@
+import { SourceConnection } from "../../components/ProxyRules";
 import {
   providerSpeedMetric,
   ProviderSpeedButton,
@@ -578,6 +579,16 @@ export function DebridSources({
                     debridKindLabel(kinds, draft.kind)
                   )
                 }
+              />
+              <SourceConnection
+                address={
+                  defaultAddress?.locked
+                    ? defaultAddress.url
+                    : savedProvider?.baseUrl ||
+                      defaultAddress?.url ||
+                      kindInfo(kinds, savedProvider?.kind ?? "")?.defaultBaseUrl
+                }
+                route="debrid"
               />
               <SourceEditorMetrics
                 items={[

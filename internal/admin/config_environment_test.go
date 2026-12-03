@@ -288,3 +288,55 @@ func TestReleaseHealthOperatorDefaultsPreserveOwnerChoices(t *testing.T) {
 		t.Fatalf("unset report should follow the changed default: %+v", effective)
 	}
 }
+
+func TestOutboundRuleEditsAndMasking(t *testing.T) {
+	const envSecret = "http://operator-user:operator-password@warp:8888"
+	const ownerSecret = "socks5://owner-user:owner-password@broker:1080"
+	t.Setenv(config.OutboundProxyRulesEnv, "plex.tv="+envSecret)
+	dir := t.TempDir()
+	store, err := config.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(c *config.Config) error { seededConfig(c); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	h := admin.NewHandler(admin.Deps{Config: store, IsOwnerToken: storedOwner(store)})
+	call := func(method, path, body string, status int) string {
+		t.Helper()
+		rec := serve(h, req(method, "/ether/api"+path, body))
+		if rec.Code != status {
+			t.Fatalf("%s %s = %d %s", method, path, rec.Code, rec.Body)
+		}
+		result := rec.Body.String()
+		for _, secret := range []string{"operator-user", "operator-password", "owner-user", "owner-password"} {
+			if strings.Contains(result, secret) {
+				t.Fatal("response included proxy credentials")
+			}
+		}
+		return result
+	}
+	call(http.MethodPut, "/outbound/rules", `{"host":"plex.tv","remove":true}`, 400)
+	call(http.MethodPut, "/outbound/rules", `{"host":".addon.example","proxy":"`+ownerSecret+`"}`, 200)
+	got := call(http.MethodGet, "/config/outbound", "", 200)
+	if !strings.Contains(got, "http://xxxxx:xxxxx@warp:8888") || !strings.Contains(got, "socks5://xxxxx:xxxxx@broker:1080") {
+		t.Fatal("redacted addresses are missing")
+	}
+	got = call(http.MethodGet, "/outbound/connection?route=liveTV&host=one.addon.example", "", 200)
+	if !strings.Contains(got, `"rule":".addon.example"`) || !strings.Contains(got, `"proxy":"socks5://broker:1080"`) {
+		t.Fatalf("unexpected connection: %s", got)
+	}
+	call(http.MethodPut, "/outbound/rules", `{"host":"one.addon.example","previousHost":"one.addon.example","fromRule":".addon.example"}`, 200)
+	call(http.MethodPut, "/outbound/rules", `{"host":"one.addon.example","proxy":"direct"}`, 400)
+	call(http.MethodPatch, "/config/outbound", `{"liveTV":true}`, 200)
+	t.Setenv(config.OutboundProxyRulesEnv, "")
+	reopened, err := config.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outbound := reopened.Get().Outbound
+	if outbound.Rule("plex.tv").Proxy != "" || outbound.Rule(".addon.example").Proxy != ownerSecret ||
+		outbound.Rule("one.addon.example").Proxy != ownerSecret {
+		t.Fatal("effective rules did not persist and restore correctly")
+	}
+}

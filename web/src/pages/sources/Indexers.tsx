@@ -1,3 +1,4 @@
+import { SourceConnection } from "../../components/ProxyRules";
 import {
   Alert,
   AlertDescription,
@@ -923,6 +924,12 @@ export function IndexerList({
       >
         {draft ? (
           <>
+            {editing && !isNew && (
+              <SourceConnection
+                address={indexers[editing.index]?.url || draftDef?.links[0]}
+                route={stremio ? "stremio" : "indexers"}
+              />
+            )}
             {draftUsage ? <IndexerRequestSummary usage={draftUsage} /> : null}
             {builtin && definitions && !draftDef ? (
               <MissingDefinition id={draft.definition} />
@@ -1140,7 +1147,8 @@ export function IndexerList({
                         <span className="text-danger">{errors.timeoutSeconds}</span>
                       ) : (
                         t("Blank or 0 = automatic (default {seconds}s).", {
-                          seconds: draft.prowlarrImport || draft.id.startsWith("prowlarr-") ? 60 : 30,
+                          seconds:
+                            draft.prowlarrImport || draft.id.startsWith("prowlarr-") ? 60 : 30,
                         })
                       )
                     }

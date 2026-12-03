@@ -1,3 +1,4 @@
+import { PluginConnections, SourceConnection, sourceHost } from "../../components/ProxyRules";
 import { SourceEditorHeader, SourceEditorMetrics } from "../../components/SourceEditorSummary";
 import {
   Badge,
@@ -692,8 +693,35 @@ export function SourceEditor({
     return () => setFooter?.(null);
   }, [setFooter]);
 
+  const addonSource = [source?.kind, source?.playlistUrl].find((value) =>
+    value?.startsWith("plugin:"),
+  );
+  const addonPluginId = addonSource?.slice(7).split("/")[0];
   return (
     <div className="mx-auto max-w-3xl space-y-5 p-3 sm:p-6">
+      {source && (
+        <>
+          {addonPluginId ? (
+            <PluginConnections pluginId={addonPluginId} />
+          ) : (
+            <SourceConnection
+              address={
+                source.auth?.type === "xtream"
+                  ? source.auth.server
+                  : source.playlistUrl?.match(/^https?:/i)
+                    ? source.playlistUrl
+                    : undefined
+              }
+              route="liveTV"
+            />
+          )}
+          {source.guideUrl?.match(/^https?:/i) &&
+            sourceHost(source.guideUrl) !==
+              sourceHost(
+                source.auth?.type === "xtream" ? source.auth.server : source.playlistUrl,
+              ) && <SourceConnection address={source.guideUrl} route="liveTV" />}
+        </>
+      )}
       <SourceEditorHeader
         icon={kind === "guide" ? <CalendarRange size={22} /> : <ListVideo size={22} />}
         tone={kind === "guide" ? "info" : "primary"}

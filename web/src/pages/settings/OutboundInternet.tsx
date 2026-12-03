@@ -14,6 +14,7 @@ import { ErrorPanel } from "../../components/feedback";
 import { ListInput, SecretInput } from "../../components/fields";
 import { MoreOptions } from "../../components/ConfigSection";
 import { SaveBar, useDraft } from "../../components/SaveBar";
+import { ProxyRules } from "../../components/ProxyRules";
 import { SettingsRow } from "../../components/SettingsRow";
 import { t } from "../../i18n";
 import { api, ApiError } from "../../lib/api";
@@ -89,11 +90,14 @@ export function OutboundInternet({ hidden = false }: { hidden?: boolean }) {
   const environment = boot?.environmentLocks ?? {};
   const sources = new Set(
     Object.entries(environment)
-      .filter(([path]) => path.startsWith("outbound."))
+      .filter(([path]) => path.startsWith("outbound.") && !path.startsWith("outbound.rules."))
       .map(([, variable]) => variable),
   );
   const fixed = (field: string) => locked.includes(`outbound.${field}`);
-  const policyLocked = locked.some((path) => path.startsWith("outbound.") && !environment[path]);
+  const policyLocked = locked.some(
+    (path) =>
+      path.startsWith("outbound.") && !path.startsWith("outbound.rules.") && !environment[path],
+  );
   const config = useAsync(() => api.getConfig(), []);
   const saved = useMemo(() => (config.data ? defaults(config.data.outbound) : null), [config.data]);
   const { draft, setDraft, dirty, reset } = useDraft(saved);
@@ -165,7 +169,7 @@ export function OutboundInternet({ hidden = false }: { hidden?: boolean }) {
     <SettingsSection
       title={t("How Ether reaches the internet")}
       description={t(
-        "Use one proxy for selected source traffic and Plex account services. Plex streams, updates and your router stay on your normal connection.",
+        "Choose a proxy for source traffic and Plex account services, or set a connection for an individual host.",
       )}
     >
       {Array.from(sources, (variable) => (
@@ -250,6 +254,12 @@ export function OutboundInternet({ hidden = false }: { hidden?: boolean }) {
         </Button>
         {check ? <CheckResult result={check} /> : null}
       </div>
+      <ProxyRules
+        rules={config.data?.outbound?.rules ?? []}
+        locked={locked}
+        environment={environment}
+        onSaved={config.setData}
+      />
       <MoreOptions
         setting="how-ether-reaches-the-internet"
         label={t("More options: How Ether reaches the internet")}

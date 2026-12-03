@@ -1,3 +1,4 @@
+import { PluginConnections } from "../../components/ProxyRules";
 import {
   Alert,
   AlertDescription,
@@ -247,6 +248,7 @@ export function PluginIndexerDrawer({
               title={t("Type")}
               control={<Badge variant="outline">{pluginSourceTypeLabel(source)}</Badge>}
             />
+            <PluginConnections pluginId={source.plugin} />
             {abilities.length > 0 ? (
               <SettingsRow
                 title={t("Abilities")}
