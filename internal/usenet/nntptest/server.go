@@ -88,6 +88,9 @@ type Fault struct {
 	// that stops sending without closing the connection, unlike Delay,
 	// which stalls before the status line.
 	BodyDelay time.Duration
+	// BodyCut, with BodyDelay, stalls after this many body bytes instead
+	// of after the first body line; negative stalls before the first.
+	BodyCut int
 }
 
 // FaultFunc decides a fault per command. cmd is the upper-case verb
@@ -686,6 +689,9 @@ func (s *Server) command(w *bufio.Writer, r *bufio.Reader, c net.Conn, sess *ses
 					cut = 0
 				} else {
 					cut += 2
+				}
+				if f.BodyCut != 0 {
+					cut = max(0, min(f.BodyCut, len(body)))
 				}
 				w.Write(body[:cut])
 				if w.Flush() != nil || !waitBodyDelay(c, r, s.stop, f.BodyDelay) {

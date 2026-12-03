@@ -92,6 +92,9 @@ type Conn struct {
 	idleSince time.Time
 	uses      int           // requests served (maintained by the pool)
 	lastRTT   time.Duration // command-to-status-line latency of the last command
+	// firstBody is how long the last unpipelined BODY took to start its
+	// body data (0 when not measured).
+	firstBody time.Duration
 	wire      *atomic.Int64 // bytes read off this socket, including TLS framing
 	wireConn  *countingConn
 }

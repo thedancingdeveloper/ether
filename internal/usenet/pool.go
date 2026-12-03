@@ -116,6 +116,10 @@ type pool struct {
 	fetching ewma // whole article
 	liveLat  latencyWindow
 
+	// firstByte is the first body line of an unpipelined BODY: how soon an
+	// article's bytes start to arrive, beside fetching (all of them).
+	firstByte ewma
+
 	// Head-of-line hedges this provider served for another stalled live fetch.
 	hedges      atomic.Int64
 	hedgeWins   atomic.Int64
@@ -1544,8 +1548,9 @@ type ProviderStats struct {
 	Errors     int64 `json:"errors"`
 	Dials      int64 `json:"dials"`
 
-	AvgLatency       time.Duration `json:"avgLatency"`   // command round trip (EWMA)
-	AvgFetchTime     time.Duration `json:"avgFetchTime"` // whole article (EWMA)
+	AvgLatency       time.Duration `json:"avgLatency"`                 // command round trip (EWMA)
+	AvgFetchTime     time.Duration `json:"avgFetchTime"`               // whole article (EWMA)
+	AvgFirstByteTime time.Duration `json:"avgFirstByteTime,omitempty"` // unpipelined BODY until its body data starts (EWMA)
 	TCPDialTime      time.Duration `json:"tcpDialTime"`
 	TLSHandshakeTime time.Duration `json:"tlsHandshakeTime"`
 	GreetingTime     time.Duration `json:"greetingTime"`
@@ -1632,6 +1637,7 @@ func (p *pool) stats() ProviderStats {
 	p.latMu.Lock()
 	st.AvgLatency = time.Duration(p.latency.v)
 	st.AvgFetchTime = time.Duration(p.fetching.v)
+	st.AvgFirstByteTime = time.Duration(p.firstByte.v)
 	st.LiveFetchP50, _ = p.liveLat.median()
 	p.latMu.Unlock()
 	st.Hedges = p.hedges.Load()

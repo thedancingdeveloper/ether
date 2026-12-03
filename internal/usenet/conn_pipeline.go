@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/yenc"
@@ -73,6 +74,7 @@ func (c *Conn) bodyPipelineStarted(ctx context.Context, ids []string, opt *yenc.
 			return
 		}
 		c.bodyStarted = false
+		c.firstBody = 0
 		code, msg, err := c.readStatus()
 		c.lastRTT = time.Since(start)
 		if err != nil {
@@ -95,6 +97,20 @@ func (c *Conn) bodyPipelineStarted(ctx context.Context, ids []string, opt *yenc.
 		c.bodyStarted = true
 		c.inBody = true
 		br := &BodyReader{c: c, end: end}
+		if len(ids) == 1 {
+			// Time to the first body byte, without consuming it; a stall
+			// later in the body belongs to the transfer. Peek takes bufio's
+			// read error, so it fails the body here as the decoder would.
+			if _, err := c.r.Peek(1); err != nil {
+				if err == io.EOF {
+					err = io.ErrUnexpectedEOF
+				}
+				br.finish(err)
+				fail(i, br.ioErr)
+				return
+			}
+			c.firstBody = time.Since(start)
+		}
 		part, derr := decodeBody(br, opt)
 		cerr := br.Close()
 		if br.ioErr != nil {
