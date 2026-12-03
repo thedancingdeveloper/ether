@@ -30,6 +30,7 @@ func TestReplayOpeningSurvivesSessionCleanup(t *testing.T) {
 		first.done[0][n] = true
 	}
 	first.playbackDelivered = true
+	first.replayProbe.origin = &copyOpening{next: time.Second}
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +40,9 @@ func TestReplayOpeningSurvivesSessionCleanup(t *testing.T) {
 
 	req.SessionID = "second-play"
 	replay := startSession(t, m, req)
+	if replay.replayProbe.origin == nil || replay.replayProbe.origin.next != time.Second {
+		t.Fatal("replay lost the verified copy origin")
+	}
 	if replay.mediaGeneration == first.mediaGeneration || len(replay.replaySegments) != 4 {
 		t.Fatal("replay did not attach completed media to a fresh session")
 	}

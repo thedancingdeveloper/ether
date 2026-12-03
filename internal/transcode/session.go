@@ -28,6 +28,7 @@ import (
 // chunks that the session regroups into numbered segments by timestamp.
 type Session struct {
 	replayKey        [32]byte
+	replayProbe      replayOpeningProbe
 	replaySegments   [][]byte
 	vaapiToneLogged  sync.Once
 	archiveInput     bool

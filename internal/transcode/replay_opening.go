@@ -20,6 +20,38 @@ const (
 type replayOpening struct {
 	key      [32]byte
 	segments [][]byte
+	probe    replayOpeningProbe
+}
+
+// Copy-origin and packet observations are properties of the same admitted
+// file and opening position. Reuse only successful observations associated
+// with completed output, even when preparing a fresh mux run.
+type replayProbeKey struct {
+	source     string
+	videoIndex int
+	duration   time.Duration
+}
+
+type replayOpeningProbe struct {
+	key          replayProbeKey
+	origin       *copyOpening
+	packetOffset time.Duration
+	packets      copyPacketSample
+}
+
+func (c *replayOpenings) lookupProbe(key replayProbeKey) replayOpeningProbe {
+	probe := replayOpeningProbe{key: key}
+	if key.source == "" {
+		return probe
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := len(c.entries) - 1; i >= 0; i-- {
+		if entry := c.entries[i].probe; entry.key == key {
+			return entry
+		}
+	}
+	return probe
 }
 
 // A small, process-local cache owns only completed media bytes. A replay
@@ -113,7 +145,7 @@ func (s *Session) saveReplayOpening() {
 		copy(cache.entries, cache.entries[1:])
 		cache.entries = cache.entries[:len(cache.entries)-1]
 	}
-	cache.entries = append(cache.entries, replayOpening{s.replayKey, segments})
+	cache.entries = append(cache.entries, replayOpening{key: s.replayKey, segments: segments, probe: s.replayProbe})
 }
 
 func (s *Session) replayOpeningActiveLocked(t int) bool {

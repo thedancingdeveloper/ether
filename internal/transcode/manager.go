@@ -1263,21 +1263,33 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 		max(rungs[0].peakKbps, HLSCopyPeakKbps(req.Info, segDur)) > req.AdaptiveMaxKbps
 	copyOrigin := !copyOverCap && req.Continuous && req.Info.Duration > 0 && proto == core.ProtocolHLS && d.VideoCopy && v != nil && !req.LiveInput && len(slateData) == 0 && req.Resume == nil && req.FirstSegmentAt == 0 && !enhancementSelected(d)
 	var copyStart copyOpening
+	var replayProbe replayOpeningProbe
+	if req.ReplaySource != "" && v != nil && d.VideoCopy && proto == core.ProtocolHLS &&
+		d.Container == ContainerMPEGTS && offset == 0 && req.FirstSegmentAt == 0 &&
+		req.Resume == nil && req.RecoveryStart == nil && !req.AdaptiveHLS && !req.LiveInput &&
+		!req.ArchiveInput && len(warmAt) == 0 && len(slateData) == 0 {
+		replayProbe = m.replayOpenings.lookupProbe(replayProbeKey{req.ReplaySource, v.Index, req.Info.Duration})
+	}
 	if copyOrigin {
 		scope, err := encoderScopeHeaders(req.InputLease, req.InputURL)
 		if err != nil {
 			return nil, err
 		}
-		sample, err := m.continuousCopyOrigin(ctx, runSpec{Input: req.InputURL, InputHeaders: inputHeaders, InputScopeHeaders: scope, Info: req.Info, Start: offset, AdaptiveHLS: req.AdaptiveHLS})
-		if err != nil {
-			// An inconclusive bounded probe must not prevent playback. Keep the
-			// requested clock and the ordinary demuxer/keyframe seek behavior;
-			// only a proven origin may enable the exact copy-origin seek path.
-			m.log.Debug("copy presentation origin unavailable; using requested start", "session", req.SessionID, "err", err)
-			copyOrigin = false
+		if replayProbe.origin != nil {
+			copyStart = *replayProbe.origin
 		} else {
-			offset = sample.origin
-			copyStart = sample
+			copyStart, err = m.continuousCopyOrigin(ctx, runSpec{Input: req.InputURL, InputHeaders: inputHeaders, InputScopeHeaders: scope, Info: req.Info, Start: offset, AdaptiveHLS: req.AdaptiveHLS})
+			if err != nil {
+				// Keep the requested clock and ordinary keyframe seek
+				// when the bounded probe cannot prove a copy origin.
+				m.log.Debug("copy presentation origin unavailable; using requested start", "session", req.SessionID, "err", err)
+				copyOrigin = false
+			} else if replayProbe.key.source != "" {
+				replayProbe.origin = &copyStart
+			}
+		}
+		if copyOrigin {
+			offset = copyStart.origin
 		}
 	}
 
@@ -1452,7 +1464,12 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 		d.VideoCopy && len(req.Info.Keyframes) == 0 && plan != nil {
 		sample := copySample
 		if !sampledCopy {
-			sample = m.sampleCopyIndex(ctx, req, offset, life)
+			if replayProbe.packetOffset == offset && len(replayProbe.packets.peakPoints) > 0 {
+				sample = replayProbe.packets
+			} else {
+				sample = m.sampleCopyIndex(ctx, req, offset, life)
+				replayProbe.packetOffset, replayProbe.packets = offset, sample
+			}
 		}
 		points := sample.points
 		nominal := time.Duration(adapt.RampSegs) * adapt.RampDur
@@ -1538,6 +1555,7 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 		plan, total, startSeg = nil, 0, 0
 	}
 	s := &Session{
+		replayProbe:             replayProbe,
 		mediaGeneration:         mediaGeneration,
 		archiveInput:            req.ArchiveInput,
 		archiveTrim:             req.ArchiveTrim,
