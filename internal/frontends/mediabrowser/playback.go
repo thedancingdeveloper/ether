@@ -410,6 +410,11 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 	if len(idsQuery) == 1 {
 		sourceID = idsQuery[0]
 	}
+	if sourceID != "" && key.Kind() == frontend.KindExtra {
+		if grant, ok := i.extraGrants.get(sourceID, key); ok && grant.credential == credential {
+			sourceID = wireID
+		}
+	}
 	version := versionFromItem
 	if sourceID != "" && !strings.EqualFold(sourceID, wireID) {
 		sameLiveChannel := false
@@ -454,7 +459,7 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 			resolvedRelease = tag
 		}
 	}
-	if i.extraPlayback(w, r, v, key, playback) {
+	if i.extraPlayback(w, r, v, key, credential, playback) {
 		return
 	}
 	versionRequested := version != "" || detailSource != ""
@@ -1657,7 +1662,7 @@ func (i *instance) streamAlias(w http.ResponseWriter, r *http.Request) {
 		// A stream alias with no credential at all is answered from a
 		// session the viewer just opened from this peer (anonymousStreamKey
 		// is set by the middleware). Anything else stays 401.
-		if _, anonymous := r.Context().Value(anonymousStreamKey{}).(bool); anonymous && i.serveAnonymousStream(w, r, name) {
+		if _, anonymous := r.Context().Value(anonymousStreamKey{}).(bool); anonymous && (i.serveGrantedExtra(w, r, name) || i.serveAnonymousStream(w, r, name)) {
 			return
 		}
 		http.Error(w, "Unauthorized", 401)

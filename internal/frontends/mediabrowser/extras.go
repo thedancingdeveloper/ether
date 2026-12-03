@@ -217,7 +217,7 @@ func (i *instance) authorizedItem(w http.ResponseWriter, r *http.Request) (front
 	return detail, true
 }
 
-func (i *instance) extraPlayback(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, key frontend.RatingKey, playback bool) bool {
+func (i *instance) extraPlayback(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, key frontend.RatingKey, credential string, playback bool) bool {
 	if key.IsPreroll() && i.host.Prerolls != nil {
 		i.prerollPlayback(w, r, key)
 		return true
@@ -242,9 +242,14 @@ func (i *instance) extraPlayback(w http.ResponseWriter, r *http.Request, viewer 
 	}
 	source := sources[0].(map[string]any)
 	if playback {
-		path := staticSourcePath(r, key, "", false)
+		sourceID := i.extraGrants.issue(key, credential, device(r))
+		path := staticSourcePath(r, key, sourceID, false)
+		source["Id"] = sourceID
 		source["Path"] = path
 		source["DirectStreamUrl"] = path
+		if i.protocol == "emby" {
+			source["AddApiKeyToDirectStreamUrl"] = false
+		}
 		source["Protocol"] = "Http"
 	}
 	jsonReply(w, map[string]any{"MediaSources": []any{source}, "PlaySessionId": ""})

@@ -2,6 +2,7 @@ package mediabrowser
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -241,11 +242,19 @@ func TestExtraPlaybackInfoReturnsStreamWithoutPreparingSplitAudioVideo(t *testin
 		if streams.opens != 0 || streams.resolves != 0 {
 			t.Fatalf("%s opened %d and resolved %d extras during PlaybackInfo", tc.name, streams.opens, streams.resolves)
 		}
-		path = "/Videos/" + ids.RatingKeyGUID(core.ExtraKey(4)) + "/stream?Static=true"
-		if !strings.Contains(w.Body.String(), `"DirectStreamUrl":"`+path+`"`) ||
-			!strings.Contains(w.Body.String(), `"Container":"mp4"`) ||
-			!strings.Contains(w.Body.String(), `"SupportsDirectPlay":true`) {
-			t.Fatalf("%s body %s", tc.name, w.Body.String())
+		var reply struct {
+			MediaSources []struct {
+				ID, DirectStreamURL, Container string
+				SupportsDirectPlay             bool
+			}
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || len(reply.MediaSources) != 1 {
+			t.Fatalf("%s body %s, err %v", tc.name, w.Body.String(), err)
+		}
+		source := reply.MediaSources[0]
+		path = "/Videos/" + ids.RatingKeyGUID(core.ExtraKey(4)) + "/stream?Static=true&MediaSourceId=" + source.ID
+		if source.ID == "" || source.DirectStreamURL != path || source.Container != "mp4" || !source.SupportsDirectPlay {
+			t.Fatalf("%s source %+v", tc.name, source)
 		}
 	}
 }

@@ -156,7 +156,9 @@ func requestSplitTrailer(t *testing.T, client *http.Client, ctx context.Context,
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("X-Emby-Token", token)
+	if token != "" {
+		req.Header.Set("X-Emby-Token", token)
+	}
 	if rangeValue != "" {
 		req.Header.Set("Range", rangeValue)
 	}
@@ -201,13 +203,36 @@ func TestMediaBrowserStreamsColdSplitTrailerBeforeUpstreamCompletes(t *testing.T
 			defer cancelInfo()
 			info := requestSplitTrailer(t, server.Client(), infoCtx, http.MethodPost, server.URL+"/Items/"+id+"/PlaybackInfo?IsPlayback=true", "", "viewer-1")
 			var decoded struct {
-				MediaSources []struct{ DirectStreamURL string }
+				MediaSources []struct{ ID, DirectStreamURL string }
 			}
 			if info.StatusCode != 200 || json.NewDecoder(info.Body).Decode(&decoded) != nil || len(decoded.MediaSources) != 1 || f.calls.Load() != 0 {
 				t.Fatalf("PlaybackInfo: status %d sources %+v resolver calls %d", info.StatusCode, decoded, f.calls.Load())
 			}
-			url := server.URL + decoded.MediaSources[0].DirectStreamURL
-			resp := requestSplitTrailer(t, server.Client(), ctx, http.MethodGet, url, "bytes=0-", "viewer-1")
+			source := decoded.MediaSources[0]
+			url := server.URL + source.DirectStreamURL
+			if source.ID == "" || !strings.Contains(url, "MediaSourceId="+source.ID) {
+				t.Fatalf("PlaybackInfo did not bind the media source to the stream: %+v", source)
+			}
+			replayed := requestSplitTrailer(t, server.Client(), infoCtx, http.MethodPost,
+				server.URL+"/Items/"+id+"/PlaybackInfo?IsPlayback=true&MediaSourceId="+source.ID, "", "viewer-1")
+			if replayed.StatusCode != http.StatusOK || f.calls.Load() != 0 {
+				t.Fatalf("PlaybackInfo replay: %d, resolver calls %d", replayed.StatusCode, f.calls.Load())
+			}
+			if tc.name == "jellyfin" {
+				// Android TV builds its own URL from the media source ID.
+				url = server.URL + "/Videos/" + id + "/stream?static=true&mediaSourceId=" + source.ID
+			}
+			wrongItem := strings.Replace(url, id, ids.RatingKeyGUID(core.ExtraKey(777)), 1)
+			if denied := requestSplitTrailer(t, server.Client(), ctx, http.MethodGet, wrongItem, "", ""); denied.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("wrong item accepted the stream grant: %d", denied.StatusCode)
+			}
+			if denied := requestSplitTrailer(t, server.Client(), ctx, http.MethodGet, url, "", "invalid"); denied.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("explicit invalid credential accepted with stream grant: %d", denied.StatusCode)
+			}
+			if strings.Contains(url, "viewer-1") {
+				t.Fatal("stream URL contained an account credential")
+			}
+			resp := requestSplitTrailer(t, server.Client(), ctx, http.MethodGet, url, "bytes=0-", "")
 			if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "video/mp4") {
 				t.Fatalf("live stream status %d headers %v", resp.StatusCode, resp.Header)
 			}
