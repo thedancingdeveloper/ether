@@ -574,10 +574,10 @@ HEAD /extend/registry
   body "{\"error\":{\"code\":\"method_not_allowed\",\"message\":\"use GET\"}}\n"
 GET /indexer-usage
   200 Content-Type="application/json" Cache-Control="no-store"
-  body "{\"today\":\"2026-12-02\",\"weekStart\":\"2026-11-26\",\"monthStart\":\"2026-12-01\",\"indexers\":[]}\n"
+  body "{\"today\":\"<date>\",\"weekStart\":\"<date>\",\"monthStart\":\"<date>\",\"indexers\":[]}\n"
 GET /indexer-usage/
   200 Content-Type="application/json" Cache-Control="no-store"
-  body "{\"today\":\"2026-12-02\",\"weekStart\":\"2026-11-26\",\"monthStart\":\"2026-12-01\",\"indexers\":[]}\n"
+  body "{\"today\":\"<date>\",\"weekStart\":\"<date>\",\"monthStart\":\"<date>\",\"indexers\":[]}\n"
 GET /indexer-usage/x
   404 Content-Type="text/plain; charset=utf-8" Cache-Control="no-store"
   body "404 page not found\n"

@@ -209,6 +209,7 @@ var (
 	adminDispatchTime = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})`)
 	adminDispatchMS   = regexp.MustCompile(`\b1\d{12}\b`)
 	adminDispatchVary = regexp.MustCompile(`"(installedAt|ms)":\d+`)
+	adminDispatchDate = regexp.MustCompile(`"(today|weekStart|monthStart)":"\d{4}-\d{2}-\d{2}"`)
 )
 
 // adminDispatchRecord renders one response: status, the headers that matter
@@ -236,6 +237,7 @@ func adminDispatchRecord(req adminDispatchRequest, w *httptest.ResponseRecorder)
 		body = adminDispatchTime.ReplaceAll(body, []byte("<time>"))
 		body = adminDispatchMS.ReplaceAll(body, []byte("<ms>"))
 		body = adminDispatchVary.ReplaceAll(body, []byte(`"$1":0`))
+		body = adminDispatchDate.ReplaceAll(body, []byte(`"$1":"<date>"`))
 	}
 	sum := sha256.Sum256(body)
 	if len(body) <= 200 {
