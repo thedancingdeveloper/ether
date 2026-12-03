@@ -137,7 +137,7 @@ func run() error {
 	flag.StringVar(&tokenFile, "token-file", "", "path to file containing Plex X-Plex-Token (or use PLEX_TOKEN env)")
 	flag.StringVar(&cfg.Section, "section", "", "Plex library section title or key to sample titles from (default first video section)")
 	flag.StringVar(&ratingKeys, "rating-keys", "", "comma-separated Plex ratingKeys to stream (overrides section discovery)")
-	flag.IntVar(&cfg.DiscoverLimit, "discover-limit", 20, "maximum number of titles sampled during section discovery (paged requests)")
+	flag.IntVar(&cfg.DiscoverLimit, "discover-limit", 20, "maximum number of movie entries examined during section discovery")
 	flag.StringVar(&cfg.Mode, "mode", "auto", "playback mode: auto (directplay with HLS fallback), directplay, or hls")
 	flag.IntVar(&cfg.MaxBitrateKbps, "max-bitrate", 0, "optional maxVideoBitrate in kbps for HLS transcode mode")
 	flag.IntVar(&cfg.Concurrency, "concurrency", 1, "total parallel streams to run")
@@ -319,13 +319,19 @@ func discoverPlayableKeys(ctx context.Context, client *http.Client, cfg benchCon
 				chosenKey, chosenType = d.Key, d.Type
 				break
 			}
-		} else if d.Type == "movie" || d.Type == "show" {
+		} else if d.Type == "movie" {
 			chosenKey, chosenType = d.Key, d.Type
 			break
 		}
 	}
 	if chosenKey == "" {
+		if cfg.Section == "" {
+			return nil, errors.New("no movie section found; supply playable items with -rating-keys")
+		}
 		return nil, fmt.Errorf("section %q not found", cfg.Section)
+	}
+	if chosenType != "movie" {
+		return nil, fmt.Errorf("section %q requires explicit -rating-keys", cfg.Section)
 	}
 
 	limit := cfg.DiscoverLimit
@@ -349,24 +355,12 @@ func discoverPlayableKeys(ctx context.Context, client *http.Client, cfg benchCon
 			"X-Plex-Container-Start": {strconv.Itoa(start)},
 			"X-Plex-Container-Size":  {strconv.Itoa(size)},
 		}
-		if chosenType == "show" {
-			// Page episodes (type=4) at the section level so the server
-			// never loads a whole show's episode list.
-			q.Set("type", "4")
-		}
 		err := plexJSON(ctx, client, cfg, "plexbench-discover", path+"?"+q.Encode(), &p)
 		return p, err
 	}
-	pageSize := func(remaining int) int {
-		if remaining > discoverPageSize {
-			return discoverPageSize
-		}
-		return remaining
-	}
-
 	var keys []string
-	for start := 0; len(keys) < limit; {
-		want := pageSize(limit - len(keys))
+	for start := 0; start < limit; {
+		want := min(discoverPageSize, limit-start)
 		p, err := page("/library/sections/"+chosenKey+"/all", start, want)
 		if err != nil {
 			return nil, err
@@ -375,8 +369,8 @@ func discoverPlayableKeys(ctx context.Context, client *http.Client, cfg benchCon
 		if len(items) == 0 {
 			break
 		}
-		for _, m := range items {
-			if m.RatingKey != "" && len(keys) < limit {
+		for _, m := range items[:min(len(items), want)] {
+			if m.Type == "movie" && m.RatingKey != "" {
 				keys = append(keys, m.RatingKey)
 			}
 		}
@@ -648,6 +642,9 @@ func plexRequest(ctx context.Context, cfg benchConfig, sessID, path string) (*ht
 }
 
 func plexRequestWithProfile(ctx context.Context, cfg benchConfig, sessID, path, profileExtra string) (*http.Request, error) {
+	if !strings.HasPrefix(path, "/") {
+		return nil, errors.New("Plex request path must start with /")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cfg.BaseURL+path, nil)
 	if err != nil {
 		return nil, err

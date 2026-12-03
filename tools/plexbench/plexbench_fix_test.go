@@ -79,6 +79,13 @@ func TestSameOriginDefaultPorts(t *testing.T) {
 	}
 }
 
+func TestPlexRequestRejectsNonPathPartKey(t *testing.T) {
+	cfg := benchConfig{BaseURL: "https://plex.example", Token: "secret"}
+	if _, err := plexRequest(context.Background(), cfg, "s", "@other.example/media"); err == nil {
+		t.Fatal("a malformed part key must not change the request origin")
+	}
+}
+
 func TestVerifyRangeResponse(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -139,10 +146,8 @@ func TestAggregateSeekPercentileUsesIndividualSeeks(t *testing.T) {
 }
 
 func TestDiscoverPlayableKeysIsBoundedAndPaged(t *testing.T) {
-	var maxSize int
-	var requests int
+	var pages [][2]int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
 		switch r.URL.Path {
 		case "/library/sections":
 			_, _ = w.Write([]byte(`{"MediaContainer":{"Directory":[{"key":"1","title":"Movies","type":"movie"}]}}`))
@@ -150,11 +155,13 @@ func TestDiscoverPlayableKeysIsBoundedAndPaged(t *testing.T) {
 			var start, size int
 			fmt.Sscanf(r.URL.Query().Get("X-Plex-Container-Start"), "%d", &start)
 			fmt.Sscanf(r.URL.Query().Get("X-Plex-Container-Size"), "%d", &size)
-			if size > maxSize {
-				maxSize = size
-			}
+			pages = append(pages, [2]int{start, size})
 			var items []string
 			for i := start; i < start+size && i < 1000; i++ {
+				if i < 50 {
+					items = append(items, `{"type":"movie"}`)
+					continue
+				}
 				items = append(items, fmt.Sprintf(`{"ratingKey":"%d","type":"movie"}`, i))
 			}
 			fmt.Fprintf(w, `{"MediaContainer":{"totalSize":1000,"Metadata":[%s]}}`, strings.Join(items, ","))
@@ -164,7 +171,7 @@ func TestDiscoverPlayableKeysIsBoundedAndPaged(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cfg := benchConfig{BaseURL: srv.URL, Token: "t", Timeout: 5 * time.Second, DiscoverLimit: 7}
+	cfg := benchConfig{BaseURL: srv.URL, Token: "t", Timeout: 5 * time.Second, DiscoverLimit: 57}
 	keys, err := discoverPlayableKeys(context.Background(), srv.Client(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -172,31 +179,26 @@ func TestDiscoverPlayableKeysIsBoundedAndPaged(t *testing.T) {
 	if len(keys) != 7 {
 		t.Fatalf("got %d keys, want 7", len(keys))
 	}
-	if maxSize > 7 || requests > 3 {
-		t.Fatalf("unbounded discovery: maxSize=%d requests=%d", maxSize, requests)
+	if len(pages) != 2 || pages[0] != [2]int{0, 50} || pages[1] != [2]int{50, 7} {
+		t.Fatalf("discovery pages (start, size) = %v, want [[0 50] [50 7]]", pages)
 	}
 }
 
-func TestDiscoverTVPagesEpisodesAtSectionLevel(t *testing.T) {
+func TestDiscoverTVRequiresExplicitRatingKeys(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/library/sections":
-			_, _ = w.Write([]byte(`{"MediaContainer":{"Directory":[{"key":"2","title":"TV","type":"show"}]}}`))
-		case r.URL.Path == "/library/sections/2/all" && r.URL.Query().Get("type") == "4" &&
-			r.URL.Query().Get("X-Plex-Container-Size") != "":
-			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"e1","type":"episode"},{"ratingKey":"e2","type":"episode"}]}}`))
-		default:
-			t.Errorf("unexpected request %s (per-show allLeaves must not be used)", r.URL.String())
+		if r.URL.Path != "/library/sections" {
+			t.Errorf("unexpected TV discovery request %s", r.URL.String())
 			http.NotFound(w, r)
+			return
 		}
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Directory":[{"key":"2","title":"TV","type":"show"}]}}`))
 	}))
 	defer srv.Close()
-	cfg := benchConfig{BaseURL: srv.URL, Token: "t", Timeout: 5 * time.Second, DiscoverLimit: 10}
-	keys, err := discoverPlayableKeys(context.Background(), srv.Client(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(keys) != 2 || keys[0] != "e1" || keys[1] != "e2" {
-		t.Fatalf("keys = %v", keys)
+	for _, section := range []string{"TV", ""} {
+		cfg := benchConfig{BaseURL: srv.URL, Section: section, Timeout: 5 * time.Second}
+		keys, err := discoverPlayableKeys(context.Background(), srv.Client(), cfg)
+		if len(keys) != 0 || err == nil || !strings.Contains(err.Error(), "-rating-keys") {
+			t.Fatalf("section %q returned keys %v and error %v, want guidance to use -rating-keys", section, keys, err)
+		}
 	}
 }
