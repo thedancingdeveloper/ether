@@ -40,6 +40,12 @@ func (m *Manager) raceAlternates(ctx context.Context, s *session, tried []string
 func (m *Manager) raceGenerations(ctx context.Context, s *session, tried []string, alternates []core.Release, fallback func(int64) core.MediaInfo, width int, accept func(*generation) error, prefer func(*generation) bool, swap bool) (*generation, []string, error) {
 	var cands []core.Release
 	gate := m.preferenceGate(s, tried)
+	if !swap {
+		// Copy substitution runs after startup has selected a playable
+		// primary. The gate's untried preference only orders source
+		// admission and failover, not this optional delivery improvement.
+		gate.untried = ""
+	}
 	for _, alt := range alternates {
 		if alt.ID != "" && m.ownerPinAllows(s, alt.ID) && !gate.blocks(alt.ID) && !alt.OpensOnDemand() && !slices.Contains(tried, alt.ID) && !m.titleReleaseRejected(ctx, s.ident.key, alt) && releaseMatchesTitle(alt, s.title) {
 			cands = append(cands, alt)
