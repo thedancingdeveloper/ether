@@ -131,7 +131,7 @@ export function installMockBackend(): void {
     };
     if (params.get("outbound") === "rules") {
       fake.state.config.outbound.rules = [
-        { host: "plex.tv", proxy: "http://xxxxx:xxxxx@warp:8888" },
+        { host: "plex.tv", proxy: "http://operator:%00@warp:8888" },
         { host: "addon.example", proxy: "http://broker:8888" },
       ];
       fake.state.boot.locked = ["outbound.rules.plex.tv"];

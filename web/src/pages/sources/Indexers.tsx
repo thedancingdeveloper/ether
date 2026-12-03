@@ -924,12 +924,6 @@ export function IndexerList({
       >
         {draft ? (
           <>
-            {editing && !isNew && (
-              <SourceConnection
-                address={indexers[editing.index]?.url || draftDef?.links[0]}
-                route={stremio ? "stremio" : "indexers"}
-              />
-            )}
             {draftUsage ? <IndexerRequestSummary usage={draftUsage} /> : null}
             {builtin && definitions && !draftDef ? (
               <MissingDefinition id={draft.definition} />
@@ -1054,6 +1048,12 @@ export function IndexerList({
                   />
                 </SettingsRow>
               </SettingsSection>
+            )}
+            {editing && !isNew && (
+              <SourceConnection
+                address={indexers[editing.index]?.url || draftDef?.links[0]}
+                route={stremio ? "stremio" : "indexers"}
+              />
             )}
             <IndexerIdentityRow
               indexer={draft}

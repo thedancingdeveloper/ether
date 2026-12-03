@@ -318,6 +318,7 @@ export function HealthStrip({
  */
 export function RecordDrawer({
   summary,
+  afterFields,
   fileLocked = false,
   enabled,
   onEnabledChange,
@@ -338,6 +339,7 @@ export function RecordDrawer({
   children,
 }: {
   summary?: ReactNode;
+  afterFields?: ReactNode;
   fileLocked?: boolean;
   enabled?: boolean;
   onEnabledChange?: (enabled: boolean) => void;
@@ -415,6 +417,7 @@ export function RecordDrawer({
           ) : null}
           {children}
         </fieldset>
+        {afterFields}
       </div>
     </Drawer>
   );

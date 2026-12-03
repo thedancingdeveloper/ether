@@ -351,34 +351,41 @@ export function PluginSourceCards({
         }
       >
         {active ? (
-          <SettingsSection title={t("Plugin source")}>
-            <SettingsRow
-              title={t("Plugin ID")}
-              control={<span className="font-mono text-xs text-fg-muted">{active.owner}</span>}
-            />
+          <>
+            <SettingsSection title={t("Plugin source")}>
+              <SettingsRow
+                title={t("Plugin ID")}
+                control={<span className="font-mono text-xs text-fg-muted">{active.owner}</span>}
+              />
+              <SettingsRow
+                title={t("Status")}
+                control={<PluginStateBadge plugin={activePlugin} />}
+              />
+              {activeAbilities.length > 0 ? (
+                <SettingsRow
+                  title={t("Abilities")}
+                  control={
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      {activeAbilities.map((ab) => (
+                        <Badge key={ab} variant="outline">
+                          {abilityLabel(ab)}
+                        </Badge>
+                      ))}
+                    </div>
+                  }
+                />
+              ) : null}
+              {activeLimits.length > 0 ? (
+                <SettingsRow
+                  title={t("Declared limits")}
+                  control={
+                    <span className="text-xs text-fg-muted">{activeLimits.join(" · ")}</span>
+                  }
+                />
+              ) : null}
+            </SettingsSection>
             <PluginConnections pluginId={active.owner} />
-            <SettingsRow title={t("Status")} control={<PluginStateBadge plugin={activePlugin} />} />
-            {activeAbilities.length > 0 ? (
-              <SettingsRow
-                title={t("Abilities")}
-                control={
-                  <div className="flex flex-wrap justify-end gap-1.5">
-                    {activeAbilities.map((ab) => (
-                      <Badge key={ab} variant="outline">
-                        {abilityLabel(ab)}
-                      </Badge>
-                    ))}
-                  </div>
-                }
-              />
-            ) : null}
-            {activeLimits.length > 0 ? (
-              <SettingsRow
-                title={t("Declared limits")}
-                control={<span className="text-xs text-fg-muted">{activeLimits.join(" · ")}</span>}
-              />
-            ) : null}
-          </SettingsSection>
+          </>
         ) : null}
       </Drawer>
     </>

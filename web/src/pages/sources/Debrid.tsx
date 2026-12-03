@@ -563,6 +563,21 @@ export function DebridSources({
 
       <RecordDrawer
         fileLocked={fileLocked}
+        afterFields={
+          draft &&
+          !isNew && (
+            <SourceConnection
+              address={
+                defaultAddress?.locked
+                  ? defaultAddress.url
+                  : savedProvider?.baseUrl ||
+                    defaultAddress?.url ||
+                    kindInfo(kinds, savedProvider?.kind ?? "")?.defaultBaseUrl
+              }
+              route="debrid"
+            />
+          )
+        }
         summary={
           draft && !isNew ? (
             <div className="space-y-5">
@@ -579,16 +594,6 @@ export function DebridSources({
                     debridKindLabel(kinds, draft.kind)
                   )
                 }
-              />
-              <SourceConnection
-                address={
-                  defaultAddress?.locked
-                    ? defaultAddress.url
-                    : savedProvider?.baseUrl ||
-                      defaultAddress?.url ||
-                      kindInfo(kinds, savedProvider?.kind ?? "")?.defaultBaseUrl
-                }
-                route="debrid"
               />
               <SourceEditorMetrics
                 items={[

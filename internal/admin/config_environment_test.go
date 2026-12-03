@@ -309,7 +309,7 @@ func TestOutboundRuleEditsAndMasking(t *testing.T) {
 			t.Fatalf("%s %s = %d %s", method, path, rec.Code, rec.Body)
 		}
 		result := rec.Body.String()
-		for _, secret := range []string{"operator-user", "operator-password", "owner-user", "owner-password"} {
+		for _, secret := range []string{"operator-password", "owner-password"} {
 			if strings.Contains(result, secret) {
 				t.Fatal("response included proxy credentials")
 			}
@@ -319,13 +319,15 @@ func TestOutboundRuleEditsAndMasking(t *testing.T) {
 	call(http.MethodPut, "/outbound/rules", `{"host":"plex.tv","remove":true}`, 400)
 	call(http.MethodPut, "/outbound/rules", `{"host":".addon.example","proxy":"`+ownerSecret+`"}`, 200)
 	got := call(http.MethodGet, "/config/outbound", "", 200)
-	if !strings.Contains(got, "http://xxxxx:xxxxx@warp:8888") || !strings.Contains(got, "socks5://xxxxx:xxxxx@broker:1080") {
+	if !strings.Contains(got, "http://operator-user:%00@warp:8888") || !strings.Contains(got, "socks5://owner-user:%00@broker:1080") {
 		t.Fatal("redacted addresses are missing")
 	}
 	got = call(http.MethodGet, "/outbound/connection?route=liveTV&host=one.addon.example", "", 200)
 	if !strings.Contains(got, `"rule":".addon.example"`) || !strings.Contains(got, `"proxy":"socks5://broker:1080"`) {
 		t.Fatalf("unexpected connection: %s", got)
 	}
+	call(http.MethodPut, "/outbound/rules", `{"host":".addon.example","previousHost":".addon.example","proxy":"socks5://owner-user:%00@broker:1080"}`, 200)
+	call(http.MethodPut, "/outbound/rules", `{"host":".addon.example","previousHost":".addon.example","proxy":"socks5://xxxxx:xxxxx@broker:1080"}`, 200)
 	call(http.MethodPut, "/outbound/rules", `{"host":"one.addon.example","previousHost":"one.addon.example","fromRule":".addon.example"}`, 200)
 	call(http.MethodPut, "/outbound/rules", `{"host":"one.addon.example","proxy":"direct"}`, 400)
 	call(http.MethodPatch, "/config/outbound", `{"liveTV":true}`, 200)

@@ -5179,7 +5179,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
           (rule) => rule.host !== host && rule.host !== edit.previousHost,
         );
         if (!edit.remove)
-          outbound.rules.push({ host, proxy: proxy.replace(/(:\/\/)[^/]*@/, "$1xxxxx:xxxxx@") });
+          outbound.rules.push({ host, proxy: proxy.replace(/(:\/\/[^/@:]*:)[^/@]*@/, "$1%00@") });
         return json({ config: state.config });
       }
       case "POST /outbound/check": {

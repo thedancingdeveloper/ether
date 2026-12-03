@@ -15,6 +15,7 @@ const (
 	OutboundProxyRulesFileEnv = "ETHER_OUTBOUND_PROXY_RULES_FILE"
 	OutboundRuleLockPrefix    = "outbound.rules."
 	OutboundDirect            = "direct"
+	outboundMaskedPassword    = "\x00" // A control character cannot be part of a configured password.
 )
 
 // OutboundRule selects a proxy for a hostname, or for a domain and all
@@ -70,12 +71,38 @@ func validProxyUser(user *url.Userinfo) bool {
 
 func (r OutboundRule) Masked() OutboundRule {
 	if u, err := url.Parse(strings.TrimSpace(r.Proxy)); err == nil && u.User != nil {
-		u.User = url.UserPassword("xxxxx", "xxxxx")
+		if _, hasPassword := u.User.Password(); !hasPassword {
+			return r
+		}
+		u.User = url.UserPassword(u.User.Username(), outboundMaskedPassword)
 		r.Proxy = u.String()
 	} else if err != nil && strings.Contains(r.Proxy, "@") {
 		r.Proxy = "xxxxx"
 	}
 	return r
+}
+
+// HasMaskedPassword reports whether the rule carries the API's password placeholder.
+func (r OutboundRule) HasMaskedPassword() bool {
+	u, err := url.Parse(r.Proxy)
+	if err != nil || u.User == nil {
+		return false
+	}
+	password, _ := u.User.Password()
+	return password == outboundMaskedPassword || (u.User.Username() == "xxxxx" && password == "xxxxx")
+}
+
+// MatchesMaskedProxy also accepts the former placeholder that masked both credentials.
+func (r OutboundRule) MatchesMaskedProxy(proxy string) bool {
+	if r.Masked().Proxy == proxy {
+		return true
+	}
+	u, err := url.Parse(r.Proxy)
+	if err != nil || u.User == nil {
+		return false
+	}
+	u.User = url.UserPassword("xxxxx", "xxxxx")
+	return u.String() == proxy
 }
 
 // RuleLocked reports whether the rule came from operator settings.

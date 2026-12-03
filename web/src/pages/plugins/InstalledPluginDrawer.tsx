@@ -475,7 +475,6 @@ export function InstalledPluginDrawer({
         <ErrorPanel error={loadError} onRetry={() => pluginId && void loadDetail(pluginId)} />
       ) : detail ? (
         <div className="space-y-5">
-          {active === "overview" && <PluginConnections pluginId={detail.id} detail={detail} />}
           {active !== "setup" && detail.pendingOperatorHosts?.length
             ? detail.pendingOperatorHosts.map((host) => (
                 <Banner
@@ -587,18 +586,21 @@ export function InstalledPluginDrawer({
           <MutationError error={mutationError} />
 
           {active === "overview" ? (
-            <PluginOverview
-              detail={detail}
-              calls={calls}
-              onClose={onClose}
-              onRetry={retry}
-              onLiveFeeds={setLiveFeeds}
-              onFresh={() => {
-                void loadDetail(detail.id, true);
-                void reloadCalls();
-              }}
-              onActivity={() => setTab("activity")}
-            />
+            <>
+              <PluginOverview
+                detail={detail}
+                calls={calls}
+                onClose={onClose}
+                onRetry={retry}
+                onLiveFeeds={setLiveFeeds}
+                onFresh={() => {
+                  void loadDetail(detail.id, true);
+                  void reloadCalls();
+                }}
+                onActivity={() => setTab("activity")}
+              />
+              {active === "overview" && <PluginConnections pluginId={detail.id} detail={detail} />}
+            </>
           ) : active === "adds" ? (
             <PluginContributions
               detail={detail}

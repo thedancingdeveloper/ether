@@ -1,10 +1,11 @@
-import { Button, Input, SearchSelect, toast } from "@braedonsaunders/appkit-ui";
-import { useState, type FormEvent } from "react";
+import { Button, Input, Select, SettingsSection, toast } from "@braedonsaunders/appkit-ui";
+import { useId, useState } from "react";
 import { t } from "../i18n";
 import type { PluginDetail } from "../pages/plugins/types";
 import { api, apiFetch, ApiError } from "../lib/api";
 import { useAsync } from "../lib/hooks";
 import type { EtherConfig, ProxyRule, ProxyRuleEdit } from "../lib/types";
+import { Field } from "./fields";
 import { SettingsRow } from "./SettingsRow";
 
 const rulePath = (host: string) => `outbound.rules.${host}`;
@@ -14,8 +15,11 @@ export function proxyAddress(proxy: string) {
   return proxy.replace(/(:\/\/)[^/]*@/, "$1");
 }
 
+const ruleErrorField = (error: unknown) =>
+  error instanceof ApiError ? error.fields?.[0]?.field : undefined;
+
 function ruleError(error: unknown) {
-  const field = error instanceof ApiError ? error.fields?.[0]?.field : "";
+  const field = ruleErrorField(error);
   if (field === "host") {
     return error instanceof ApiError &&
       error.fields?.[0]?.message === "a rule already exists for this host"
@@ -23,9 +27,150 @@ function ruleError(error: unknown) {
       : t("Enter a hostname or a domain starting with a dot.");
   }
   if (field === "proxy")
-    return t("Enter direct or an http://, https://, or socks5:// proxy with a host and port.");
+    return t("Enter a proxy URL with a host and port, such as http://broker:8888.");
   if (field?.startsWith("outbound.rules.")) return t("This proxy rule is locked.");
   return t("Could not save the proxy rule.");
+}
+
+function normalizeHost(value: string) {
+  const host = value.trim();
+  if (!host.includes("://") && !host.startsWith("//")) return host;
+  try {
+    return new URL(host, "https://localhost").hostname.replace(/^\[|\]$/g, "") || host;
+  } catch {
+    return host;
+  }
+}
+
+function savedProxyAddress(proxy: string) {
+  if (proxy === "direct") return t("Direct");
+  if (proxy === "xxxxx") return "••••";
+  return proxy.replace(/(:\/\/[^/@:]*:)[^/@]*@/, "$1••••@");
+}
+
+function ProxyRuleForm({
+  rule,
+  fixedHost,
+  startWithProxy,
+  onSave,
+  onCancel,
+}: {
+  rule: ProxyRule;
+  fixedHost?: boolean;
+  startWithProxy?: boolean;
+  onSave: (edit: ProxyRuleEdit) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const id = useId();
+  const [host, setHost] = useState(rule.host);
+  const [mode, setMode] = useState(
+    startWithProxy || (rule.proxy && rule.proxy !== "direct") ? "proxy" : "direct",
+  );
+  const masked = /:\/\/(?:[^/@:]*:%00|xxxxx:xxxxx)@/.test(rule.proxy);
+  const [proxy, setProxy] = useState(rule.proxy === "direct" || masked ? "" : rule.proxy);
+  const [error, setError] = useState<unknown>(null);
+  const [saving, setSaving] = useState(false);
+  const invalid = ruleErrorField(error);
+
+  return (
+    <form
+      className="space-y-3 px-3 py-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (saving) return;
+        const normalizedHost = normalizeHost(host);
+        setHost(normalizedHost);
+        setError(null);
+        setSaving(true);
+        try {
+          await onSave({
+            host: normalizedHost,
+            proxy: mode === "direct" ? "direct" : proxy || (masked ? rule.proxy : ""),
+            previousHost: rule.host,
+          });
+        } catch (e) {
+          setError(e);
+        } finally {
+          setSaving(false);
+        }
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field
+          label={t("Host")}
+          htmlFor={`${id}-host`}
+          error={invalid === "host" ? ruleError(error) : undefined}
+        >
+          <Input
+            id={`${id}-host`}
+            value={host}
+            placeholder="torrentio.strem.fun or .strem.fun"
+            spellCheck={false}
+            autoCapitalize="none"
+            readOnly={fixedHost}
+            disabled={saving}
+            aria-invalid={invalid === "host"}
+            onChange={(event) => setHost(event.target.value)}
+            onPaste={(event) => {
+              const pasted = event.clipboardData.getData("text");
+              const normalized = normalizeHost(pasted);
+              if (normalized !== pasted.trim()) {
+                event.preventDefault();
+                setHost(normalized);
+              }
+            }}
+          />
+        </Field>
+        <Field label={t("Connection")} htmlFor={`${id}-mode`}>
+          <Select
+            id={`${id}-mode`}
+            aria-label={t("Connection")}
+            value={mode}
+            disabled={saving}
+            onChange={(event) => {
+              setMode(event.target.value);
+              setError(null);
+            }}
+          >
+            <option value="direct">{t("Direct")}</option>
+            <option value="proxy">{t("Through a proxy")}</option>
+          </Select>
+        </Field>
+      </div>
+      {mode === "proxy" && (
+        <Field
+          label={t("Proxy URL")}
+          htmlFor={`${id}-proxy`}
+          error={invalid === "proxy" ? ruleError(error) : undefined}
+        >
+          <Input
+            id={`${id}-proxy`}
+            value={proxy}
+            placeholder={masked ? savedProxyAddress(rule.proxy) : "http://broker:8888"}
+            autoComplete="off"
+            spellCheck={false}
+            autoCapitalize="none"
+            disabled={saving}
+            aria-invalid={invalid === "proxy"}
+            onChange={(event) => setProxy(event.target.value)}
+          />
+        </Field>
+      )}
+      {error != null && invalid !== "host" && invalid !== "proxy" && (
+        <p role="alert" className="text-xs text-danger">
+          {ruleError(error)}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button size="sm" type="button" variant="ghost" disabled={saving} onClick={onCancel}>
+          {t("Cancel")}
+        </Button>
+        <Button size="sm" type="submit" disabled={saving}>
+          {t("Save rule")}
+        </Button>
+      </div>
+    </form>
+  );
 }
 
 export function ProxyRules({
@@ -40,29 +185,31 @@ export function ProxyRules({
   onSaved: (config: EtherConfig) => void;
 }) {
   const [editing, setEditing] = useState<ProxyRule | null>(null);
-  const [host, setHost] = useState("");
-  const [proxy, setProxy] = useState("");
   const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const open = (rule: ProxyRule) => {
-    setEditing(rule);
-    setHost(rule.host);
-    setProxy(rule.proxy);
-    setError("");
-  };
+  const [removing, setRemoving] = useState(false);
   const save = async (edit: ProxyRuleEdit) => {
-    setSaving(true);
+    onSaved(await api.saveProxyRule(edit));
+    setEditing(null);
+    toast.success(t("Saved"));
+  };
+  const remove = async (host: string) => {
+    setRemoving(true);
     setError("");
     try {
-      onSaved(await api.saveProxyRule(edit));
-      setEditing(null);
-      toast.success(t("Saved"));
+      await save({ host, remove: true });
     } catch (e) {
       setError(ruleError(e));
     } finally {
-      setSaving(false);
+      setRemoving(false);
     }
   };
+  const open = (rule: ProxyRule) => {
+    setError("");
+    setEditing(rule);
+  };
+  const editor = editing && (
+    <ProxyRuleForm rule={editing} onSave={save} onCancel={() => setEditing(null)} />
+  );
   return (
     <div className="space-y-3 border-t border-border p-4" data-setting="proxy-rules">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -77,15 +224,16 @@ export function ProxyRules({
         <Button
           size="sm"
           variant="outline"
-          disabled={saving || !!editing}
+          disabled={removing || !!editing}
           onClick={() => open({ host: "", proxy: "" })}
         >
           {t("Add rule")}
         </Button>
       </div>
-      {rules.length > 0 && (
+      {(rules.length > 0 || editing) && (
         <ul className="divide-y divide-border rounded-lg border border-border">
           {rules.map((rule) => {
+            if (editing?.host === rule.host) return <li key={rule.host}>{editor}</li>;
             const path = rulePath(rule.host);
             const isLocked = locked.includes(path);
             return (
@@ -95,10 +243,7 @@ export function ProxyRules({
               >
                 <div className="min-w-0 break-all">
                   <div className="text-sm font-medium">{rule.host}</div>
-                  <div className="text-xs text-fg-muted">
-                    {proxyAddress(rule.proxy)}
-                    {rule.proxy.includes("://xxxxx:xxxxx@") ? " · ••••" : ""}
-                  </div>
+                  <div className="text-xs text-fg-muted">{savedProxyAddress(rule.proxy)}</div>
                 </div>
                 {isLocked ? (
                   <span className="text-xs text-fg-muted">
@@ -111,7 +256,7 @@ export function ProxyRules({
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={saving || !!editing}
+                      disabled={removing || !!editing}
                       onClick={() => open(rule)}
                     >
                       {t("Edit")}
@@ -119,8 +264,8 @@ export function ProxyRules({
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={saving || !!editing}
-                      onClick={() => void save({ host: rule.host, remove: true })}
+                      disabled={removing || !!editing}
+                      onClick={() => void remove(rule.host)}
                     >
                       {t("Remove")}
                     </Button>
@@ -129,53 +274,8 @@ export function ProxyRules({
               </li>
             );
           })}
+          {editing?.host === "" && <li>{editor}</li>}
         </ul>
-      )}
-      {editing && (
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save({ host, proxy, previousHost: editing.host });
-          }}
-        >
-          <label className="min-w-40 flex-1 text-sm">
-            {t("Host")}
-            <Input
-              className="mt-1"
-              value={host}
-              placeholder="torrentio.strem.fun"
-              spellCheck={false}
-              onChange={(e) => setHost(e.target.value)}
-            />
-          </label>
-          <label className="min-w-48 flex-1 text-sm">
-            {t("Proxy URL or direct")}
-            <Input
-              type="password"
-              autoComplete="new-password"
-              className="mt-1"
-              value={proxy}
-              placeholder="http://broker:8888"
-              onChange={(e) => setProxy(e.target.value)}
-            />
-          </label>
-          <Button size="sm" type="submit" disabled={saving}>
-            {t("Save rule")}
-          </Button>
-          <Button
-            size="sm"
-            type="button"
-            variant="ghost"
-            disabled={saving}
-            onClick={() => {
-              setEditing(null);
-              setError("");
-            }}
-          >
-            {t("Cancel")}
-          </Button>
-        </form>
       )}
       {error && (
         <p role="alert" className="text-sm text-danger">
@@ -225,7 +325,15 @@ function sourceTarget(address?: string) {
 
 export const sourceHost = (address?: string) => sourceTarget(address)?.host;
 
-export function SourceConnection({ address, route }: { address?: string; route: string }) {
+export function SourceConnection({
+  address,
+  route,
+  showHost,
+}: {
+  address?: string;
+  route: string;
+  showHost?: boolean;
+}) {
   const target = sourceTarget(address);
   return (
     target && (
@@ -233,6 +341,7 @@ export function SourceConnection({ address, route }: { address?: string; route: 
         key={`${route}/${target.scheme}/${target.host}/${target.port}`}
         {...target}
         route={route}
+        showHost={showHost}
       />
     )
   );
@@ -259,24 +368,36 @@ export function PluginConnections({
     ...(plugin.privacy?.declaredHosts ?? []),
     ...Object.keys(plugin.privacy?.observedHosts ?? {}),
   ]);
+  const otherHosts = [...hosts].filter(
+    (host) => !host.includes("*") && sourceHost(host) !== sourceHost(endpoint),
+  );
+  const showHost = otherHosts.length + Number(Boolean(endpoint)) > 1;
   return (
     <>
       {endpoint && (
         <SourceConnection
           address={endpoint}
           route={plugin.stremioOnly ? "remoteStremio" : "remotePlugin"}
+          showHost={showHost}
         />
       )}
-      {[...hosts]
-        .filter((host) => !host.includes("*") && sourceHost(host) !== sourceHost(endpoint))
-        .map((host) => (
-          <SourceConnection key={host} address={host} route="plugins" />
-        ))}
+      {otherHosts.map((host) => (
+        <SourceConnection key={host} address={host} route="plugins" showHost={showHost} />
+      ))}
     </>
   );
 }
 
-function Connection(target: { host: string; route: string; scheme: string; port: string }) {
+function Connection({
+  showHost,
+  ...target
+}: {
+  host: string;
+  route: string;
+  scheme: string;
+  port: string;
+  showHost?: boolean;
+}) {
   const info = useAsync(async (signal) => {
     const [connection, config] = await Promise.all([
       api.outboundConnection(target, signal),
@@ -284,17 +405,20 @@ function Connection(target: { host: string; route: string; scheme: string; port:
     ]);
     return { connection, outbound: config.value };
   }, []);
-  const [custom, setCustom] = useState<string | null>(null);
+  const [custom, setCustom] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const save = async (edit: Omit<ProxyRuleEdit, "host">) => {
+  const save = async (edit: ProxyRuleEdit) => {
+    await api.saveProxyRule(edit);
+    await info.reload();
+    setCustom(false);
+    toast.success(t("Saved"));
+  };
+  const change = async (edit: Omit<ProxyRuleEdit, "host">) => {
     setSaving(true);
     setError("");
     try {
-      await api.saveProxyRule({ host: target.host, previousHost: target.host, ...edit });
-      await info.reload();
-      setCustom(null);
-      toast.success(t("Saved"));
+      await save({ host: target.host, previousHost: target.host, ...edit });
     } catch (e) {
       setError(ruleError(e));
     } finally {
@@ -304,14 +428,26 @@ function Connection(target: { host: string; route: string; scheme: string; port:
 
   if (info.error)
     return (
-      <SettingsRow title={t("Connection")} description={t("Could not load the connection.")} />
+      <SettingsSection>
+        <SettingsRow title={t("Connection")} description={t("Could not load the connection.")} />
+      </SettingsSection>
     );
-  if (!info.data) return <SettingsRow title={t("Connection")} description={t("Loading…")} />;
+  if (!info.data)
+    return (
+      <SettingsSection>
+        <SettingsRow title={t("Connection")} description={t("Loading…")} />
+      </SettingsSection>
+    );
   const { connection, outbound } = info.data;
+  const title = showHost ? t("Connection to {host}", { host: target.host }) : t("Connection");
   const reason = connection.rule
-    ? t("Rule: {host}", { host: connection.rule })
+    ? t("Rule {host}", { host: connection.rule })
     : t("Route: {route}", { route: routeLabel(target.route) });
-  const status = connection.unavailable ? t("Proxy unavailable") : proxyAddress(connection.proxy);
+  const status = connection.unavailable
+    ? t("Proxy unavailable")
+    : connection.proxy && connection.proxy !== "direct"
+      ? t("Through {proxy}", { proxy: proxyAddress(connection.proxy) })
+      : t("Direct");
   const options = [
     { value: "default", label: t("Default") },
     { value: "direct", label: t("Direct") },
@@ -330,15 +466,15 @@ function Connection(target: { host: string; route: string; scheme: string; port:
     ),
     { value: "new", label: t("New proxy URL…") },
   ];
-  const saveCustom = (e: FormEvent) => {
-    e.preventDefault();
-    if (custom !== null) void save({ proxy: custom });
-  };
   return (
-    <div>
+    <SettingsSection>
       <SettingsRow
-        title={t("Connection")}
-        description={`${target.host} · ${status} · ${reason}`}
+        title={title}
+        description={
+          <span className="block break-words max-sm:text-xs">
+            {status} · {reason}
+          </span>
+        }
         control={
           connection.locked ? (
             <span className="text-xs text-fg-muted">
@@ -346,54 +482,51 @@ function Connection(target: { host: string; route: string; scheme: string; port:
                 ? t("Fixed by operator policy")
                 : t("Set by the environment")}
             </span>
-          ) : custom !== null ? (
-            <form className="flex flex-wrap items-center justify-end gap-2" onSubmit={saveCustom}>
-              <Input
-                type="password"
-                autoComplete="new-password"
-                aria-label={t("Proxy URL")}
-                value={custom}
-                onChange={(e) => setCustom(e.target.value)}
-              />
-              <Button size="sm" type="submit" disabled={saving}>
-                {t("Save")}
-              </Button>
-              <Button
-                size="sm"
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  setCustom(null);
-                  setError("");
-                }}
-              >
-                {t("Cancel")}
-              </Button>
-            </form>
           ) : (
-            <SearchSelect
-              ariaLabel={t("Connection")}
-              value=""
+            <Select
+              aria-label={title}
+              value={custom ? "new" : ""}
               placeholder={t("Change connection")}
               searchable={false}
-              options={options}
-              disabled={saving}
-              onChange={(value) => {
-                if (value === "new") setCustom("");
-                else if (value === "default") void save({ remove: true });
-                else if (value === "direct") void save({ proxy: "direct" });
-                else if (value === "route") void save({ fromRoute: true });
-                else if (value.startsWith("rule:")) void save({ fromRule: value.slice(5) });
+              className="sm:w-48"
+              disabled={saving || custom}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value === "new") {
+                  setError("");
+                  setCustom(true);
+                } else if (value === "default") void change({ remove: true });
+                else if (value === "direct") void change({ proxy: "direct" });
+                else if (value === "route") void change({ fromRoute: true });
+                else if (value.startsWith("rule:")) void change({ fromRule: value.slice(5) });
               }}
-            />
+            >
+              <option value="" disabled>
+                {t("Change connection")}
+              </option>
+              {options.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
           )
         }
       />
+      {custom && (
+        <ProxyRuleForm
+          rule={{ host: target.host, proxy: "" }}
+          fixedHost
+          startWithProxy
+          onSave={save}
+          onCancel={() => setCustom(false)}
+        />
+      )}
       {error && (
-        <p role="alert" className="px-4 pb-2 text-sm text-danger">
+        <p role="alert" className="px-5 py-2 text-xs text-danger">
           {error}
         </p>
       )}
-    </div>
+    </SettingsSection>
   );
 }

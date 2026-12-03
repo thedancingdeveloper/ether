@@ -343,9 +343,9 @@ func UnredactConfig(next, prev config.Config) (config.Config, []FieldError) {
 	out.Outbound.Password = errs.restore("outbound.password", next.Outbound.Password, prev.Outbound.Password, strings.TrimSpace(next.Outbound.URL) == strings.TrimSpace(prev.Outbound.URL))
 	out.Outbound.Rules = slices.Clone(next.Outbound.Rules)
 	for i, rule := range next.Outbound.Rules {
-		if strings.Contains(rule.Proxy, "://xxxxx:xxxxx@") || rule.Proxy == "xxxxx" {
+		if rule.HasMaskedPassword() || rule.Proxy == "xxxxx" {
 			old := prev.Outbound.Rule(rule.Host)
-			if old.Masked().Proxy == rule.Proxy {
+			if old.MatchesMaskedProxy(rule.Proxy) {
 				out.Outbound.Rules[i].Proxy = old.Proxy
 			} else {
 				errs.add(fmt.Sprintf("outbound.rules.%d.proxy", i))

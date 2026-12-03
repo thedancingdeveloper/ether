@@ -145,9 +145,9 @@ func (h *Handler) handleOutboundRule(w http.ResponseWriter, r *http.Request) {
 				u.User = url.UserPassword(prev.Outbound.Username, prev.Outbound.Password)
 				rule.Proxy = u.String()
 			}
-		case strings.Contains(rule.Proxy, "://xxxxx:xxxxx@"):
+		case rule.HasMaskedPassword():
 			old := prev.Outbound.Rule(previous)
-			if old.Masked().Proxy != rule.Proxy {
+			if !old.MatchesMaskedProxy(rule.Proxy) {
 				return prev, []FieldError{{Field: "proxy", Message: "enter the full proxy URL to replace its credentials"}}, nil
 			}
 			rule.Proxy = old.Proxy

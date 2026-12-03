@@ -753,6 +753,14 @@ export function UsenetProviders({
 
       <RecordDrawer
         fileLocked={fileLocked}
+        afterFields={
+          savedProvider?.host && (
+            <SourceConnection
+              address={`nntp://${savedProvider.host.includes(":") && !savedProvider.host.startsWith("[") ? `[${savedProvider.host}]` : savedProvider.host}:${savedProvider.port}`}
+              route="usenet"
+            />
+          )
+        }
         summary={
           draft && !isNew ? (
             <div className="space-y-5">
@@ -761,12 +769,6 @@ export function UsenetProviders({
                 title={name}
                 description={draft.host ? `${draft.host}:${draft.port}` : t("No host")}
               />
-              {savedProvider?.host && (
-                <SourceConnection
-                  address={`nntp://${savedProvider.host.includes(":") && !savedProvider.host.startsWith("[") ? `[${savedProvider.host}]` : savedProvider.host}:${savedProvider.port}`}
-                  route="usenet"
-                />
-              )}
               <SourceEditorMetrics
                 items={[
                   {
