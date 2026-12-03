@@ -695,8 +695,32 @@ func TestStatManyScalesWorkersAndStepsDown64To16To1(t *testing.T) {
 		addSeg(t, s, id, []byte("ok"))
 	}
 	f := newFetcher(t, []config.UsenetProvider{s.Provider("primary", 10)}, Options{CommandTimeout: 2 * time.Second, PrefetchFraction: 0.8})
-	// The configured share allows eight workers for eight 64-article batches.
-	bgCtx := core.WithBackgroundBudget(context.Background(), func(context.Context, string, string, int64) error { return nil })
+	// Hold the first STAT from each 64-article batch until all eight
+	// workers have acquired a connection. Fast replies can otherwise let
+	// the workers reuse idle sockets and hide the actual fan-out.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const workers = 8
+	first := make(map[string]bool, workers)
+	for _, id := range ids[:workers] {
+		first[id] = true
+	}
+	var seen sync.Map
+	var arrived atomic.Int32
+	ready := make(chan struct{})
+	s.SetFault(func(cmd, arg string) nntptest.Fault {
+		if cmd == "STAT" && first[arg] {
+			if _, duplicate := seen.LoadOrStore(arg, true); !duplicate && arrived.Add(1) == workers {
+				close(ready)
+			}
+			select {
+			case <-ready:
+			case <-ctx.Done():
+			}
+		}
+		return nntptest.Fault{}
+	})
+	bgCtx := core.WithBackgroundBudget(ctx, func(context.Context, string, string, int64) error { return nil })
 	got, err := f.StatMany(bgCtx, ids)
 	if err != nil {
 		t.Fatalf("StatMany(512): %v", err)
@@ -706,8 +730,8 @@ func TestStatManyScalesWorkersAndStepsDown64To16To1(t *testing.T) {
 			t.Fatalf("missing %s in StatMany(512)", id)
 		}
 	}
-	if accepted := s.Stats().Accepted; accepted <= 4 {
-		t.Fatalf("expected >4 concurrent connections for 512-article STAT burst, got accepted=%d", accepted)
+	if active := s.Stats().MaxActive; active != workers {
+		t.Fatalf("peak concurrent STAT connections = %d, want %d", active, workers)
 	}
 
 	// 2. Verify graceful step-down: 64 -> 16 -> 1 on repeated mid-batch stalls.

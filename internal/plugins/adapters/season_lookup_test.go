@@ -547,12 +547,16 @@ func TestSeasonSourceFileDecidesTheEpisode(t *testing.T) {
 	}
 	var fileE02, bare string
 	for g := range where {
-		switch {
-		case strings.HasSuffix(g, "/Boundary.Bay.S01E02.mkv"):
+		_, file, ok := strings.Cut(g, ":file:")
+		if !ok {
+			continue
+		}
+		switch filepath.Base(file) {
+		case "Boundary.Bay.S01E02.mkv":
 			fileE02 = g
-		case strings.HasSuffix(g, "/S01E03.mkv"):
+		case "S01E03.mkv":
 			bare = g
-		case strings.HasSuffix(g, "/Harbour.Lights.S01E02.mkv"), strings.HasSuffix(g, "/Harbour.Lights.S01E03.mkv"), strings.HasSuffix(g, "/Boundary.Bay.S01E03.720p.mkv"):
+		case "Harbour.Lights.S01E02.mkv", "Harbour.Lights.S01E03.mkv", "Boundary.Bay.S01E03.720p.mkv":
 			t.Fatalf("%s names another show in its release or file name, yet lands on %v", g, where[g])
 		}
 	}
