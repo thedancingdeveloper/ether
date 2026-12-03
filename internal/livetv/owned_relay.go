@@ -150,6 +150,8 @@ func (s *Service) startOwnedRelay(ctx context.Context, ss *session, info core.Me
 // ~2x target) so a player does not stall on a single short opening segment.
 const relayStartWait = 6 * time.Second
 
+const browserOpeningSegments = 3
+
 func (s *Service) newRelayProducer(ss *session, info core.MediaInfo, caps core.ClientCaps, dec core.Decision, cut time.Duration) *relayProducer {
 	c := ss.info.Channel
 	log := s.sessionLog(ss).With("owned", "relay")
@@ -183,15 +185,15 @@ func (s *Service) newRelayProducer(ss *session, info core.MediaInfo, caps core.C
 	// input's backlog has three in hand within moments, so its first
 	// playlist waits for them, even when one long copy GOP already covers
 	// the startup media. A real-time producer keeps the bounds above.
-	tl.startAheadSegs = 3
+	tl.startAheadSegs = browserOpeningSegments
 	if keyframeRelayOpening(info, dec) {
 		tl.startMinMedia, tl.startMedia = 0, 0
 		tl.startSegs, tl.startAheadSegs = 1, 0
-		tl.startBurstSegments = 3
+		tl.startBurstSegments = browserOpeningSegments
 	}
 	if browserRelayStartup(caps) {
 		tl.requireStartSegments = true
-		tl.startSegs, tl.startAheadSegs = 3, 0
+		tl.startSegs, tl.startAheadSegs = browserOpeningSegments, 0
 		tl.startMinMedia, tl.startMedia = 0, 0
 	}
 	p := &relayProducer{s: s, tl: tl, log: log, caps: caps, info: info, dec: dec, cut: cut}

@@ -282,7 +282,7 @@ func (in *hlsIngest) step(ctx context.Context) (progress bool, err error) {
 			in.gapNext, disc = false, false
 			if batchOpening {
 				opening = append(opening, part)
-				if len(opening) == 3 {
+				if len(opening) == browserOpeningSegments {
 					in.tl.ingestBatch(opening)
 					opening = nil
 					batchOpening = false

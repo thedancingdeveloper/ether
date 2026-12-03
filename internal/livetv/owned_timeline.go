@@ -1020,9 +1020,13 @@ func (t *ownedTimeline) publishSlateLocked() bool {
 
 // waitStarted blocks until the first playlist exists.
 func (t *ownedTimeline) waitStarted(ctx context.Context) error {
+	return t.waitStartedSegments(ctx, 1)
+}
+
+func (t *ownedTimeline) waitStartedSegments(ctx context.Context, count int) error {
 	for {
 		t.mu.Lock()
-		if len(t.window) > 0 {
+		if len(t.window) >= count {
 			t.mu.Unlock()
 			return nil
 		}

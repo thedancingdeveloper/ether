@@ -1383,7 +1383,11 @@ func (s *Service) awaitOwnedStart(ctx context.Context, ss *session) error {
 	if lease.relay != nil {
 		err = waitOwnedRelayStart(parentCtx, ctx, lease)
 	} else {
-		err = lease.tl.waitStarted(ctx)
+		segments := 1
+		if browserRelayStartup(ss.caps) {
+			segments = browserOpeningSegments
+		}
+		err = lease.tl.waitStartedSegments(ctx, segments)
 		if errors.Is(err, errNeedsRelay) {
 			if lease, err = s.passthroughToRelay(ctx, ss); err == nil {
 				err = waitOwnedRelayStart(parentCtx, ctx, lease)
