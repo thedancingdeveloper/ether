@@ -484,12 +484,15 @@ func (e *Engine) run(ctx context.Context, fl *flight, key flightKey, rel *releas
 	}
 	seg, fromCache, err := e.loadFlight(fetchCtx, fl, pf, i, id, key.seg, prio, fo)
 	if err == nil && fo.prefix != nil && !fromCache && !seg.crcChecked {
-		// Bytes of this copy may have left before its trailer, and no CRC
-		// that applies to it vouches for them. It is not learned, cached
-		// or handed to waiters: they get an ordinary fetch, as with the
-		// setting off. The prefix caller's confirmation then fails.
+		// Retry without publishing a prefix. The same provider can return
+		// the same unchecked bytes, so the retry still needs a checked CRC
+		// before it can update the layout or reach the cache or waiters.
 		fo.prefix = nil
 		seg, fromCache, err = e.loadFlight(ctx, fl, pf, i, id, key.seg, prio, fo)
+		if err == nil && !seg.crcChecked {
+			seg = nil
+			err = fmt.Errorf("stream: %s part %d: no checked CRC after prefix fetch: %w", pf.Name(), i+1, ErrCorrupt)
+		}
 	}
 	if err == nil {
 		if !fromCache && prio == core.PriorityLive && rel.feedbackID != "" && !fo.layoutProbe {

@@ -15,16 +15,17 @@ import (
 // through core.ArticleProgress, as a provider still sending would.
 type prefixFetcher struct {
 	*fakeFetcher
-	gated   string
-	sent    chan struct{} // closed once the gated body has started
-	release chan struct{} // closed to finish the gated body
-	header  func(core.ArticlePart) core.ArticlePart
-	final   []byte // returned instead of the posted bytes (another copy)
-	first   []byte // returned by the gated article's first fetch only
-	fail    error
-	early   bool // fail fails at once, before any prefix is reported
-	noCRC   bool // the article passes without a CRC that applies to it
-	once    sync.Once
+	gated      string
+	sent       chan struct{} // closed once the gated body has started
+	release    chan struct{} // closed to finish the gated body
+	header     func(core.ArticlePart) core.ArticlePart
+	final      []byte // returned instead of the posted bytes (another copy)
+	first      []byte // returned by the gated article's first fetch only
+	fail       error
+	early      bool // fail fails at once, before any prefix is reported
+	noCRC      bool // the article passes without a CRC that applies to it
+	firstNoCRC bool // only the first copy lacks a CRC
+	once       sync.Once
 	// onProgress sees the priority of every fetch asked to report progress.
 	onProgress func(core.Priority)
 	// beforePrefix runs just before the gated prefix is reported.
@@ -49,6 +50,7 @@ func (f *prefixFetcher) BodyPart(ctx context.Context, id string, groups []string
 	f.mu.Lock()
 	a := f.articles[id]
 	f.bodyCalls[id]++
+	first := f.bodyCalls[id] == 1
 	f.mu.Unlock()
 	if f.early {
 		return nil, core.ArticlePart{}, f.fail
@@ -79,13 +81,11 @@ func (f *prefixFetcher) BodyPart(ctx context.Context, id string, groups []string
 	if f.final != nil {
 		data = f.final
 	}
-	f.mu.Lock()
-	if f.first != nil && f.bodyCalls[id] == 1 {
+	if f.first != nil && first {
 		data = f.first
 	}
-	f.mu.Unlock()
 	part := a.part
-	part.CRCChecked = !f.noCRC
+	part.CRCChecked = !f.noCRC && !(first && f.firstNoCRC)
 	return bytes.Clone(data), part, nil
 }
 
@@ -245,6 +245,35 @@ func TestPrefixFetchCancelEndsFetch(t *testing.T) {
 	}
 }
 
+func TestPrefixTakeRejectsReadyBytesAfterCancellation(t *testing.T) {
+	f := &prefixFetch{prefix: &articlePrefix{data: []byte("prefix")}, done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if n, err := f.take(ctx, make([]byte, 6), 0); n != 0 || !errors.Is(err, context.Canceled) {
+		t.Fatalf("take after cancellation: %d, %v", n, err)
+	}
+}
+
+func TestPrefixConfirmRequiresMatchingArticleExtent(t *testing.T) {
+	f := newPrefixFetcher("")
+	src, _ := openPrefixSource(t, f)
+	fetch := src.startTestPrefix(context.Background())
+	if n, err := fetch.take(context.Background(), make([]byte, 4096), 2*prefixPart); n != 4096 || err != nil {
+		t.Fatalf("take: %d, %v", n, err)
+	}
+	close(f.release)
+	<-fetch.done
+	if _, err := fetch.confirmRest(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	short := *fetch.seg
+	short.data = short.data[:len(short.data)-1]
+	fetch.seg = &short
+	if _, err := fetch.confirmRest(context.Background()); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("confirm with a shorter article: %v", err)
+	}
+}
+
 // Bytes handed out confirm only against an article whose trailer CRC
 // applied and passed; one accepted without such a CRC fails the
 // confirmation, though the article itself is still served as before.
@@ -274,7 +303,7 @@ func TestPrefixFetchConfirmNeedsCheckedCRC(t *testing.T) {
 // as it would with the setting off.
 func TestPrefixFetchRefetchesUncheckedWinner(t *testing.T) {
 	f := newPrefixFetcher("")
-	f.noCRC = true
+	f.firstNoCRC = true
 	src, data := openPrefixSource(t, f)
 	fetch := src.startTestPrefix(context.Background())
 	if n, err := fetch.take(context.Background(), make([]byte, 4096), 2*prefixPart); n == 0 || err != nil {
@@ -291,8 +320,8 @@ func TestPrefixFetchRefetchesUncheckedWinner(t *testing.T) {
 	if fetch.err != nil || !bytes.Equal(fetch.seg.data, data[2*prefixPart:3*prefixPart]) {
 		t.Fatalf("fetch: %v", fetch.err)
 	}
-	if err := fetch.confirm(context.Background()); !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("confirm %v, want a corrupt-article error", err)
+	if err := fetch.confirm(context.Background()); err != nil {
+		t.Fatalf("confirm against the checked retry: %v", err)
 	}
 }
 
@@ -313,10 +342,8 @@ func TestNormalizeKeepsCheckedCRC(t *testing.T) {
 	}
 }
 
-// Rule 2 with two copies that both lack a CRC that applies to them: the
-// early copy cannot confirm, and nothing of it is cached or handed to
-// waiters; the ordinary fetch that follows is treated as without the
-// setting, so its copy is cached as any ordinary read's.
+// A retry without an applicable CRC must also stay out of the cache and
+// must not be handed to the prefix flight's waiters.
 func TestPrefixFetchTwoUncheckedCopies(t *testing.T) {
 	f := newPrefixFetcher("")
 	f.noCRC = true
@@ -337,18 +364,22 @@ func TestPrefixFetchTwoUncheckedCopies(t *testing.T) {
 	if n, err := fetch.take(context.Background(), make([]byte, 4096), 2*prefixPart); n == 0 || err != nil {
 		t.Fatalf("take %d %v", n, err)
 	}
+	key := segKey{src.rel.digest, pf.cacheSlot(2)}
+	e.mu.Lock()
+	stored := e.flights[flightKey{segKey: key, priority: core.PriorityLive}].stored
+	e.mu.Unlock()
 	close(f.release)
 	if err := fetch.confirm(context.Background()); !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("confirm %v, want a corrupt-article error", err)
 	}
-	if !bytes.Equal(fetch.seg.data, slot) {
-		t.Fatal("waiters got the early copy")
+	if fetch.seg != nil || !errors.Is(fetch.err, ErrCorrupt) {
+		t.Fatalf("waiters got segment %v with error %v", fetch.seg != nil, fetch.err)
 	}
-	if seg, ok := src.e.hot.get(segKey{src.rel.digest, pf.cacheSlot(2)}); !ok || !bytes.Equal(seg.data, slot) {
-		t.Fatalf("hot buffer: present %v, want the ordinary copy", ok)
+	<-stored
+	if _, ok := src.e.hot.get(key); ok {
+		t.Fatal("unchecked copy reached the hot buffer")
 	}
-	time.Sleep(50 * time.Millisecond) // the disk write follows the waiters
-	if raw, ok := cache.Get(src.fo.cacheID, pf.cacheSlot(2)); !ok || !bytes.Contains(raw, slot[prefixPart-64:]) {
-		t.Fatalf("disk cache: present %v, want the ordinary copy", ok)
+	if _, ok := cache.Get(src.fo.cacheID, pf.cacheSlot(2)); ok {
+		t.Fatal("unchecked copy reached the disk cache")
 	}
 }

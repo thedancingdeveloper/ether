@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/config"
+	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/usenet"
 	"github.com/braedonsaunders/ether/internal/usenet/nntptest"
 	"github.com/braedonsaunders/ether/internal/yenc"
@@ -74,7 +75,7 @@ func TestPrefixConfirmIgnoresRejectedHedgeCRC(t *testing.T) {
 	if n := second.BodyRequests(head); n == 0 {
 		t.Fatal("no hedge BODY on the second provider")
 	}
-	if !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("confirm %v, want a corrupt-article error: the winning copy carries no CRC", err)
+	if !errors.Is(err, core.ErrArticleCorrupt) {
+		t.Fatalf("confirm %v, want a corrupt-article error: the primary copy carries no CRC", err)
 	}
 }

@@ -143,6 +143,9 @@ func TestServeRangeAbortsAfterFailedConfirmation(t *testing.T) {
 		if aborted != http.ErrAbortHandler {
 			t.Fatalf("%s: response ended with panic %v after %d bytes, want an aborted handler", rh, aborted, rec.Body.Len())
 		}
+		if got := rec.Body.Len(); got != src.early {
+			t.Fatalf("%s: response sent %d bytes before abort, want the %d unchecked bytes", rh, got, src.early)
+		}
 	}
 }
 

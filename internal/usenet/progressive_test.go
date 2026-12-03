@@ -3,6 +3,7 @@ package usenet
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -176,6 +177,14 @@ func TestLiveBodyPartCarriesCheckedCRC(t *testing.T) {
 		if got, part, err := f.BodyPart(ctx, "nocrc@test", nil, prio); err != nil || !bytes.Equal(got, data) || part.CRCChecked {
 			t.Fatalf("priority %d without pcrc32: body %v, CRC checked %v", prio, err, part.CRCChecked)
 		}
+	}
+	f.EnableArticleProgress(true)
+	ctx, calls := recordPrefixes()
+	if got, _, err := f.BodyPart(ctx, "nocrc@test", nil, core.PriorityLive); len(got) != 0 || !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("progressive BODY without pcrc32: returned %d bytes, error %v", len(got), err)
+	}
+	if len(calls()) == 0 {
+		t.Fatal("the CRC-less BODY never reported a prefix")
 	}
 }
 

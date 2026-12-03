@@ -31,7 +31,8 @@ type articlePrefix struct {
 	data    []byte // published bytes of the copy that proved its place
 	begin   int64  // file offset of data[0]
 	size    int64  // the article's announced length
-	refused bool   // a report did not prove its place: publish nothing
+	header  core.ArticlePart
+	refused bool // a report did not prove its place: publish nothing
 	wake    chan struct{}
 }
 
@@ -59,6 +60,7 @@ func (a *articlePrefix) observe(part core.ArticlePart, data []byte) {
 			return
 		}
 		a.begin, a.size = part.Begin-1, part.End-part.Begin+1
+		a.header = part
 	case &data[0] != &a.data[0]:
 		// Another copy (a retry or another provider). The caller compares
 		// what it handed out with the verified article instead.
@@ -123,6 +125,9 @@ func (e *Engine) startPrefixFetch(ctx context.Context, rel *release, pf *postedF
 // then reads the verified article as usual. Call it once per fetch.
 func (f *prefixFetch) take(ctx context.Context, p []byte, off int64) (int, error) {
 	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
 		select {
 		case <-f.done:
 			return 0, nil
@@ -167,17 +172,22 @@ func (f *prefixFetch) confirmRest(ctx context.Context) ([]byte, error) {
 	if f.err != nil {
 		return nil, fmt.Errorf("stream: %s part %d failed after its first bytes were sent: %w", a.pf.Name(), a.slot+1, f.err)
 	}
-	lo, n := f.sentAt-f.seg.begin, int64(len(f.sent))
-	if lo < 0 || lo+n > int64(len(f.seg.data)) || !bytes.Equal(f.seg.data[lo:lo+n], f.sent) {
+	seg := f.seg
+	if !seg.rangeExact || seg.begin != a.begin || int64(len(seg.data)) != a.size ||
+		seg.name != a.header.Name || seg.fileSize != a.header.FileSize || seg.total != a.header.Total {
+		return nil, fmt.Errorf("stream: %s part %d: verified article differs from the prefix layout: %w", a.pf.Name(), a.slot+1, ErrCorrupt)
+	}
+	lo, n := f.sentAt-seg.begin, int64(len(f.sent))
+	if lo < 0 || lo+n > int64(len(seg.data)) || !bytes.Equal(seg.data[lo:lo+n], f.sent) {
 		return nil, fmt.Errorf("stream: %s part %d: verified article differs from bytes already sent: %w", a.pf.Name(), a.slot+1, ErrCorrupt)
 	}
-	if !f.seg.crcChecked {
+	if !seg.crcChecked {
 		// The copy that won was accepted without a CRC that applies to
 		// it: fine for an ordinary read, not to vouch for bytes that left
 		// before the trailer.
 		return nil, fmt.Errorf("stream: %s part %d: no checked CRC for bytes already sent: %w", a.pf.Name(), a.slot+1, ErrCorrupt)
 	}
-	return f.seg.data[lo+n:], nil
+	return seg.data[lo+n:], nil
 }
 
 // UpdateArticlePrefix turns serving decoded article prefixes on or off for
@@ -240,9 +250,12 @@ func (s *source) ReadAtProvisional(parent context.Context, p []byte, off int64) 
 		// out. Its failure is this read's fetch: the usual path below
 		// handles it (repair, damage, classification) without fetching
 		// the article again.
-		<-fetch.done
-		if fetch.err != nil {
-			parent = context.WithValue(parent, prefixFailureKey{}, &prefixFailure{pf: pf, slot: i, err: fetch.err})
+		if err == nil {
+			// take observed completion before returning zero bytes.
+			err = fetch.err
+		}
+		if err != nil {
+			parent = context.WithValue(parent, prefixFailureKey{}, &prefixFailure{pf: pf, slot: i, err: err})
 		}
 	}
 	// Nothing went out early (the checked article was ready first, the
