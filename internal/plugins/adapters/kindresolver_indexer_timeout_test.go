@@ -19,12 +19,17 @@ import (
 // configured with a much longer request timeout.
 func TestKindResolverCeilingBeatsLongerIndexerTimeout(t *testing.T) {
 	const capsXML = `<?xml version="1.0" encoding="UTF-8"?><caps><searching><search available="yes" supportedParams="q"/></searching></caps>`
+	searchCanceled := make(chan struct{}, 1)
 	stuck := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("t") == "caps" {
 			fmt.Fprint(w, capsXML)
 			return
 		}
 		<-r.Context().Done()
+		select {
+		case searchCanceled <- struct{}{}:
+		default:
+		}
 	}))
 	defer stuck.Close()
 
@@ -44,7 +49,7 @@ func TestKindResolverCeilingBeatsLongerIndexerTimeout(t *testing.T) {
 	res, err := kr.ResolveSourcesWithResult(t.Context(), "plug.ceiling", core.SourceQuery{
 		Kind:      "indexer_search",
 		Query:     "Ceiling",
-		TimeoutMS: 300,
+		TimeoutMS: 1000,
 	})
 	elapsed := time.Since(start)
 	if err != nil {
@@ -58,6 +63,11 @@ func TestKindResolverCeilingBeatsLongerIndexerTimeout(t *testing.T) {
 		if st.IndexerID == "slow-config" {
 			status = st
 		}
+	}
+	select {
+	case <-searchCanceled:
+	case <-time.After(time.Second):
+		t.Fatal("the resolver ceiling did not cancel the in-flight indexer request")
 	}
 	if status.Status != core.IndexerStatusTimedOut {
 		t.Fatalf("slow-config status = %+v, want timed_out", status)

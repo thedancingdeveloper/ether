@@ -318,23 +318,14 @@ func (c *Client) requestTimeout() time.Duration {
 	return defaultHTTPTimeout
 }
 
-// withSearchBudget bounds one whole Search or SearchRescue (caps, primary and
-// every fallback hop) by a single fixed deadline of requestTimeout(). When the
-// budget itself expires, that is the indexer's own timeout and counts against
-// its breaker; the context is tagged as a search ceiling for that. A caller
-// deadline that is already shorter wins and stays neutral, as does a cancel.
+// withSearchBudget gives one Newznab/Torznab search a shared deadline for
+// caps, primary and fallback requests. A sooner caller deadline wins.
 func (c *Client) withSearchBudget(ctx context.Context) (context.Context, context.CancelFunc) {
-	budget := c.requestTimeout()
-	if budget <= 0 {
+	if c.Config().UsesBackend() {
 		return ctx, func() {}
 	}
-	own := time.Now().Add(budget)
-	bctx, cancel := context.WithTimeout(ctx, budget)
-	if dl, ok := bctx.Deadline(); ok && dl.Before(own) {
-		return bctx, cancel // the caller's earlier deadline governs
-	}
-	bctx = context.WithValue(bctx, searchBudgetKey{}, &searchBudget{})
-	return withSearchCeiling(bctx), cancel
+	bctx, cancel := context.WithTimeoutCause(ctx, c.requestTimeout(), errSearchCeiling)
+	return context.WithValue(bctx, searchBudgetKey{}, &searchBudget{}), cancel
 }
 
 type searchBudgetKey struct{}
@@ -350,7 +341,7 @@ type searchBudget struct{ charged atomic.Bool }
 // failure counts as usual.
 func chargeBudgetExpiry(ctx context.Context) bool {
 	b, ok := ctx.Value(searchBudgetKey{}).(*searchBudget)
-	if !ok || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if !ok || !errors.Is(context.Cause(ctx), errSearchCeiling) {
 		return true
 	}
 	return b.charged.CompareAndSwap(false, true)
@@ -372,7 +363,7 @@ func (c *Client) searchClient() *http.Client {
 // leaving early does not.
 func (c *Client) noteCapsTimeout(ctx context.Context, br *breaker, err error, started time.Time) {
 	elapsed := time.Since(started)
-	if callerLeft(ctx, elapsed, c.requestTimeout()) {
+	if callerLeft(ctx) {
 		return
 	}
 	c.recordSearchTimeout(ctx, br, err, elapsed)
@@ -922,13 +913,11 @@ func (c *Client) Caps(ctx context.Context) (*Caps, error) {
 		c.capsMu.Unlock()
 		return caps, nil
 	}
-	capsStarted := time.Now()
 	caps, err := c.fetchCaps(ctx)
-	capsElapsed := time.Since(capsStarted)
 	c.capsMu.Lock()
 	current := c.capsEndpoint() == ep // the config did not change meanwhile
 	if err != nil {
-		if current && !callerLeft(ctx, capsElapsed, c.requestTimeout()) && !errors.Is(err, core.ErrBudgetExhausted) && !errors.Is(err, core.ErrIndexerHostBusy) {
+		if current && !callerLeft(ctx) && !errors.Is(err, core.ErrBudgetExhausted) && !errors.Is(err, core.ErrIndexerHostBusy) {
 			if background {
 				c.capsBackgroundFailAt = c.now()
 			} else {

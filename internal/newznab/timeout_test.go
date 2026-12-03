@@ -3,11 +3,14 @@ package newznab
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/config"
@@ -262,7 +265,7 @@ func TestUpdateConfigTimeoutTakesEffectImmediately(t *testing.T) {
 	}
 }
 
-func TestSlowServerStopsWithinOverallDeadlineEvenWithHugeTimeoutConfig(t *testing.T) {
+func TestSlowServerStopsWithinOverallDeadline(t *testing.T) {
 	// With TimeoutSeconds=1 and no caller deadline, caps + primary + fallback
 	// must share one fixed ~1s overall budget rather than each getting its own
 	// 1s timeout (which would take 2-3s).
@@ -336,6 +339,43 @@ func TestPlaybackCeilingVsBackgroundContinuationForProwlarr(t *testing.T) {
 	if got := c.searchClient().Timeout; got != prowlarrHTTPTimeout {
 		t.Fatalf("background Prowlarr searchClient().Timeout = %s, want %s", got, prowlarrHTTPTimeout)
 	}
+}
+
+func TestProwlarrDetachedSearchOutlivesStandardCeiling(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		searchDone := make(chan error, 1)
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := `<rss><channel></channel></rss>`
+			if r.URL.Query().Get("t") == "caps" {
+				body = `<caps><searching><search available="yes"/></searching></caps>`
+			} else {
+				select {
+				case <-r.Context().Done():
+					searchDone <- r.Context().Err()
+					return nil, r.Context().Err()
+				case <-time.After(31 * time.Second):
+					searchDone <- nil
+				}
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		manager := NewManager(nil, []config.Indexer{{
+			ID: "prowlarr-1", URL: "http://prowlarr.local/1", Enabled: true,
+		}}, Options{})
+		defer manager.Close()
+		// Use fake-clock HTTP without opening a real socket.
+		manager.Clients()[0].guarded = client
+
+		res, err := manager.SearchWithOptions(t.Context(),
+			core.SearchRequest{Title: "Dune", Category: "movie"},
+			SearchOptions{WaitTimeout: time.Second})
+		if err != nil || len(res.Pending) != 1 {
+			t.Fatalf("expected one pending indexer: %+v, %v", res, err)
+		}
+		if err := <-searchDone; err != nil {
+			t.Fatalf("detached Prowlarr request did not survive 31s: %v", err)
+		}
+	})
 }
 
 // budgetServer answers caps and the imdbid primary query at once with an
@@ -416,18 +456,29 @@ func TestSearchCallerCancelInFallbackHopStaysNeutral(t *testing.T) {
 	srv := budgetServer(t, &fallbacks)
 	c := budgetClient(srv, 10*time.Second)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
 	go func() {
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
 		for fallbacks.Load() == 0 {
-			time.Sleep(5 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
 		}
+		// Simulate another request failing while this fallback is in flight.
+		c.br.mu.Lock()
+		c.br.failures = 1
+		c.br.mu.Unlock()
 		cancel()
 	}()
-	if _, err := c.Search(ctx, budgetReq); err == nil {
-		t.Fatal("expected an error after the caller cancelled")
+	if _, err := c.Search(ctx, budgetReq); !errors.Is(err, context.Canceled) {
+		t.Fatalf("search error = %v, want caller cancellation", err)
 	}
-	if got := breakerFailures(c); got != 0 {
-		t.Fatalf("breaker failures = %d, want 0: caller cancellation is neutral", got)
+	if got := breakerFailures(c); got != 1 {
+		t.Fatalf("breaker failures = %d, want 1: caller cancellation is neutral", got)
 	}
 }
 
@@ -450,6 +501,12 @@ func TestSearchShorterCallerDeadlineStaysNeutral(t *testing.T) {
 }
 
 func TestSearchRescueHasOneOverallBudget(t *testing.T) {
+	t.Run("indexer deadline", func(t *testing.T) { testSearchRescueBudget(t, false) })
+	t.Run("manager deadline", func(t *testing.T) { testSearchRescueBudget(t, true) })
+}
+
+func testSearchRescueBudget(t *testing.T, inherited bool) {
+	t.Helper()
 	// A slow caps request eats most of the budget, then every rescue query
 	// stalls. Without one shared budget each query would get its own full
 	// request timeout; with it the whole rescue ends at the budget, and the
@@ -469,10 +526,17 @@ func TestSearchRescueHasOneOverallBudget(t *testing.T) {
 	defer srv.Close()
 	c := budgetClient(srv, budget)
 
+	ctx := t.Context()
+	if inherited {
+		c = budgetClient(srv, 2*time.Second)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, budget, errSearchCeiling)
+		defer cancel()
+	}
 	start := time.Now()
 	rescueReq := budgetReq
 	rescueReq.AlternativeTitles = []string{"Dune Part One", "Dune 2021 Extended"}
-	_, err := c.SearchRescue(context.Background(), rescueReq)
+	_, err := c.SearchRescue(ctx, rescueReq)
 	elapsed := time.Since(start)
 	if err == nil {
 		t.Fatal("expected the rescue budget to end the search with an error")

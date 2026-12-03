@@ -259,37 +259,12 @@ func transientFailure(err error) bool {
 	return errors.As(err, &ne)
 }
 
-type searchCeilingKey struct{}
+var errSearchCeiling = fmt.Errorf("indexer search ceiling exceeded: %w", context.DeadlineExceeded)
 
-// withSearchCeiling tags a context whose deadline is the indexer search
-// ceiling (for example SearchWithOptions's detached background timeout), so
-// DeadlineExceeded on that context counts as an indexer timeout rather than
-// a caller leaving early.
-func withSearchCeiling(ctx context.Context) context.Context {
-	return context.WithValue(ctx, searchCeilingKey{}, true)
-}
-
-func isSearchCeiling(ctx context.Context) bool {
-	v, _ := ctx.Value(searchCeilingKey{}).(bool)
-	return v
-}
-
-// callerLeft reports whether ctx ended because the caller cancelled or set a
-// shorter deadline than our indexer search ceiling. A DeadlineExceeded at the
-// search ceiling (or after ceiling / defaultHTTPTimeout) means the indexer
-// itself timed out and must count against the circuit breaker.
-func callerLeft(ctx context.Context, elapsed, ceiling time.Duration) bool {
-	err := ctx.Err()
-	if err == nil {
-		return false
-	}
-	if ceiling <= 0 {
-		ceiling = defaultHTTPTimeout
-	}
-	if errors.Is(err, context.DeadlineExceeded) && (isSearchCeiling(ctx) || elapsed >= ceiling) {
-		return false
-	}
-	return true
+// callerLeft distinguishes the caller's cancellation from an indexer search
+// deadline, including a deadline imposed by the manager on detached work.
+func callerLeft(ctx context.Context) bool {
+	return ctx.Err() != nil && !errors.Is(context.Cause(ctx), errSearchCeiling)
 }
 
 func backgroundSearch(ctx context.Context) bool {
@@ -362,7 +337,7 @@ func (c *Client) guardSearch(ctx context.Context, hostURL string, adaptive bool,
 	res, err := do(rctx)
 	elapsed := time.Since(started)
 	releaseHost()
-	if err != nil && (errors.Is(err, core.ErrBudgetExhausted) || callerLeft(ctx, elapsed, ceiling)) {
+	if err != nil && (errors.Is(err, core.ErrBudgetExhausted) || callerLeft(ctx)) {
 		// The caller went away, or a budget or rate-limit pause (which
 		// has its own back-off) refused the request: no verdict.
 		settled = true

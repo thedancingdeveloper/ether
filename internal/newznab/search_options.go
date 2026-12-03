@@ -329,10 +329,8 @@ func (m *Manager) SearchWithOptions(ctx context.Context, req core.SearchRequest,
 	if bgLimit <= 0 {
 		bgLimit = defaultHTTPTimeout
 		for _, s := range slots {
-			if s.client != nil {
-				if rt := s.client.requestTimeout(); rt > bgLimit {
-					bgLimit = rt
-				}
+			if !s.skipped && s.client != nil {
+				bgLimit = max(bgLimit, s.client.requestTimeout())
 			}
 		}
 	}
@@ -354,14 +352,14 @@ func (m *Manager) SearchWithOptions(ctx context.Context, req core.SearchRequest,
 			parent, cancel = context.WithCancel(parent)
 			stop := context.AfterFunc(opts.ContinuationContext, cancel)
 			var timeoutCancel context.CancelFunc
-			runCtx, timeoutCancel = context.WithTimeout(withSearchCeiling(parent), bgLimit)
+			runCtx, timeoutCancel = context.WithTimeoutCause(parent, bgLimit, errSearchCeiling)
 			bgCancel = func() {
 				stop()
 				cancel()
 				timeoutCancel()
 			}
 		} else {
-			runCtx, bgCancel = context.WithTimeout(withSearchCeiling(parent), bgLimit)
+			runCtx, bgCancel = context.WithTimeoutCause(parent, bgLimit, errSearchCeiling)
 		}
 		if m.bgCancels == nil {
 			m.bgCancels = map[int]context.CancelFunc{}
