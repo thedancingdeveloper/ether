@@ -2798,7 +2798,10 @@ The embedder fetches that page and its listed relative asset names with
 credentials omitted. Companion asset requests are GET or HEAD, with CORS
 granted to the authorized parent origin. On the companion socket, the
 assigned viewer receives `{type: "joined", slot, configuration?}`. The
-same configuration is used when paired through Ether's relay.
+same configuration is used when paired through Ether's relay. The relay
+redirects `/vela/v0/companion/{token}` to the companion's canonical page at
+`/vela/v0/companion/{token}/`. The page connects to its relative `socket`
+endpoint.
 
 The player response uses a script-only CSP sandbox. Runtime requests use
 the ticket, with credential-free opaque-origin CORS. Ether rechecks
@@ -2836,13 +2839,16 @@ id?, payload?}`. Receivers accept only the message types for their direction.
   Display the label as plain text. On confirmation, retry the same command
   and payload with `confirmationToken: token` and a fresh command ID.
   The player binds the token to the pending operation and consumes it on use.
-- The embedder owns menu actions and application visibility. A menu can send
-  `pause` while retaining pairings. When the app is hidden, the embedder
+- The embedder renders the menu and manages application visibility. Its menu
+  can send `pause` while retaining pairings. When the app is hidden, the embedder
   stops its input sources and sends `pause` with `{background: true}`.
   That pause releases held input and closes player-side controller pairings.
 - `reserveController` and `revokeController` take `{slot}`. The player
   reports `controllerReserved` with `{slot, url}`, and `controllerJoined`
   or `controllerLeft` with `{slot}`.
+- For relay pairing, send `reserveController` or `revokeController` with
+  `{slot}`. The player emits `controllerReserved` with `{slot, url}` and
+  `controllerJoined` or `controllerLeft` with `{slot}`.
 - `controllerInput` is a nonce-bound command with no ID and no acknowledgement.
   For slot 1, accepted payloads are
   `{slot: 1, type: "standardButton", index, down}` with a W3C standard Gamepad

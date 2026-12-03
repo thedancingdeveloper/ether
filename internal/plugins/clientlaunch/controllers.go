@@ -12,7 +12,7 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-const PadPrefix = "/vela/v0/pad/"
+const CompanionPairPrefix = "/vela/v0/companion/"
 
 type Controller struct {
 	Players     int      `json:"players"`
@@ -151,7 +151,7 @@ func (s *Service) controllerHost(w http.ResponseWriter, r *http.Request, token s
 			relay.pairs[pair.token] = pair
 			next.slots[cmd.Slot] = pair
 			relay.mu.Unlock()
-			next.send(controllerMessage{Type: "reserved", Slot: cmd.Slot, URL: grant.base + PadPrefix + pair.token})
+			next.send(controllerMessage{Type: "reserved", Slot: cmd.Slot, URL: grant.base + CompanionPairPrefix + pair.token})
 		case "revoke":
 			if prior != nil {
 				relay.release(prior)
@@ -172,7 +172,7 @@ func (relay *controllerRelay) release(p *pairing) {
 	}
 }
 
-func (s *Service) ServePad(w http.ResponseWriter, r *http.Request) {
+func (s *Service) serveCompanionPair(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
@@ -183,7 +183,7 @@ func (s *Service) ServePad(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	token, name, hasSlash := strings.Cut(strings.TrimPrefix(r.URL.Path, PadPrefix), "/")
+	token, name, hasSlash := strings.Cut(strings.TrimPrefix(r.URL.Path, CompanionPairPrefix), "/")
 	relay := &s.controllers
 	relay.mu.Lock()
 	pair := relay.pairs[token]
@@ -195,10 +195,10 @@ func (s *Service) ServePad(w http.ResponseWriter, r *http.Request) {
 	}
 	grant := pair.session.grant
 	if !hasSlash {
-		http.Redirect(w, r, grant.base+PadPrefix+token+"/", http.StatusTemporaryRedirect)
+		http.Redirect(w, r, grant.base+CompanionPairPrefix+token+"/", http.StatusTemporaryRedirect)
 		return
 	}
-	source := grant.base + PadPrefix + token + "/"
+	source := grant.base + CompanionPairPrefix + token + "/"
 	socketSource := "ws" + strings.TrimPrefix(source, "http")
 	h.Set("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src "+source+"; style-src "+source+"; connect-src "+socketSource+"; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 	if name == "socket" {

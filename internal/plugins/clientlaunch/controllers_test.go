@@ -78,7 +78,7 @@ func TestControllerRelayScopesInputToAssignedSlot(t *testing.T) {
 	}
 	write(host, `{"type":"reserve","slot":3}`)
 	reserved := read(host, "reserved")
-	if reserved.Slot != 3 || !strings.HasPrefix(reserved.URL, server.URL+PadPrefix) {
+	if reserved.Slot != 3 || !strings.HasPrefix(reserved.URL, server.URL+"/vela/v0/companion/") {
 		t.Fatal("invalid reservation")
 	}
 	resp, err := server.Client().Get(reserved.URL)

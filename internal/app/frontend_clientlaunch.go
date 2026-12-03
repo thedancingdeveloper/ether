@@ -57,7 +57,7 @@ func (a *App) frontendClientLaunch(protocol frontend.Protocol, exp frontend.Expe
 }
 
 func (s *surfaceClientLaunch) Scoped(p string) bool {
-	return strings.HasPrefix(p, clientlaunch.Prefix) || strings.HasPrefix(p, clientlaunch.PadPrefix)
+	return strings.HasPrefix(p, clientlaunch.Prefix) || strings.HasPrefix(p, clientlaunch.CompanionPairPrefix)
 }
 
 func (a *App) launchItem(ctx context.Context, viewer int64, itemRef string) (core.ItemRef, core.KindItem, core.LibraryID, error) {
