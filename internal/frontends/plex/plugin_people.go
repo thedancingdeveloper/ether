@@ -540,7 +540,8 @@ func (s *Server) servePluginItemImage(w http.ResponseWriter, r *http.Request, ke
 	}
 	rawURL := pluginTitleElementPath(t, element)
 	if rawURL == "" {
-		if s.serveGeneratedPoster(w, r, key, element, width) {
+		catalog := &refreshingArtworkCatalog{Catalog: s.catalog(), key: key, element: element}
+		if s.serveGeneratedPoster(w, r, key, element, width, catalog) {
 			return true
 		}
 		writeHTTPError(w, http.StatusNotFound)

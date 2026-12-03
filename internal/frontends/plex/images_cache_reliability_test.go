@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +49,7 @@ func withPoster() *frontend.Title {
 
 func TestRefreshingArtworkCatalogUsesVisibleCachedRowWithArtwork(t *testing.T) {
 	stub := &stubStoredArtworkCatalog{cached: withPoster()}
-	got, err := (refreshingArtworkCatalog{Catalog: stub}).StoredTitle(context.Background(), fightClub.Key)
+	got, err := (&refreshingArtworkCatalog{Catalog: stub, element: "thumb"}).StoredTitle(context.Background(), fightClub.Key)
 	if err != nil || got == nil || got.PosterPath != stub.cached.PosterPath {
 		t.Fatalf("StoredTitle = %+v, %v", got, err)
 	}
@@ -60,7 +61,7 @@ func TestRefreshingArtworkCatalogUsesVisibleCachedRowWithArtwork(t *testing.T) {
 func TestRefreshingArtworkCatalogFallsBackToGetWithoutArtwork(t *testing.T) {
 	bare := &frontend.Title{Key: fightClub.Key, Type: frontend.TypeMovie, Title: "Fight Club"}
 	stub := &stubStoredArtworkCatalog{cached: bare, get: withPoster()}
-	got, err := (refreshingArtworkCatalog{Catalog: stub}).StoredTitle(context.Background(), fightClub.Key)
+	got, err := (&refreshingArtworkCatalog{Catalog: stub, element: "thumb"}).StoredTitle(context.Background(), fightClub.Key)
 	if err != nil || got == nil || got.PosterPath == "" {
 		t.Fatalf("StoredTitle = %+v, %v", got, err)
 	}
@@ -73,7 +74,7 @@ func TestRefreshingArtworkCatalogFallsBackToGetWithoutArtwork(t *testing.T) {
 // served from the cached read; Get makes the call and refuses it.
 func TestRefreshingArtworkCatalogDoesNotAdmitHiddenRows(t *testing.T) {
 	stub := &stubStoredArtworkCatalog{cached: withPoster(), cachedErr: frontend.ErrNotFound, getErr: frontend.ErrNotFound}
-	got, err := (refreshingArtworkCatalog{Catalog: stub}).StoredTitle(context.Background(), fightClub.Key)
+	got, err := (&refreshingArtworkCatalog{Catalog: stub, element: "thumb"}).StoredTitle(context.Background(), fightClub.Key)
 	if !errors.Is(err, frontend.ErrNotFound) || got != nil {
 		t.Fatalf("StoredTitle = %+v, %v; want ErrNotFound", got, err)
 	}
@@ -86,7 +87,7 @@ func TestRefreshingArtworkCatalogDoesNotAdmitHiddenRows(t *testing.T) {
 // read may promote it.
 func TestRefreshingArtworkCatalogKeepsSearchHitsUnpromoted(t *testing.T) {
 	stub := &stubStoredArtworkCatalog{memory: withPoster()}
-	got, err := (refreshingArtworkCatalog{Catalog: stub}).StoredTitle(context.Background(), fightClub.Key)
+	got, err := (&refreshingArtworkCatalog{Catalog: stub, element: "thumb"}).StoredTitle(context.Background(), fightClub.Key)
 	if err != nil || got == nil {
 		t.Fatalf("StoredTitle = %+v, %v", got, err)
 	}
@@ -102,7 +103,7 @@ func TestWithArtworkStampOnlyForIssuedStamp(t *testing.T) {
 	issued := f.srv.stampedThumbURL(&title, imageStamp(&title))
 	issuedStamp := issued[strings.LastIndexByte(issued, '/')+1:]
 	marked := func(ts string) bool {
-		ctx := f.srv.withArtworkStamp(context.Background(), title.Key, "thumb", ts)
+		ctx := f.srv.withArtworkStamp(context.Background(), &title, "thumb", ts)
 		v, _ := ctx.Value(stampedArtworkKey{}).(bool)
 		return v
 	}
@@ -114,7 +115,7 @@ func TestWithArtworkStampOnlyForIssuedStamp(t *testing.T) {
 	if !marked(issuedStamp) {
 		t.Errorf("issued stamp %q was not granted 7-day freshness", issuedStamp)
 	}
-	if ctx := f.srv.withArtworkStamp(context.Background(), title.Key, "art", issuedStamp); ctx.Value(stampedArtworkKey{}) != nil && issuedStamp != imageStamp(&title) {
+	if ctx := f.srv.withArtworkStamp(context.Background(), &title, "art", issuedStamp); ctx.Value(stampedArtworkKey{}) != nil && issuedStamp != imageStamp(&title) {
 		t.Error("a thumb stamp was accepted for another element")
 	}
 }
@@ -235,5 +236,45 @@ func TestStampedArtworkSmallerFallbackRevalidates(t *testing.T) {
 				t.Fatalf("Cache-Control = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestStampedThumbResolvesTitleOnce(t *testing.T) {
+	for _, wrapped := range []bool{false, true} {
+		f := newFixture()
+		defer f.srv.Close()
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 8, 12))); err != nil {
+			t.Fatal(err)
+		}
+		f.srv.setImages(immutableImages{png: buf.Bytes()})
+		title := fightClub
+		stub := &stubStoredArtworkCatalog{Catalog: f.catalog, cached: &title, get: &title}
+		f.srv.setCatalog(stub)
+		target := f.srv.thumbURL(&title)
+		if wrapped {
+			target = "/photo/:/transcode?url=" + url.QueryEscape(target)
+		}
+		rec := f.get(t, target)
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != stampedArtworkCacheControl {
+			t.Fatalf("wrapped=%v: status %d, cache %q", wrapped, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+		if stub.cachedCalls != 1 || stub.getCalls != 0 {
+			t.Fatalf("wrapped=%v: cached calls %d, live calls %d, want 1 and 0", wrapped, stub.cachedCalls, stub.getCalls)
+		}
+	}
+}
+
+func TestMissingRequestedPosterRefreshesPartialCachedTitle(t *testing.T) {
+	f := newFixture()
+	defer f.srv.Close()
+	cached := fightClub
+	cached.PosterPath = ""
+	title := fightClub
+	stub := &stubStoredArtworkCatalog{Catalog: f.catalog, cached: &cached, get: &title}
+	f.srv.setCatalog(stub)
+	rec := f.get(t, "/library/metadata/"+title.Key.String()+"/thumb")
+	if rec.Code != http.StatusOK || stub.cachedCalls != 1 || stub.getCalls != 1 {
+		t.Fatalf("status %d, cached calls %d, live calls %d, want 200, 1, 1", rec.Code, stub.cachedCalls, stub.getCalls)
 	}
 }
