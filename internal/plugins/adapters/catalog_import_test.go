@@ -261,13 +261,13 @@ func TestStremioAddonImportPagingIDMappingAndManifestSync(t *testing.T) {
 		]
 	}`
 
-	// Paged movie catalog (IMDb + TMDB + moviedb_id across two skip pages).
+	// Paged movie catalog with an AIOMetadata IMDb resource ID and TMDB alias on page two.
 	h.fake.catalogs[adultsPrefix+"/catalog/movie/popular.json"] = `{"metas":[
 		{"id":"tt0133093","type":"movie","name":"The Matrix"},
 		{"id":"tmdb:102","type":"movie","name":"The Matrix Reloaded"}
 	]}`
 	h.fake.catalogs[adultsPrefix+"/catalog/movie/popular/skip=2.json"] = `{"metas":[
-		{"id":"custom:3","moviedb_id":103,"type":"movie","name":"The Matrix Revolutions"}
+		{"id":"tt0242653","_tmdbId":"103","type":"movie","name":"The Matrix Revolutions"}
 	]}`
 	h.fake.catalogs[adultsPrefix+"/catalog/movie/popular/skip=3.json"] = `{"metas":[]}`
 
