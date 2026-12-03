@@ -215,8 +215,7 @@ func keyframeRelayOpening(info core.MediaInfo, dec core.Decision) bool {
 }
 
 func browserRelayStartup(caps core.ClientCaps) bool {
-	return strings.EqualFold(caps.Product, "Plex Web") ||
-		(caps.Protocol == "vela" && strings.EqualFold(caps.Platform, "web"))
+	return caps.NativeBrowserLiveHLS || strings.EqualFold(caps.Product, "Plex Web")
 }
 
 // runRelay starts publishing; the lease's release stops the producer.

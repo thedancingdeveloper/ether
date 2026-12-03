@@ -573,6 +573,8 @@ type ClientCaps struct {
 
 	// BestEffortLiveStart bounds startup waits; playlist requests finish admission.
 	BestEffortLiveStart bool `json:"bestEffortLiveStart,omitempty"`
+	// NativeBrowserLiveHLS requires the browser's minimum startup window.
+	NativeBrowserLiveHLS bool `json:"-"`
 	// ProbeLiveWithoutCodecs requires codec analysis even without declared codecs.
 	ProbeLiveWithoutCodecs bool `json:"probeLiveWithoutCodecs,omitempty"`
 	// ProbeLiveInput requests source facts before live delivery selection.

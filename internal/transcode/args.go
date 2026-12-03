@@ -1340,8 +1340,6 @@ func hlsMuxArgs(s runSpec) []string {
 		"-max_muxing_queue_size", "4096",
 		"-f", "hls",
 		"-hls_time", secs(segDur),
-		"-hls_flags", "temp_file",
-		"-start_number", strconv.Itoa(start),
 	}
 	if s.LiveKeyframeOpening && s.Decision.VideoCopy && start == 0 && segDur >= time.Second {
 		// The private muxer uses an initial time only with a finite list.
@@ -1351,6 +1349,7 @@ func hlsMuxArgs(s runSpec) []string {
 	} else {
 		args = append(args, "-hls_list_size", "0", "-hls_playlist_type", "event")
 	}
+	args = append(args, "-hls_flags", "temp_file", "-start_number", strconv.Itoa(start))
 	if container == ContainerFMP4 {
 		// frag_discont: every fragment's decode time is the media time
 		// (with -copyts) rather than counted from the run's first packet,
