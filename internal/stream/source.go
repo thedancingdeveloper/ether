@@ -36,6 +36,11 @@ type cursor struct {
 	// Playback read-ahead (playahead.go).
 	consumed int64 // sequential bytes this reader has read
 	playNext int64 // playback read-ahead covered up to here
+
+	// Of consumed, bytes whose reads completed, each counted once; spans are
+	// those reads, sorted and disjoint.
+	delivered int64
+	spans     []byteSpan
 }
 
 // source implements core.MediaSource.
@@ -277,8 +282,9 @@ func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64,
 		want = want[:rem]
 	}
 	ahead = ahead && !core.IsPlaybackProbe(parent)
+	var cur *cursor
 	if ahead {
-		s.readAheadPast(off, int64(len(want)), aheadPast)
+		cur = s.readAheadPast(off, int64(len(want)), aheadPast)
 	}
 
 	baseCtx := core.WithStreamKey(parent, s)
@@ -320,6 +326,7 @@ func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64,
 		})
 	}
 	if ahead && n > 0 {
+		s.noteDelivered(cur, off, int64(n))
 		s.clearBackoffBlocked(off, int64(n))
 		if s.playRate.Load() > 0 {
 			// The first foreground read teaches perFetchBps; widen the cursor
@@ -440,7 +447,7 @@ func (s *source) readAhead(off, n int64) { s.readAheadPast(off, n, 0) }
 
 // readAheadPast is readAhead with read-ahead starting no earlier than past
 // (0: off+n). Bytes up to past are skipped, not consumed.
-func (s *source) readAheadPast(off, n, past int64) {
+func (s *source) readAheadPast(off, n, past int64) *cursor {
 	now := time.Now()
 	end := off + n
 	opts := s.e.opts
@@ -451,12 +458,12 @@ func (s *source) readAheadPast(off, n, past int64) {
 	partSize, windowCap := s.windowBudget(n)
 	rate := s.playRate.Load()
 	s.lastRead.Store(now.UnixNano())
-	targetLimit := s.raLimit()
+	targetLimit := s.raQueueLimit()
 
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return
+		return nil
 	}
 	var c *cursor
 	for _, cur := range s.cursors {
@@ -509,6 +516,50 @@ func (s *source) readAheadPast(off, n, past int64) {
 	s.mu.Unlock()
 	s.kickReadAhead()
 	s.kickPlayAhead()
+	return c
+}
+
+// byteSpan is the byte range [from, to).
+type byteSpan struct{ from, to int64 }
+
+// cursorSpans bounds the completed ranges a cursor remembers. Past it the two
+// lowest merge: the bytes between them are taken as counted and never
+// credited later, so the bound can only undercount a reader.
+const cursorSpans = 8
+
+// noteDelivered credits a completed foreground read to the cursor it began
+// on, counting each byte once whatever order reads complete in: a reread, or
+// a read overlapping an earlier one, adds just its new bytes.
+func (s *source) noteDelivered(c *cursor, off, n int64) {
+	if c == nil || n <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var added int64
+	c.spans, added = addSpan(c.spans, byteSpan{off, off + n})
+	c.delivered = min(c.consumed, c.delivered+added)
+}
+
+// addSpan merges r into spans (sorted, disjoint, at most cursorSpans) and
+// reports how many of r's bytes were not in them.
+func addSpan(spans []byteSpan, r byteSpan) ([]byteSpan, int64) {
+	added := r.to - r.from
+	i := 0
+	for i < len(spans) && spans[i].to < r.from {
+		i++
+	}
+	j := i
+	for ; j < len(spans) && spans[j].from <= r.to; j++ {
+		added -= max(0, min(r.to, spans[j].to)-max(r.from, spans[j].from))
+		r.from, r.to = min(r.from, spans[j].from), max(r.to, spans[j].to)
+	}
+	spans = slices.Replace(spans, i, j, r)
+	if len(spans) > cursorSpans {
+		spans[1].from = spans[0].from
+		spans = slices.Delete(spans, 0, 1)
+	}
+	return spans, added
 }
 
 func (s *source) clearBackoffBlocked(off, n int64) {
@@ -534,7 +585,7 @@ func (s *source) clearBackoffBlocked(off, n int64) {
 // foreground ReadAt.
 func (s *source) growPlayingWindow(off, n int64) {
 	partSize, windowCap := s.windowBudget(n)
-	wantWindow := min(windowCap, 2*int64(s.raLimit())*partSize)
+	wantWindow := min(windowCap, 2*int64(s.raQueueLimit())*partSize)
 	end := off + n
 	grew := false
 	s.mu.Lock()
@@ -760,7 +811,7 @@ func (s *source) scheduleCursor(from, to int64, c *cursor) int64 {
 func (s *source) startRA(fn func() bool) bool {
 	// Only the scheduling pump starts workers, so the length check is exact
 	// enough: workers only ever leave.
-	if len(s.raSem) >= s.raLimit() {
+	if len(s.raSem) >= s.raQueueLimit() {
 		return false
 	}
 	select {

@@ -114,11 +114,20 @@ type pool struct {
 	latMu    sync.Mutex
 	latency  ewma // command round trip
 	fetching ewma // whole article
+	// solo holds the newest first replies of BODY batches (later pipelined
+	// replies include the earlier transfers in both times); soloNext is the
+	// slot the next one overwrites.
+	solo     [readAheadGateSamples]soloSample
+	soloNext int
+	pipeOpen bool // read-ahead pipelining gate, with hysteresis
 	liveLat  latencyWindow
 
 	// firstByte is the first body line of an unpipelined BODY: how soon an
 	// article's bytes start to arrive, beside fetching (all of them).
 	firstByte ewma
+
+	// onBatchStarted, set only by tests, runs once a BODY batch is on the wire.
+	onBatchStarted func()
 
 	// Head-of-line hedges this provider served for another stalled live fetch.
 	hedges      atomic.Int64

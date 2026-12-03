@@ -222,6 +222,9 @@ type Engine struct {
 	hot        *hotBuffer
 	hedgeDelay time.Duration // bounded live wait on an existing speculative flight
 
+	// testHook, set only by tests, runs at the points named by hookPoint.
+	testHook func(hookPoint, core.Priority)
+
 	ctx    context.Context // cancelled by Close; parent of every fetch
 	cancel context.CancelFunc
 
@@ -231,6 +234,7 @@ type Engine struct {
 	releases    map[string]*list.Element // digest -> *release
 	relLRU      *list.List
 	flights     map[flightKey]*flight
+	persisting  map[segKey]*persisting
 	wg          sync.WaitGroup // fetch goroutines
 	closed      bool
 
@@ -313,6 +317,7 @@ func New(fetcher core.ArticleFetcher, cache core.SegmentCache, opts Options, log
 		releases:      map[string]*list.Element{},
 		relLRU:        list.New(),
 		flights:       map[flightKey]*flight{},
+		persisting:    map[segKey]*persisting{},
 		discLayouts:   disccache.New(opts.DiscLayoutCacheDir, 256<<20),
 	}
 	e.playAhead.Store(int64(max(opts.PlaybackReadAhead, 0)))

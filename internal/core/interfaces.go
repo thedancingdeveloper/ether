@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -837,6 +838,26 @@ type ArticleFetcher interface {
 	BodyPart(ctx context.Context, messageID string, groups []string, prio Priority) ([]byte, ArticlePart, error)
 	// Stat reports whether any provider has the article.
 	Stat(ctx context.Context, messageID string) (bool, error)
+}
+
+// ErrArticleSuperseded is the cancel cause of a fetch whose article another
+// fetch of the same slot already delivered. A fetcher may let a reply already
+// on the wire finish and discard it, rather than break the connection.
+var ErrArticleSuperseded = errors.New("article delivered by another fetch")
+
+type readAheadRaisedKey struct{}
+
+// WithReadAheadRaised marks a read-ahead fetch that a stream queued past its
+// share of connections, on the fetcher's ReadAheadSlots report. A fetcher
+// may send it second on a socket where pipelining pays.
+func WithReadAheadRaised(ctx context.Context) context.Context {
+	return context.WithValue(ctx, readAheadRaisedKey{}, true)
+}
+
+// ReadAheadRaised reports whether ctx carries WithReadAheadRaised.
+func ReadAheadRaised(ctx context.Context) bool {
+	raised, _ := ctx.Value(readAheadRaisedKey{}).(bool)
+	return raised
 }
 
 // BurstArticleFetcher optionally borrows idle live-reserved capacity for a

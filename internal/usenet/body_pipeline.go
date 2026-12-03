@@ -26,10 +26,19 @@ type bodyFlight struct {
 	solo         bool  // a progressive BODY or a replay of an unreceived pipeline tail
 	staleRetried bool  // one free fresh dial after a dropped idle socket
 	started      bool  // BODY window flushed; guarded by bodyMu
+	behind       bool  // pipelined behind a reply not yet received; guarded by bodyMu
 	liveWaiters  int   // urgent callers sharing a transmitted speculative flight
 	wire         int64 // bytes the BODY moved (worst case for an abandoned body); worker-owned until done
 	part         *yenc.Part
 	err          error
+
+	// raised: a stream queued this read-ahead past its connections
+	// (core.ReadAheadRaised). Set at creation under bodyMu.
+	raised bool
+
+	// front closes when a tail's earlier reply arrives; made only for a
+	// caller that waits on it. Guarded by bodyMu.
+	front chan struct{}
 }
 
 type progressiveBodyContext struct {
@@ -57,10 +66,25 @@ func (p *pool) body(ctx context.Context, id string, groups []string, prio core.P
 	}
 	prio = clampPriority(prio)
 	key := p.bodyKeyFor(id, groups, prio)
+	part, wire, err = p.bodyOnce(ctx, key, true, progress)
+	if err == errLeftTail {
+		// A live socket freed while the shared tail still waited for the
+		// reply ahead of it: fetch there.
+		part, wire, err = p.bodyOnce(ctx, key, false, progress)
+	}
+	return part, wire, err
+}
+
+// errLeftTail is waitBody's report that a live caller left a speculative
+// pipeline tail to fetch on a live socket of its own.
+var errLeftTail = errors.New("usenet: left a pipelined tail")
+
+func (p *pool) bodyOnce(ctx context.Context, key bodyKey, speculative bool, progress *core.ArticleProgress) (part *yenc.Part, wire int64, err error) {
+	prio := key.prio
 	// Joining transmitted work does not need another admission slot. In
 	// particular, a speculative queue cannot delay this inexpensive join.
 	p.bodyMu.Lock()
-	if f := p.joinBodyLocked(key); f != nil {
+	if f := p.joinBodyLocked(key, speculative); f != nil {
 		p.bodyMu.Unlock()
 		return p.waitBody(ctx, key, f)
 	}
@@ -69,7 +93,7 @@ func (p *pool) body(ctx context.Context, id string, groups []string, prio core.P
 		return nil, 0, err
 	}
 	p.bodyMu.Lock()
-	f := p.joinBodyLocked(key)
+	f := p.joinBodyLocked(key, speculative)
 	if f != nil {
 		p.bodyAdmission.Release(prio)
 	} else {
@@ -89,6 +113,7 @@ func (p *pool) body(ctx context.Context, id string, groups []string, prio core.P
 		if progress != nil {
 			f.reportProgress(progress)
 		}
+		f.raised = prio == core.PriorityReadahead && core.ReadAheadRaised(ctx)
 		p.bodyFlights[key] = f
 		p.bodyQueue[prio] = append(p.bodyQueue[prio], f)
 		if p.bodyWorkers[prio] < p.targetLocked() {
@@ -116,13 +141,13 @@ func (p *pool) joinable(id string, groups []string, prio core.Priority) bool {
 	key := p.bodyKeyFor(id, groups, prio)
 	p.bodyMu.Lock()
 	defer p.bodyMu.Unlock()
-	return p.findBodyLocked(key) != nil
+	return p.findBodyLocked(key, true) != nil
 }
 
 // joinBodyLocked never joins another priority until its commands are on the
 // socket. A live join is retained if the speculative caller abandons its read.
-func (p *pool) joinBodyLocked(key bodyKey) *bodyFlight {
-	f := p.findBodyLocked(key)
+func (p *pool) joinBodyLocked(key bodyKey, speculative bool) *bodyFlight {
+	f := p.findBodyLocked(key, speculative)
 	if f != nil {
 		f.waiters++
 		f.shared = true
@@ -133,12 +158,13 @@ func (p *pool) joinBodyLocked(key bodyKey) *bodyFlight {
 	return f
 }
 
-// findBodyLocked is the flight key would join, if any. bodyMu must be held.
-func (p *pool) findBodyLocked(key bodyKey) *bodyFlight {
+// findBodyLocked is the flight key would join, if any; speculative allows a
+// live key to join transmitted speculative work. bodyMu must be held.
+func (p *pool) findBodyLocked(key bodyKey, speculative bool) *bodyFlight {
 	f := p.bodyFlights[key]
 	if f == nil || f.ctx.Err() != nil {
 		f = nil
-		if key.prio == core.PriorityLive {
+		if key.prio == core.PriorityLive && speculative {
 			for prio := core.PriorityReadahead; prio <= core.PriorityPrefetch; prio++ {
 				candidate := p.bodyFlights[bodyKey{id: key.id, group: key.group, prio: prio}]
 				if candidate != nil && candidate.started && candidate.ctx.Err() == nil {
@@ -152,6 +178,9 @@ func (p *pool) findBodyLocked(key bodyKey) *bodyFlight {
 }
 
 func (p *pool) waitBody(ctx context.Context, key bodyKey, f *bodyFlight) (*yenc.Part, int64, error) {
+	if p.leaveTail(ctx, key, f) {
+		return nil, 0, errLeftTail
+	}
 	select {
 	case <-ctx.Done():
 		p.bodyMu.Lock()
@@ -159,7 +188,9 @@ func (p *pool) waitBody(ctx context.Context, key bodyKey, f *bodyFlight) (*yenc.
 		if key.prio == core.PriorityLive && f.key.prio != core.PriorityLive {
 			f.liveWaiters--
 		}
-		if f.waiters == 0 {
+		// A BODY already sent for an article delivered by another fetch is
+		// read and discarded rather than cut, which would break the socket.
+		if f.waiters == 0 && !(f.started && errors.Is(context.Cause(ctx), core.ErrArticleSuperseded)) {
 			f.cancel()
 		}
 		p.bodyMu.Unlock()
@@ -177,6 +208,57 @@ func (p *pool) waitBody(ctx context.Context, key bodyKey, f *bodyFlight) (*yenc.
 		}
 		return f.part, f.wire, f.err
 	}
+}
+
+// leaveTail races a live caller sharing a speculative pipeline tail against
+// acquiring the next live socket: if one frees while the reply ahead of the
+// tail is still outstanding, the caller leaves the tail (true) to fetch there,
+// as it would have had the tail still been queued.
+func (p *pool) leaveTail(ctx context.Context, key bodyKey, f *bodyFlight) bool {
+	if key.prio != core.PriorityLive || f.key.prio == core.PriorityLive {
+		return false
+	}
+	p.bodyMu.Lock()
+	if !f.behind {
+		p.bodyMu.Unlock()
+		return false
+	}
+	if f.front == nil {
+		f.front = make(chan struct{})
+	}
+	front := f.front
+	p.bodyMu.Unlock()
+	actx, cancel := context.WithCancel(ctx)
+	got := make(chan error, 1)
+	go func() { got <- p.sem.Acquire(actx, core.PriorityLive) }()
+	received, won := false, false
+	select {
+	case err := <-got:
+		received, won = true, err == nil
+	case <-front:
+	case <-f.done:
+	case <-ctx.Done():
+	}
+	cancel()
+	if !received {
+		if err := <-got; err == nil {
+			p.sem.Release(core.PriorityLive)
+		}
+		return false
+	}
+	if !won {
+		return false
+	}
+	p.sem.Release(core.PriorityLive)
+	p.bodyMu.Lock()
+	defer p.bodyMu.Unlock()
+	if !f.behind {
+		return false
+	}
+	f.waiters--
+	f.liveWaiters--
+	// The tail is on the wire: left without waiters, it is read and dropped.
+	return true
 }
 
 func (p *pool) completeBody(f *bodyFlight, part *yenc.Part, err error) {
@@ -250,8 +332,25 @@ func (p *pool) bodyWorker(prio core.Priority) {
 		// this socket's earlier replies while a parallel connection sits free.
 		spare := min(p.bodyWorkers[prio]-p.bodyClaimed[prio], p.sem.available(prio, burstUntil(f.ctx)))
 		extra := len(q) - spare
+		// Streams queue read-ahead past their connections only for
+		// providers whose round trip passed the gate: this one pipelines
+		// such raised BODYs only if it passed too, repair bursts included.
+		// Other read-ahead batches as it always did.
+		paysKnown, pays := false, false
+		closedTo := func(fl *bodyFlight) bool {
+			if !fl.raised {
+				return false
+			}
+			if !paysKnown {
+				paysKnown, pays = true, p.pipelinePays()
+			}
+			return !pays
+		}
+		if depth > 1 && extra > 0 && closedTo(f) {
+			depth = 1
+		}
 		for i := 0; i < len(q) && len(batch) < depth && len(batch) <= extra; {
-			if !q[i].solo && q[i].key.group == f.key.group && q[i].ctx.Err() == nil {
+			if !q[i].solo && q[i].key.group == f.key.group && q[i].ctx.Err() == nil && !closedTo(q[i]) {
 				batch = append(batch, q[i])
 				q = slices.Delete(q, i, i+1)
 			} else {
@@ -264,6 +363,8 @@ func (p *pool) bodyWorker(prio core.Priority) {
 	}
 }
 
+// runBodyBatch sends batch on c. A raised read-ahead BODY after the first is
+// marked behind until the reply ahead of it arrives, for live reads to bypass.
 func (p *pool) runBodyBatch(c *Conn, batch []*bodyFlight, prio core.Priority) {
 	reused := c.uses > 0 || !c.idleSince.IsZero()
 	c.uses += len(batch)
@@ -327,12 +428,26 @@ func (p *pool) runBodyBatch(c *Conn, batch []*bodyFlight, prio core.Priority) {
 	}
 	c.bodyPipelineStarted(ctx, ids, opt, report, func() {
 		p.bodyMu.Lock()
-		for _, f := range batch {
+		for j, f := range batch {
 			f.started = true
+			f.behind = j > 0 && f.raised
 		}
 		p.bodyMu.Unlock()
+		if p.onBatchStarted != nil {
+			p.onBatchStarted()
+		}
 	}, func(i int, part *yenc.Part, err error) {
 		f := batch[i]
+		if i+1 < len(batch) {
+			p.bodyMu.Lock()
+			next := batch[i+1]
+			next.behind = false
+			if next.front != nil {
+				close(next.front)
+				next.front = nil
+			}
+			p.bodyMu.Unlock()
+		}
 		bodyStarted := c.bodyStarted
 		now := c.wireBytes()
 		f.wire += now - mark
@@ -384,6 +499,9 @@ func (p *pool) runBodyBatch(c *Conn, batch []*bodyFlight, prio core.Priority) {
 			p.fetching.add(time.Since(start))
 			if len(batch) == 1 && c.firstBodyMeasured {
 				p.firstByte.add(c.firstBody)
+			}
+			if i == 0 {
+				p.addSoloLocked(c.lastRTT, time.Since(start))
 			}
 			p.latMu.Unlock()
 		}

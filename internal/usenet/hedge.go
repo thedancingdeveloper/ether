@@ -221,13 +221,18 @@ func (f *Fetcher) bodyLive(ctx context.Context, id string, groups []string, prog
 
 	race := &hedgeRace{}
 	var serving atomic.Pointer[pool]
-	pctx, pcancel := context.WithCancel(ctx)
-	defer pcancel()
+	// Ending the fetch passes on why the caller cancelled, if it did: the
+	// provider fetch may drain a reply already sent for an article another
+	// fetch delivered. ctx.Done can close before its cause reaches pctx.
+	pctx, pcancelCause := context.WithCancelCause(ctx)
+	defer func() { pcancelCause(context.Cause(ctx)) }()
 	primary := make(chan hedgeResult, 1)
 	go func() {
 		part, err := f.bodyChain(pctx, id, groups, core.PriorityLive, &serving, progress)
 		if err == nil && !race.claim() {
-			race.wasted(int64(len(part.Data)))
+			if !superseded(pctx, ctx) {
+				race.wasted(int64(len(part.Data)))
+			}
 			return
 		}
 		primary <- hedgeResult{part, err}
@@ -310,7 +315,8 @@ func (f *Fetcher) startHedge(ctx context.Context, id string, groups []string, pr
 	}
 	race.setTarget(target)
 	target.hedges.Add(1)
-	hctx, hcancel := context.WithCancel(ctx)
+	hctx, hcancelCause := context.WithCancelCause(ctx)
+	hcancel := func() { hcancelCause(context.Cause(ctx)) }
 	// A provider reload or shutdown abandons the hedge rather than waiting.
 	stop := context.AfterFunc(target.ctx, hcancel)
 	out := make(chan hedgeResult, 1)
@@ -331,8 +337,12 @@ func (f *Fetcher) startHedge(ctx context.Context, id string, groups []string, pr
 			out <- hedgeResult{part: part}
 			return
 		}
-		target.hedgeLosses.Add(1)
-		target.hedgeWaste.Add(wire)
+		// A fetch cancelled because the article arrived by another one did
+		// not race and lose.
+		if !superseded(hctx, ctx) {
+			target.hedgeLosses.Add(1)
+			target.hedgeWaste.Add(wire)
+		}
 		if errors.Is(err, ErrNoSuchArticle) {
 			same := f.noteMissing(id, target)
 			if hint != nil {
@@ -496,4 +506,11 @@ func (p *pool) hedgeBody(ctx context.Context, id string, groups []string) (*yenc
 	p.liveLat.add(took)
 	p.latMu.Unlock()
 	return part, wire, nil
+}
+
+// superseded reports whether a fetch or its parent was cancelled because the
+// article arrived by another fetch. The parent is asked too: its cause may
+// not have reached the fetch's own context yet.
+func superseded(ctx, parent context.Context) bool {
+	return errors.Is(context.Cause(ctx), core.ErrArticleSuperseded) || errors.Is(context.Cause(parent), core.ErrArticleSuperseded)
 }

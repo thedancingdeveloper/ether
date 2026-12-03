@@ -1273,14 +1273,26 @@ func (f *Fetcher) MaxConnections() int {
 // slots while no live viewer uses them, matching spill.go's quiet spillover
 // rule. Backfill (block) accounts and unreachable/disabled pools contribute 0.
 func (f *Fetcher) ReadAheadConnections() int {
+	conns, _ := f.readAheadCapacity()
+	return conns
+}
+
+// ReadAheadSlots is ReadAheadConnections counting each head-tier pool's
+// read-ahead connections twice when a second pipelined BODY pays there (see
+// pool.pipelinePays): a single active reader may then queue that many fetches.
+func (f *Fetcher) ReadAheadSlots() int {
+	_, slots := f.readAheadCapacity()
+	return slots
+}
+
+func (f *Fetcher) readAheadCapacity() (conns, slots int) {
 	if f == nil {
-		return 0
+		return 0, 0
 	}
 	f.mu.RLock()
 	tiers := f.tiers
 	f.mu.RUnlock()
 	headTier := -1
-	total := 0
 	for rank, tier := range tiers {
 		for _, p := range tier {
 			if p.cfg.Backfill || !p.serves() {
@@ -1295,18 +1307,25 @@ func (f *Fetcher) ReadAheadConnections() int {
 			}
 			if rank == headTier {
 				if ss.Size >= 2 {
-					total += ss.Size - 1
+					n := ss.Size - 1
+					conns += n
+					if f.PipelineDepth() >= 2 && p.pipelinePays() {
+						n *= 2
+					}
+					slots += n
 				} else {
-					total += 1
+					conns++
+					slots++
 				}
 				continue
 			}
 			if ss.Live == 0 && ss.Waiting[core.PriorityLive] == 0 {
-				total += ss.Size / 2
+				conns += ss.Size / 2
+				slots += ss.Size / 2
 			}
 		}
 	}
-	return total
+	return conns, slots
 }
 
 // PrefetchConnections reports how many PriorityPrefetch connections usable
@@ -1347,6 +1366,67 @@ func (f *Fetcher) PrefetchConnections() int {
 		}
 	}
 	return total
+}
+
+// readAheadGateSamples, readAheadGateOpen and readAheadGateClose decide
+// when a second pipelined read-ahead BODY pays on a provider: the command
+// round trip must be a large share of a whole article fetch, or the second
+// reply only waits behind the first transfer.
+// The gate opens above readAheadGateOpen and closes below readAheadGateClose,
+// so a ratio near the middle does not toggle it; links measured so far sit
+// far from both (about 0.09 bandwidth-bound, about 0.6 at 80 ms with fast
+// sockets). Only samples from the last readAheadGateIdle count, and all
+// readAheadGateSamples must be that recent: older ones say nothing about the
+// current path.
+const (
+	readAheadGateSamples = 16
+	readAheadGateOpen    = 0.30
+	readAheadGateClose   = 0.20
+	readAheadGateIdle    = time.Minute
+)
+
+// soloSample is the first reply of one BODY batch.
+type soloSample struct {
+	at         time.Time
+	rtt, fetch time.Duration
+}
+
+// addSoloLocked records the first reply of a BODY batch. latMu must be held.
+func (p *pool) addSoloLocked(rtt, fetch time.Duration) {
+	p.addSoloAtLocked(time.Now(), rtt, fetch)
+}
+
+func (p *pool) addSoloAtLocked(at time.Time, rtt, fetch time.Duration) {
+	p.solo[p.soloNext] = soloSample{at: at, rtt: rtt, fetch: fetch}
+	p.soloNext = (p.soloNext + 1) % len(p.solo)
+}
+
+// pipelinePays reports whether a second pipelined read-ahead BODY pays on
+// this provider: its recent round trip is a large share of an article fetch.
+func (p *pool) pipelinePays() bool {
+	p.latMu.Lock()
+	defer p.latMu.Unlock()
+	since := time.Now().Add(-readAheadGateIdle)
+	var rtt, fetch time.Duration
+	for _, s := range p.solo {
+		if !s.at.After(since) {
+			p.pipeOpen = false
+			return false
+		}
+		rtt += s.rtt
+		fetch += s.fetch
+	}
+	if fetch <= 0 {
+		p.pipeOpen = false
+		return false
+	}
+	ratio := float64(rtt) / float64(fetch)
+	if p.pipeOpen {
+		p.pipeOpen = ratio >= readAheadGateClose
+	} else {
+		p.pipeOpen = ratio > readAheadGateOpen
+	}
+	return p.pipeOpen
 }
 
 // PipelineDepth is the normal read-ahead BODY depth ceiling per connection.

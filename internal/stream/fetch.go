@@ -57,7 +57,24 @@ type flight struct {
 	seg     *segData
 	err     error
 	waiters int
-	cancel  context.CancelFunc
+	cancel  context.CancelCauseFunc
+
+	// noHot is fetchOpts.noHot; raised: its read-ahead was granted a slot
+	// past the source's connection share (grantRaised); decodedClosed and
+	// doneClosed record that decoded and done are closed. All are guarded
+	// by Engine.mu.
+	noHot, raised             bool
+	decodedClosed, doneClosed bool
+	// winner is the flight whose article this one was given instead of its
+	// own; its run waits for the winner's disk write before closing stored.
+	// pending is a live flight's article kept for this read-ahead flight
+	// until it is granted a slot past the share (grantRaised), with its
+	// flight in pendingFrom. Guarded by Engine.mu.
+	winner, pendingFrom *flight
+	pending             *segData
+	// putErr is the result of this flight's disk write, set before stored
+	// is closed.
+	putErr error
 
 	liveWaiters int
 	liveCtx     context.Context
@@ -108,6 +125,9 @@ func (e *Engine) segmentRaw(ctx context.Context, rel *release, pf *postedFile, i
 		if seg, handled, err := e.hedgeSpeculative(ctx, rel, pf, i, fo); handled {
 			return seg, err
 		}
+		if e.testHook != nil {
+			e.testHook(hookAfterHedge, prio)
+		}
 	}
 	for {
 		seg, abandoned, err := e.segmentOnce(ctx, rel, pf, i, prio, fo)
@@ -151,12 +171,19 @@ func (e *Engine) segmentOnce(ctx context.Context, rel *release, pf *postedFile, 
 		return nil, false, ErrClosed
 	}
 	// A flight finishing between the lookup above and taking the lock has
-	// already filled the hot buffer (it does so before leaving the map).
+	// already filled the hot buffer (it does so before leaving the map), and
+	// its article stays here until written to disk even if the buffer drops
+	// it.
 	if seg, ok := e.hot.get(key); ok {
 		e.mu.Unlock()
 		e.hotHits.Add(1)
 		e.learnHot(rel, pf, i, seg)
 		return seg, false, nil
+	}
+	if p := e.persisting[key]; p != nil && p.settled && !fo.noHot {
+		e.mu.Unlock()
+		e.learnHot(rel, pf, i, p.seg)
+		return p.seg, false, nil
 	}
 	// Bound even malformed callers to the three supported priority lanes.
 	prio = min(max(prio, core.PriorityLive), core.PriorityPrefetch)
@@ -208,13 +235,14 @@ func (e *Engine) segmentOnce(ctx context.Context, rel *release, pf *postedFile, 
 	} else {
 		// The owner's stream key lets the fetcher tell this stream's stalls
 		// from other viewers' variance.
-		fctx, cancel := context.WithCancel(core.WithStreamKey(core.InheritBackground(e.ctx, ctx), core.StreamKey(ctx)))
+		fctx, cancel := context.WithCancelCause(core.WithStreamKey(core.InheritBackground(e.ctx, ctx), core.StreamKey(ctx)))
 		liveCtx, liveCancel := context.WithCancel(fctx)
 		fl = &flight{
 			decoded:    make(chan struct{}),
 			stored:     make(chan struct{}),
 			done:       make(chan struct{}),
 			cacheID:    fo.cacheID,
+			noHot:      fo.noHot,
 			waiters:    1,
 			cancel:     cancel,
 			liveCtx:    liveCtx,
@@ -246,7 +274,7 @@ func (e *Engine) segmentOnce(ctx context.Context, rel *release, pf *postedFile, 
 		if last {
 			// Independent priority lanes remain alive for their own waiters.
 			// run removes this canceled lane only after its worker exits.
-			fl.cancel()
+			fl.cancel(nil)
 		}
 		e.mu.Unlock()
 		if fo.drain && (!joined || last) {
@@ -380,7 +408,7 @@ func (e *Engine) hedgeSpeculative(ctx context.Context, rel *release, pf *postedF
 		e.mu.Lock()
 		lower.waiters--
 		if lower.waiters == 0 {
-			lower.cancel()
+			lower.cancel(nil)
 		}
 		e.mu.Unlock()
 	}()
@@ -416,6 +444,145 @@ func (e *Engine) hedgeSpeculative(ctx context.Context, rel *release, pf *postedF
 	return lower.seg, true, nil
 }
 
+// settlePeersLocked publishes seg, a live or read-ahead flight's validated
+// article, to the other of those two lanes if it is in progress for the same
+// slot and cache namespace, fills the hot buffer, and one of the two is
+// raised; it removes that flight and returns it; the caller cancels its
+// fetch, whose result is then dropped. Without a raised flight, and for disk
+// prefetch, the lanes stay independent. e.mu must be held.
+func (e *Engine) settlePeersLocked(fl *flight, key flightKey, seg *segData) []*flight {
+	if fl.noHot || key.priority > core.PriorityReadahead {
+		return nil
+	}
+	var peers []*flight
+	for p := core.PriorityLive; p <= core.PriorityReadahead; p++ {
+		pkey := flightKey{key.segKey, p}
+		peer := e.flights[pkey]
+		if peer == nil || peer == fl || peer.noHot || peer.decodedClosed || peer.cacheID != fl.cacheID {
+			continue
+		}
+		if !(fl.raised || peer.raised) {
+			// A read-ahead flight still waiting for a slot may yet be
+			// granted one past the share; it then takes this article.
+			if p == core.PriorityReadahead {
+				peer.pending, peer.pendingFrom = seg, fl
+			}
+			continue
+		}
+		peer.winner = fl
+		e.publishLocked(peer, seg, nil)
+		e.closeFlightLocked(peer, pkey)
+		peers = append(peers, peer)
+	}
+	return peers
+}
+
+// raisedGrant is the flight a fetch runs for (context value raisedGrantKey).
+type raisedGrant struct {
+	fl  *flight
+	key flightKey
+}
+
+type raisedGrantKey struct{}
+
+// grantRaised marks the flight of a read-ahead fetch just granted a slot past
+// the connection share as raised, before its BODY can be sent: from then on
+// publication settles it with a live flight for the same article. If the
+// article was already published (hot, being written, by a live flight still
+// in the map, or on disk), the flight takes that instead and grantRaised
+// reports true: nothing is sent.
+func (e *Engine) grantRaised(ctx context.Context, pf *postedFile, i int, fo fetchOpts) bool {
+	g, _ := ctx.Value(raisedGrantKey{}).(*raisedGrant)
+	if g == nil {
+		return false
+	}
+	e.mu.Lock()
+	if g.fl.decodedClosed {
+		e.mu.Unlock()
+		return true
+	}
+	g.fl.raised = true
+	seg, from := g.fl.pending, g.fl.pendingFrom
+	ok := seg != nil
+	if p := e.persisting[g.key.segKey]; !ok && p != nil {
+		seg, from, ok = p.seg, p.from, true
+	}
+	if live := e.flights[flightKey{g.key.segKey, core.PriorityLive}]; !ok && live != nil && live.decodedClosed && live.err == nil && live.seg != nil {
+		seg, from, ok = live.seg, live, true
+	}
+	if !ok {
+		seg, ok = e.hot.get(g.key.segKey)
+	}
+	e.mu.Unlock()
+	// A write that finished before the lookup above left the article on disk.
+	if !ok && fo.cacheID != "" && e.cache != nil {
+		seg, ok = e.cachedSegment(fo.cacheID, g.key.seg, pf, i)
+	}
+	if !ok {
+		return false
+	}
+	e.mu.Lock()
+	if e.publishLocked(g.fl, seg, nil) {
+		g.fl.winner = from
+		e.closeFlightLocked(g.fl, g.key)
+	}
+	e.mu.Unlock()
+	g.fl.cancel(core.ErrArticleSuperseded)
+	return true
+}
+
+// persisting holds a validated article from its publication until its disk
+// write ends: by then its flight has left the map and the hot buffer may
+// have dropped it. Guarded by Engine.mu.
+type persisting struct {
+	seg  *segData
+	from *flight // the flight that registered it
+	n    int     // disk writes in progress for the key
+	// settled: its flight was raised or settled another. Only then do
+	// readers take it; otherwise only a raised grant does.
+	settled bool
+}
+
+// hookPoint names where Engine.testHook runs.
+type hookPoint int
+
+const (
+	hookAfterHedge    hookPoint = iota // a live read is about to look up its own flight
+	hookBeforePublish                  // a fetch has its result
+	hookAfterPublish                   // a fetch has published its result
+	hookSettledWait                    // a settled flight waits for the winner's disk write
+)
+
+// errFlightAbandoned is published by a fetch that ended without a result.
+var errFlightAbandoned = errors.New("stream: segment fetch ended without a result")
+
+// publishLocked is the one place a flight's result is set and decoded
+// closed. Only the first call publishes; it reports whether it did. e.mu must
+// be held.
+func (e *Engine) publishLocked(fl *flight, seg *segData, err error) bool {
+	if fl.decodedClosed {
+		return false
+	}
+	fl.backoffErr = nil
+	fl.seg, fl.err = seg, err
+	fl.decodedClosed = true
+	close(fl.decoded)
+	return true
+}
+
+// closeFlightLocked removes fl, publishing an abandoned flight's error if
+// nothing was published, and closes done. e.mu must be held.
+func (e *Engine) closeFlightLocked(fl *flight, key flightKey) {
+	if e.flights[key] == fl {
+		delete(e.flights, key)
+	}
+	e.publishLocked(fl, nil, errFlightAbandoned)
+	if !fl.doneClosed {
+		fl.doneClosed = true
+		close(fl.done)
+	}
+}
+
 // learnHot records a hot-buffer segment's exact range in pf. Usually the
 // fetch that filled the buffer taught this release state already, but hot
 // entries are keyed by NZB digest and can outlive the state that fetched
@@ -441,45 +608,20 @@ func (e *Engine) learnSegment(rel *release, pf *postedFile, i int, seg *segData)
 func (e *Engine) run(ctx context.Context, fl *flight, key flightKey, rel *release, pf *postedFile, i int, id string, prio core.Priority, fo fetchOpts) {
 	defer e.wg.Done()
 	defer close(fl.stored)
-	decodedClosed := false
-	doneClosed := false
 	defer func() {
-		if r := recover(); r != nil {
-			e.mu.Lock()
-			fl.backoffErr = nil
-			fl.err = fmt.Errorf("stream: segment fetch panic: %v", r)
-			if e.flights[key] == fl {
-				delete(e.flights, key)
-			}
-			e.mu.Unlock()
-			if !decodedClosed {
-				decodedClosed = true
-				close(fl.decoded)
-			}
-			if !doneClosed {
-				doneClosed = true
-				close(fl.done)
-			}
-		} else {
-			if !decodedClosed {
-				decodedClosed = true
-				close(fl.decoded)
-			}
-			if !doneClosed {
-				e.mu.Lock()
-				if e.flights[key] == fl {
-					delete(e.flights, key)
-				}
-				e.mu.Unlock()
-				doneClosed = true
-				close(fl.done)
-			}
+		r := recover()
+		e.mu.Lock()
+		if r != nil {
+			e.publishLocked(fl, nil, fmt.Errorf("stream: segment fetch panic: %v", r))
 		}
+		e.closeFlightLocked(fl, key)
+		e.mu.Unlock()
 		if fl.liveCancel != nil {
 			fl.liveCancel()
 		}
-		fl.cancel()
+		fl.cancel(nil)
 	}()
+	ctx = context.WithValue(ctx, raisedGrantKey{}, &raisedGrant{fl, key})
 	seg, fromCache, err := e.loadFlight(ctx, fl, pf, i, id, key.seg, prio, fo)
 	if fo.prefix != nil && fo.prefix.finish() && err == nil && !seg.crcChecked {
 		// Retry without publishing a prefix. The same provider can return
@@ -492,29 +634,86 @@ func (e *Engine) run(ctx context.Context, fl *flight, key flightKey, rel *releas
 			err = fmt.Errorf("stream: %s part %d: no checked CRC after prefix fetch: %w", pf.Name(), i+1, ErrCorrupt)
 		}
 	}
-	if err == nil {
-		if !fromCache && prio == core.PriorityLive && rel.feedbackID != "" && !fo.layoutProbe {
-			rel.liveArticles.Add(1)
-		}
-		e.learnSegment(rel, pf, i, seg)
-		if !fo.noHot {
-			e.hot.put(key.segKey, seg)
-		}
+	if e.testHook != nil {
+		e.testHook(hookBeforePublish, prio)
 	}
 	// Publish normalized data before any slow disk write. A live hedge may
 	// consume/promote these bytes while a noHot owner awaits durable storage.
+	// A validated article is published, put in the hot buffer, kept
+	// findable until written, and published to a live or read-ahead flight
+	// for it beside this one (settlePeersLocked), all under one lock. A flight already published by another drops its
+	// own result, valid or not: no hot entry, layout update or disk write.
+	// Errors are published to their own flight only.
+	write := err == nil && !fromCache && fo.cacheID != "" && e.cache != nil
 	e.mu.Lock()
-	fl.backoffErr = nil
-	fl.seg, fl.err = seg, err
+	if !e.publishLocked(fl, seg, err) {
+		// Given another flight's article: a durable waiter is told it is
+		// stored only once that flight's write has ended, and if that
+		// write failed this flight writes the article itself.
+		winner, won := fl.winner, fl.seg
+		e.mu.Unlock()
+		if winner != nil {
+			if e.testHook != nil {
+				e.testHook(hookSettledWait, prio)
+			}
+			<-winner.stored
+			if winner.putErr != nil && won != nil && fo.cacheID != "" && e.cache != nil {
+				fl.putErr = e.cache.Put(fo.cacheID, key.seg, encodeSegment(won))
+			}
+		}
+		return
+	}
+	var peers []*flight
+	registered := false
+	if err == nil && !fo.noHot {
+		e.hot.put(key.segKey, seg)
+		peers = e.settlePeersLocked(fl, key, seg)
+		// Only where lanes were settled does a reader rely on finding the
+		// article while it is written; otherwise only a later raised grant
+		// takes it, and the lanes stay as before.
+		if registered = write; registered {
+			p := e.persisting[key.segKey]
+			if p == nil {
+				p = &persisting{seg: seg, from: fl}
+				e.persisting[key.segKey] = p
+			}
+			p.settled = p.settled || fl.raised || len(peers) > 0
+			p.n++
+		}
+	}
 	e.mu.Unlock()
-	decodedClosed = true
-	close(fl.decoded)
-	persist := func() {
-		if err == nil && !fromCache && fo.cacheID != "" && e.cache != nil {
-			if perr := e.cache.Put(fo.cacheID, key.seg, encodeSegment(seg)); perr != nil {
-				if debuggate.Enabled(ctx, e.log) {
-					e.log.Debug("segment cache put failed", "release_ref", logredact.Fingerprint(fo.cacheID), "segment", key.seg, "outcome", logredact.ErrorKind(perr))
+	if registered {
+		defer func() {
+			e.mu.Lock()
+			if p := e.persisting[key.segKey]; p != nil {
+				if p.n--; p.n == 0 {
+					delete(e.persisting, key.segKey)
 				}
+			}
+			e.mu.Unlock()
+		}()
+	}
+	if e.testHook != nil {
+		e.testHook(hookAfterPublish, prio)
+	}
+	for _, peer := range peers {
+		peer.cancel(core.ErrArticleSuperseded)
+	}
+	if err == nil {
+		e.learnSegment(rel, pf, i, seg)
+		if !fromCache && prio == core.PriorityLive && rel.feedbackID != "" && !fo.layoutProbe {
+			rel.liveArticles.Add(1)
+		}
+	}
+	persist := func() {
+		if !write {
+			return
+		}
+		perr := e.cache.Put(fo.cacheID, key.seg, encodeSegment(seg))
+		fl.putErr = perr
+		if perr != nil {
+			if debuggate.Enabled(ctx, e.log) {
+				e.log.Debug("segment cache put failed", "release_ref", logredact.Fingerprint(fo.cacheID), "segment", key.seg, "outcome", logredact.ErrorKind(perr))
 			}
 		}
 	}
@@ -524,12 +723,8 @@ func (e *Engine) run(ctx context.Context, fl *flight, key flightKey, rel *releas
 		persist()
 	}
 	e.mu.Lock()
-	if e.flights[key] == fl {
-		delete(e.flights, key)
-	}
+	e.closeFlightLocked(fl, key)
 	e.mu.Unlock()
-	doneClosed = true
-	close(fl.done)
 	if !fo.noHot {
 		// Readers are not kept waiting for the disk.
 		persist()
@@ -629,9 +824,18 @@ func (e *Engine) bodyPart(ctx context.Context, pf *postedFile, i int, id string,
 	var data []byte
 	var part core.ArticlePart
 	var err error
-	release, waitErr := fo.meter.acquire(ctx, prio)
+	release, raised, waitErr := fo.meter.acquireRaised(ctx, prio)
 	if waitErr != nil {
 		return nil, core.ArticlePart{}, waitErr
+	}
+	if raised {
+		if e.grantRaised(ctx, pf, i, fo) {
+			release()
+			return nil, core.ArticlePart{}, core.ErrArticleSuperseded
+		}
+		// Queued past this stream's connections: the fetcher may send it
+		// second on a socket where that pays.
+		ctx = core.WithReadAheadRaised(ctx)
 	}
 	defer release()
 	started := fo.meter.begin()
