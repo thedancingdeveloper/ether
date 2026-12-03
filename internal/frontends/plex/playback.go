@@ -1130,11 +1130,14 @@ func (s *Server) prepare(ctx context.Context, pr *Request, p *playRequest) (*fro
 	var ps *frontend.PlaySession
 	admitted := false
 	defer func() {
-		release := ""
-		if admitted && ps.Resolution != nil {
-			release = ps.Resolution.Release.ID
+		var playID, release string
+		if admitted {
+			playID = ps.ID
+			if ps.Resolution != nil {
+				release = ps.Resolution.Release.ID
+			}
 		}
-		s.playIDs.endAdmission(ik, p.mediaID, release, admitted, s.now())
+		s.playIDs.endAdmission(ik, p.mediaID, playID, release, admitted, s.now())
 		if admitted {
 			s.trackRestarts.admitted(ik, p.variantRelease, release, s.now())
 		}
@@ -3710,7 +3713,7 @@ func (s *Server) handlePart(w http.ResponseWriter, r *http.Request) {
 		if ps.Resolution != nil {
 			release = ps.Resolution.Release.ID
 		}
-		s.playIDs.admit(s.playIdentityFor(pr, key), media, release, !ok, s.now())
+		s.playIDs.admit(s.playIdentityFor(pr, key), media, ps.ID, release, !ok, s.now())
 		if !ok {
 			s.trackRestarts.admitted(s.playIdentityFor(pr, key), releaseID, release, s.now())
 		}

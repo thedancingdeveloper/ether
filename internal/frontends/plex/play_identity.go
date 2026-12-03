@@ -75,6 +75,7 @@ type playIdentity struct {
 	// admittedRelease is the release it opened on, before any failover.
 	selected        int64
 	admittedRelease string
+	admittedPlayID  string
 	// autoAligned is the admitted release the pinned Auto row was last
 	// relabelled for (see alignAuto).
 	autoAligned                       string
@@ -219,7 +220,7 @@ func (p *playIdentities) pinned(k playIdentityKey, live bool, now time.Time) pin
 		// re-read collapse to one Media when the resolver's cached search
 		// had expired during the movie. The list still expires with the
 		// identity (playIdentityTTL from last use, below).
-		e.frozen, e.selected, e.admittedRelease, e.autoAligned = false, 0, "", ""
+		e.frozen, e.selected, e.admittedRelease, e.admittedPlayID, e.autoAligned = false, 0, "", "", ""
 		e.flowUntil = time.Time{}
 	}
 	if !e.frozen && now.Sub(e.at) > playIdentityTTL {
@@ -229,11 +230,14 @@ func (p *playIdentities) pinned(k playIdentityKey, live bool, now time.Time) pin
 	return pinnedVariants{variants: cloneVariants(e.variants), resolved: e.resolved, configured: e.configured, frozen: e.frozen, selected: e.selected, admittedRelease: e.admittedRelease, autoAligned: e.autoAligned}
 }
 
-func (p *playIdentities) admittedRelease(k playIdentityKey) string {
+func (p *playIdentities) admittedPlayID(k playIdentityKey) string {
+	if p == nil || !k.valid() {
+		return ""
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e := p.m[k]; e != nil {
-		return e.admittedRelease
+		return e.admittedPlayID
 	}
 	return ""
 }
@@ -337,7 +341,7 @@ func (p *playIdentities) beginAdmission(k playIdentityKey, now time.Time) {
 // endAdmission records the Media the session was admitted on. A failed
 // admission leaves the previous selection; the next render without a
 // session thaws the identity.
-func (p *playIdentities) endAdmission(k playIdentityKey, mediaID int64, release string, ok bool, now time.Time) {
+func (p *playIdentities) endAdmission(k playIdentityKey, mediaID int64, playID, release string, ok bool, now time.Time) {
 	if p == nil || !k.valid() {
 		return
 	}
@@ -351,14 +355,14 @@ func (p *playIdentities) endAdmission(k playIdentityKey, mediaID int64, release 
 		e.admitting--
 	}
 	if ok {
-		e.selected, e.admittedRelease = mediaID, release
+		e.selected, e.admittedPlayID, e.admittedRelease = mediaID, playID, release
 	}
 	e.at = now
 }
 
 // admit records a session admitted outside a decision (a direct part
 // read). An identity already admitted keeps its selection unless replace.
-func (p *playIdentities) admit(k playIdentityKey, mediaID int64, release string, replace bool, now time.Time) {
+func (p *playIdentities) admit(k playIdentityKey, mediaID int64, playID, release string, replace bool, now time.Time) {
 	if p == nil || !k.valid() {
 		return
 	}
@@ -371,7 +375,7 @@ func (p *playIdentities) admit(k playIdentityKey, mediaID int64, release string,
 	e.frozen = true
 	e.at = now
 	if replace || e.selected == 0 {
-		e.selected, e.admittedRelease = mediaID, release
+		e.selected, e.admittedPlayID, e.admittedRelease = mediaID, playID, release
 	}
 }
 

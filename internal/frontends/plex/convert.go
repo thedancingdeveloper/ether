@@ -909,15 +909,12 @@ func (s *Server) mediaFor(ctx context.Context, pr *Request, t *frontend.Title, w
 func (s *Server) mediaForWithInfo(ctx context.Context, pr *Request, t *frontend.Title, withStreams, withVariants, sessionMedia, batchDetail bool, deferSlots func([]frontend.VariantRef, slotMediaRender), selectedChapterMedia *frontend.MediaInfo) ([]model.Media, string, frontend.MediaInfo) {
 	info, ps, resumed, probedSource := s.mediaInfoWithResumed(ctx, pr, t)
 	singleDetail := !batchDetail && withStreams && pr != nil && pr.versionItemKey == t.Key
+	identityKey := s.playIdentityFor(pr, t.Key)
 	if singleDetail && pr.User != nil {
-		// Explicit decisions are variant-scoped. Match the release admitted
-		// for this client instead of taking an arbitrary session for the title.
-		release := s.playIDs.admittedRelease(s.playIdentityFor(pr, t.Key))
-		if scoped, ok := s.playback().(frontend.SurfaceScopedPlayback); ok && release != "" {
-			if active, ok := scoped.SessionForSurface("plex", pr.User.ID, pr.ClientID, t.Key, release, false); ok && active != nil {
-				info, ps, resumed = active.Info, active, resumedVersionResult{}
-				probedSource = !info.Estimated && len(info.Streams) > 0
-			}
+		// A slot can change release within the same playback session.
+		if active, ok := s.admittedSession(identityKey); ok && active != nil {
+			info, ps, resumed = active.Info, active, resumedVersionResult{}
+			probedSource = !info.Estimated && len(info.Streams) > 0
 		}
 	}
 	if singleDetail && probedSource {
@@ -948,7 +945,7 @@ func (s *Server) mediaForWithInfo(ctx context.Context, pr *Request, t *frontend.
 		if pr != nil && pr.playIntentVersionKey == t.Key {
 			vctx = frontend.WithoutLocalResponse(vctx)
 		}
-		pin := s.playIDs.pinned(s.playIdentityFor(pr, t.Key), ps != nil, s.now())
+		pin := s.playIDs.pinned(identityKey, ps != nil || s.trackRestarts.pending(identityKey, s.now()), s.now())
 		var versions []frontend.ReleaseVariant
 		var err error
 		if withStreams && pin.frozen && pin.configured && len(pin.variants) > 0 {

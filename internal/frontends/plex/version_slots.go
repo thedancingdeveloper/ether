@@ -82,7 +82,7 @@ func (s *Server) slotMedia(ctx context.Context, pr *Request, t *frontend.Title, 
 	}
 	var pin pinnedVariants
 	if issuePlayID {
-		pin = s.playIDs.pinned(ik, ps != nil, now)
+		pin = s.playIDs.pinned(ik, ps != nil || s.trackRestarts.pending(ik, now), now)
 	}
 	selected := pin.selected
 	var (

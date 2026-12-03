@@ -681,7 +681,8 @@ func (s *Server) prepareIssuedVersion(ctx context.Context, pr *Request, key fron
 	ik := s.playIdentityFor(pr, key)
 	releaseID, exact := s.restartRelease(ik, selector)
 	if frontend.IsExplicitVersionSlotSelector(selector) {
-		for _, v := range s.playIDs.pinned(ik, false, s.now()).variants {
+		now := s.now()
+		for _, v := range s.playIDs.pinned(ik, s.trackRestarts.pending(ik, now), now).variants {
 			if versionIdentity(v) == selector {
 				ctx = frontend.WithVersionOffer(ctx, selector, v.Release)
 				break
