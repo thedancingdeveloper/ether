@@ -145,6 +145,7 @@ describe("calendar page", () => {
               key: "3000000000000102",
               open: titleKey,
               date: day,
+              airAt: `${day}T20:00:00Z`,
               kind: "episode",
               title: "Little Engines",
               season: 2,
@@ -168,8 +169,10 @@ describe("calendar page", () => {
     expect(within(drawer).getByText("1 release")).toBeInTheDocument();
     const entry = within(drawer).getByRole("button", { name: /^Little Engines, S02E01/ });
     expect(entry).toHaveTextContent("First Journey");
+    expect(entry.querySelector("time")).toHaveAttribute("datetime", `${day}T20:00:00Z`);
 
-    await user.click(entry);
+    entry.focus();
+    await user.keyboard("{Enter}");
     const details = await screen.findByRole("dialog", { name: "Little Engines" }, WAIT);
     expect(within(details).getByText("Trains.")).toBeInTheDocument();
     await user.keyboard("{Escape}");
