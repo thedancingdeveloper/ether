@@ -175,7 +175,7 @@ describe("Libraries workspace", () => {
     expect(
       within(drawer).getByRole("checkbox", { name: "Radarr — Home server" }),
     ).toBeInTheDocument();
-    fireEvent.click(within(drawer).getByRole("button", { name: "Trakt list", exact: true }));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Trakt list" }));
     const url = "https://trakt.tv/users/demo/lists/weekend";
     fireEvent.change(await screen.findByRole("textbox", { name: "Trakt list URL" }), {
       target: { value: url },
