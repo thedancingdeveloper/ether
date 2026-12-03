@@ -246,7 +246,11 @@ func (p *playIdentities) issueConfiguredSlots(k playIdentityKey, vs []frontend.R
 	if e == nil {
 		return
 	}
+	if e.frozen && e.configured && e.resolved {
+		return
+	}
 	e.variants = cloneVariants(vs)
+	e.configured = true
 	e.resolved = true
 	e.at = now
 }

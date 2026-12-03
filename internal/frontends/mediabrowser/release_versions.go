@@ -176,6 +176,9 @@ func (i *instance) releaseVersionSourceWithHandle(r *http.Request, scope fronten
 	if handle == "" {
 		return nil, false
 	}
+	if offers, ok := i.host.VersionHandles.(frontend.VersionOfferRecorder); ok {
+		offers.RememberVersionOffer(scope, handle, v)
+	}
 	source := i.mediaSourceDTO(handle, v.Info)
 	source["Name"] = mediaSourceName(v)
 	i.mediaSourceDialect(source)

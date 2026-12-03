@@ -285,7 +285,9 @@ type playRequest struct {
 	copyTimestamps bool
 	audioSel       int                  // stream position, -1 = default
 	audioStream    *frontend.StreamInfo // selected identity, remapped after probing
-	subSel         int                  // stream position, -1 = none/default
+	sourceRevision string               // generation whose facts the decision published
+	sourceRelease  string
+	subSel         int // stream position, -1 = none/default
 	subSet         bool
 	// subNamed: this request's subtitleStreamID named the subtitle (or
 	// None). Otherwise the selection is the stored or preferred one, which
@@ -1331,6 +1333,10 @@ func (s *Server) prepare(ctx context.Context, pr *Request, p *playRequest) (*fro
 	}
 	s.observePlaybackDecision(ctx, pr, p, ps)
 	s.playbackOwners.Bind(pr.User.ID, pr.ClientID, p.key, pr.SessionID, ps.ID, true, s.now())
+	requested.sourceRevision = ps.OriginalRevision
+	if ps.Resolution != nil {
+		requested.sourceRelease = ps.Resolution.Release.ID
+	}
 	next := &transcodeEntry{
 		id: p.sessionID, playID: ps.ID, playbackID: pr.SessionID, userID: pr.User.ID, clientID: pr.ClientID, key: p.key,
 		requested: requested,
@@ -2262,7 +2268,7 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 	if ok && entry.key == p.key && entry.userID == pr.User.ID {
 		ps, ok = s.playback().Session(entry.playID)
 		if ok && ps != nil {
-			if entry.info.Estimated && !ps.Info.Estimated {
+			if !entry.matchesSource(ps) || (entry.info.Estimated && !ps.Info.Estimated) {
 				ok = false
 			} else {
 				ps = sessionWithInfo(ps, entry.info)
@@ -3676,8 +3682,7 @@ func (s *Server) handlePart(w http.ResponseWriter, r *http.Request) {
 		}
 		s.observeClientAdmission(pr, caps)
 		// A restart after a track change keeps the release being watched.
-		prepareRelease, exact := s.restartRelease(s.playIdentityFor(pr, key), releaseID)
-		ps, err = s.prepareForRelease(ctx, pr.User, key, caps, prepareRelease, exact)
+		ps, err = s.prepareIssuedVersion(ctx, pr, key, caps, releaseID)
 		if playbackAdmissionInterrupted(w, r, ctx) {
 			return
 		}

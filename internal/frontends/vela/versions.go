@@ -301,6 +301,9 @@ func (i *instance) titleVersionsProjection(ctx context.Context, v *frontend.View
 		if handle == "" {
 			continue
 		}
+		if offers, ok := i.host.VersionHandles.(frontend.VersionOfferRecorder); ok && !variant.Auto {
+			offers.RememberVersionOffer(scope, handle, variant)
+		}
 		if variant.Release.ID == "" || strings.HasPrefix(variant.Release.ID, frontend.VersionSelectorPrefix) {
 			cold = true
 		}

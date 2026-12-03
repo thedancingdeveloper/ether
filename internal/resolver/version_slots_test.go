@@ -524,3 +524,32 @@ func TestCappedVersionSlotUsesEarlierTimeoutNZB(t *testing.T) {
 	}
 	assertUnverifiedPlay(t, s, res, "hd")
 }
+
+func TestVersionSlotHonorsIssuedReleaseAfterRerank(t *testing.T) {
+	for _, unavailable := range []bool{false, true} {
+		t.Run(fmt.Sprint("issued release unavailable=", unavailable), func(t *testing.T) {
+			cfg := testCfg()
+			cfg.Quality.Rules = nil
+			cfg.Resolver.AlternativesPerResolution = true
+			cfg.Resolver.OfferHigherVersions = true
+			shown := rel("issued", "The.Signal.1999.1080p.BDRemux.AVC.Eng.Jpn.DTS-GRP", 17000)
+			newPick := rel("new", "The.Signal.1999.1080p.WEB-DL.AV1.AAC-GRP", 3000)
+			high := rel("auto", "The.Signal.1999.2160p.WEB-DL.HEVC.DDP5.1-GRP", 21000)
+			health := fakeHealth{}
+			if unavailable {
+				health.unhealthy = map[string]bool{"issued": true}
+			}
+			svc := New(&fakeIndexer{releases: []core.Release{high, newPick}}, health, nil, cfg, Options{})
+			defer svc.Close()
+			req := core.ResolveRequest{Title: matrixTitle(), Client: appleTVCaps(), Prefer: versionSlot{Kind: "tier", Height: 1080}.id()}
+			result, err := svc.Resolve(core.WithVersionOffer(t.Context(), req.Prefer, shown), req)
+			want := shown.ID
+			if unavailable {
+				want = newPick.ID
+			}
+			if err != nil || result == nil || result.Release.ID != want || !result.MatchesVersion(req.Prefer) {
+				t.Fatalf("admitted %+v, want %s behind the issued slot, err %v", result, want, err)
+			}
+		})
+	}
+}

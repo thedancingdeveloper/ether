@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"golang.org/x/text/language"
 )
 
 // runSpec is everything needed to build one ffmpeg HLS run.
@@ -238,6 +239,13 @@ func buildArgs(s runSpec) []string {
 	}
 	if s.Protocol == core.ProtocolDASH {
 		return appendSoftSubtitleOutput(append(args, dashMuxArgs(s)...), s)
+	}
+	if audio := findStream(s.Info, s.Decision.AudioStream, "audio"); audio != nil && audio.Language != "" {
+		tag, _ := language.Parse(audio.Language)
+		base, _ := tag.Base()
+		if code := base.ISO3(); code != "und" {
+			args = append(args, "-metadata:s:a:0", "language="+code)
+		}
 	}
 	if s.Decision.Container == ContainerMPEGTS {
 		var segmentOptions []string

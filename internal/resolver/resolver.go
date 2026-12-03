@@ -1472,9 +1472,10 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			"outcome", logredact.ErrorKind(searchErr),
 		)
 	}
+	offer := core.PlaybackVersionOffer(ctx, req.Prefer)
 	if searchErr != nil {
 		core.NoteSearchIncomplete(ctx) // the search did not finish
-		if prepared == nil && pin == nil && len(discovered) == 0 && len(library) == 0 {
+		if prepared == nil && pin == nil && offer.ID == "" && len(discovered) == 0 && len(library) == 0 {
 			trace.Err = searchErr.Error()
 			return nil, searchErr
 		}
@@ -1488,6 +1489,10 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		s.persistBookkeeping(ctx, func(ctx context.Context) { s.searchObserved(ctx, t, observed) })
 	}
 	results = append(results, novelReleases(results, previousResults)...)
+	if offer.ID != "" {
+		core.NotePrivate(ctx, []core.Release{offer})
+		results = withRelease(results, offer)
+	}
 	for _, r := range library {
 		results = withRelease(results, r)
 	}

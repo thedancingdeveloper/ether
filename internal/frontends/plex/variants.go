@@ -667,10 +667,31 @@ func (s *Server) preparePlayback(ctx context.Context, pr *Request, p *playReques
 	}
 	p.mediaID = mediaID
 	// A restart after a track change keeps the release being watched.
-	releaseID, exact := s.restartRelease(s.playIdentityFor(pr, p.key), p.variantRelease)
-	ps, err := s.prepareForRelease(p.sourceDecisionContext(ctx), pr.User, p.key, p.sourceSelectionCaps(), releaseID, exact)
+	ps, err := s.prepareIssuedVersion(p.sourceDecisionContext(ctx), pr, p.key, p.sourceSelectionCaps(), p.variantRelease)
 	if err != nil {
 		s.endVersionFlow(ctx, s.playIdentityFor(pr, p.key))
+	}
+	return ps, err
+}
+
+// prepareIssuedVersion binds both decision and direct Part reads to the
+// offer behind the device's slot. If a track restart cannot reopen its
+// previous release, let the logical slot find another eligible source.
+func (s *Server) prepareIssuedVersion(ctx context.Context, pr *Request, key frontend.RatingKey, caps frontend.ClientCaps, selector string) (*frontend.PlaySession, error) {
+	ik := s.playIdentityFor(pr, key)
+	releaseID, exact := s.restartRelease(ik, selector)
+	if frontend.IsExplicitVersionSlotSelector(selector) {
+		for _, v := range s.playIDs.pinned(ik, false, s.now()).variants {
+			if versionIdentity(v) == selector {
+				ctx = frontend.WithVersionOffer(ctx, selector, v.Release)
+				break
+			}
+		}
+	}
+	ps, err := s.prepareForRelease(ctx, pr.User, key, caps, releaseID, exact)
+	if exact && frontend.IsExplicitVersionSlotSelector(selector) && ctx.Err() == nil &&
+		(errors.Is(err, frontend.ErrNotAvailable) || errors.Is(err, frontend.ErrSourceChanged) || errors.Is(err, frontend.ErrNotFound)) {
+		return s.prepareForRelease(ctx, pr.User, key, caps, selector, false)
 	}
 	return ps, err
 }

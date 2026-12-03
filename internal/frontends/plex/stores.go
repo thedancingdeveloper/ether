@@ -80,6 +80,14 @@ type transcodeEntry struct {
 	failedAt time.Time
 }
 
+func (e *transcodeEntry) matchesSource(ps *frontend.PlaySession) bool {
+	release := ""
+	if ps.Resolution != nil {
+		release = ps.Resolution.Release.ID
+	}
+	return e.requested.sourceRelease == release && e.requested.sourceRevision == ps.OriginalRevision
+}
+
 // decisionFailureTTL bounds how long a failed decision answers the start
 // request that follows it; after that a start resolves afresh.
 const decisionFailureTTL = 15 * time.Second

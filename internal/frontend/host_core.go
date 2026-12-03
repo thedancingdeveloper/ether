@@ -249,6 +249,8 @@ func IsAutoVersionSelector(selector string) bool {
 	return core.IsAutoVersionSelector(selector)
 }
 
+var WithVersionOffer = core.WithVersionOffer
+
 // IsExplicitVersionSlotSelector reports whether selector denotes a non-Auto
 // configured version slot (as opposed to Auto or a legacy concrete release ID).
 func IsExplicitVersionSlotSelector(selector string) bool {

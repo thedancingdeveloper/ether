@@ -81,12 +81,13 @@ func (s *Server) preferredSelection(ctx context.Context, u *frontend.Viewer, key
 // selection already admitted for the opened add-on file.
 func (s *Server) mediaTrackSelection(ctx context.Context, pr *Request, t *frontend.Title, ps *frontend.PlaySession, info frontend.MediaInfo, stored selection) selection {
 	sel := resolveSelection(stored, info)
-	if ps != nil && ps.Resolution != nil && ps.Resolution.Release.IsAddonHTTPStream() {
-		if entry, ok := s.sessionEntryForStart(pr, "", t.Key); ok && entry.playID == ps.ID {
+	if ps != nil && ps.Resolution != nil {
+		if entry, ok := s.sessionEntryForStart(pr, "", t.Key); ok && entry.playID == ps.ID &&
+			entry.matchesSource(ps) {
 			if pos := entryAudioPosition(entry); !sel.audioSet && pos >= 0 {
 				sel.audio, sel.audioSet, sel.audioStream = pos, true, &entry.info.Streams[pos]
 			}
-			if !sel.subtitleSet {
+			if !sel.subtitleSet && ps.Resolution.Release.IsAddonHTTPStream() {
 				sel.subtitle, sel.subtitleSet, sel.subtitleStream = -1, true, nil
 				if pos := entry.subtitle; pos >= 0 && pos < len(entry.info.Streams) {
 					sel.subtitle, sel.subtitleStream = pos, &entry.info.Streams[pos]

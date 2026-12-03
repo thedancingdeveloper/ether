@@ -698,10 +698,10 @@ func newSlotMatcher(slot versionSlot, selected int, picks []core.Release, auto c
 			targetH = auto.Info.Height
 		}
 		wantKey := ""
-		if auto.ID != "" {
-			wantKey = variantKey(auto.Info)
-		} else if slotPick.ID != "" {
+		if slotPick.ID != "" {
 			wantKey = variantKey(slotPick.Info)
+		} else if auto.ID != "" {
+			wantKey = variantKey(auto.Info)
 		}
 		return slotMatcher{
 			targetH: targetH,
@@ -781,7 +781,7 @@ func partitionSlotCandidates(m slotMatcher, selected int, picks []core.Release, 
 	var earlierPrimary []candidate
 	for _, c := range pool {
 		switch {
-		case m.primary(c):
+		case c.rel.ID == slotPickID || m.primary(c):
 			if slotPickID != "" && c.rel.ID == slotPickID {
 				picked = append(picked, c)
 			} else if earlier[c.rel.ID] {
@@ -962,8 +962,13 @@ func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (
 	auto, _ := s.slotAutoWithSource(autoReq, cands, pool, titleVC, showVC)
 	picks := slotPicks(p.plan, pool, auto, *p.req, titleVC)
 	var slotPick core.Release
+	shown := core.PlaybackVersionOffer(ctx, p.origPrefer)
 	if p.selected >= 0 && p.selected < len(picks) {
 		slotPick = picks[p.selected]
+		if shown.ID != "" {
+			slotPick = shown
+			picks[p.selected] = shown
+		}
 	}
 	allowFulfill := slotPick.ID != ""
 	matcher := newSlotMatcher(p.slot, p.selected, picks, auto)
@@ -983,7 +988,8 @@ func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (
 		preferCodec(sameHeight)
 		preferCodec(stepDown)
 	}
-	if !p.req.PreferredOnly && len(slotPrimary) > 0 {
+	offeredFirst := len(slotPrimary) > 0 && slotPrimary[0].rel.ID == shown.ID
+	if !p.req.PreferredOnly && len(slotPrimary) > 0 && !offeredFirst {
 		slotPrimary = s.demoteBackingOffUsenet(slotPrimary, p.trace)
 	}
 
@@ -1040,7 +1046,11 @@ func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (
 	if len(slotPrimary) > 0 {
 		p.early.attach(slotPrimary)
 		prepareStart := time.Now()
-		slotPrimary = s.prepareSources(ctx, slotPrimary, t, p.trace, &checks)
+		if offeredFirst {
+			copy(slotPrimary[1:], s.prepareSources(ctx, slotPrimary[1:], t, p.trace, &checks))
+		} else {
+			slotPrimary = s.prepareSources(ctx, slotPrimary, t, p.trace, &checks)
+		}
 		slotPrimary = groupRepostCandidates(slotPrimary, p.pinID, slotPick.ID)
 		p.trace.SourcePreparationDuration = time.Since(prepareStart)
 
@@ -1087,7 +1097,26 @@ func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (
 		}
 
 		if len(slotPrimary) > 0 {
-			index, nzb, err := s.validateCandidates(ctx, slotPrimary, p.trace, p.rcfg.HealthRace)
+			var index int
+			var nzb []byte
+			var err error
+			if offeredFirst && slotPrimary[0].rel.ID == slotPick.ID {
+				index, nzb, err = s.validateCandidates(ctx, slotPrimary[:1], p.trace, 1)
+				if err == nil && index == 0 {
+					fulfill(slotPick.ID, true)
+					return s.acceptResolution(ctx, t.Key, slotPrimary, 0, nzb, p.trace), nil
+				}
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if errors.Is(err, errHealthBudget) || errors.Is(err, errOnDemandForeground) {
+					return nil, err
+				}
+				slotPrimary = slotPrimary[1:]
+			}
+			if len(slotPrimary) > 0 {
+				index, nzb, err = s.validateCandidates(ctx, slotPrimary, p.trace, p.rcfg.HealthRace)
+			}
 			if err == nil && index >= 0 {
 				winner := slotPrimary[index]
 				fulfill(winner.rel.ID, allowFulfill)

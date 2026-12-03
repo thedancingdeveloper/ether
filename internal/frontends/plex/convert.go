@@ -909,12 +909,12 @@ func (s *Server) mediaFor(ctx context.Context, pr *Request, t *frontend.Title, w
 func (s *Server) mediaForWithInfo(ctx context.Context, pr *Request, t *frontend.Title, withStreams, withVariants, sessionMedia, batchDetail bool, deferSlots func([]frontend.VariantRef, slotMediaRender), selectedChapterMedia *frontend.MediaInfo) ([]model.Media, string, frontend.MediaInfo) {
 	info, ps, resumed, probedSource := s.mediaInfoWithResumed(ctx, pr, t)
 	singleDetail := !batchDetail && withStreams && pr != nil && pr.versionItemKey == t.Key
-	if ps == nil && singleDetail && pr.User != nil {
+	if singleDetail && pr.User != nil {
 		// Explicit decisions are variant-scoped. Match the release admitted
 		// for this client instead of taking an arbitrary session for the title.
-		pin := s.playIDs.pinned(s.playIdentityFor(pr, t.Key), false, s.now())
-		if scoped, ok := s.playback().(frontend.SurfaceScopedPlayback); ok && pin.admittedRelease != "" {
-			if active, ok := scoped.SessionForSurface("plex", pr.User.ID, pr.ClientID, t.Key, pin.admittedRelease, false); ok && active != nil {
+		release := s.playIDs.admittedRelease(s.playIdentityFor(pr, t.Key))
+		if scoped, ok := s.playback().(frontend.SurfaceScopedPlayback); ok && release != "" {
+			if active, ok := scoped.SessionForSurface("plex", pr.User.ID, pr.ClientID, t.Key, release, false); ok && active != nil {
 				info, ps, resumed = active.Info, active, resumedVersionResult{}
 				probedSource = !info.Estimated && len(info.Streams) > 0
 			}
@@ -948,7 +948,14 @@ func (s *Server) mediaForWithInfo(ctx context.Context, pr *Request, t *frontend.
 		if pr != nil && pr.playIntentVersionKey == t.Key {
 			vctx = frontend.WithoutLocalResponse(vctx)
 		}
-		versions, err := source.VersionSlots(vctx, req, frontend.MaxVariants, withVariants && withStreams)
+		pin := s.playIDs.pinned(s.playIdentityFor(pr, t.Key), ps != nil, s.now())
+		var versions []frontend.ReleaseVariant
+		var err error
+		if withStreams && pin.frozen && pin.configured && len(pin.variants) > 0 {
+			versions = pin.variants
+		} else {
+			versions, err = source.VersionSlots(vctx, req, frontend.MaxVariants, withVariants && withStreams)
+		}
 		if err != nil {
 			pr.versionErr = err
 			return nil, "", info

@@ -24,6 +24,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/handles/capability"
+	"github.com/braedonsaunders/ether/internal/lru"
 	"github.com/braedonsaunders/ether/internal/state"
 	"github.com/braedonsaunders/ether/internal/trickplay"
 )
@@ -303,6 +304,7 @@ type Broker struct {
 	lazyTransfers       map[string]map[*lazyTransfer]context.CancelFunc
 	lazyCleanupCancel   context.CancelFunc
 	lazyCleanupDone     chan struct{}
+	versionOffersShown  *lru.Cache[versionOfferScope, core.ReleaseVariant]
 	devices             map[deviceKey]frontend.SessionCapabilities
 	playCapsByDevice    map[deviceKey]rememberedPlayCaps
 	owners              *PlaybackOwners
@@ -902,6 +904,10 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	} else if !selectedDisc && remembered != "" && release == "" && !prepareExact {
 		release, prepareExact, rememberedFallback = remembered, true, true
 	}
+	offered := b.shownVersionOffer(req.Protocol, v.ID, req.Device.ID, versionHandle)
+	if slotSelector {
+		ctx = core.WithVersionOffer(ctx, release, offered.Release)
+	}
 	previous, existed := playback.SessionForSurface(string(req.Protocol), v.ID, req.Caps.ClientID, req.Item, release, prepareExact)
 	if detail != nil {
 		if cached := b.localDetailSource(v.ID, req.Device.ID, req.Protocol, req.Item, *detail); cached != nil {
@@ -1060,6 +1066,9 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	}
 	admission := versionAdmission{caps: req.Caps, opts: req.Intent.Options}
 	var pinErr error
+	if ps.Resolution != nil && offered.Release.ID != "" && offered.Release.ID != ps.Resolution.Release.ID {
+		remapOfferedAudio(&req.Intent, offered.Info, ps.Info)
+	}
 	ps, pinned, pinErr = b.pinRequestedTracks(ctx, &req, ps)
 	if pinErr != nil {
 		return frontend.PlayPlan{}, pinErr

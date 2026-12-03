@@ -118,7 +118,9 @@ func (m *Manager) preparedResolution(ctx context.Context, s *session, profile co
 	if res != nil && (!m.ownerPinAllows(s, res.Release.ID) || !m.preferenceAllows(s, res.Release.ID, nil) || !m.rememberedChoiceAllows(s, res.Release.ID) || slices.Contains(s.caps.BroadcastExclude, res.Release.ID) || !m.channelSourceAllowed(s, res.Release) || m.titleReleaseRejected(ctx, s.ident.key, res.Release)) {
 		return nil, nil, false
 	}
-	if res != nil && core.IsExplicitVersionSlotSelector(prefer) && m.isReleaseStale(s.ident.key, res.Release.ID) {
+	offer := core.PlaybackVersionOffer(ctx, prefer)
+	if res != nil && core.IsExplicitVersionSlotSelector(prefer) &&
+		(m.isReleaseStale(s.ident.key, res.Release.ID) || (offer.ID != "" && offer.ID != res.Release.ID)) {
 		return nil, nil, false
 	}
 	if res != nil && (!m.rememberedReleaseMatchesTitle(ctx, res.Release, s.title) || !payloadMatchesTitle(res.NZB, s.title)) {

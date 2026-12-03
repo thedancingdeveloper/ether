@@ -61,9 +61,10 @@ func (s *Server) playIdentityFor(pr *Request, key frontend.RatingKey) playIdenti
 type playIdentity struct {
 	// variants is the Play Version list last issued, Auto first; resolved
 	// with no variants means the client was issued a single version.
-	variants []frontend.ReleaseVariant
-	resolved bool
-	at       time.Time
+	variants   []frontend.ReleaseVariant
+	resolved   bool
+	configured bool
+	at         time.Time
 	// frozen: a session is being admitted or is live. The list, selected
 	// Media and part keys are not re-resolved until a render finds no
 	// session and no admission in flight.
@@ -114,6 +115,7 @@ type remapTarget struct {
 type pinnedVariants struct {
 	variants        []frontend.ReleaseVariant
 	resolved        bool
+	configured      bool
 	frozen          bool
 	selected        int64
 	admittedRelease string
@@ -224,7 +226,16 @@ func (p *playIdentities) pinned(k playIdentityKey, live bool, now time.Time) pin
 		return pinnedVariants{}
 	}
 	e.at = now
-	return pinnedVariants{variants: cloneVariants(e.variants), resolved: e.resolved, frozen: e.frozen, selected: e.selected, admittedRelease: e.admittedRelease, autoAligned: e.autoAligned}
+	return pinnedVariants{variants: cloneVariants(e.variants), resolved: e.resolved, configured: e.configured, frozen: e.frozen, selected: e.selected, admittedRelease: e.admittedRelease, autoAligned: e.autoAligned}
+}
+
+func (p *playIdentities) admittedRelease(k playIdentityKey) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if e := p.m[k]; e != nil {
+		return e.admittedRelease
+	}
+	return ""
 }
 
 // issueList remembers a real detail list for positional version choices.
@@ -393,6 +404,13 @@ func (e *playIdentity) mediaLocked(id int64) *issuedMedia {
 	return im
 }
 
+// A real audio ID must keep its language when the source changes. A
+// missing language leaves the old ID usable as intent for a later restart.
+func audioAliasCompatible(old issuedStream, next model.Stream, estimated bool) bool {
+	return old.typ != 2 || old.estimated || (!estimated &&
+		(old.lang == next.LanguageCode || sameLanguage(old.lang, next.LanguageCode)))
+}
+
 // issueStreams rewrites out's ids so every id this client was issued for
 // the Media keeps naming a track while one exists. out[i] renders
 // info.Streams[src[i]] and carries that track's own (title-wide) id.
@@ -429,6 +447,9 @@ func (p *playIdentities) issueStreams(k playIdentityKey, mediaID int64, out []mo
 		if !ok || a == 0 || used[a] {
 			continue
 		}
+		if j, ok := issued[a]; ok && !audioAliasCompatible(im.streams[j], out[i], info.Estimated) {
+			continue
+		}
 		if j, owned := owner[a]; owned && j != i {
 			continue
 		}
@@ -456,7 +477,8 @@ func (p *playIdentities) issueStreams(k playIdentityKey, mediaID int64, out []mo
 			continue
 		}
 		for i := range out {
-			if final[i] != 0 || natural[i] == 0 || out[i].StreamType != is.typ || isExternalStream(out[i]) {
+			if final[i] != 0 || natural[i] == 0 || out[i].StreamType != is.typ || isExternalStream(out[i]) ||
+				!audioAliasCompatible(is, out[i], info.Estimated) {
 				continue
 			}
 			score := 1
