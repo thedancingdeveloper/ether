@@ -37,6 +37,8 @@ type BrokerDeps struct {
 	SurfacePolicy    func(frontend.Protocol) core.SessionPolicy
 	// OnActualPlaying runs the shared automatic subtitle worker for playback.
 	OnActualPlaying func(context.Context, *Broker, PlayingSubtitleSession)
+	// StartupSubtitleWait bounds the foreground wait. Zero uses 300 ms.
+	StartupSubtitleWait time.Duration
 	// DistributedHLS is opt-in; unsupported plans stay local before reservation.
 	DistributedHLS DistributedHLS
 	Coordination   *Coordination
@@ -189,6 +191,7 @@ type brokerSession struct {
 	autoSubtitleQueued    bool
 	autoSubtitleEpoch     uint64
 	subtitleStartEpoch    uint64
+	startupSubtitle       *startupSubtitle
 	startupSubtitleID     string
 	autoSubtitleCancel    context.CancelFunc
 	distributed, restored bool

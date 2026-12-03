@@ -96,46 +96,70 @@ func (b *Broker) PreferredSubtitleAtStart(ctx context.Context, a frontend.Sessio
 	if s.autoSubtitleIdentity == nil {
 		return core.StreamInfo{}, false
 	}
-	wait, cancel := context.WithTimeout(ctx, startupSubtitleWait)
+	if track, ok := b.advertiseStartupSubtitle(&s, revision); ok {
+		return track, true
+	}
+	budget := b.deps.StartupSubtitleWait
+	if budget <= 0 {
+		budget = startupSubtitleWait
+	}
+	wait, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	result := make(chan core.StreamInfo, 1)
+	result := make(chan struct{}, 1)
 	if !b.startSubtitleWork(&s, a, revision, result) {
-		return core.StreamInfo{}, false
+		// The existing worker may have published after the first check.
+		return b.advertiseStartupSubtitle(&s, revision)
 	}
 	select {
-	case track, ok := <-result:
-		if !ok || wait.Err() != nil {
+	case <-result:
+		if wait.Err() != nil {
 			return core.StreamInfo{}, false
 		}
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if b.sessions[id] != live || live.autoSubtitleIdentity != s.autoSubtitleIdentity || live.playID != s.playID || live.manualSubtitle {
-			return core.StreamInfo{}, false
-		}
-		live.startupSubtitleID = track.ExternalURL
-		track.ExternalURL = ""
-		// The encoder can already be rendering a fallback track. Keep its
-		// selection in that case and offer the sidecar in the inventory.
-		if !live.decision.BurnSubtitles {
-			track.Default = true
-			// The client's echo of the answer's default is routine telemetry.
-			live.opts.SubtitleStream = track.Index
-		}
-		return track, true
+		return b.advertiseStartupSubtitle(&s, revision)
 	case <-wait.Done():
 		return core.StreamInfo{}, false
 	}
 }
 
-func (b *Broker) startSubtitleWork(s *brokerSession, access frontend.SessionAccess, revision string, result chan core.StreamInfo) bool {
+type startupSubtitle struct {
+	revision string
+	track    core.StreamInfo
+}
+
+func (b *Broker) advertiseStartupSubtitle(s *brokerSession, revision string) (core.StreamInfo, bool) {
+	epoch := b.subtitleSourceEpoch(s.playID)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	live := b.sessions[s.public.ID]
+	if live == nil || live.autoSubtitleIdentity != s.autoSubtitleIdentity || live.playID != s.playID || live.manualSubtitle ||
+		epoch == 0 || live.subtitleStartEpoch != epoch || live.startupSubtitle == nil || live.startupSubtitle.revision != revision {
+		return core.StreamInfo{}, false
+	}
+	track := copyStream(live.startupSubtitle.track)
+	live.startupSubtitleID = track.ExternalURL
+	track.ExternalURL = ""
+	// Keep any subtitle already burned into the video.
+	if !live.decision.BurnSubtitles {
+		track.Default = true
+		// The client's echo of the answer's default is routine telemetry.
+		live.opts.SubtitleStream = track.Index
+	}
+	return track, true
+}
+
+func (b *Broker) subtitleSourceEpoch(playID string) uint64 {
+	if source, ok := b.deps.Playback.(interface{ SubtitleSourceEpoch(string) uint64 }); ok {
+		return source.SubtitleSourceEpoch(playID)
+	}
+	return 1
+}
+
+func (b *Broker) startSubtitleWork(s *brokerSession, access frontend.SessionAccess, revision string, result chan struct{}) bool {
 	if b.deps.OnActualPlaying == nil {
 		return false
 	}
 	atStart := result != nil
-	epoch := uint64(1)
-	if source, ok := b.deps.Playback.(interface{ SubtitleSourceEpoch(string) uint64 }); ok {
-		epoch = source.SubtitleSourceEpoch(s.playID)
-	}
+	epoch := b.subtitleSourceEpoch(s.playID)
 	b.mu.Lock()
 	current := b.sessions[s.public.ID]
 	if b.closed || current == nil || current.autoSubtitleIdentity == nil || current.autoSubtitleIdentity != s.autoSubtitleIdentity || current.playID != s.playID || current.public.StartedAt != s.public.StartedAt || current.autoSubtitleQueued || epoch == 0 || current.autoSubtitleEpoch == epoch || (atStart && current.subtitleStartEpoch == epoch) || b.autoSubtitleRunning >= 2 {
@@ -146,6 +170,7 @@ func (b *Broker) startSubtitleWork(s *brokerSession, access frontend.SessionAcce
 	current.autoSubtitleQueued = true
 	if atStart {
 		current.subtitleStartEpoch = epoch
+		current.startupSubtitle = nil
 	} else {
 		current.autoSubtitleEpoch = epoch
 	}
@@ -171,7 +196,12 @@ func (b *Broker) startSubtitleWork(s *brokerSession, access frontend.SessionAcce
 		if err == nil && snapshot.SourceID == s.playID && (revision == "" || snapshot.SourceRevision == revision) {
 			if atStart {
 				snapshot.OnStartTrack = func(track core.StreamInfo) {
-					result <- copyStream(track)
+					b.mu.Lock()
+					if live := b.sessions[s.public.ID]; live == current && live.autoSubtitleIdentity == s.autoSubtitleIdentity && live.playID == s.playID && !live.manualSubtitle {
+						live.startupSubtitle = &startupSubtitle{revision: revision, track: copyStream(track)}
+					}
+					b.mu.Unlock()
+					result <- struct{}{}
 				}
 			}
 			b.deps.OnActualPlaying(ctx, b, snapshot)

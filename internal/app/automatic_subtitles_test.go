@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -50,6 +51,9 @@ func TestAutomaticSubtitleFirstPlaybackInfo(t *testing.T) {
 			automaticSubtitleBrokerFlow(t, protocol, automaticSubtitleFixture{firstPlaybackInfo: true})
 		})
 	}
+	t.Run("refresh after timeout", func(t *testing.T) {
+		automaticSubtitleBrokerFlow(t, "jellyfin", automaticSubtitleFixture{firstPlaybackInfo: true, lateSidecar: true})
+	})
 	t.Run("translation after playing", func(t *testing.T) {
 		automaticSubtitleBrokerFlow(t, "jellyfin", automaticSubtitleFixture{firstPlaybackInfo: true, translate: true})
 	})
@@ -58,6 +62,19 @@ func TestAutomaticSubtitleFirstPlaybackInfo(t *testing.T) {
 type automaticSubtitleFixture struct {
 	firstPlaybackInfo bool
 	translate         bool
+	lateSidecar       bool
+}
+
+type subtitlePublicationLog chan struct{}
+
+func (l subtitlePublicationLog) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "automatic subtitle attached") {
+		select {
+		case l <- struct{}{}:
+		default:
+		}
+	}
+	return len(p), nil
 }
 
 func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol, fixture automaticSubtitleFixture) {
@@ -91,7 +108,19 @@ func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol, fixture a
 	// The first New in a test process migrates the shared SQLite image.
 	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancelStartup()
-	a, err := New(startupCtx, Options{DataDir: dir, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), FixtureMedia: media, FixtureTranscoder: encoder, plextvHTTP: &http.Client{Transport: fakePlexTVTransport{}}, diskUsage: func() (int64, int64, error) { return 1 << 40, 1 << 39, nil }})
+	var logOutput io.Writer = io.Discard
+	var startupWait time.Duration
+	published := make(subtitlePublicationLog, 1)
+	releaseFile := make(chan struct{})
+	unblockFile := sync.OnceFunc(func() { close(releaseFile) })
+	var waitForLateSidecar func()
+	if fixture.lateSidecar {
+		logOutput = published
+	} else {
+		startupWait = 30 * time.Second
+		unblockFile()
+	}
+	a, err := New(startupCtx, Options{DataDir: dir, Logger: slog.New(slog.NewTextHandler(logOutput, nil)), FixtureMedia: media, FixtureTranscoder: encoder, fixtureStartupSubtitleWait: startupWait, plextvHTTP: &http.Client{Transport: fakePlexTVTransport{}}, diskUsage: func() (int64, int64, error) { return 1 << 40, 1 << 39, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,12 +149,18 @@ func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol, fixture a
 			downloads.Add(1)
 			json.NewEncoder(w).Encode(map[string]any{"link": provider.URL + "/file", "remaining": 99})
 		case "/file":
+			select {
+			case <-releaseFile:
+			case <-r.Context().Done():
+				return
+			}
 			io.WriteString(w, "1\n00:00:00,000 --> 00:00:01,000\nAutomatische ondertiteling\n")
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer provider.Close()
+	defer unblockFile()
 	a.subtitles = subtitles.New(subtitles.Options{Config: cfg.Read().OpenSubtitles, CacheDir: filepath.Join(dir, "subtitles"), BaseURL: provider.URL, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err = a.users.SetOwner(ctx, plextv.Account{ID: 42, Username: "fixture-owner"}, "test-owner"); err != nil {
 		t.Fatal(err)
@@ -181,7 +216,17 @@ func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol, fixture a
 	ledger := subtitles.NewAutomaticBudget(a.db)
 	var session frontend.Session
 	if fixture.firstPlaybackInfo {
-		session.ID = assertFirstPlaybackInfoSubtitle(ctx, t, b, viewer, device, caps, protocol, title.Key, &searches, &downloads, translate)
+		if fixture.lateSidecar {
+			waitForLateSidecar = func() {
+				unblockFile()
+				select {
+				case <-published:
+				case <-ctx.Done():
+					t.Fatal("slow sidecar was never published", ctx.Err())
+				}
+			}
+		}
+		session.ID = assertFirstPlaybackInfoSubtitle(ctx, t, b, viewer, device, caps, protocol, title.Key, &searches, &downloads, translate, waitForLateSidecar)
 		if !translate {
 			return
 		}
@@ -445,7 +490,7 @@ func automaticSubtitleBrokerFlow(t *testing.T, protocol core.Protocol, fixture a
 	}
 }
 
-func assertFirstPlaybackInfoSubtitle(ctx context.Context, t *testing.T, b *sessions.Broker, viewer *core.Viewer, device core.Device, caps core.ClientCaps, protocol core.Protocol, item core.RatingKey, searches, downloads *atomic.Int32, wantMiss bool) string {
+func assertFirstPlaybackInfoSubtitle(ctx context.Context, t *testing.T, b *sessions.Broker, viewer *core.Viewer, device core.Device, caps core.ClientCaps, protocol core.Protocol, item core.RatingKey, searches, downloads *atomic.Int32, wantMiss bool, awaitLateSidecar func()) string {
 	t.Helper()
 	mount := (mediabrowser.Jellyfin{MachineID: "test"}).Mount
 	if protocol == "emby" {
@@ -473,7 +518,6 @@ func assertFirstPlaybackInfoSubtitle(ctx context.Context, t *testing.T, b *sessi
 	if w := call(`{"IsPlayback":false}`); w.Code != http.StatusOK || searches.Load() != 0 || downloads.Load() != 0 {
 		t.Fatalf("informational PlaybackInfo = %d %s, searches=%d downloads=%d", w.Code, w.Body, searches.Load(), downloads.Load())
 	}
-	w := call(`{"IsPlayback":true}`)
 	var info struct {
 		PlaySessionId string
 		MediaSources  []struct {
@@ -485,8 +529,25 @@ func assertFirstPlaybackInfoSubtitle(ctx context.Context, t *testing.T, b *sessi
 			}
 		}
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || w.Code != http.StatusOK || len(info.MediaSources) != 1 || info.PlaySessionId == "" {
-		t.Fatalf("first PlaybackInfo = %d %s (%v)", w.Code, w.Body, err)
+	readPlayback := func() *httptest.ResponseRecorder {
+		t.Helper()
+		w := call(`{"IsPlayback":true}`)
+		info.MediaSources = nil
+		info.PlaySessionId = ""
+		if err := json.Unmarshal(w.Body.Bytes(), &info); err != nil || w.Code != http.StatusOK || len(info.MediaSources) != 1 || info.PlaySessionId == "" {
+			t.Fatalf("PlaybackInfo = %d %s (%v)", w.Code, w.Body, err)
+		}
+		return w
+	}
+	w := readPlayback()
+	if awaitLateSidecar != nil {
+		for _, track := range info.MediaSources[0].MediaStreams {
+			if track.Type == "Subtitle" && track.IsExternal && track.Language == "nl" {
+				t.Fatal("PlaybackInfo returned the sidecar before the provider was released")
+			}
+		}
+		awaitLateSidecar()
+		w = readPlayback()
 	}
 	source := info.MediaSources[0]
 	for _, track := range source.MediaStreams {

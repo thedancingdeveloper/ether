@@ -115,6 +115,7 @@ func (a *App) newSessionBroker(events *sessions.EventBus) (*sessions.Broker, err
 			return sessions.PreviewSource{}, core.ErrNotFound
 		},
 		OnActualPlaying:     a.automaticSubtitleWork,
+		StartupSubtitleWait: a.opts.fixtureStartupSubtitleWait,
 		DistributedHLS:      a.distributedHLS(),
 		Trickplay:           a.trickplay.Borrow(),
 		Coordination:        a.sessionCoordination,

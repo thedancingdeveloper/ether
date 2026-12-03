@@ -22,7 +22,12 @@ func AddStartupSubtitle(ctx context.Context, sessions Sessions, access SessionAc
 	if !ok {
 		return
 	}
-	plan.Media.Streams = append(slices.Clone(plan.Media.Streams), track)
+	plan.Media.Streams = slices.Clone(plan.Media.Streams)
+	if i := slices.IndexFunc(plan.Media.Streams, func(st StreamInfo) bool { return st.Type == "subtitle" && st.Index == track.Index }); i >= 0 {
+		plan.Media.Streams[i] = track
+	} else {
+		plan.Media.Streams = append(plan.Media.Streams, track)
+	}
 	if track.Default {
 		plan.SelectedSubtitle = &track.Index
 	}
