@@ -242,23 +242,18 @@ export function NewLibraryDrawer({
           {[
             ...new Set(
               (registry.data ?? []).map((source) =>
-                source.group === "stremio" ? source.pluginId! : source.group,
+                source.group === "builtin" ? "builtin" : "plugin",
               ),
             ),
           ].map((group) => (
             <div key={group} className="space-y-2">
               <h3 className="pt-2 text-sm text-fg-muted">
-                {group === "builtin"
-                  ? t("Included with Ether")
-                  : group === "plugin"
-                    ? t("Plugins")
-                    : registry.data?.find((source) => source.pluginId === group)?.owner}
+                {group === "builtin" ? t("Included with Ether") : t("Plugins")}
               </h3>
               {registry.data
                 ?.filter(
                   (source) =>
-                    source.group === group ||
-                    (source.group === "stremio" && source.pluginId === group),
+                    (source.group === "builtin" ? "builtin" : "plugin") === group,
                 )
                 .map((source) => {
                   const incompatible =
