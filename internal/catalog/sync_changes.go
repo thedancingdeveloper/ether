@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/tmdb"
 )
 
@@ -156,7 +158,7 @@ func (c *Catalog) refreshChanged(ctx context.Context, tv bool, ids []int64) erro
 // refreshDetails refetches full details, fillWorkers at a time. A title
 // gone from TMDB keeps its stored row.
 func (c *Catalog) refreshDetails(ctx context.Context, tv bool, ids []int64) error {
-	start := time.Now()
+	start := debuggate.Start(ctx, c.log)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	jobs := make(chan int64)
@@ -201,8 +203,8 @@ func (c *Catalog) refreshDetails(ctx context.Context, tv bool, ids []int64) erro
 	}
 	close(jobs)
 	wg.Wait()
-	if c.log != nil {
-		c.log.DebugContext(ctx, "catalog: detail refresh batch", "tv", tv, "requested", len(ids), "failures", failures, "took", time.Since(start), "err", firstErr)
+	if !start.IsZero() {
+		c.log.DebugContext(ctx, "catalog: detail refresh batch", "tv", tv, "requested", len(ids), "failures", failures, "took", time.Since(start), "outcome", logredact.ErrorKind(firstErr))
 	}
 	if failures >= 20 || errors.Is(firstErr, tmdb.ErrUnavailable) {
 		return fmt.Errorf("catalog: refresh changed details: %w", firstErr)

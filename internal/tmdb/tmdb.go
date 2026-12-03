@@ -3,6 +3,7 @@
 package tmdb
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/egress"
 	"github.com/braedonsaunders/ether/internal/flight"
 	"github.com/braedonsaunders/ether/internal/httpclient"
@@ -273,15 +275,17 @@ func (c *Client) UpdateConfig(cfg config.Catalog) {
 		region = "US"
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.key == key && c.operator == operator && c.language == lang && c.region == region {
+		c.mu.Unlock()
 		return
 	}
 	c.key, c.bearer, c.language, c.region = key, IsBearerKey(key), lang, region
 	c.operator = operator
 	c.generation++
 	c.cache = newRespCache(c.opts.cacheMaxEntries, c.opts.cacheMaxBytes)
-	if c.log != nil {
-		c.log.Debug("tmdb: config updated", "language", lang, "region", region, "has_key", key != "", "generation", c.generation)
+	generation := c.generation
+	c.mu.Unlock()
+	if debuggate.Enabled(context.Background(), c.log) {
+		c.log.Debug("tmdb: config updated", "has_key", key != "", "generation", generation)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/braedonsaunders/ether/internal/admin"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 )
 
 func TestRequestDebugLog(t *testing.T) {
@@ -25,8 +26,8 @@ func TestRequestDebugLog(t *testing.T) {
 	t.Run("logs normal API routes with route pattern and without secrets", func(t *testing.T) {
 		buf.Reset()
 		r := req(http.MethodGet, "/ether/api/users/7?token=secret-query-tok&key=secret-api-key", "")
-		r.Header.Set("Authorization", "Bearer "+ownerToken)
-		r.Header.Set("X-Plex-Token", "secret-plex-tok")
+		r.Header.Set("Authorization", "Bearer secret-bearer-tok")
+		r.Header.Set("X-Plex-Token", ownerToken)
 
 		rec := serve(h, r)
 		if rec.Code == 0 {
@@ -46,7 +47,7 @@ func TestRequestDebugLog(t *testing.T) {
 		if !strings.Contains(logged, "status=") || !strings.Contains(logged, "duration=") {
 			t.Fatalf("expected status and duration in log, got: %s", logged)
 		}
-		for _, secret := range []string{"secret-query-tok", "secret-api-key", ownerToken, "secret-plex-tok", "/api/users/7", "token=", "key="} {
+		for _, secret := range []string{"secret-query-tok", "secret-api-key", ownerToken, "secret-bearer-tok", "/api/users/7", "token=", "key="} {
 			if strings.Contains(logged, secret) {
 				t.Fatalf("log leaked sensitive or raw value %q: %s", secret, logged)
 			}
@@ -111,4 +112,65 @@ func TestRequestDebugLog(t *testing.T) {
 			t.Fatalf("expected non-owner request not to emit admin: request log, got: %s", buf.String())
 		}
 	})
+}
+
+func TestRequestDebugLogUsesConfiguredLevelAndExistingAuth(t *testing.T) {
+	store := newStore(t, seededConfig)
+	var buf bytes.Buffer
+	var authCalls int
+	h := admin.NewHandler(admin.Deps{
+		Config: store,
+		Logger: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		IsOwnerToken: func(ctx context.Context, credential string) bool {
+			authCalls++
+			return storedOwner(store)(ctx, credential)
+		},
+		Extensions: map[string]http.Handler{
+			"owner-test": http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				access, ok := admin.RequestAccess(r.Context())
+				if !ok || !access.Owner {
+					t.Error("extension did not receive verified owner access")
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}),
+		},
+	})
+	t.Cleanup(func() { debuggate.Set(nil) })
+
+	for _, debug := range []bool{false, true} {
+		buf.Reset()
+		authCalls = 0
+		debuggate.Set(func(context.Context) bool { return debug })
+		r := req(http.MethodPatch, "/ether/api/config/catalog?token=query-canary", `{"tmdbKey":"body-canary"}`)
+		r.Header.Set("Authorization", "Bearer "+ownerToken)
+		r.Header.Set("X-API-Key", "header-canary")
+		if rec := serve(h, r); rec.Code != http.StatusOK {
+			t.Fatalf("PATCH returned %d: %s", rec.Code, rec.Body)
+		}
+		if authCalls != 1 {
+			t.Errorf("configured debug=%v: owner was authenticated %d times", debug, authCalls)
+		}
+		logged := buf.String()
+		if strings.Contains(logged, "admin: request") != debug {
+			t.Errorf("configured debug=%v, logs: %s", debug, logged)
+		}
+		for _, secret := range []string{ownerToken, "query-canary", "body-canary", "header-canary"} {
+			if strings.Contains(logged, secret) {
+				t.Errorf("found %q in log: %s", secret, logged)
+			}
+		}
+	}
+
+	// A request for the root of an extension goes through requireAuth twice.
+	// The inner wrapper must reuse the verified owner and the existing recorder.
+	buf.Reset()
+	authCalls = 0
+	r := req(http.MethodGet, "/ether/api/owner-test", "")
+	r.Header.Set("Authorization", "Bearer "+ownerToken)
+	if rec := serve(h, r); rec.Code != http.StatusNoContent {
+		t.Fatalf("extension returned %d", rec.Code)
+	}
+	if authCalls != 1 || strings.Count(buf.String(), "admin: request") != 1 {
+		t.Fatalf("extension root: %d auth calls, logs: %s", authCalls, &buf)
+	}
 }

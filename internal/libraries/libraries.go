@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/libraryfilter"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/store"
 )
 
@@ -371,8 +373,8 @@ func (s *Service) compileCatalogueRules(rules []core.LibraryExclusion, fallback 
 	} else {
 		f, err = libraryfilter.CompilePolicy(rules, fallback)
 	}
-	if s.log != nil && s.log.Enabled(context.Background(), slog.LevelDebug) {
-		s.log.Debug("libraries: compiled catalogue rules", "rules", len(rules), "visibility_default", fallback, "err", err)
+	if debuggate.Enabled(context.Background(), s.log) {
+		s.log.Debug("libraries: compiled catalogue rules", "rules", len(rules), "outcome", logredact.ErrorKind(err))
 	}
 	return f, err
 }

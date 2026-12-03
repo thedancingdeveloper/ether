@@ -32,11 +32,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-chi/chi/v5/middleware"
-
 	"github.com/braedonsaunders/ether/internal/artwork"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/diagnostics"
 	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/frontend"
@@ -45,6 +44,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/plextv"
 	"github.com/braedonsaunders/ether/internal/speedtest"
 	"github.com/braedonsaunders/ether/internal/veladist"
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 //go:embed all:dist
@@ -485,52 +485,40 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		w.Header().Set("Cache-Control", "no-store")
-		if h.shouldDebugLogRequest(r) {
-			h.serveAPIWithDebugLog(w, r)
-			return
-		}
 	}
 	h.mux.ServeHTTP(w, r)
 }
 
-func (h *Handler) shouldDebugLogRequest(r *http.Request) bool {
-	if h.log == nil || !h.log.Enabled(r.Context(), slog.LevelDebug) {
-		return false
-	}
-	// Exclude /api/logs* to avoid recursive log spam when viewing or streaming logs.
-	if r.URL.Path == "/api/logs" || strings.HasPrefix(r.URL.Path, "/api/logs/") {
-		return false
-	}
-	// Gate debug request logging on a verified owner context so unauthenticated
-	// and non-owner requests do not trigger debug middleware logs.
-	return h.isOwner(r, tokenFromRequest(r))
-}
+type requestLogKey struct{}
 
-// serveAPIWithDebugLog logs only registered route patterns (never raw paths,
-// query strings, tokens, or auth headers).
-func (h *Handler) serveAPIWithDebugLog(w http.ResponseWriter, r *http.Request) {
+// serveOwnerAPI runs after the normal authorization check. Only registered
+// route patterns and response metadata reach the debug record.
+func (h *Handler) serveOwnerAPI(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
+	path := r.URL.Path
+	if !debuggate.Enabled(r.Context(), h.log) || !strings.HasPrefix(path, "/api/") ||
+		path == "/api/logs" || strings.HasPrefix(path, "/api/logs/") ||
+		r.Context().Value(requestLogKey{}) != nil {
+		next.ServeHTTP(w, r)
+		return
+	}
+	pattern := r.Pattern
+	if _, route, ok := strings.Cut(pattern, " "); ok {
+		pattern = route
+	}
+	if pattern == "" || pattern == "/api/" {
+		pattern = "unmatched"
+	}
 	start := time.Now()
 	recorder := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
-	defer func() {
-		status := recorder.Status()
-		if status == 0 {
-			status = http.StatusOK
-		}
-		pattern := r.Pattern
-		if _, p, ok := strings.Cut(pattern, " "); ok {
-			pattern = p
-		}
-		if pattern == "" {
-			pattern = "unmatched"
-		}
-		h.log.DebugContext(r.Context(), "admin: request",
-			"method", safeHTTPMethod(r.Method),
-			"route", pattern,
-			"status", status,
-			"duration", time.Since(start),
-		)
-	}()
-	h.mux.ServeHTTP(recorder, r)
+	next.ServeHTTP(recorder, r.WithContext(context.WithValue(r.Context(), requestLogKey{}, true)))
+	status := recorder.Status()
+	if status == 0 {
+		status = http.StatusOK
+	}
+	h.log.DebugContext(r.Context(), "admin: request",
+		"method", safeHTTPMethod(r.Method), "route", pattern,
+		"status", status, "duration", time.Since(start),
+	)
 }
 
 func safeHTTPMethod(method string) string {

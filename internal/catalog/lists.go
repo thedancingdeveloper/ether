@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
-	"github.com/braedonsaunders/ether/internal/store"
 	"slices"
 	"sort"
 	"strconv"
@@ -15,7 +13,10 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/reqmemo"
+	"github.com/braedonsaunders/ether/internal/store"
 	"github.com/braedonsaunders/ether/internal/tmdb"
 )
 
@@ -210,12 +211,12 @@ func (c *Catalog) searchWithOpts(ctx context.Context, query string, types []core
 	if limit <= 0 {
 		limit = 20
 	}
-	start := time.Now()
-	defer func() {
-		if c.log != nil && c.log.Enabled(ctx, slog.LevelDebug) {
-			c.log.DebugContext(ctx, "catalog: search", "results", len(items), "types", len(types), "limit", limit, "unfiltered", unfiltered, "took", time.Since(start), "err", err)
-		}
-	}()
+	if start := debuggate.Start(ctx, c.log); !start.IsZero() {
+		defer func() {
+			c.log.DebugContext(ctx, "catalog: search", "results", len(items), "types", len(types),
+				"limit", limit, "unfiltered", unfiltered, "took", time.Since(start), "outcome", logredact.ErrorKind(err))
+		}()
+	}
 	coldCtx := ctx
 	if core.ColdSearch(ctx) && c.TMDBConfigured() {
 		// Share the allowance across provider search, an exact release

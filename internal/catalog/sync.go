@@ -13,6 +13,8 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/schedule"
 	"github.com/braedonsaunders/ether/internal/store"
 	"github.com/braedonsaunders/ether/internal/tmdb"
@@ -389,7 +391,7 @@ func (c *Catalog) runSync(ctx context.Context, full bool) error {
 			"titles_seen", titlesSeen,
 			"titles_added", addedCount,
 			"duration_ms", dur,
-			"err", err,
+			"outcome", logredact.ErrorKind(err),
 		)
 	}
 	if c.onSyncEvent != nil {
@@ -607,7 +609,7 @@ func (c *Catalog) qualifiesNewRelease(t core.Title) bool {
 // ignored so minimal test fixtures are unaffected.
 func (c *Catalog) syncNewReleases(ctx context.Context) {
 	if !c.TMDBConfigured() || ctx.Err() != nil {
-		if ctx.Err() == nil && c.log != nil {
+		if ctx.Err() == nil && debuggate.Enabled(ctx, c.log) {
 			c.log.DebugContext(ctx, "catalog: new releases sync skipped", "reason", "tmdb_not_configured")
 		}
 		return
@@ -616,8 +618,8 @@ func (c *Catalog) syncNewReleases(ctx context.Context) {
 	if !demand.any() {
 		return
 	}
-	start := time.Now()
-	if c.log != nil {
+	start := debuggate.Start(ctx, c.log)
+	if !start.IsZero() {
 		c.log.DebugContext(ctx, "catalog: new releases sync started")
 	}
 	var batch []core.Title
@@ -648,7 +650,7 @@ func (c *Catalog) syncNewReleases(ctx context.Context) {
 	if len(batch) > 0 {
 		_ = c.upsertMany(ctx, batch, upsertOpts{browsable: true})
 	}
-	if c.log != nil {
+	if !start.IsZero() {
 		c.log.DebugContext(ctx, "catalog: new releases sync finished", "added", len(batch), "took", time.Since(start))
 	}
 }
@@ -667,7 +669,7 @@ func (c *Catalog) WarmDetails(ctx context.Context, limit int) (int, error) {
 	if !demand.any() {
 		return 0, nil
 	}
-	start := time.Now()
+	start := debuggate.Start(ctx, c.log)
 	now := c.now()
 	recentCutoff := now.Add(-120 * 24 * time.Hour).Unix()
 	staleCutoff := now.Add(-c.staleAfter).Unix()
@@ -735,8 +737,8 @@ func (c *Catalog) WarmDetails(ctx context.Context, limit int) (int, error) {
 		}
 	}
 	warmed, err := c.warmKeys(ctx, keys)
-	if c.log != nil {
-		c.log.DebugContext(ctx, "catalog: warm details batch", "candidates", len(keys), "warmed", warmed, "took", time.Since(start), "err", err)
+	if !start.IsZero() {
+		c.log.DebugContext(ctx, "catalog: warm details batch", "candidates", len(keys), "warmed", warmed, "took", time.Since(start), "outcome", logredact.ErrorKind(err))
 	}
 	return warmed, err
 }

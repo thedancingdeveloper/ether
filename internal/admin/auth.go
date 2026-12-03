@@ -150,14 +150,13 @@ func (h *Handler) setupAccess(r *http.Request, closed bool) bool {
 //   - Mutating requests additionally must pass the CSRF header check.
 func (h *Handler) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return requireCSRF(func(w http.ResponseWriter, r *http.Request) {
-		token := tokenFromRequest(r)
-		setupComplete := h.deps.Config.Read().SetupComplete
 		if access, ok := RequestAccess(r.Context()); ok && access.Owner {
-			next.ServeHTTP(w, r)
+			h.serveOwnerAPI(w, r, next)
 			return
 		}
-		if owner, id := h.ownerAccess(r, token); owner {
-			next.ServeHTTP(w, withAccess(r, Access{Owner: true, OwnerID: id, SetupComplete: setupComplete}))
+		if owner, id := h.ownerAccess(r, tokenFromRequest(r)); owner {
+			setupComplete := h.deps.Config.Read().SetupComplete
+			h.serveOwnerAPI(w, withAccess(r, Access{Owner: true, OwnerID: id, SetupComplete: setupComplete}), next)
 			return
 		}
 		if !h.setupClosed(r) {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/libraryfilter"
 )
 
@@ -485,7 +486,7 @@ func (s *Service) SetPresentAndOverrides(ctx context.Context, id core.LibraryID,
 		return core.ErrNotFound
 	}
 	s.gen.Add(1)
-	if s.log != nil {
+	if debuggate.Enabled(ctx, s.log) {
 		s.log.DebugContext(ctx, "libraries: updated presentation", "library_id", id)
 	}
 	return nil
@@ -571,7 +572,7 @@ func (s *Service) SetRules(ctx context.Context, id core.LibraryID, rules []core.
 		return core.ErrNotFound
 	}
 	s.gen.Add(1)
-	if s.log != nil {
+	if debuggate.Enabled(ctx, s.log) {
 		s.log.DebugContext(ctx, "libraries: updated rules", "library_id", id, "rules", len(normalized), "visibility_default", vis)
 	}
 	return nil
@@ -601,7 +602,7 @@ func (s *Service) Delete(ctx context.Context, id core.LibraryID) error {
 		return err
 	}
 	s.gen.Add(1)
-	if s.log != nil {
+	if debuggate.Enabled(ctx, s.log) {
 		s.log.DebugContext(ctx, "libraries: deleted library", "library_id", id)
 	}
 	return nil
