@@ -153,6 +153,7 @@ func TestDeepPageDoesNotCacheCursorAcrossCatalogueWrite(t *testing.T) {
 		// SkipBrowse obtained the old checkpoint. A write commits while
 		// the page is being read, before it can publish another checkpoint.
 		v.rev++
+		v.onBrowse = nil
 		return nil
 	}
 	if _, err := readDeepPage(s, 600); err != nil {
@@ -161,5 +162,8 @@ func TestDeepPageDoesNotCacheCursorAcrossCatalogueWrite(t *testing.T) {
 	q := frontend.ItemQuery{Level: "album", Limit: 20, Offset: 600}
 	if _, at, ok := s.pluginCursors.floor(pluginCursorPrefix("lib:7:u:5:rev:1", q), 620); ok && at == 620 {
 		t.Fatal("cached a page cursor under a revision that ended during its read")
+	}
+	if _, at, ok := s.pluginCursors.floor(pluginCursorPrefix("lib:7:u:5:rev:2", q), 620); !ok || at != 620 {
+		t.Fatal("the requested page was not rebuilt under the new committed revision")
 	}
 }

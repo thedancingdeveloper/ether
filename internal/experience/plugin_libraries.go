@@ -1018,17 +1018,34 @@ func (s *Service) pluginCursorScope(ctx context.Context, scope string) string {
 	return scope
 }
 
-func (s *Service) pluginPageCheckpoints(ctx context.Context, scope string, q frontend.ItemQuery) (string, func(int, string)) {
-	revisionScope := s.pluginCursorScope(ctx, scope)
-	if revisionScope == "" {
-		return "", func(int, string) {}
-	}
-	prefix := pluginCursorPrefix(revisionScope, q)
-	return prefix, func(offset int, cursor string) {
-		if s.pluginCursorScope(ctx, scope) == revisionScope {
-			s.pluginCursors.put(prefix, offset, cursor)
+// readCommittedPluginPage brackets the keyset walk with the committed
+// catalogue revision. When a write crosses the walk, discard the result
+// and restart inside the same request. Bound recovery under sustained writes
+// so a reader never spins while holding the frontend request.
+func (s *Service) readCommittedPluginPage(ctx context.Context, scope string, q frontend.ItemQuery, read func(string, func(int, string)) (core.Page, error)) (core.Page, error) {
+	for range 3 {
+		revisionScope := s.pluginCursorScope(ctx, scope)
+		prefix := ""
+		if revisionScope != "" {
+			prefix = pluginCursorPrefix(revisionScope, q)
+		}
+		checkpoint := func(offset int, cursor string) {
+			if prefix != "" && s.pluginCursorScope(ctx, scope) == revisionScope {
+				s.pluginCursors.put(prefix, offset, cursor)
+			}
+		}
+		page, err := read(prefix, checkpoint)
+		if err != nil {
+			return core.Page{}, err
+		}
+		if revisionScope != "" && s.pluginCursorScope(ctx, scope) == revisionScope {
+			return page, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return core.Page{}, err
 		}
 	}
+	return core.Page{}, fmt.Errorf("plugin catalogue changed while paging")
 }
 
 // pluginCatalogRulesApply reports whether catalogue viewer rules can judge
@@ -1267,56 +1284,58 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 		if v != nil {
 			viewerID = v.ID
 		}
-		prefix, checkpoint := s.pluginPageCheckpoints(ctx, fmt.Sprintf("lib:%d:u:%d", lib.ID, viewerID), q)
-		cursor := ""
-		curOffset := 0
-		if offset > 0 {
-			if cached, at, ok := s.pluginCursors.floor(prefix, offset); ok {
-				cursor = cached
-				curOffset = at
-			}
-		}
-		// Advance keyset cursor up to offset without retaining skipped pages.
-		stepQ := q
-		stepQ.NoTotal = true
-		stepQ.CheapTotal = false
-		skipper, _ := s.d.PluginLibraries.(PluginBrowseSkipper)
-		if skipper != nil && curOffset < offset {
-			next, skipped, ok, err := skipper.SkipBrowse(ctx, lib, stepQ, cursor, offset-curOffset)
-			if err != nil {
-				return core.Page{}, err
-			}
-			if ok {
-				if next == "" {
-					return core.Page{Items: []core.Title{}, Total: curOffset + skipped, TotalExact: true}, nil
+		scope := fmt.Sprintf("lib:%d:u:%d", lib.ID, viewerID)
+		return s.readCommittedPluginPage(ctx, scope, q, func(prefix string, checkpoint func(int, string)) (core.Page, error) {
+			cursor := ""
+			curOffset := 0
+			if offset > 0 {
+				if cached, at, ok := s.pluginCursors.floor(prefix, offset); ok {
+					cursor = cached
+					curOffset = at
 				}
-				curOffset += skipped
-				cursor = next
+			}
+			// Advance keyset cursor up to offset without retaining skipped pages.
+			stepQ := q
+			stepQ.NoTotal = true
+			stepQ.CheapTotal = false
+			skipper, _ := s.d.PluginLibraries.(PluginBrowseSkipper)
+			if skipper != nil && curOffset < offset {
+				next, skipped, ok, err := skipper.SkipBrowse(ctx, lib, stepQ, cursor, offset-curOffset)
+				if err != nil {
+					return core.Page{}, err
+				}
+				if ok {
+					if next == "" {
+						return core.Page{Items: []core.Title{}, Total: curOffset + skipped, TotalExact: true}, nil
+					}
+					curOffset += skipped
+					cursor = next
+					checkpoint(curOffset, cursor)
+				}
+			}
+			for curOffset < offset {
+				step := min(offset-curOffset, 500)
+				page, err := s.d.PluginLibraries.Browse(ctx, lib, stepQ, cursor, step)
+				if err != nil {
+					return core.Page{}, err
+				}
+				if len(page.Items) == 0 || page.NextCursor == "" {
+					return core.Page{Items: []core.Title{}, Total: curOffset + len(page.Items), TotalExact: true}, nil
+				}
+				curOffset += len(page.Items)
+				cursor = page.NextCursor
 				checkpoint(curOffset, cursor)
 			}
-		}
-		for curOffset < offset {
-			step := min(offset-curOffset, 500)
-			page, err := s.d.PluginLibraries.Browse(ctx, lib, stepQ, cursor, step)
+			page, err := s.d.PluginLibraries.Browse(ctx, lib, q, cursor, limit)
 			if err != nil {
 				return core.Page{}, err
 			}
-			if len(page.Items) == 0 || page.NextCursor == "" {
-				return core.Page{Items: []core.Title{}, Total: curOffset + len(page.Items), TotalExact: true}, nil
+			checkpoint(offset+len(page.Items), page.NextCursor)
+			if page.Items == nil {
+				page.Items = []core.Title{}
 			}
-			curOffset += len(page.Items)
-			cursor = page.NextCursor
-			checkpoint(curOffset, cursor)
-		}
-		page, err := s.d.PluginLibraries.Browse(ctx, lib, q, cursor, limit)
-		if err != nil {
-			return core.Page{}, err
-		}
-		checkpoint(offset+len(page.Items), page.NextCursor)
-		if page.Items == nil {
-			page.Items = []core.Title{}
-		}
-		return core.Page{Items: page.Items, Total: page.Total, TotalExact: page.TotalExact}, nil
+			return core.Page{Items: page.Items, Total: page.Total, TotalExact: page.TotalExact}, nil
+		})
 	}
 
 	// In-process keyset scan for the predicates with no SQL form (anchors,
@@ -1438,37 +1457,38 @@ func (s *Service) pluginChildren(ctx context.Context, v *core.User, parent core.
 	if v != nil && pluginQuerySQLReady(q) && levelRoleSQLReady && len(q.Types) == 0 && len(q.UnservedTypes) == 0 && len(q.ExcludedTypes) == 0 &&
 		q.Watched == nil && v.MaxContentRating == "" && q.Filter.MaxContentRating == "" &&
 		len(q.Filter.ExcludeKeys) == 0 && len(q.Filter.ExcludeGenres) == 0 && s.pluginPolicyPassive(v) && q.Sort == "" && q.Limit > 0 {
-		prefix, checkpoint := s.pluginPageCheckpoints(ctx, "child:"+parent.String(), q)
-		cursor := ""
-		curOffset := 0
-		if offset > 0 {
-			if cached, at, ok := s.pluginCursors.floor(prefix, offset); ok {
-				cursor = cached
-				curOffset = at
+		return s.readCommittedPluginPage(ctx, "child:"+parent.String(), q, func(prefix string, checkpoint func(int, string)) (core.Page, error) {
+			cursor := ""
+			curOffset := 0
+			if offset > 0 {
+				if cached, at, ok := s.pluginCursors.floor(prefix, offset); ok {
+					cursor = cached
+					curOffset = at
+				}
 			}
-		}
-		for curOffset < offset {
-			step := min(offset-curOffset, 500)
-			page, err := fetchChildren(cursor, step)
+			for curOffset < offset {
+				step := min(offset-curOffset, 500)
+				page, err := fetchChildren(cursor, step)
+				if err != nil {
+					return core.Page{}, err
+				}
+				if len(page.Items) == 0 || page.NextCursor == "" {
+					return core.Page{Items: []core.Title{}, Total: page.Total}, nil
+				}
+				curOffset += len(page.Items)
+				cursor = page.NextCursor
+				checkpoint(curOffset, cursor)
+			}
+			page, err := fetchChildren(cursor, limit)
 			if err != nil {
 				return core.Page{}, err
 			}
-			if len(page.Items) == 0 || page.NextCursor == "" {
-				return core.Page{Items: []core.Title{}, Total: page.Total}, nil
+			checkpoint(offset+len(page.Items), page.NextCursor)
+			if page.Items == nil {
+				page.Items = []core.Title{}
 			}
-			curOffset += len(page.Items)
-			cursor = page.NextCursor
-			checkpoint(curOffset, cursor)
-		}
-		page, err := fetchChildren(cursor, limit)
-		if err != nil {
-			return core.Page{}, err
-		}
-		checkpoint(offset+len(page.Items), page.NextCursor)
-		if page.Items == nil {
-			page.Items = []core.Title{}
-		}
-		return core.Page{Items: page.Items, Total: page.Total}, nil
+			return core.Page{Items: page.Items, Total: page.Total}, nil
+		})
 	}
 
 	if q.ChildScanLimit > 0 {
