@@ -1,6 +1,9 @@
 package livetv
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,8 +78,9 @@ func TestXMLTVUploadKeepsEpisodeFacts(t *testing.T) {
 	guide := `<tv><channel id="c"><display-name>C</display-name></channel>
 <programme channel="c" start="20261019120000 +0000" stop="20261019130000 +0000">
   <title>Show</title><sub-title>Pilot</sub-title><date>20260923</date>
-  <episode-num system="xmltv_ns">.4/10.0/1</episode-num>
-  <episode-num system="plex">plex://episode/abc</episode-num><new/>
+  <episode-num system="xmltv_ns">.3.</episode-num>
+  <episode-num system="onscreen">Special 4</episode-num>
+  <episode-num system="plex">plex://episode/abc</episode-num><premiere/>
 </programme></tv>`
 	if _, err := s.ImportSource(ctx, Source{ID: "epg", Name: "EPG", Guide: guide}); err != nil {
 		t.Fatal(err)
@@ -88,13 +92,45 @@ func TestXMLTVUploadKeepsEpisodeFacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, _, err := parseXMLTV(strings.NewReader(stored.Guide), guideFilter{})
+	g, _, err := parseXMLTV(strings.NewReader(stored.Guide), guideFilter{keepUploadFacts: true})
 	if err != nil || len(g.Programmes) != 1 {
 		t.Fatalf("reparse stored guide: %+v, %v", g, err)
 	}
-	item := g.Programmes[0].Item
-	if item.Season != 0 || item.Episode != 5 || !item.Premiere || item.GUID != "plex://episode/abc" ||
+	p := g.Programmes[0]
+	if p.xmltvFacts == nil {
+		t.Fatal("stored XMLTV facts missing")
+	}
+	wantNumbers := []xmlEpisodeNum{{System: "xmltv_ns", Value: ".3."}, {System: "onscreen", Value: "Special 4"}, {System: "plex", Value: "plex://episode/abc"}}
+	if !slices.Equal(p.xmltvFacts.EpisodeNum, wantNumbers) {
+		t.Errorf("stored episode numbers = %+v, want %+v", p.xmltvFacts.EpisodeNum, wantNumbers)
+	}
+	if p.xmltvFacts.Premiere == nil || p.xmltvFacts.New != nil {
+		t.Error("upload should preserve the original premiere element")
+	}
+	item := p.Item
+	if item.Season != 0 || item.Episode != 4 || !item.Premiere || item.GUID != "plex://episode/abc" ||
 		time.UnixMilli(item.ReleasedMS).UTC().Format("20060102") != "20260923" {
 		t.Fatalf("episode facts changed on upload: %+v", item)
+	}
+}
+
+func TestXMLTVGuideURLReadsPremiere(t *testing.T) {
+	const guide = `<tv><channel id="c"><display-name>C</display-name></channel>
+<programme channel="c" start="20261019120000 +0000" stop="20261019130000 +0000">
+  <title>Show</title><premiere/>
+</programme></tv>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(guide))
+	}))
+	defer srv.Close()
+
+	s := testService(t, Options{Now: func() time.Time { return guideTestNow }, HTTPClient: srv.Client()})
+	src := Source{ID: "epg", Name: "EPG", GuideURL: srv.URL}
+	g, err := fetchSourceGuide(t.Context(), s, &src, nil, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Programmes) != 1 || !g.Programmes[0].Item.Premiere {
+		t.Fatalf("guide URL lost premiere: %+v", g.Programmes)
 	}
 }
