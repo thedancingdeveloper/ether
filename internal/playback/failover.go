@@ -275,13 +275,21 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		}
 	}
 	var (
-		tried              []string
-		audioRejected      []core.Release
-		alternates         []core.Release
-		lastErr            error
-		fallbackGen        *generation
-		fallbackBurned     bool
-		fallbackLanguage   string
+		tried            []string
+		audioRejected    []core.Release
+		alternates       []core.Release
+		lastErr          error
+		fallbackGen      *generation
+		fallbackBurned   bool
+		fallbackLanguage string
+		lastCapErr       error
+		// capFallbackAttempted: the resolver returned its last unverified
+		// candidate after bounded validation.
+		capFallbackAttempted bool
+		// searchIncomplete: the audio-language search stopped short of the
+		// whole candidate set (probe or validation budget, or a transient
+		// open failure), so its fallback verdict must not be cached.
+		searchIncomplete   bool
 		wrongContentSkips  int
 		unknownAudioProbes int
 		// allUncached: every release that failed to open was a torrent
@@ -345,13 +353,19 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		}
 		return g, nil
 	}
-	adoptFallback := func(extraTried ...string) (*generation, error) {
+	// adoptFallback plays the held fallback. settled is true only when the
+	// search ran to the end of the candidate set; only then is the verdict
+	// remembered.
+	adoptFallback := func(settled bool, extraTried ...string) (*generation, error) {
 		g := fallbackGen
 		fallbackGen = nil
 		if fallbackLanguage != "" {
 			m.selectAudioFallback(ctx, s, g, fallbackLanguage)
-			if ctx.Err() == nil && !fallbackBurned && g != nil && g.res != nil && g.res.Release.ID != "" {
-				m.rememberAudioFallback(s.ident.key, s.profileKey, fallbackLanguage, g.res.Release.ID)
+			if settled && !searchIncomplete && !capFallbackAttempted && lastCapErr == nil && !audioSearch.Exhausted() &&
+				ctx.Err() == nil && !fallbackBurned && g != nil && g.res != nil && g.res.Release.ID != "" {
+				if langs, rev, ok := m.audioFallbackScope(s, wanted); ok {
+					m.rememberAudioFallback(s.ident.key, s.profileKey, langs, rev, g.res.Release.ID)
+				}
 			}
 		}
 		return adoptInitial(g, extraTried...)
@@ -441,6 +455,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				allUncached = allUncached && out.allUncached
 				if out.lastErr != nil {
 					lastErr = out.lastErr
+					if !settledOpenFailure(out.lastErr) {
+						searchIncomplete = true
+					}
 				}
 				attempt += out.attempted - 1
 				continue
@@ -475,6 +492,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 					morePasses++
 					continuing = true
 					lastCapErr = err
+					searchIncomplete = true
 					if errors.As(err, &continuation) {
 						lastCapErr = continuation.Cause
 					}
@@ -488,7 +506,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				}
 				if !errors.Is(ctx.Err(), context.Canceled) && m.ctx.Err() == nil {
 					if fallbackGen != nil {
-						return adoptFallback()
+						return adoptFallback(searchExhausted(err))
 					}
 					if g, aerr := adoptRuntimeFallback(); g != nil || aerr != nil {
 						return g, aerr
@@ -577,6 +595,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 					} else {
 						lastErr = fmt.Errorf("audio is not in the profile's language (%s)", langs[0])
 					}
+					searchIncomplete = true // probe budget spent; later candidates went unchecked
 					allUncached = false
 					tried = append(tried, res.Release.ID)
 					alternates = res.Alternates
@@ -644,9 +663,11 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			if !audioOK && m.hasAuthoritativeAutoChoice(s, res.Release.ID) && m.ownerPinAllows(s, res.Release.ID) && m.rememberedChoiceAllows(s, res.Release.ID) {
 				audioOK = true
 			}
-			if !audioOK && required == "" && !burned && len(wanted) > 0 && m.audioFallbackCached(s.ident.key, s.profileKey, wanted[0], res.Release.ID) {
-				audioOK = true
-				m.selectAudioFallback(ctx, s, g, wanted[0])
+			if !audioOK && required == "" && !burned && len(wanted) > 0 {
+				if langs, rev, ok := m.audioFallbackScope(s, wanted); ok && m.audioFallbackCached(s.ident.key, s.profileKey, langs, rev, res.Release.ID) {
+					audioOK = true
+					m.selectAudioFallback(ctx, s, g, wanted[0])
+				}
 			}
 			if required != "" || !audioOK || len(audioRejected) != 0 {
 				m.persistReleaseProbe(ctx, res.Release, res.NZB, info)
@@ -705,7 +726,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			if !s.exact && errors.Is(ctx.Err(), context.DeadlineExceeded) && m.ctx.Err() == nil {
 				m.log.Warn("release failed to open", "session", s.id, "release", res.Release.Name, "err", err)
 				if fallbackGen != nil {
-					return adoptFallback(res.Release.ID)
+					return adoptFallback(false, res.Release.ID)
 				}
 				if g, aerr := adoptRuntimeFallback(res.Release.ID); g != nil || aerr != nil {
 					return g, aerr
@@ -715,6 +736,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			return nil, ctx.Err()
 		}
 		lastErr = err
+		if !settledOpenFailure(err) {
+			searchIncomplete = true
+		}
 		if s.offlineOriginal != nil && errors.Is(err, frontend.ErrVersionUnavailable) {
 			if s.exact {
 				return nil, err
@@ -752,7 +776,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	if ctx.Err() != nil {
 		if !s.exact && errors.Is(ctx.Err(), context.DeadlineExceeded) && m.ctx.Err() == nil {
 			if fallbackGen != nil {
-				return adoptFallback()
+				return adoptFallback(false)
 			}
 			if g, aerr := adoptRuntimeFallback(); g != nil || aerr != nil {
 				return g, aerr
@@ -763,7 +787,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	}
 	if !errors.Is(ctx.Err(), context.Canceled) && m.ctx.Err() == nil {
 		if fallbackGen != nil {
-			return adoptFallback()
+			// The loop ended on an attempt, probe or validation limit, not
+			// on the candidates running out.
+			return adoptFallback(false)
 		}
 		if g, aerr := adoptRuntimeFallback(); g != nil || aerr != nil {
 			return g, aerr
@@ -774,6 +800,24 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		return nil, lastCapErr
 	}
 	return nil, releasesFailed(len(tried), lastErr, allUncached)
+}
+
+// searchExhausted reports whether a resolve error means the candidate set ran
+// out, as opposed to a timeout, cancellation, uncached or auth failure that
+// may clear on the next play.
+func searchExhausted(err error) bool {
+	return errors.Is(err, core.ErrNotAvailable) &&
+		!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) &&
+		!errors.Is(err, core.ErrMoreCandidates) && !errors.Is(err, core.ErrNotCached) &&
+		!errors.Is(err, core.ErrDebridAuth)
+}
+
+// settledOpenFailure reports whether a release failed to open for a reason
+// that will not change on a replay (a transient error will).
+func settledOpenFailure(err error) bool {
+	return errors.Is(err, core.ErrArticleMissing) || errors.Is(err, core.ErrArticleCorrupt) ||
+		errors.Is(err, core.ErrReleaseRejected) || errors.Is(err, core.ErrWrongContent) ||
+		errors.Is(err, core.ErrVideoTranscodingDisabled)
 }
 
 // releasesFailed is the error after every attempted release failed to open.
