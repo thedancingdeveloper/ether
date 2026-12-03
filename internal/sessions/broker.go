@@ -1896,27 +1896,65 @@ func (b *Broker) recordItemTimeline(ctx context.Context, a frontend.SessionAcces
 // progress without a PlaySessionId, so its reports arrive here; without this
 // a player that buffered ahead (or paused) for longer than the idle timeout
 // had its stream closed as idle, and its next segment request got a 404.
-func (b *Broker) keepItemSessionsActive(viewerID int64, a frontend.SessionAccess, item core.RatingKey, state string) {
+func (b *Broker) keepItemSessionsActive(ctx context.Context, viewerID int64, a frontend.SessionAccess, item core.RatingKey, t frontend.Timeline) error {
+	type match struct{ id, clientID string }
 	b.mu.Lock()
-	var active []*brokerSession
-	for _, s := range b.sessions {
+	var active []match
+	for id, s := range b.sessions {
 		if s.public.ViewerID == viewerID && s.public.Protocol == a.Protocol && s.public.Device.ID == a.Device.ID && s.public.Item == item {
-			active = append(active, s)
+			active = append(active, match{id: id, clientID: s.clientID})
 		}
 	}
 	b.mu.Unlock()
-	toucher, _ := b.deps.Playback.(interface{ Touch(string) })
-	for _, s := range active {
-		if toucher != nil {
-			toucher.Touch(s.playID)
-		}
-		NotifyTranscodeActivity(b.deps.Transcoder, s.public.ID, state)
-		// A client that reports progress without its play session id
-		// (Jellyfin Desktop) still gets the viewer's automatic subtitle.
-		if state == "playing" && s.public.Protocol != "vela" {
-			b.enqueueSubtitleWork(s)
+	for _, m := range active {
+		if err := b.keepItemSessionActive(ctx, viewerID, m.id, m.clientID, t); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+// keepItemSessionActive applies an item-only report to one session under the
+// owner gate Report holds, so its track observation and automatic subtitle
+// start see the session as it is now.
+func (b *Broker) keepItemSessionActive(ctx context.Context, viewerID int64, id, clientID string, t frontend.Timeline) error {
+	unlock, err := b.gates.Acquire(ctx, fmt.Sprintf("broker/owner/%d/%s", viewerID, clientID))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	b.mu.Lock()
+	live := b.sessions[id]
+	if live == nil || live.public.ViewerID != viewerID {
+		b.mu.Unlock()
+		return nil
+	}
+	snapshot := *live
+	s := &snapshot
+	b.mu.Unlock()
+	if toucher, ok := b.deps.Playback.(interface{ Touch(string) }); ok {
+		toucher.Touch(s.playID)
+	}
+	NotifyTranscodeActivity(b.deps.Transcoder, s.public.ID, t.State)
+	// Only the current playback takes the report's tracks: a superseded
+	// or not yet observed session keeps its own.
+	if s.live || s.queued || s.outgoing || s.public.Protocol == "vela" || b.owners.StaleFor("broker", s.public.ViewerID, s.clientID, s.public.Item, s.playbackID) {
+		return nil
+	}
+	// The report's audio and subtitle indices follow the rules of a
+	// session's own timeline: a changed subtitle vetoes automatic work.
+	if err := b.observeSubtitleSelection(ctx, s, t); err != nil {
+		if errors.Is(err, core.ErrSourceChanged) || errors.Is(err, core.ErrNotAvailable) {
+			return nil
+		}
+		return err
+	}
+	// A client that reports progress without its play session id
+	// (Jellyfin Desktop) still gets the viewer's automatic subtitle.
+	if t.State == "playing" {
+		b.enqueueSubtitleWork(s)
+	}
+	return nil
 }
 
 func (b *Broker) ReportItemProgress(ctx context.Context, a frontend.SessionAccess, item core.RatingKey, t frontend.Timeline) error {
@@ -1964,7 +2002,9 @@ func (b *Broker) ReportItemProgress(ctx context.Context, a frontend.SessionAcces
 		b.deps.OnTimeline(viewer, item, t.Position, t.Duration, t.State)
 	}
 	if t.State == "playing" || t.State == "paused" {
-		b.keepItemSessionsActive(viewer.ID, a, item, t.State)
+		if err := b.keepItemSessionsActive(ctx, viewer.ID, a, item, t); err != nil {
+			return err
+		}
 	}
 	if t.State == "stopped" {
 		clientID := clientKey(a.Protocol, a.Device)

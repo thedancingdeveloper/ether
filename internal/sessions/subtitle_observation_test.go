@@ -202,3 +202,62 @@ func TestAudioOnlyChangesLeaveAutomaticSubtitleEligible(t *testing.T) {
 		})
 	}
 }
+
+// Jellyfin Web and Jellyfin Desktop report progress without a
+// PlaySessionId. The tracks in those reports apply as they do in a session's
+// own report: a subtitle change, including to off, vetoes automatic work, and
+// an index the source does not have changes nothing.
+func TestReportItemProgressObservesTracks(t *testing.T) {
+	ctx := context.Background()
+	db := store.OpenTest(t)
+	b, fp, access, sid := subtitleObservationBroker(t, db)
+	key := core.MovieKey(42)
+	report := func(audio, subtitle int) {
+		t.Helper()
+		if err := b.ReportItemProgress(ctx, access, key, frontend.Timeline{
+			State: "playing", Position: time.Minute, Duration: time.Hour,
+			AudioStreamIndex: &audio, SubtitleStreamIndex: &subtitle,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current := func() PlayingSubtitleSession {
+		t.Helper()
+		live, err := b.CurrentSubtitleSession(ctx, access, sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return live
+	}
+
+	report(1, -1)
+	if fp.fenceCalls != 0 {
+		t.Fatalf("an echo of the current tracks took the selection fence %d times", fp.fenceCalls)
+	}
+	if live := current(); live.ManualSubtitle {
+		t.Fatal("an echo of the current tracks vetoed automatic subtitles")
+	}
+
+	report(3, 2)
+	live := current()
+	if live.Options.AudioStream != 3 || live.Options.SubtitleStream != 2 || !live.ManualSubtitle {
+		t.Fatalf("observed audio=%d subtitle=%d manual=%t, want 3, 2, true", live.Options.AudioStream, live.Options.SubtitleStream, live.ManualSubtitle)
+	}
+	intent, err := NewSubtitleIntents(db).Snapshot(ctx, access.Viewer.ID, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !intent.Manual {
+		t.Fatalf("the subtitle choice was not recorded: %+v", intent)
+	}
+
+	report(3, -1)
+	if got := current().Options.SubtitleStream; got != -1 {
+		t.Fatalf("subtitle off was not observed: subtitle=%d", got)
+	}
+
+	report(3, 99)
+	if got := current().Options.SubtitleStream; got != -1 {
+		t.Fatalf("an index the source lacks changed the subtitle to %d", got)
+	}
+}
