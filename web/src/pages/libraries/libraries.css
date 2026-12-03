@@ -211,24 +211,40 @@
 }
 .plugin-item-head {
   display: flex;
+  align-items: flex-start;
   gap: 1rem;
+  min-width: 0;
+}
+.plugin-item-head > div {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .plugin-item-art {
-  width: 110px;
+  flex: 0 0 auto;
+  width: min(110px, 30%);
   aspect-ratio: 2 / 3;
   object-fit: cover;
   border-radius: 0.5rem;
 }
 .plugin-item-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
   gap: 0.6rem 1rem;
+}
+.plugin-item-fields > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .plugin-item-fields dt {
   font-size: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--color-fg-muted);
+}
+.plugin-item-art--screenshot {
+  object-fit: contain;
+  background: var(--color-surface-hover);
 }
 .plugin-item-children {
   display: flex;

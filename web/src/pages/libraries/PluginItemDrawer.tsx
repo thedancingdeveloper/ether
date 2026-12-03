@@ -78,16 +78,29 @@ export function PluginItemDrawer({
   };
 
   return (
-    <Drawer open onClose={onClose} title={item?.title ?? t("Item")} size="lg">
+    <Drawer
+      open
+      onClose={onClose}
+      title={item?.title ?? t("Item")}
+      size="lg"
+      bodyClassName="min-w-0 overflow-x-hidden overflow-y-auto px-4 py-5 sm:px-6"
+    >
       {detail.loading && !data ? <LoadingRows /> : null}
       {detail.error ? (
         <ErrorPanel error={detail.error} onRetry={() => void detail.reload()} />
       ) : null}
       {item ? (
-        <div className="flex flex-col gap-5">
+        <div className="flex min-w-0 flex-col gap-5">
           <div className="plugin-item-head">
             {artUrl(item) ? (
-              <img className="plugin-item-art" src={artUrl(item)} alt="" loading="lazy" />
+              <img
+                className={
+                  launchable ? "plugin-item-art plugin-item-art--screenshot" : "plugin-item-art"
+                }
+                src={artUrl(item)}
+                alt=""
+                loading="lazy"
+              />
             ) : null}
             <div>
               <p className="text-sm text-fg-muted">
