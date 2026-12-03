@@ -3,6 +3,7 @@ package livetv
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -195,6 +196,13 @@ func New(o Options) (*Service, error) {
 	}
 	if o.HTTPClient == nil {
 		o.HTTPClient = egress.Client(egress.CapLiveTV, 20*time.Second)
+		if transport, ok := o.HTTPClient.Transport.(*http.Transport); ok {
+			transport.MaxIdleConnsPerHost = 8
+			if transport.TLSClientConfig == nil {
+				transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+			}
+			transport.TLSClientConfig.ClientSessionCache = tls.NewLRUClientSessionCache(64)
+		}
 	}
 	pluginClient := (&safefetch.Guard{}).Client(o.HTTPClient)
 	o.HTTPClient = sourceHTTPClient(o.HTTPClient)

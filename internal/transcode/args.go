@@ -551,6 +551,11 @@ func buildCodecArgs(s runSpec) []string {
 	}
 	if s.BigProbe || (bitmap && (sub.Width <= 0 || sub.Height <= 0)) {
 		args = append(args, "-probesize", "50000000", "-analyzeduration", "10000000")
+	} else if s.LiveKeyframeOpening && s.Info.Container == "mpegts" {
+		// Match the successful live probe's initial budget. Further runs
+		// restore normal analysis if this demuxer needs a longer sample.
+		// Keep the packets read during analysis, including the opening IDR.
+		args = append(args, "-probesize", "524288", "-analyzeduration", "500000")
 	} else if s.LiveInput && s.Info.Container == "hls" {
 		// FFmpeg's HLS demuxer reads a separate audio rendition a whole
 		// segment at a time, so 2 s of analysis can end inside the first
