@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
@@ -18,4 +19,18 @@ func DigestCandidateIDs(ids []string) string {
 		h.Write([]byte{0})
 	}
 	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+type rankedCandidatePoolKey struct{}
+
+// WithRankedCandidatePool observes the revision ranked by this resolve.
+// The resolver reports it synchronously before returning.
+func WithRankedCandidatePool(ctx context.Context, report func(string)) context.Context {
+	return context.WithValue(ctx, rankedCandidatePoolKey{}, report)
+}
+
+func ReportRankedCandidatePool(ctx context.Context, revision string) {
+	if report, ok := ctx.Value(rankedCandidatePoolKey{}).(func(string)); ok && revision != "" {
+		report(revision)
+	}
 }

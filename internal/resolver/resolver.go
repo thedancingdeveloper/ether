@@ -1621,8 +1621,13 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	// included, names the candidate set a playback verdict was reached on. A
 	// resolve with exclusions skips the feed and library, so its pool is a
 	// subset and is not recorded.
-	if searchErr == nil && !coverage.Incomplete() && !hasExclude {
-		s.notePoolRevision(t.Key, results)
+	if searchErr == nil && !hasExclude {
+		defer func() {
+			if !coverage.Incomplete() && ctx.Err() == nil {
+				revision := s.notePoolRevision(t.Key, results)
+				core.ReportRankedCandidatePool(ctx, revision)
+			}
+		}()
 	}
 
 	failed := func(fallback error) error {

@@ -16,9 +16,9 @@ type poolRevision struct {
 // notePoolRevision records the digest of the releases a complete resolve
 // ranked for a title: indexer, feed, library, pinned and rescue releases
 // alike, so a release arriving through any of them changes it.
-func (s *Service) notePoolRevision(key core.RatingKey, pool []core.Release) {
+func (s *Service) notePoolRevision(key core.RatingKey, pool []core.Release) string {
 	if key == 0 || len(pool) == 0 {
-		return
+		return ""
 	}
 	ids := make([]string, 0, len(pool))
 	for _, r := range pool {
@@ -29,6 +29,7 @@ func (s *Service) notePoolRevision(key core.RatingKey, pool []core.Release) {
 	defer s.mu.Unlock()
 	boundMap(s.poolRevisions, maxSearchCache, func(e poolRevision) bool { return !s.now().Before(e.expires) })
 	s.poolRevisions[key] = poolRevision{rev: rev, expires: s.now().Add(s.searchTTL())}
+	return rev
 }
 
 // CandidateRevision names the candidate pool the resolver last ranked for a

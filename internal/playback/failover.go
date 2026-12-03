@@ -165,13 +165,10 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	var audioSearch *core.AudioSearch
 	var evidence searchEvidence
 	ctx = withSearchEvidence(ctx, &evidence)
-	// searchScope is the cache scope the search runs against, taken before it
-	// starts (or after its first resolve, on a cold cache).
+	// A prepared source carries no evidence about the current candidate pool.
 	var searchScope audioFallbackScope
-	searchScopeOK := false
-	if auto && len(wanted) > 0 {
-		searchScope, searchScopeOK = m.audioFallbackScope(s, wanted)
-	}
+	searchScopeOK, checkedAudioPool := false, false
+	_, supportsAudioVerdicts := m.deps.Resolver.(candidateRevisioner)
 	if auto && (len(wanted) != 0 || len(profile.ReleaseRules) != 0) {
 		ctx, audioSearch = core.WithAudioSearch(ctx, func(rel core.Release) bool {
 			info, ok := m.CachedReleaseProbe(rel)
@@ -483,10 +480,17 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			if continuing {
 				resolveCtx = core.WithValidationPass(ctx, continuation, morePasses == maxMoreCandidatePasses)
 			}
+			var rankedRevision string
+			checkAudioPool := !checkedAudioPool && auto && len(wanted) > 0 && supportsAudioVerdicts && len(tried) == 0 && len(alternates) == 0
+			if checkAudioPool {
+				checkedAudioPool = true
+				resolveCtx = core.WithRankedCandidatePool(resolveCtx, func(revision string) { rankedRevision = revision })
+			}
 			res, err = m.nextResolutionTracking(resolveCtx, s, &tried, audioRejected, alternates, searchAllAlternates)
 			continuing, continuation = false, nil
-			if err == nil && !searchScopeOK && auto && len(wanted) > 0 {
+			if err == nil && rankedRevision != "" {
 				searchScope, searchScopeOK = m.audioFallbackScope(s, wanted)
+				searchScopeOK = searchScopeOK && searchScope.revision == rankedRevision
 			}
 			if err == nil && len(tried) == 0 && s.prefer != "" && !s.exact && !isSlot && !res.MatchesVersion(s.prefer) {
 				// The picked version fell back to normal ranking. Play the
@@ -677,9 +681,22 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				audioOK = true
 			}
 			if !audioOK && required == "" && !burned && len(wanted) > 0 {
-				if sc, ok := m.audioFallbackScope(s, wanted); ok && m.audioFallbackCached(s.ident.key, s.profileKey, sc, res.Release.ID) {
-					audioOK = true
-					m.selectAudioFallback(ctx, s, g, wanted[0])
+				if searchScopeOK {
+					if sc, ok := m.audioFallbackScope(s, wanted); ok && sc == searchScope && m.audioFallbackCached(s.ident.key, s.profileKey, sc, res.Release.ID) {
+						audioOK = true
+						m.selectAudioFallback(ctx, s, g, wanted[0])
+					}
+				} else if !checkedAudioPool && supportsAudioVerdicts && len(tried) == 0 &&
+					s.offlineOriginal == nil && !s.isKind() && s.caps.BroadcastReadyRelease == "" {
+					// Ask for the whole pool before excluding the prepared release.
+					// Exclusion retries skip feed and vault discovery.
+					if fallbackGen != nil {
+						m.dropGeneration(fallbackGen)
+					}
+					fallbackGen, fallbackBurned, fallbackLanguage = g, false, wanted[0]
+					res, cached, fromResume, alternates = nil, nil, false, nil
+					attempt--
+					continue
 				}
 			}
 			if required != "" || !audioOK || len(audioRejected) != 0 {

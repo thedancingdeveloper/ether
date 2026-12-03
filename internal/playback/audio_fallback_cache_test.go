@@ -103,6 +103,11 @@ type revisionResolver struct {
 
 func (r *revisionResolver) Resolve(ctx context.Context, req core.ResolveRequest) (*core.Resolution, error) {
 	res, err := r.fakeResolver.Resolve(ctx, req)
+	if err == nil && len(req.ExcludeReleases) == 0 {
+		if revision, ok := r.CandidateRevision(req.Title); ok {
+			core.ReportRankedCandidatePool(ctx, revision)
+		}
+	}
 	if err != nil && errors.Is(err, core.ErrNotAvailable) {
 		r.mu.Lock()
 		r.bumped = r.bumped || r.bumpOnExhaust
