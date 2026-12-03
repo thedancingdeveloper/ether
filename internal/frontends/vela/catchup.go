@@ -156,6 +156,10 @@ func (i *instance) startCatchUp(w http.ResponseWriter, r *http.Request, v *front
 		fail(w, err, r)
 		return
 	}
+	// Key the archive session like the device's live tune so Start over
+	// replaces the channel it is watching instead of competing with it for
+	// the provider's connections.
+	caps.ClientID = frontend.PlaybackClientID("vela", dev.ID)
 	info, err := host.StartCatchUp(r.Context(), v, req, caps, dev.ID)
 	if err != nil {
 		i.failCatchUp(w, r, v, err)
