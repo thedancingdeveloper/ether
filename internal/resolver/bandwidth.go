@@ -29,12 +29,11 @@ func favorRequestedSource(cands []candidate, caps core.ClientCaps) {
 		suitable := func(c candidate) bool {
 			return c.rel.Info.Height >= 720 && c.rel.Info.Height <= caps.PreferredSourceHeight && !c.identityWeak && !c.identityConflict && !c.audioUnverified && !c.starved && !c.belowScore && c.langOK
 		}
-		copyCaps, _ := devicePlaybackCaps(caps, 0, false)
 		rank := func(c candidate) int {
 			if !suitable(c) {
 				return 2
 			}
-			if releaseNeedsVideoTranscode(c.rel, nil, copyCaps, 0) {
+			if c.videoPenalty > 0 {
 				return 1
 			}
 			return 0

@@ -2611,7 +2611,8 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 			}
 		}
 		videoPenalty, audio := 0, audioUnknown
-		if (reason == "" || (videoOff && reason == ReasonAboveProfileMaxResolution)) && (videoOff || rcfg.PreferDirectVersions != "off" || menu) {
+		if (reason == "" || (videoOff && reason == ReasonAboveProfileMaxResolution)) &&
+			(videoOff || rcfg.PreferDirectVersions != "off" || menu || req.Client.PreferredSourceHeight >= 720) {
 			videoPenalty, audio = releaseDevicePenalties(rel, t, deviceCaps, deviceRemoteCap, probe, probed, rcfg.PreferDirectVersions != "off", wanted)
 			if videoOff && videoPenalty > 0 && !menu {
 				reason = ReasonNeedsVideoTranscode

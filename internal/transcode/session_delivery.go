@@ -333,17 +333,17 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 
 // startupBufferReadyLocked holds the first response until a client-specific
 // leading buffer is on disk. Some players accept a slow first segment but give
-// the immediately following request only a few milliseconds; serving segment
-// zero alone guarantees that otherwise-normal wait is canceled by the player.
+// the immediately following request only a few milliseconds; serving the
+// opening segment alone lets the player cancel before the next one is ready.
 func (s *Session) startupBufferReadyLocked(t, n int) bool {
-	if s.startupSegments <= 1 || n != 0 || s.liveInput || s.startupBuffered[t] {
+	if s.startupSegments <= 1 || n != s.startupSegment || s.liveInput || s.startupBuffered[t] {
 		return true
 	}
-	want := s.startupSegments
+	end := n + s.startupSegments
 	if s.total > 0 {
-		want = min(want, s.total)
+		end = min(end, s.total)
 	}
-	for i := 0; i < want; i++ {
+	for i := n; i < end; i++ {
 		if !s.segmentPublishedLocked(t, i) {
 			return false
 		}
@@ -723,7 +723,7 @@ func (s *Session) rungDwellLocked(media bool, n int) time.Duration {
 	// until that rendition's leading segments have been delivered together.
 	// Do not make its first request on a new rendition sit behind the probe
 	// dwell; the startup buffer itself prevents an incomplete handoff.
-	if media && n == 0 && s.startupSegments > 1 && !s.liveInput && !s.startupBuffered[s.wantTrack] {
+	if media && n == s.startupSegment && s.startupSegments > 1 && !s.liveInput && !s.startupBuffered[s.wantTrack] {
 		return 0
 	}
 	// The eager base encoder is not yet a player choice. Honor the first

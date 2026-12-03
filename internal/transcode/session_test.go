@@ -240,6 +240,22 @@ func TestRokuStartupBufferFollowsAdaptiveAudioTranscodeRendition(t *testing.T) {
 	}
 }
 
+func TestRokuStartupBufferStartsAtResumeSegment(t *testing.T) {
+	s := &Session{
+		startupSegments: 4,
+		startupSegment:  39,
+		total:           41,
+		sessionDelivery: sessionDelivery{done: []map[int]bool{{39: true}}},
+	}
+	if s.startupBufferReadyLocked(0, 39) {
+		t.Fatal("resume start was released without a following segment")
+	}
+	s.done[0][40] = true
+	if !s.startupBufferReadyLocked(0, 39) {
+		t.Fatal("resume start waited beyond the end of the title")
+	}
+}
+
 func TestSpikeGovernorReplansUpcomingCopySegment(t *testing.T) {
 	segDur := 4 * time.Second
 	plan := buildTimeline(time.Minute, segDur, timelineOptions{steadyMode: ModeCopy})

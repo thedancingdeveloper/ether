@@ -75,6 +75,7 @@ type Session struct {
 	removals                pendingRemovals
 	segDur                  time.Duration
 	startupSegments         int
+	startupSegment          int          // first media segment at the admitted play position
 	startupBuffered         map[int]bool // guarded by mu; leading segments became ready together per rendition
 	base                    time.Duration
 	total                   int // segments in the playlist; 0 = unknown duration

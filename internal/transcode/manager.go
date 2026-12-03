@@ -1632,6 +1632,7 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 		s.lastReq = startSeg
 		s.speculative = true
 	}
+	s.startupSegment = startSeg
 	s.mu.Lock()
 	var err error
 	// A ladder has no selected rendition until the first media/init GET.

@@ -96,9 +96,7 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 			compact := hd && caps.MaxBitrateKbps > 0 && caps.MaxBitrateKbps <= 12000 && !caps.DefaultRemoteBitrate
 			requestedHeight := c.rel.Info.Height >= 720 && c.rel.Info.Height <= preferredHeight && baseline.rel.Info.Height > preferredHeight
 			if !requestedHeight && preferredHeight >= 720 && c.rel.Info.Height >= 720 && c.rel.Info.Height <= preferredHeight {
-				copyCaps, _ := devicePlaybackCaps(caps, 0, false)
-				requestedHeight = !releaseNeedsVideoTranscode(c.rel, req.Title, copyCaps, 0) &&
-					releaseNeedsVideoTranscode(baseline.rel, req.Title, copyCaps, 0)
+				requestedHeight = c.videoPenalty == 0 && baseline.videoPenalty > 0
 			}
 			// An audio-only improvement is worth switching a usable
 			// source when the alternative already has health evidence.
