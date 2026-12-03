@@ -382,7 +382,7 @@ func (p *pool) runBodyBatch(c *Conn, batch []*bodyFlight, prio core.Priority) {
 			p.latMu.Lock()
 			p.latency.add(c.lastRTT)
 			p.fetching.add(time.Since(start))
-			if len(batch) == 1 && c.firstBody > 0 {
+			if len(batch) == 1 && c.firstBodyMeasured {
 				p.firstByte.add(c.firstBody)
 			}
 			p.latMu.Unlock()

@@ -75,7 +75,7 @@ func (c *Conn) bodyPipelineStarted(ctx context.Context, ids []string, opt *yenc.
 			return
 		}
 		c.bodyStarted = false
-		c.firstBody = 0
+		c.firstBody, c.firstBodyMeasured = 0, false
 		code, msg, err := c.readStatus()
 		c.lastRTT = time.Since(start)
 		if err != nil {
@@ -110,7 +110,7 @@ func (c *Conn) bodyPipelineStarted(ctx context.Context, ids []string, opt *yenc.
 				fail(i, br.ioErr)
 				return
 			}
-			c.firstBody = time.Since(start)
+			c.firstBody, c.firstBodyMeasured = time.Since(start), true
 		}
 		var part *yenc.Part
 		var derr error
