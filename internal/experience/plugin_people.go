@@ -62,8 +62,8 @@ func (s *Service) allowedPluginPeopleLibraries(ctx context.Context, v *core.User
 }
 
 // searchablePluginPeopleLibraries is allowedPluginPeopleLibraries for an
-// unscoped people search: opted-in private libraries (PluginOptInLibraries)
-// are reached only by a search scoped to them.
+// unscoped people search: private libraries (PluginOptInLibraries) are
+// reached only by a search scoped to them.
 func (s *Service) searchablePluginPeopleLibraries(ctx context.Context, v *core.User) ([]core.Library, PluginPeopleLibraries, error) {
 	libs, ppl, err := s.allowedPluginPeopleLibraries(ctx, v)
 	if err != nil || len(libs) == 0 {

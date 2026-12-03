@@ -540,19 +540,59 @@ func (c *KindCatalog) BrowseMediaTypes(ctx context.Context, lib core.Library, q 
 	return out, len(out) > 0
 }
 
-// OptInLibrary implements experience.PluginOptInLibraries: the library's
-// kind starts unpublished in protocol's app (manifest presentation
-// default:false), so it is private content an owner opted that app into.
-// Search reaches it only when the viewer scopes a search to it.
+// OptInLibrary implements experience.PluginOptInLibraries: the library is
+// private in protocol's app. A kind whose manifest starts it unpublished
+// (presentation default:false) stays private until the owner turns that app
+// on for the library; lib.Present is the effective presentation with the
+// owner's switches applied. Once the owner publishes it, the viewers allowed
+// that library find it in search like any other library: allowed-library,
+// rating and title policy checks still apply per viewer, and a person is only
+// listed with a title the viewer can see.
 func (c *KindCatalog) OptInLibrary(ctx context.Context, lib core.Library, protocol core.Protocol) bool {
 	if c == nil || c.items == nil {
 		return false
+	}
+	if !isZeroPresent(lib.Present) {
+		return libraryOptIn(lib.Present, core.Presentations{}, protocol)
 	}
 	rec, err := c.items.GetKindByLibrary(ctx, lib.ID)
 	if err != nil {
 		return false
 	}
-	return presentationOptIn(rec.Decl.Present, protocol)
+	return libraryOptIn(lib.Present, rec.Decl.Present, protocol)
+}
+
+// libraryOptIn decides from the library's effective presentation, where an
+// app is present only while the library is published to it (the resolver
+// drops the manifest's default hints). The manifest's default:false is
+// consulted only for a library row with no effective presentation yet.
+func libraryOptIn(effective, manifest core.Presentations, protocol core.Protocol) bool {
+	if isZeroPresent(effective) {
+		return presentationOptIn(manifest, protocol)
+	}
+	return !presentedIn(effective, protocol)
+}
+
+func presentedIn(p core.Presentations, protocol core.Protocol) bool {
+	switch protocol {
+	case "vela":
+		return p.Vela != nil
+	case "plex", "dlna", "webdav", "m3u":
+		return p.Plex != nil
+	case "jellyfin", "emby":
+		return p.MediaBrowser != nil
+	case "stremio":
+		return p.Stremio != nil
+	case "xtream":
+		return p.Xtream != nil
+	case "silo":
+		return p.Silo != nil
+	}
+	return false
+}
+
+func isZeroPresent(p core.Presentations) bool {
+	return !p.AdapterOnly && p.Vela == nil && p.Plex == nil && p.MediaBrowser == nil && p.Stremio == nil && p.Xtream == nil && p.Silo == nil
 }
 
 func presentationOptIn(p core.Presentations, protocol core.Protocol) bool {

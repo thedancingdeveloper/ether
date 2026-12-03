@@ -1821,10 +1821,12 @@ func unscopedPluginScore(score float64) float64 {
 }
 
 // PluginOptInLibraries is an optional PluginLibraries capability: OptInLibrary
-// reports a library whose kind starts unpublished in protocol's app (its
-// manifest marks the presentation default:false), private content an owner
-// opted the app into. Browsing it is unchanged; search reaches it only when
-// scoped to it, never in an unscoped or media-class search.
+// reports a library that is private in protocol's app: its kind starts
+// unpublished there (the manifest marks the presentation default:false) and
+// the owner has not turned that app on for it. Search reaches it only when
+// scoped to it, never in an unscoped or media-class search. Once the owner
+// publishes it to the app, its allowed viewers find it in search like any
+// other library.
 type PluginOptInLibraries interface {
 	OptInLibrary(ctx context.Context, lib core.Library, protocol core.Protocol) bool
 }
