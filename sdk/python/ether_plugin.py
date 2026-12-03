@@ -4076,14 +4076,27 @@ def create_test_harness(
 MAX_KIND_LIBRARY_SHELVES = 40
 
 
+class KindDetailFactDecl(TypedDict):
+    field: str
+    label: str
+
+
+class KindLevelPresentation(TypedDict, total=False):
+    cardShape: Literal["poster", "landscape", "square"]
+    viewerActions: list[Literal["watched", "favorite", "watchlist", "rating", "resume", "playlist", "download"]]
+    detailFacts: list[KindDetailFactDecl]
+
+
 class KindLevel(TypedDict, total=False):
     """One hierarchy level of a contributed media kind."""
 
+    presentation: KindLevelPresentation
     key: str
     label: str
     parent: str
     media: Literal["video", "music", "audiobook", "book", "podcast", "photo"]
     role: str
+    launchable: bool
     playable: bool
     container: bool
     members: bool

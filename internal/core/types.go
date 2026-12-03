@@ -111,13 +111,15 @@ type Title struct {
 	// declared MediaKindMeta level key a projected plugin item came from
 	// (empty for catalogue titles); LibraryID is the owning library, set so
 	// protocols can type and section a plugin item without a re-lookup.
-	KindLevel     string    `json:"kindLevel,omitempty"`
-	LibraryID     LibraryID `json:"-"`
-	ItemIndex     int       `json:"-"`
-	OrderedList   bool      `json:"-"` // plugin level with explicit ordered membership
-	PluginAddedAt int64     `json:"-"`
-	LandscapeCard bool      `json:"-"`
-	DateDisplay   string    `json:"-"`
+	KindLevel        string                 `json:"kindLevel,omitempty"`
+	LibraryID        LibraryID              `json:"-"`
+	ItemIndex        int                    `json:"-"`
+	OrderedList      bool                   `json:"-"` // plugin level with explicit ordered membership
+	PluginAddedAt    int64                  `json:"-"`
+	KindLaunchable   bool                   `json:"-"` // a client runtime opens this item instead of a media stream
+	KindPresentation *KindTitlePresentation `json:"-"`
+	LandscapeCard    bool                   `json:"-"`
+	DateDisplay      string                 `json:"-"`
 	// MBItemType is the MediaBrowser (Jellyfin/Emby) item type the owning
 	// kind's presentation declares for KindLevel (MusicAlbum, Audio, Book,
 	// AudioBook, …); empty for catalogue titles and for levels the kind

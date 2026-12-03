@@ -77,15 +77,16 @@ type View struct {
 	// with rules, visibility defaults, narrower sources, or a collection.
 	Subset bool
 	// Plugin library presentation metadata (optional; populated for plugin libraries).
-	Media       core.MediaClass   `json:"media,omitempty"`
-	Card        string            `json:"card,omitempty"`
-	DateDisplay string            `json:"dateDisplay,omitempty"`
-	Experience  string            `json:"experience,omitempty"` // watch|listen|read|gallery|live… (core.LibraryExperience*)
-	Tabs        []ViewTab         `json:"tabs,omitempty"`
-	Sorts       []string          `json:"sorts,omitempty"`
-	SortLabels  map[string]string `json:"sortLabels,omitempty"`
-	Facets      []ViewFacet       `json:"facets,omitempty"`
-	ListLevels  []string          `json:"-"`
+	Media       core.MediaClass      `json:"media,omitempty"`
+	Card        string               `json:"card,omitempty"`
+	DateDisplay string               `json:"dateDisplay,omitempty"`
+	Experience  string               `json:"experience,omitempty"` // watch|listen|read|gallery|live… (core.LibraryExperience*)
+	Tabs        []ViewTab            `json:"tabs,omitempty"`
+	Sorts       []string             `json:"sorts,omitempty"`
+	SortLabels  map[string]string    `json:"sortLabels,omitempty"`
+	Facets      []ViewFacet          `json:"facets,omitempty"`
+	KindLevels  []core.KindLevelView `json:"kindLevels,omitempty"`
+	ListLevels  []string             `json:"-"`
 	// TabsCustomized distinguishes owner tab lists from protocol defaults.
 	TabsCustomized bool `json:"-"`
 	// HiddenBrowseTabs retain the query settings for direct links to hidden grids.

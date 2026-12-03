@@ -332,6 +332,12 @@ func validateMediaKind(m Manifest, k MediaKindMeta, base string, hasProvider boo
 		}
 	}
 
+	for j, lv := range k.Levels {
+		if lv.Presentation != nil {
+			validateLevelPresentation(lv.Presentation, fields, fmt.Sprintf("%s.levels[%d].presentation", base, j), add, label)
+		}
+	}
+
 	seenArt := map[string]bool{}
 	for j, a := range k.Art {
 		abase := fmt.Sprintf("%s.art[%d]", base, j)
@@ -1331,4 +1337,39 @@ func (k MediaKindMeta) ListLevels() []KindLevel {
 		}
 	}
 	return out
+}
+
+func validateLevelPresentation(p *core.KindLevelPresentation, fields map[string]KindField, base string, add func(string, string), label func(string, string, int)) {
+	if !core.ValidCardShape(p.CardShape) {
+		add(base+".cardShape", "must be poster, landscape or square")
+	}
+	if p.ViewerActions != nil {
+		seen := make(map[string]bool)
+		for i, action := range *p.ViewerActions {
+			path := fmt.Sprintf("%s.viewerActions[%d]", base, i)
+			switch action {
+			case "watched", "favorite", "watchlist", "rating", "resume", "playlist", "download":
+				if seen[action] {
+					add(path, "is listed twice")
+				}
+				seen[action] = true
+			default:
+				add(path, "must be watched, favorite, watchlist, rating, resume, playlist or download")
+			}
+		}
+	}
+	if p.DetailFacts != nil {
+		seen := make(map[string]bool)
+		for i, fact := range *p.DetailFacts {
+			path := fmt.Sprintf("%s.detailFacts[%d]", base, i)
+			switch {
+			case seen[fact.Field]:
+				add(path+".field", "is listed twice")
+			case fields[fact.Field].Key == "" && fact.Field != "year" && fact.Field != "released":
+				add(path+".field", "must name a declared field, year or released")
+			}
+			seen[fact.Field] = true
+			label(path+".label", fact.Label, 40)
+		}
+	}
 }

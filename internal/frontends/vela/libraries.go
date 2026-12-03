@@ -229,6 +229,9 @@ func libraryWire(view frontend.View) object {
 		"tabs":         tabs,
 		"browse":       object{"sorts": sorts, "defaultSort": defaultSort, "defaultDirection": defaultDirection, "filters": filters},
 	}
+	if len(view.KindLevels) > 0 {
+		wire["levels"] = view.KindLevels
+	}
 	if view.Media != "" {
 		wire["media"] = string(view.Media)
 	}
@@ -510,7 +513,9 @@ func markLandscapeTitles(ts []frontend.Title, view frontend.View) {
 	}
 	landscape := view.Card == "landscape"
 	for i := range ts {
-		ts[i].LandscapeCard = landscape
+		if ts[i].KindPresentation == nil || ts[i].KindPresentation.CardShape == "" {
+			ts[i].LandscapeCard = landscape
+		}
 	}
 }
 
@@ -522,8 +527,8 @@ func markLandscapeRows(rows []frontend.Row, view frontend.View) {
 	for i := range rows {
 		markLandscapeTitles(rows[i].Items, view)
 		for j := range rows[i].Entries {
-			if rows[i].Entries[j].Title != nil {
-				rows[i].Entries[j].Title.LandscapeCard = landscape
+			if t := rows[i].Entries[j].Title; t != nil && (t.KindPresentation == nil || t.KindPresentation.CardShape == "") {
+				t.LandscapeCard = landscape
 			}
 		}
 	}
@@ -1044,7 +1049,9 @@ func (i *instance) facetCollectionsWire(r *http.Request, v *frontend.Viewer, tok
 			seen[fc.NewestItem.Key] = true
 			t := *fc.NewestItem
 			if view.Card != "" {
-				t.LandscapeCard = view.Card == "landscape"
+				if t.KindPresentation == nil || t.KindPresentation.CardShape == "" {
+					t.LandscapeCard = view.Card == "landscape"
+				}
 			}
 			newest = append(newest, t)
 		}

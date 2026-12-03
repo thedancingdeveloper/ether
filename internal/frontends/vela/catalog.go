@@ -66,6 +66,9 @@ func titleWireForRegions(t frontend.Title, regions []string) object {
 			kind = "episode"
 		}
 	}
+	if t.KindLaunchable {
+		kind = "movie"
+	}
 	genres := t.Genres
 	if genres == nil {
 		genres = []string{}
@@ -103,6 +106,15 @@ func titleWireForRegions(t frontend.Title, regions []string) object {
 		if name := videoShowName(t); name != "" && (showKey != 0 || kind == "season" || kind == "episode") {
 			out["showName"] = name
 		}
+	}
+	if t.KindLevel != "" {
+		out["level"] = t.KindLevel
+		if t.LibraryID > 0 {
+			out["libraryId"] = strconv.FormatInt(int64(t.LibraryID), 10)
+		}
+	}
+	if t.KindPresentation != nil {
+		out["presentation"] = t.KindPresentation
 	}
 	if media := titleMediaWire(t); media != nil {
 		out["media"] = media
@@ -341,7 +353,7 @@ func (i *instance) titlesWithUserData(r *http.Request, v *frontend.Viewer, token
 // videoShowKey resolves the parent show key for a video season or episode.
 // Non-video media classes never emit showId/showName/seasonNumber/episodeNumber.
 func videoShowKey(t frontend.Title) frontend.RatingKey {
-	if nonVideoMedia(t) {
+	if nonVideoMedia(t) || t.KindLaunchable {
 		return 0
 	}
 	if t.ShowKey != 0 {
@@ -358,7 +370,7 @@ func videoShowKey(t frontend.Title) frontend.RatingKey {
 }
 
 func videoShowName(t frontend.Title) string {
-	if nonVideoMedia(t) {
+	if nonVideoMedia(t) || t.KindLaunchable {
 		return ""
 	}
 	if name := strings.TrimSpace(t.ShowTitle); name != "" {

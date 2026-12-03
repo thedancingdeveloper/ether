@@ -105,6 +105,7 @@ type PluginPresentation struct {
 	HiddenFacets map[string]bool // omitted from picker metadata but accepted by queries
 	Shelves      []PluginShelf
 	TabShelves   map[string][]PluginShelf // per-tab shelves keyed by recommended tab key
+	KindLevels   []core.KindLevelView
 	ListLevels   []string
 	RootLevel    string                     // root hierarchy level key (index 0)
 	LevelMedia   map[string]core.MediaClass // effective media class per declared level
@@ -456,6 +457,7 @@ func (s *Service) storedViews(ctx context.Context, v *core.User) ([]frontend.Vie
 						})
 					}
 					view.ListLevels = p.ListLevels
+					view.KindLevels = p.KindLevels
 				}
 			}
 			if view.Card == "" && lib.CardShape != "" {

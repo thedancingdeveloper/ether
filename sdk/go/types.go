@@ -489,15 +489,29 @@ type KindLibraryShelf struct {
 	Layout    string   `json:"layout,omitempty"`    // default look: standard|hero|wide|tiles|tracks
 }
 
+// KindLevelPresentation describes how clients present this level.
+type KindLevelPresentation struct {
+	CardShape     string                `json:"cardShape,omitempty"`
+	ViewerActions *[]string             `json:"viewerActions,omitempty"` // nil follows client defaults; [] suppresses all
+	DetailFacts   *[]KindDetailFactDecl `json:"detailFacts,omitempty"`
+}
+
+type KindDetailFactDecl struct {
+	Field string `json:"field"`
+	Label string `json:"label"`
+}
+
 // KindLevel is one hierarchy level of a kind.
 type KindLevel struct {
-	Key       string `json:"key"`
-	Label     string `json:"label"`
-	Parent    string `json:"parent,omitempty"` // optional earlier level key; defaults to the previous level
-	Media     string `json:"media,omitempty"`  // optional media class override: video|music|audiobook|book|podcast|photo
-	Role      string `json:"role,omitempty"`   // free-text semantic role (e.g. artist, album, track, concert)
-	Playable  bool   `json:"playable,omitempty"`
-	Container bool   `json:"container,omitempty"`
+	Presentation *KindLevelPresentation `json:"presentation,omitempty"`
+	Key          string                 `json:"key"`
+	Label        string                 `json:"label"`
+	Parent       string                 `json:"parent,omitempty"` // optional earlier level key; defaults to the previous level
+	Media        string                 `json:"media,omitempty"`  // optional media class override: video|music|audiobook|book|podcast|photo
+	Role         string                 `json:"role,omitempty"`   // free-text semantic role (e.g. artist, album, track, concert)
+	Launchable   bool                   `json:"launchable,omitempty"`
+	Playable     bool                   `json:"playable,omitempty"`
+	Container    bool                   `json:"container,omitempty"`
 	// Members: a list level (a playlist): a root of its own whose items name
 	// other items of the kind as their ordered children (KindItem.Members).
 	Members bool `json:"members,omitempty"`

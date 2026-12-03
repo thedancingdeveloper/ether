@@ -586,12 +586,12 @@ func (c *KindCatalog) pivMemo(ctx context.Context) *pivRequestCache {
 	return cache
 }
 
-func (c *KindCatalog) buildPluginItemView(rec pluginitems.KindRecord, lib core.Library, landscape bool, it core.KindItem, title core.Title) (experience.PluginItemView, []core.KindItemPart) {
+func (c *KindCatalog) buildPluginItemView(rec pluginitems.KindRecord, lib core.Library, it core.KindItem, title core.Title) (experience.PluginItemView, []core.KindItemPart) {
 	parts := syntheticAudiobookParts(it, title)
 	view := experience.PluginItemView{
 		Library:      lib,
 		Title:        title,
-		Images:       projectImages(it.Art, landscape),
+		Images:       projectImages(it.Art, title.LandscapeCard),
 		Chapters:     extractItemDetailChapters(it, parts),
 		Unavailable:  it.Unavailable,
 		Playable:     it.Unavailable == nil && it.Playable && levelIsPlayable(rec.Decl, it.Level),
@@ -605,7 +605,6 @@ func (c *KindCatalog) rememberBrowseViews(ctx context.Context, rec pluginitems.K
 	if cache == nil || len(items) == 0 || len(items) != len(titles) {
 		return
 	}
-	landscape := lib.EffectiveCardShape(rec.Decl.Library.EffectiveCard()) == core.CardLandscape
 	cache.mu.Lock()
 	for i, it := range items {
 		if it.Key == 0 {
@@ -614,7 +613,7 @@ func (c *KindCatalog) rememberBrowseViews(ctx context.Context, rec pluginitems.K
 		if _, exists := cache.items[it.Key]; exists {
 			continue
 		}
-		view, _ := c.buildPluginItemView(rec, lib, landscape, it, titles[i])
+		view, _ := c.buildPluginItemView(rec, lib, it, titles[i])
 		cache.items[it.Key] = view
 	}
 	cache.mu.Unlock()
@@ -913,7 +912,7 @@ func (c *KindCatalog) Item(ctx context.Context, key core.RatingKey) (experience.
 	return experience.PluginItemView{
 		Library:      lib,
 		Title:        titles[0],
-		Images:       projectImages(item.Art, lib.EffectiveCardShape(rec.Decl.Library.EffectiveCard()) == core.CardLandscape),
+		Images:       projectImages(item.Art, titles[0].LandscapeCard),
 		Chapters:     extractItemDetailChapters(item, parts),
 		Unavailable:  item.Unavailable,
 		Playable:     item.Unavailable == nil && item.Playable && levelIsPlayable(rec.Decl, item.Level),
@@ -936,11 +935,10 @@ func (c *KindCatalog) projectPartView(ctx context.Context, part pluginitems.Stor
 	}
 	c.items.PinItemAsync(parentItem.Ref)
 	parentTitles := c.projectItems(ctx, rec, lib, []core.KindItem{parentItem})
-	landscape := lib.EffectiveCardShape(rec.Decl.Library.EffectiveCard()) == core.CardLandscape
 	return experience.PluginItemView{
 		Library:      lib,
 		Title:        projectPartTitle(rec, lib, parentTitles[0], part),
-		Images:       projectImages(parentItem.Art, landscape),
+		Images:       projectImages(parentItem.Art, parentTitles[0].LandscapeCard),
 		Unavailable:  parentItem.Unavailable,
 		Playable:     parentItem.Unavailable == nil && parentItem.Playable && levelIsPlayable(rec.Decl, parentItem.Level),
 		SkipContinue: shouldSkipItemContinue(rec.Decl, lib.Present, parentItem.Level),
@@ -1024,7 +1022,7 @@ func (c *KindCatalog) syntheticPartItemView(ctx context.Context, parentKey core.
 	return experience.PluginItemView{
 		Library:      lib,
 		Title:        partTitle,
-		Images:       projectImages(item.Art, lib.EffectiveCardShape(rec.Decl.Library.EffectiveCard()) == core.CardLandscape),
+		Images:       projectImages(item.Art, partTitle.LandscapeCard),
 		Playable:     item.Unavailable == nil && item.Playable && levelIsPlayable(rec.Decl, item.Level),
 		SkipContinue: shouldSkipItemContinue(rec.Decl, lib.Present, item.Level),
 		Unavailable:  item.Unavailable,
@@ -1178,12 +1176,11 @@ func (c *KindCatalog) ItemsMany(ctx context.Context, keys []core.RatingKey) (map
 			continue
 		}
 		titles := c.projectItems(ctx, rec, lib, visibleItems)
-		landscape := lib.EffectiveCardShape(rec.Decl.Library.EffectiveCard()) == core.CardLandscape
 		if pivCache != nil {
 			pivCache.mu.Lock()
 		}
 		for i, it := range visibleItems {
-			view, parts := c.buildPluginItemView(rec, lib, landscape, it, titles[i])
+			view, parts := c.buildPluginItemView(rec, lib, it, titles[i])
 			if pivCache != nil && it.Key != 0 {
 				pivCache.items[it.Key] = view
 			}
@@ -2825,33 +2822,35 @@ func buildSyntheticPartTitle(parent core.Title, part core.KindItemPart) (core.Ti
 		dur = time.Duration(part.DurationSec * float64(time.Second))
 	}
 	return core.Title{
-		Key:           partKey,
-		Type:          core.TypeEpisode,
-		LibraryID:     parent.LibraryID,
-		ItemIndex:     part.Index + 1,
-		PluginAddedAt: parent.PluginAddedAt,
-		LandscapeCard: parent.LandscapeCard,
-		DateDisplay:   parent.DateDisplay,
-		MBItemType:    "Audio",
-		ParentKey:     parent.Key,
-		ParentTitle:   parent.Title,
-		ShowKey:       parent.Key,
-		ShowTitle:     parent.Title,
-		ShowYear:      parent.Year,
-		Season:        1,
-		Episode:       part.Index + 1,
-		Title:         title,
-		SortTitle:     fmt.Sprintf("%05d %s", part.Index+1, strings.ToLower(title)),
-		Year:          parent.Year,
-		Released:      parent.Released,
-		Runtime:       dur,
-		Genres:        append([]string(nil), parent.Genres...),
-		PosterPath:    parent.PosterPath,
-		BackdropPath:  parent.BackdropPath,
-		MediaClass:    parent.MediaClass,
-		MediaRole:     core.MediaRolePart,
-		MediaParents:  parents,
-		MediaCredits:  append([]core.MediaCredit(nil), parent.MediaCredits...),
+		Key:              partKey,
+		Type:             core.TypeEpisode,
+		LibraryID:        parent.LibraryID,
+		ItemIndex:        part.Index + 1,
+		PluginAddedAt:    parent.PluginAddedAt,
+		LandscapeCard:    parent.LandscapeCard,
+		KindLevel:        parent.KindLevel,
+		KindPresentation: parent.KindPresentation,
+		DateDisplay:      parent.DateDisplay,
+		MBItemType:       "Audio",
+		ParentKey:        parent.Key,
+		ParentTitle:      parent.Title,
+		ShowKey:          parent.Key,
+		ShowTitle:        parent.Title,
+		ShowYear:         parent.Year,
+		Season:           1,
+		Episode:          part.Index + 1,
+		Title:            title,
+		SortTitle:        fmt.Sprintf("%05d %s", part.Index+1, strings.ToLower(title)),
+		Year:             parent.Year,
+		Released:         parent.Released,
+		Runtime:          dur,
+		Genres:           append([]string(nil), parent.Genres...),
+		PosterPath:       parent.PosterPath,
+		BackdropPath:     parent.BackdropPath,
+		MediaClass:       parent.MediaClass,
+		MediaRole:        core.MediaRolePart,
+		MediaParents:     parents,
+		MediaCredits:     append([]core.MediaCredit(nil), parent.MediaCredits...),
 	}, true
 }
 
@@ -3773,6 +3772,7 @@ func (c *KindCatalog) Presentation(ctx context.Context, lib core.Library) (exper
 
 	kindMedia := ResolveKindMediaClass(decl, lib.Present)
 	var rootLevel string
+	kindLevels := make([]core.KindLevelView, 0, len(decl.Levels))
 	var listLevels []string
 	var levelMedia map[string]core.MediaClass
 	var levelParents map[string]string
@@ -3784,6 +3784,20 @@ func (c *KindCatalog) Presentation(ctx context.Context, lib core.Library) (exper
 		levelRoles = make(map[string]string, len(decl.Levels))
 		for _, lv := range decl.Levels {
 			levelMedia[lv.Key] = decl.EffectiveLevelMedia(lv.Key, kindMedia)
+			presentation := lv.Presentation
+			if presentation != nil && presentation.DetailFacts != nil {
+				copyPresentation := *presentation
+				facts := slices.Clone(*presentation.DetailFacts)
+				for i := range facts {
+					facts[i].Label = plugins.ResolveTextValue(facts[i].Label, facts[i].Field, resolveText)
+				}
+				copyPresentation.DetailFacts = &facts
+				presentation = &copyPresentation
+			}
+			kindLevels = append(kindLevels, core.KindLevelView{
+				Key: lv.Key, Label: plugins.ResolveTextValue(lv.Label, lv.Key, resolveText),
+				Parent: decl.LevelParent(lv.Key), Media: levelMedia[lv.Key], Role: lv.Role, Presentation: presentation,
+			})
 			if lv.Members {
 				listLevels = append(listLevels, lv.Key)
 			}
@@ -3810,6 +3824,7 @@ func (c *KindCatalog) Presentation(ctx context.Context, lib core.Library) (exper
 		TabShelves:   tabShelves,
 		RootLevel:    rootLevel,
 		ListLevels:   listLevels,
+		KindLevels:   kindLevels,
 		LevelMedia:   levelMedia,
 		LevelParents: levelParents,
 		LevelRoles:   levelRoles,

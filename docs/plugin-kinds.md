@@ -94,6 +94,51 @@ filtered count. Field sorts are available to frontend adapters, the console,
 and Vela. Text search uses relevance order, and Plex clients continue to use
 their existing sort options.
 
+### Per-level presentation
+
+A level can declare how cards and detail pages present its items.
+
+```json
+{
+  "key": "album",
+  "label": "Album",
+  "container": true,
+  "presentation": {
+    "cardShape": "square",
+    "viewerActions": ["favorite", "playlist"],
+    "detailFacts": [
+      { "field": "year", "label": "Year" },
+      { "field": "labelName", "label": "Record label" }
+    ]
+  }
+}
+```
+
+- `cardShape` overrides the library card shape for items at this level.
+  Values are `poster`, `landscape`, and `square`. Landscape artwork uses
+  the item's `thumb` or `backdrop` when available and keeps a supplied
+  `poster` available separately. Omit the field to inherit the library
+  defaults.
+- `viewerActions` is an allowlist of `watched`, `favorite`, `watchlist`,
+  `rating`, `resume`, `playlist`, and `download`. Rating includes both thumbs.
+  Resume refers to removing an item from Continue, independently of playback.
+  An omitted list keeps the client's defaults. An empty list hides all of
+  these actions. Client capabilities and viewer permissions still apply.
+- `detailFacts` lists declared item fields, `year`, or `released` in display
+  order. Each label can be a literal or a `$t:` translation key. Ether omits
+  missing values and formats present values as strings. An omitted list keeps
+  the existing field-level `fact` behavior. An empty list hides those facts
+  at this level.
+
+Vela library responses expose `levels[]` with each level's `key`, `label`,
+effective `media`, optional `role`, effective `parent` when applicable,
+and optional `presentation`. Plugin titles carry `libraryId` (the owning
+library's string ID), `level` (the level key) and optional `presentation`.
+On a title, `presentation.detailFacts` contains ordered
+`{field,label,value}` entries. Plex, Jellyfin, and Emby keep their native
+layouts and controls. Existing thumb and backdrop slots can carry landscape
+art, including a landscape fallback when there is no poster.
+
 ### Library presentation, sub-tabs, sorts and facets in Vela
 
 `library` and `browse` shape how Vela renders the library without per-plugin client logic:

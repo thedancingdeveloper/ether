@@ -9,6 +9,9 @@ import (
 )
 
 func typeAheadImageKinds(title frontend.Title) []string {
+	if title.LandscapeCard && title.KindPresentation != nil && title.KindPresentation.CardShape == "landscape" {
+		return []string{frontend.ImageThumb, frontend.ImageStill, frontend.ImagePoster}
+	}
 	if !nonVideoMedia(title) && (title.Type == frontend.TypeEpisode || title.Key.Kind() == frontend.KindEpisode) {
 		return []string{frontend.ImageStill, frontend.ImageThumb}
 	}
