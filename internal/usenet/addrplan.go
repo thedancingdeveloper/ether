@@ -215,7 +215,7 @@ func (ap *addrPlan) dialContext(ctx context.Context, network, _ string) (net.Con
 	portStr := strconv.Itoa(ap.port)
 	if len(cands) == 1 {
 		c, derr := ap.dialAddr(ctx, network, cands[0], portStr)
-		if derr != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		if derr != nil && !socketAdmissionError(derr) && !errors.Is(ctx.Err(), context.Canceled) {
 			ap.noteFamilyFailure(cands)
 		}
 		return c, derr
@@ -310,6 +310,7 @@ func (ap *addrPlan) race(ctx context.Context, network string, cands []netip.Addr
 		lastErr  error
 		v4Fails  int
 		v6Fails  int
+		v4Done   int
 		received int
 	)
 	for received < launched || deferV6 {
@@ -363,11 +364,14 @@ func (ap *addrPlan) race(ctx context.Context, network string, cands []netip.Addr
 		}
 		lastErr = r.err
 		if r.ip.Is4() {
-			v4Fails++
-			if deferV6 && v4Fails == v4Tried {
+			v4Done++
+			if !socketAdmissionError(r.err) {
+				v4Fails++
+			}
+			if deferV6 && v4Done == v4Tried {
 				startV6()
 			}
-		} else {
+		} else if !socketAdmissionError(r.err) {
 			v6Fails++
 		}
 	}

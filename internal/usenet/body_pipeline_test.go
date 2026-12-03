@@ -127,7 +127,7 @@ func TestBodyPipelineIntegratedBoundAndWire(t *testing.T) {
 	reply := pipelineReply(t, "payload")
 	opts := Options{MinIdle: -1, KeepAlive: -1, BodyPipelineDepth: 4, DialContext: pipelineDial(t, 4, []string{reply, reply, reply, reply}, wire), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	opts.withDefaults()
-	p := newPool("test", config.UsenetProvider{Host: "test", Connections: 1}, &opts, opts.Logger, -1)
+	p := newPool("test", config.UsenetProvider{Host: "test", Connections: 1}, &opts, opts.Logger, -1, nil)
 	defer p.close()
 	c, err := p.get(context.Background(), core.PriorityLive)
 	if err != nil {
@@ -306,7 +306,7 @@ func TestBodyPipelineCanceledMemberDoesNotAbortPeers(t *testing.T) {
 	reply := pipelineReply(t, "payload")
 	o := Options{MinIdle: -1, KeepAlive: -1, BodyPipelineDepth: 4, DialContext: pipelineDialGate(t, 3, []string{reply, reply, reply}, wire, gate), Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	o.withDefaults()
-	p := newPool("test", config.UsenetProvider{Host: "test", Connections: 1}, &o, o.Logger, -1)
+	p := newPool("test", config.UsenetProvider{Host: "test", Connections: 1}, &o, o.Logger, -1, nil)
 	defer p.close()
 	c, err := p.get(ctx, core.PriorityLive)
 	if err != nil {

@@ -199,7 +199,13 @@ func (p *pool) applySize() (int, bool) {
 	p.mu.Lock()
 	n, fraction := p.effectiveLocked(), p.prefetchFraction
 	p.mu.Unlock()
-	return n, p.sem.setSize(n, fraction)
+	changed := p.sem.setSize(n, fraction)
+	if changed {
+		p.sockets.mu.Lock()
+		p.sockets.signalLocked()
+		p.sockets.mu.Unlock()
+	}
+	return n, changed
 }
 
 // noteClose records that Ether closed n of this pool's sockets.

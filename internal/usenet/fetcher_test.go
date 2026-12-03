@@ -968,7 +968,7 @@ func TestConcurrentStressWithReload(t *testing.T) {
 		_ = f.Stats()
 	}
 	wg.Wait()
-	if st := s1.Stats(); st.MaxActive > 6 {
+	if st := s1.Stats(); st.MaxActive > 3 {
 		t.Fatalf("too many connections across reloads: %d", st.MaxActive)
 	}
 }

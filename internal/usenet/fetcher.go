@@ -196,7 +196,8 @@ type Fetcher struct {
 	bodyLogSeq atomic.Uint64
 
 	mu      sync.RWMutex
-	pools   []*pool   // every enabled provider, in config order
+	pools   []*pool // every enabled provider, in config order
+	sockets socketBudget
 	retired []*pool   // removed pools with article windows still finishing
 	tiers   [][]*pool // try order
 	changed chan struct{}
@@ -325,7 +326,7 @@ func (f *Fetcher) Update(providers []config.UsenetProvider) {
 // mode. Retired pools are closed after releasing mu.
 func (f *Fetcher) replacePoolsLocked(providers []config.UsenetProvider) []*pool {
 	old := f.pools
-	var next []*pool
+	var next, created []*pool
 	reused := make(map[*pool]bool)
 	for _, cfg := range providers {
 		if !cfg.Enabled || cfg.Host == "" {
@@ -341,7 +342,8 @@ func (f *Fetcher) replacePoolsLocked(providers []config.UsenetProvider) []*pool 
 		}
 		if p == nil {
 			key := cmp.Or(cfg.ID, cfg.Host) + "#" + strconv.FormatUint(f.gen.Add(1), 10)
-			p = newPool(key, cfg, &f.o, f.log, f.minIdle)
+			p = newPool(key, cfg, &f.o, f.log, f.minIdle, &f.sockets)
+			created = append(created, p)
 			p.dialGen = f.dialGen
 			p.setShare(shareFor(f.share, p.size))
 		}
@@ -361,10 +363,14 @@ func (f *Fetcher) replacePoolsLocked(providers []config.UsenetProvider) []*pool 
 	var retired []*pool
 	for _, p := range old {
 		if !reused[p] {
+			p.cancel() // Stop new socket admissions before starting replacements.
 			retired = append(retired, p)
 		}
 	}
 	f.retired = append(f.retired, retired...)
+	for _, p := range created {
+		p.startJanitor()
+	}
 	f.pools = next
 	f.tiers = buildTiers(next, f.balanced)
 	if f.changed != nil {
