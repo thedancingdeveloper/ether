@@ -1,7 +1,7 @@
 import { Plus } from "lucide-react";
 import { librariesApi } from "../libraries/api";
 import {
-  AddCatalogueSource,
+  AddStremioCatalogue,
   SourceIcon,
   sourceName,
   catalogueGroups,
@@ -1282,7 +1282,7 @@ function ServiceOverview({
           <div className="space-y-2">
             <Button variant="secondary" onClick={() => setAddingSource(true)}>
               <Plus size={14} />
-              {t("Add catalogue source")}
+              {t("Stremio add-on")}
             </Button>
             {metadataEndpoints?.cinemeta ? (
               <p className="[overflow-wrap:anywhere] text-xs text-fg-muted">
@@ -1399,7 +1399,7 @@ function ServiceOverview({
         />
       ) : null}
       {addingSource ? (
-        <AddCatalogueSource
+        <AddStremioCatalogue
           onClose={() => setAddingSource(false)}
           onAdded={() => void catalogue.reload()}
         />
