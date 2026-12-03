@@ -1923,6 +1923,12 @@ id?, payload?}`. Receivers accept only the message types for their direction.
   lowercase hexadecimal mount nonce. All subsequent messages are bound to
   that nonce. The player may emit `startRequired` while it waits for a user
   gesture and emits `ready` when startup completes.
+- After `init`, a player may emit `startupProgress` with `{phase}`, where
+  `phase` is `loading` while assets are being loaded or `starting` while
+  the runtime initializes. The embedder can show localized status until `ready`.
+- A player may emit `controls` with `{keyboard: [{code, key, label}]}`.
+  Each `code` is a DOM KeyboardEvent code. The short plain-text `key` and
+  `label` describe that input for the embedder's controls help.
 - Commands carry a string `id` for correlation. The player replies with
   `ack` or `error` and the same ID after processing the command. Commands
   include `init` (optional `{muted}`), `pause`, `resume`, `renew` (the
@@ -1937,7 +1943,9 @@ id?, payload?}`. Receivers accept only the message types for their direction.
   Display the label as plain text. On confirmation, retry the same command
   and payload with `confirmationToken: token` and a fresh command ID.
   The player binds the token to the pending operation and consumes it on use.
-- The embedder renders the menu and manages application visibility. Its menu
+- The embedder renders the menu and manages application visibility. The
+  player may emit a nonce-bound `menu` event for an in-frame menu key such
+  as Escape. The embedder treats it as a request to open its own menu. The menu
   can send `pause` while retaining pairings. When the app is hidden, the embedder
   stops its input sources and sends `pause` with `{background: true}`.
   That pause releases held input and closes player-side controller pairings.
@@ -1953,7 +1961,9 @@ id?, payload?}`. Receivers accept only the message types for their direction.
   index from 0 through 16 and a boolean `down`,
   `{slot: 1, type: "axis", axis, value}` where `axis` is `lx`, `ly`, `rx`
   or `ry` and `value` is finite and between −1 and 1, or
-  `{slot: 1, type: "reset"}` to release held inputs. Companion slots use the
+  `{slot: 1, type: "reset"}` to release held inputs. An embedder forwarding
+  keyboard input can also send `{slot: 1, type: "key", code, down}` for a
+  DOM code advertised by the player, with a boolean `down`. Companion slots use the
   declared controller layout. Send `joined` before input and `left` on
   disconnect. For `button` and `axis` events, send a strictly increasing
   integer `seq` within the join, and use the declared `button` label and
