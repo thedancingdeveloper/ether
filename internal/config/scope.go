@@ -216,6 +216,9 @@ var mixedSections = map[string]map[string]Scope{
 		"minIdle":       Shared,
 		"loadMode":      Shared,
 		"releaseHealth": Shared,
+		// Whether unchecked article bytes may leave early is the owner's
+		// delivery policy, not a property of the node.
+		"serveArticlePrefix": Shared,
 		// How many articles a stream fetches at once follows this node's
 		// network.
 		"readAheadParallel":    Local,

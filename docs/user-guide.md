@@ -740,6 +740,13 @@ file under these names:
   and `usenet.prefetchSharePercent`: how many articles a stream downloads at
   once (0 keeps the default). They apply to one computer; see
   [Usenet streaming speed](#usenet-streaming-speed).
+- `usenet.serveArticlePrefix` (off by default; **Send article starts
+  early** on the Usenet page): the first read of a single-range direct-play
+  response served by this computer returns the start of the article it
+  waits on as it arrives, before the article's
+  CRC is checked. The rest of the response and the cache wait for the check;
+  if the checked article differs from what was sent, the response ends.
+  `ETHER_USENET_SERVE_ARTICLE_PREFIX` sets and locks it.
 
 Preview thumbnails appear while a title plays and fill in as playback
 progresses.

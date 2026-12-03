@@ -815,6 +815,7 @@ func (a *App) applyConfig(c config.Config) {
 	a.indexers.ApplyConfig(sources)
 	a.engine.UpdateRepair(c.Usenet.Repair)
 	a.engine.UpdateParallelism(c.Usenet.StreamParallelism())
+	a.engine.UpdateArticlePrefix(c.Usenet.ServeArticlePrefix)
 	a.debrid.UpdateConfig(c.Debrid)
 	a.resolver.UpdateConfig(sources)
 	a.catalog.UpdateConfig(c.Catalog)

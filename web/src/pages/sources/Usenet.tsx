@@ -13,6 +13,7 @@ import {
   EmptyState,
   Select,
   SettingsSection,
+  Switch,
   confirmDialog,
   toast,
 } from "@braedonsaunders/appkit-ui";
@@ -29,6 +30,7 @@ import { api, newId } from "../../lib/api";
 import { formatBytes, formatThroughput, isPlainObject } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
 import type { EtherConfig, UsenetProvider } from "../../lib/types";
+import { environmentLockNote } from "../settings/SchemaForm";
 import { ReleaseHealthSettings } from "./ReleaseHealthSettings";
 import { PluginSourceCards, SourceCard, usenetFix } from "./cards";
 import {
@@ -233,6 +235,8 @@ export function UsenetProviders({
   const [error, setError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
   const [savingLoad, setSavingLoad] = useState(false);
+  const [savingPrefix, setSavingPrefix] = useState(false);
+  const prefixLock = boot.environmentLocks?.["usenet.serveArticlePrefix"];
   const { tests, runTest, reset } = useTests();
 
   const cfg = config.data?.value;
@@ -290,6 +294,20 @@ export function UsenetProviders({
       toastError(t("Couldn't save server load"), e);
     } finally {
       setSavingLoad(false);
+    }
+  }
+
+  async function setArticlePrefix(serveArticlePrefix: boolean) {
+    if (!cfg || savingPrefix || prefixLock) return;
+    setSavingPrefix(true);
+    try {
+      await api.putSection("usenet", { serveArticlePrefix });
+      toast.success(t("Setting saved"));
+      await config.reload();
+    } catch (e) {
+      toastError(t("Couldn't save"), e);
+    } finally {
+      setSavingPrefix(false);
     }
   }
 
@@ -589,6 +607,25 @@ export function UsenetProviders({
             >
               {t("Configure speed")}
             </Button>
+          }
+        />
+        <SettingsRow
+          setting="serveArticlePrefix"
+          title={t("Send article starts early")}
+          description={
+            prefixLock
+              ? environmentLockNote(prefixLock)
+              : t(
+                  "After a seek, the player gets the start of the article it waits for while the rest downloads, before the article is checked. If the checked article differs, that response stops and the player asks again.",
+                )
+          }
+          control={
+            <Switch
+              aria-label={t("Send article starts early")}
+              checked={cfg?.serveArticlePrefix === true}
+              disabled={!cfg || savingPrefix || Boolean(prefixLock)}
+              onChange={(e) => void setArticlePrefix(e.currentTarget.checked)}
+            />
           }
         />
       </Section>

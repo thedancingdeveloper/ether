@@ -99,6 +99,9 @@ func (e *Engine) segmentRaw(ctx context.Context, rel *release, pf *postedFile, i
 		prio = core.PriorityPrefetch
 		fo.burstUntil = time.Time{}
 	}
+	if err := e.takePrefixFailure(ctx, pf, i); err != nil {
+		return nil, err
+	}
 	if prio == core.PriorityLive {
 		if seg, handled, err := e.hedgeSpeculative(ctx, rel, pf, i, fo); handled {
 			return seg, err

@@ -13,6 +13,9 @@ import (
 const PublishedAddressesEnv = "ETHER_PUBLISHED_ADDRESSES"
 const PlexClaimEnv = "ETHER_PLEX_CLAIM"
 
+// UsenetServeArticlePrefixEnv fixes usenet.serveArticlePrefix (true or false).
+const UsenetServeArticlePrefixEnv = "ETHER_USENET_SERVE_ARTICLE_PREFIX"
+
 var integrationEnvironment = map[string]string{
 	"trakt.clientId":         "ETHER_TRAKT_CLIENT_ID",
 	"trakt.clientSecret":     "ETHER_TRAKT_CLIENT_SECRET",
@@ -75,6 +78,21 @@ func integrationEnvironmentLocks() (map[string]settingLock, error) {
 			return nil, fmt.Errorf("%s: expected true or false", seekPreviews)
 		}
 		if err := add("transcode.seekPreviews", seekPreviews, enabled); err != nil {
+			return nil, err
+		}
+	}
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv(UsenetServeArticlePrefixEnv))); raw != "" {
+		on, err := strconv.ParseBool(raw)
+		switch raw {
+		case "on":
+			on, err = true, nil
+		case "off":
+			on, err = false, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: expected true or false", UsenetServeArticlePrefixEnv)
+		}
+		if err := add("usenet.serveArticlePrefix", UsenetServeArticlePrefixEnv, on); err != nil {
 			return nil, err
 		}
 	}

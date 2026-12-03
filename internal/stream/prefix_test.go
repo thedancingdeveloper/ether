@@ -20,16 +20,29 @@ type prefixFetcher struct {
 	release chan struct{} // closed to finish the gated body
 	header  func(core.ArticlePart) core.ArticlePart
 	final   []byte // returned instead of the posted bytes (another copy)
+	first   []byte // returned by the gated article's first fetch only
 	fail    error
+	early   bool // fail fails at once, before any prefix is reported
 	noCRC   bool // the article passes without a CRC that applies to it
 	once    sync.Once
+	// onProgress sees the priority of every fetch asked to report progress.
+	onProgress func(core.Priority)
+	// beforePrefix runs just before the gated prefix is reported.
+	beforePrefix func()
+	// cancelled is closed when the gated fetch ends by cancellation.
+	cancelled chan struct{}
 }
 
 func newPrefixFetcher(gated string) *prefixFetcher {
-	return &prefixFetcher{fakeFetcher: newFakeFetcher(), gated: gated, sent: make(chan struct{}), release: make(chan struct{})}
+	return &prefixFetcher{fakeFetcher: newFakeFetcher(), gated: gated, sent: make(chan struct{}), release: make(chan struct{}), cancelled: make(chan struct{})}
 }
 
 func (f *prefixFetcher) BodyPart(ctx context.Context, id string, groups []string, prio core.Priority) ([]byte, core.ArticlePart, error) {
+	if f.onProgress != nil && core.ArticleProgressFrom(ctx) != nil {
+		f.mu.Lock()
+		f.onProgress(prio)
+		f.mu.Unlock()
+	}
 	if id != f.gated {
 		return f.fakeFetcher.BodyPart(ctx, id, groups, prio)
 	}
@@ -37,6 +50,9 @@ func (f *prefixFetcher) BodyPart(ctx context.Context, id string, groups []string
 	a := f.articles[id]
 	f.bodyCalls[id]++
 	f.mu.Unlock()
+	if f.early {
+		return nil, core.ArticlePart{}, f.fail
+	}
 	if progress := core.ArticleProgressFrom(ctx); progress != nil {
 		buf := make([]byte, len(a.data))
 		half := copy(buf, a.data[:len(a.data)/2])
@@ -44,12 +60,16 @@ func (f *prefixFetcher) BodyPart(ctx context.Context, id string, groups []string
 		if f.header != nil {
 			part = f.header(part)
 		}
+		if f.beforePrefix != nil {
+			f.beforePrefix()
+		}
 		progress.Prefix(part, buf[:half])
 	}
 	f.once.Do(func() { close(f.sent) })
 	select {
 	case <-f.release:
 	case <-ctx.Done():
+		close(f.cancelled)
 		return nil, core.ArticlePart{}, ctx.Err()
 	}
 	if f.fail != nil {
@@ -59,6 +79,11 @@ func (f *prefixFetcher) BodyPart(ctx context.Context, id string, groups []string
 	if f.final != nil {
 		data = f.final
 	}
+	f.mu.Lock()
+	if f.first != nil && f.bodyCalls[id] == 1 {
+		data = f.first
+	}
+	f.mu.Unlock()
 	part := a.part
 	part.CRCChecked = !f.noCRC
 	return bytes.Clone(data), part, nil
@@ -285,5 +310,45 @@ func TestNormalizeKeepsCheckedCRC(t *testing.T) {
 		if err != nil || seg.crcChecked != checked {
 			t.Fatalf("normalize with CRCChecked %v: %v, crcChecked %v", checked, err, seg != nil && seg.crcChecked)
 		}
+	}
+}
+
+// Rule 2 with two copies that both lack a CRC that applies to them: the
+// early copy cannot confirm, and nothing of it is cached or handed to
+// waiters; the ordinary fetch that follows is treated as without the
+// setting, so its copy is cached as any ordinary read's.
+func TestPrefixFetchTwoUncheckedCopies(t *testing.T) {
+	f := newPrefixFetcher("")
+	f.noCRC = true
+	cache := &memSegmentCache{}
+	data := randBytes(21, 6*prefixPart)
+	f.gated = postID("movie.mkv", 3)
+	doc := post(t, f.fakeFetcher, prefixPart, postFile{name: "movie.mkv", data: data})
+	e := newTestEngine(t, f, cache, Options{})
+	src := openSource(t, e, "prefix", doc).(*source)
+	if _, err := src.ReadMetadataAtContext(context.Background(), make([]byte, 4096), 0); err != nil {
+		t.Fatal(err)
+	}
+	slot := data[2*prefixPart : 3*prefixPart]
+	f.first = bytes.Clone(slot)
+	f.first[prefixPart-1] ^= 0xff // after the early span: only the cache would show it
+	pf := src.plan.vols[0]
+	fetch := src.startTestPrefix(context.Background())
+	if n, err := fetch.take(context.Background(), make([]byte, 4096), 2*prefixPart); n == 0 || err != nil {
+		t.Fatalf("take %d %v", n, err)
+	}
+	close(f.release)
+	if err := fetch.confirm(context.Background()); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("confirm %v, want a corrupt-article error", err)
+	}
+	if !bytes.Equal(fetch.seg.data, slot) {
+		t.Fatal("waiters got the early copy")
+	}
+	if seg, ok := src.e.hot.get(segKey{src.rel.digest, pf.cacheSlot(2)}); !ok || !bytes.Equal(seg.data, slot) {
+		t.Fatalf("hot buffer: present %v, want the ordinary copy", ok)
+	}
+	time.Sleep(50 * time.Millisecond) // the disk write follows the waiters
+	if raw, ok := cache.Get(src.fo.cacheID, pf.cacheSlot(2)); !ok || !bytes.Contains(raw, slot[prefixPart-64:]) {
+		t.Fatalf("disk cache: present %v, want the ordinary copy", ok)
 	}
 }

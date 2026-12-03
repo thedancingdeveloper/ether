@@ -277,6 +277,7 @@ from support bundles.
 | `ETHER_OUTBOUND_PROXY_RULES_FILE` | Path to a mounted file containing the same rules, separated by commas or newlines. A non-empty `ETHER_OUTBOUND_PROXY_RULES` takes precedence. |
 | `ETHER_RELEASE_BLOCKLIST_URLS` | Up to eight Usenet release blocklist URLs separated by commas or newlines. Overrides and locks the console's URL field. |
 | `ETHER_RELEASE_HEALTH_HUB_URL` | Base URL for an optional Usenet release health hub. Overrides and locks the URL field. |
+| `ETHER_USENET_SERVE_ARTICLE_PREFIX` | `true` or `false`. Overrides and locks the Usenet page's early article start setting (`usenet.serveArticlePrefix`). |
 | `ETHER_RELEASE_HEALTH_DEFAULTS` | Comma-separated release-health switches to enable before the owner sets a preference. Accepts `lookup`, `report`, and `playEvents`. |
 
 ### Default AI provider

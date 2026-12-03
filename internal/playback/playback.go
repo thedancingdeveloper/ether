@@ -294,6 +294,7 @@ type Manager struct {
 	swapLatency          swapLatencyWindow
 	reserveConfigVersion atomic.Uint64
 	remoteDelivery       atomic.Pointer[func(RemoteDeliveryEvent)]
+	articlePrefix        atomic.Bool // config Usenet.ServeArticlePrefix
 
 	cfgMu sync.RWMutex
 	cfg   config.Config
@@ -543,6 +544,7 @@ func New(deps Deps, cfg config.Config, opts Options) (*Manager, error) {
 		versionProbeSem:  make(chan struct{}, 1),
 	}
 	m.resumeSaveCond = sync.NewCond(&m.resumeSaveMu)
+	m.articlePrefix.Store(cfg.Usenet.ServeArticlePrefix)
 	chunk := opts.ChunkSize
 	m.bufs.New = func() any { b := make([]byte, chunk); return &b }
 	m.analysisBufs.New = func() any { b := make([]byte, 8<<20); return &b }
@@ -772,6 +774,7 @@ func (m *Manager) SetConfig(cfg config.Config) {
 	previousDebridReadAhead := m.cfg.Debrid.ReadAheadChunks
 	previousDebridChunk := m.cfg.Debrid.ChunkBytes
 	m.cfg = cfg
+	m.articlePrefix.Store(cfg.Usenet.ServeArticlePrefix)
 	m.reserveConfigVersion.Add(1)
 	m.cfgMu.Unlock()
 	m.mu.Lock()

@@ -343,6 +343,12 @@ type Usenet struct {
 	// buffer filling and other background downloads may hold at once
 	// (0 = 25, otherwise 5 to 90). The rest stays free for viewers' reads.
 	PrefetchSharePercent int `json:"prefetchSharePercent,omitempty"`
+	// ServeArticlePrefix lets the first read of a direct-play range return
+	// the decoded start of the article it waits on while the rest arrives,
+	// before the article's CRC is checked (off by default). The rest of the
+	// response and anything cached still wait for the check; if the checked
+	// article differs from what was sent, the response is ended.
+	ServeArticlePrefix bool `json:"serveArticlePrefix,omitempty"`
 }
 
 // Streaming parallelism defaults and bounds (Usenet.ReadAheadParallel,

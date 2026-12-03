@@ -96,6 +96,10 @@ type Options struct {
 	// downloaded into the disk segment cache ahead of its reader (0 = off;
 	// see playahead.go). It needs the cache and a SetPlaybackDuration hint.
 	PlaybackReadAhead time.Duration
+	// ArticlePrefix lets ReadAtProvisional serve the decoded prefix of the
+	// head article of a live read before its CRC is checked (prefix.go;
+	// config Usenet.ServeArticlePrefix). Off by default.
+	ArticlePrefix bool
 }
 
 // Fetch parallelism defaults (Options.ReadAheadParallel, ReadParallel,
@@ -112,6 +116,7 @@ func OptionsFromConfig(cfg config.Config) Options {
 	return Options{
 		HealthSamples: cfg.Resolver.HealthSamples, Repair: cfg.Usenet.Repair, PlaybackReadAhead: cfg.EffectiveCache().PlaybackReadAhead(),
 		ReadAheadParallel: readAhead, ReadParallel: read, PrefetchParallel: prefetch,
+		ArticlePrefix: cfg.Usenet.ServeArticlePrefix,
 	}
 }
 
@@ -232,6 +237,7 @@ type Engine struct {
 	fetches, fetchedBytes, hotHits, cacheHits, missing, coalesced, active atomic.Int64
 
 	playAhead   atomic.Int64 // time.Duration of playback read-ahead; 0 = off
+	prefixOn    atomic.Bool  // Options.ArticlePrefix, changeable while running
 	playSources sync.Map     // *source -> struct{}: sources running a playback read-ahead loop
 	sources     sync.Map     // *source -> struct{}: open sources (fair share of connections)
 
@@ -310,6 +316,7 @@ func New(fetcher core.ArticleFetcher, cache core.SegmentCache, opts Options, log
 		discLayouts:   disccache.New(opts.DiscLayoutCacheDir, 256<<20),
 	}
 	e.playAhead.Store(int64(max(opts.PlaybackReadAhead, 0)))
+	e.UpdateArticlePrefix(opts.ArticlePrefix)
 	e.playMaxSpans = playMaxSpans
 	e.UpdateParallelism(opts.ReadAheadParallel, opts.ReadParallel, opts.PrefetchParallel)
 	return e

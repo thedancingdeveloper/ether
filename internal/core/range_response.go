@@ -33,6 +33,21 @@ func RangeResponseFrom(ctx context.Context) (RangeResponse, bool) {
 	return p, ok
 }
 
+type relayedResponseKey struct{}
+
+// WithRelayedResponse marks a response that another node relays to its
+// client. Such a response carries only checked source bytes: the relay
+// cannot pass an aborted response on.
+func WithRelayedResponse(ctx context.Context) context.Context {
+	return context.WithValue(ctx, relayedResponseKey{}, true)
+}
+
+// RelayedResponse reports whether ctx is marked by WithRelayedResponse.
+func RelayedResponse(ctx context.Context) bool {
+	relayed, _ := ctx.Value(relayedResponseKey{}).(bool)
+	return relayed
+}
+
 type downloadRangeKey struct{}
 
 // WithDownloadRange binds a transfer to the source's actual byte coordinates.

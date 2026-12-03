@@ -338,6 +338,18 @@ type ConcurrentRangeReaderAt interface {
 	ReadAtConcurrentContext(context.Context, []byte, int64) (int, error)
 }
 
+// ProvisionalReaderAt serves the first read of a response early. It may
+// return fewer bytes than asked, and with them a confirm function: those
+// bytes were not checked yet, so confirm must succeed before any later byte
+// of the same response is written and before the response ends. If it
+// fails, the response must be ended, never patched. On success it returns
+// the checked bytes that follow them up to the end of the article they came
+// from; the response serves those before reading on, so it never continues
+// from another copy. A nil confirm means the bytes were already checked.
+type ProvisionalReaderAt interface {
+	ReadAtProvisional(ctx context.Context, p []byte, off int64) (n int, confirm func(context.Context) (rest []byte, err error), err error)
+}
+
 // AnalysisReaderAt is an explicitly admitted background analysis read. It keeps
 // prefetch priority while allowing provider-account pacing and viewer yielding.
 type AnalysisReaderAt interface {

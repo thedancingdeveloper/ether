@@ -500,6 +500,8 @@ export interface EtherConfig {
     prefetchParallel?: number;
     /** Percent of each provider's connections background downloads may hold (0 = 25, at most 90). */
     prefetchSharePercent?: number;
+    /** First read of a direct-play range may send an article's start before its CRC is checked (default off). */
+    serveArticlePrefix?: boolean;
     repair?: {
       enabled: boolean;
       wholeSlices?: boolean;

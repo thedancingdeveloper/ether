@@ -5,6 +5,8 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
 )
@@ -146,27 +148,165 @@ func (f *prefixFetch) take(ctx context.Context, p []byte, off int64) (int, error
 // handed out are exactly its bytes. Anything else is an error: those bytes
 // have left and cannot be replaced.
 func (f *prefixFetch) confirm(ctx context.Context) error {
+	_, err := f.confirmRest(ctx)
+	return err
+}
+
+// confirmRest is confirm, also returning the verified bytes that follow
+// the ones handed out, to the end of the article.
+func (f *prefixFetch) confirmRest(ctx context.Context) ([]byte, error) {
 	select {
 	case <-f.done:
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
 	if len(f.sent) == 0 {
-		return nil
+		return nil, nil
 	}
 	a := f.prefix
 	if f.err != nil {
-		return fmt.Errorf("stream: %s part %d failed after its first bytes were sent: %w", a.pf.Name(), a.slot+1, f.err)
+		return nil, fmt.Errorf("stream: %s part %d failed after its first bytes were sent: %w", a.pf.Name(), a.slot+1, f.err)
 	}
 	lo, n := f.sentAt-f.seg.begin, int64(len(f.sent))
 	if lo < 0 || lo+n > int64(len(f.seg.data)) || !bytes.Equal(f.seg.data[lo:lo+n], f.sent) {
-		return fmt.Errorf("stream: %s part %d: verified article differs from bytes already sent: %w", a.pf.Name(), a.slot+1, ErrCorrupt)
+		return nil, fmt.Errorf("stream: %s part %d: verified article differs from bytes already sent: %w", a.pf.Name(), a.slot+1, ErrCorrupt)
 	}
 	if !f.seg.crcChecked {
 		// The copy that won was accepted without a CRC that applies to
 		// it: fine for an ordinary read, not to vouch for bytes that left
 		// before the trailer.
-		return fmt.Errorf("stream: %s part %d: no checked CRC for bytes already sent: %w", a.pf.Name(), a.slot+1, ErrCorrupt)
+		return nil, fmt.Errorf("stream: %s part %d: no checked CRC for bytes already sent: %w", a.pf.Name(), a.slot+1, ErrCorrupt)
 	}
-	return nil
+	return f.seg.data[lo+n:], nil
+}
+
+// UpdateArticlePrefix turns serving decoded article prefixes on or off for
+// reads that start from now on. The fetcher looks for progress reports only
+// while it is on.
+func (e *Engine) UpdateArticlePrefix(on bool) {
+	e.prefixOn.Store(on)
+	if f, ok := e.fetcher.(interface{ EnableArticleProgress(bool) }); ok {
+		f.EnableArticleProgress(on)
+	}
+}
+
+// ReadAtProvisional implements core.ProvisionalReaderAt. With
+// Options.ArticlePrefix it may return the proven decoded prefix of the
+// article the read starts in, before that article is checked, with a
+// confirmation; otherwise, or when nothing early is ready before the
+// article itself, it is ReadAtContext.
+func (s *source) ReadAtProvisional(parent context.Context, p []byte, off int64) (int, func(context.Context) ([]byte, error), error) {
+	pf, i, at, n, headEnd, ok := s.prefixSlot(parent, p, off)
+	if !ok {
+		n, err := s.ReadAtContext(parent, p, off)
+		return n, nil, err
+	}
+	ctx := core.WithStreamKey(parent, s)
+	if s.e.opts.BackoffHold > 0 {
+		ctx = withBackoffHold(ctx, time.Now().Add(s.e.opts.BackoffHold))
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.e.opts.ReadTimeout)
+	stop := context.AfterFunc(s.ctx, cancel)
+	end := func() { stop(); cancel() }
+	fetch := s.e.startPrefixFetch(ctx, s.rel, pf, i, s.fo)
+	got, err := fetch.take(ctx, p[:n], at)
+	if got > 0 && !s.damaged() {
+		// Read-ahead starts past this article: inside it, read-ahead
+		// would join the article's fetch and keep it running for the
+		// source after this response is gone.
+		if !core.IsPlaybackProbe(parent) {
+			s.readAheadPast(off, int64(len(p)), headEnd)
+		}
+		return got, func(cctx context.Context) ([]byte, error) {
+			defer end()
+			rest, err := fetch.confirmRest(cctx)
+			if err != nil && cctx.Err() == nil && parent.Err() == nil {
+				// A player resuming inside this article must not be sent
+				// more of the same copy: no early reads from this source.
+				s.prefixFailed.Store(true)
+			}
+			return rest, err
+		}, nil
+	}
+	end()
+	if s.ctx.Err() != nil {
+		return 0, nil, ErrClosed
+	}
+	if err != nil && parent.Err() != nil {
+		return 0, nil, err
+	}
+	if got == 0 {
+		// The early fetch ended (or timed out) without handing anything
+		// out. Its failure is this read's fetch: the usual path below
+		// handles it (repair, damage, classification) without fetching
+		// the article again.
+		<-fetch.done
+		if fetch.err != nil {
+			parent = context.WithValue(parent, prefixFailureKey{}, &prefixFailure{pf: pf, slot: i, err: fetch.err})
+		}
+	}
+	// Nothing went out early (the checked article was ready first, the
+	// early fetch failed or damage was recorded meanwhile): the usual path
+	// serves the read, with its retries and damage handling.
+	// Read-ahead starts past the article this read began in: its fetch
+	// is this read's.
+	n, err = s.readAtWithPriority(parent, p, off, true, headEnd, core.PriorityLive)
+	return n, nil, err
+}
+
+type prefixFailureKey struct{}
+
+// prefixFailure hands a failed early fetch of one slot to the ordinary
+// read that follows it, which takes it as its own fetch's result once.
+type prefixFailure struct {
+	pf   *postedFile
+	slot int
+	err  error
+	used atomic.Bool
+}
+
+// takePrefixFailure returns the failure of an early fetch of slot i that
+// ctx carries, once.
+func (e *Engine) takePrefixFailure(ctx context.Context, pf *postedFile, i int) error {
+	f, ok := ctx.Value(prefixFailureKey{}).(*prefixFailure)
+	if !ok || f.pf != pf || f.slot != i || !f.used.CompareAndSwap(false, true) {
+		return nil
+	}
+	return f.err
+}
+
+func (s *source) damaged() bool {
+	s.damage.mu.Lock()
+	defer s.damage.mu.Unlock()
+	return len(s.damage.spans) > 0
+}
+
+// prefixSlot picks what a provisional read may serve early: the article
+// the read starts in, in a plain single-file layout, not in memory yet. at
+// is the read's offset in the file, n how much of p it covers and headEnd
+// where the article ends.
+func (s *source) prefixSlot(ctx context.Context, p []byte, off int64) (pf *postedFile, i int, at int64, n int, headEnd int64, ok bool) {
+	if !s.e.prefixOn.Load() || s.prefixFailed.Load() || len(p) == 0 || off < 0 || off >= s.plan.size || s.ctx.Err() != nil ||
+		s.plan.kind != kindPlain || len(s.plan.vols) != 1 || s.plan.shiftedOffsets ||
+		len(s.plan.spans) > 0 || len(s.plan.sub) > 0 || s.plan.encrypted != nil || s.fo.noRepair ||
+		core.DownloadRange(ctx) || core.IsBackgroundCheck(ctx) || s.damaged() {
+		return nil, 0, 0, 0, 0, false
+	}
+	pcs := s.plan.layout().pieces(off, min(int64(len(p)), s.plan.size-off))
+	if len(pcs) == 0 || !s.plan.isVerified(pcs[0].vol) {
+		return nil, 0, 0, 0, 0, false
+	}
+	pf = s.plan.vols[pcs[0].vol]
+	i = pf.locate(pcs[0].off)
+	_, end, _ := pf.rangeOf(i)
+	if pf.msgID(i) == "" || s.e.hot.has(segKey{s.rel.digest, pf.cacheSlot(i)}) || end <= pcs[0].off {
+		return nil, 0, 0, 0, 0, false
+	}
+	return pf, i, pcs[0].off, int(pcs[0].n), off + end - pcs[0].off, true
+}
+
+// A probe stays on its own lane; it never serves unchecked bytes.
+func (s *probeSource) ReadAtProvisional(ctx context.Context, p []byte, off int64) (int, func(context.Context) ([]byte, error), error) {
+	n, err := s.ReadAtContext(ctx, p, off)
+	return n, nil, err
 }

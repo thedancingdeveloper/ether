@@ -51,6 +51,10 @@ type source struct {
 	releaseID string
 	fo        fetchOpts
 
+	// prefixFailed is set once early bytes of this source failed their
+	// confirmation: its reads then take the ordinary path only.
+	prefixFailed atomic.Bool
+
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -245,14 +249,16 @@ func (s *source) ReadMetadataAtContext(ctx context.Context, p []byte, off int64)
 }
 
 func (s *source) readAt(parent context.Context, p []byte, off int64, ahead bool) (int, error) {
-	return s.readAtWithPriority(parent, p, off, ahead, core.PriorityLive)
+	return s.readAtWithPriority(parent, p, off, ahead, 0, core.PriorityLive)
 }
 
 func (s *source) readAtPriority(parent context.Context, p []byte, off int64, prio core.Priority) (int, error) {
-	return s.readAtWithPriority(parent, p, off, false, prio)
+	return s.readAtWithPriority(parent, p, off, false, 0, prio)
 }
 
-func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64, ahead bool, prio core.Priority) (int, error) {
+// With ahead, read-ahead follows the read, starting no earlier than
+// aheadPast (0: right after it).
+func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64, ahead bool, aheadPast int64, prio core.Priority) (int, error) {
 	if s.fo.noRepair {
 		parent = context.WithValue(parent, healthWorkKey{}, true)
 	}
@@ -272,7 +278,7 @@ func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64,
 	}
 	ahead = ahead && !core.IsPlaybackProbe(parent)
 	if ahead {
-		s.readAhead(off, int64(len(want)))
+		s.readAheadPast(off, int64(len(want)), aheadPast)
 	}
 
 	baseCtx := core.WithStreamKey(parent, s)
@@ -428,7 +434,11 @@ func (s *source) windowBudget(n int64) (partSize, windowCap int64) {
 
 // readAhead updates the reader cursors and schedules background fetches
 // ahead of a sequential reader.
-func (s *source) readAhead(off, n int64) {
+func (s *source) readAhead(off, n int64) { s.readAheadPast(off, n, 0) }
+
+// readAheadPast is readAhead with read-ahead starting no earlier than past
+// (0: off+n). Bytes up to past are skipped, not consumed.
+func (s *source) readAheadPast(off, n, past int64) {
 	now := time.Now()
 	end := off + n
 	opts := s.e.opts
@@ -485,6 +495,9 @@ func (s *source) readAhead(off, n int64) {
 			}
 		}
 		c.next = max(c.next, end)
+	}
+	if past > 0 {
+		c.frontier = max(c.frontier, min(past, s.plan.size))
 	}
 	c.requestBegin = off
 	c.window = min(c.window, windowCap)

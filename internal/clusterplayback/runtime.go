@@ -200,7 +200,15 @@ func NewRuntime(o Options) (*Runtime, error) {
 	r.mux.HandleFunc(PlexDeliveryPath, r.adapterDeliveryHTTP)
 	return r, nil
 }
-func (r *Runtime) Handler() http.Handler { return r.mux }
+
+// Handler serves other nodes. What it answers reaches a client through
+// the asking node, which cannot pass an aborted response on, so playback
+// sees every request as a relayed response (core.WithRelayedResponse).
+func (r *Runtime) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		r.mux.ServeHTTP(w, q.WithContext(core.WithRelayedResponse(q.Context())))
+	})
+}
 func (r *Runtime) Ready() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
