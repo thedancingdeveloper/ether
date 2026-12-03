@@ -30,6 +30,7 @@ func ServeExtra(w http.ResponseWriter, r *http.Request, streams frontend.Progres
 	w.Header().Set("Accept-Ranges", "none")
 	w.Header().Set("Cache-Control", "private, no-store, no-transform")
 	out := flushingExtra{w: w, rc: http.NewResponseController(w)}
+	defer func() { _ = out.rc.SetWriteDeadline(time.Time{}) }()
 	if _, err := io.Copy(&out, live); err != nil {
 		if out.started {
 			panic(http.ErrAbortHandler)
@@ -47,6 +48,7 @@ type flushingExtra struct {
 
 func (f *flushingExtra) Write(p []byte) (int, error) {
 	f.started = true
+	_ = f.rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 	n, err := f.w.Write(p)
 	if err == nil {
 		_ = f.rc.Flush()

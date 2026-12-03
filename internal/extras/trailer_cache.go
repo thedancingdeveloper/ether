@@ -164,6 +164,17 @@ func (s *Service) joinTrailerFill(ctx context.Context, e Extra, wait, progressiv
 					s.cacheFlightsMu.Unlock()
 					return nil, nil, ErrCachePreparing
 				}
+				if f.live != nil && f.readers == 0 {
+					// The final reader canceled this producer. Wait for
+					// its staging cleanup before opening a replacement.
+					s.cacheFlightsMu.Unlock()
+					select {
+					case <-ctx.Done():
+						return nil, nil, ctx.Err()
+					case <-f.done:
+						continue
+					}
+				}
 				release := s.retainTrailerFill(f)
 				s.cacheFlightsMu.Unlock()
 				return f, release, nil
@@ -209,6 +220,7 @@ func (s *Service) retainTrailerFill(f *trailerFill) func() {
 		defer s.cacheFlightsMu.Unlock()
 		f.readers--
 		if f.readers == 0 {
+			f.cancel()
 			select {
 			case <-f.done:
 				f.live.close()
@@ -235,6 +247,9 @@ func (s *Service) fillTrailer(parent context.Context, e Extra, generation string
 	ctx, cancel := context.WithTimeout(parent, resolverTimeout+trailerTransferTimeout)
 	defer cancel()
 	f.cached, f.err = s.cacheExtra(ctx, e, resolverTimeout, f.live)
+	if f.err != nil && parent.Err() != nil {
+		f.err = parent.Err()
+	}
 	s.cacheFlightsMu.Lock()
 	if f.err != nil && !errors.Is(f.err, ErrCachePreparing) && !errors.Is(f.err, ErrCacheUnsupported) && !errors.Is(f.err, context.Canceled) {
 		f.retry = s.now().Add(time.Minute)
@@ -644,7 +659,7 @@ func (s *Service) muxExtra(ctx context.Context, r Resolved, output *os.File, lim
 	if (pVideo != nil && pVideo.Scheme != "http") || (pAudio != nil && pAudio.Scheme != "http") {
 		return s.muxExtraViaHTTP(ctx, ff, r, output, limit, pVideo, pAudio)
 	}
-	inputArgs, err := muxInputArgs([]string{r.URL, r.AudioURL}, r.Headers, []*url.URL{pVideo, pAudio})
+	inputArgs, err := muxInputArgs([]string{r.URL, r.AudioURL}, r.Headers, []*url.URL{pVideo, pAudio}, "")
 	if err != nil {
 		return err
 	}

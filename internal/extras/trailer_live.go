@@ -54,6 +54,7 @@ func (l *liveTrailer) Write(p []byte) (int, error) {
 
 type liveTrailerReader struct {
 	ctx     context.Context
+	cancel  context.CancelFunc
 	fill    *trailerFill
 	release func()
 	close   sync.Once
@@ -61,7 +62,10 @@ type liveTrailerReader struct {
 }
 
 func (r *liveTrailerReader) Close() error {
-	r.close.Do(r.release)
+	r.close.Do(func() {
+		r.cancel()
+		r.release()
+	})
 	return nil
 }
 
@@ -134,7 +138,8 @@ func (s *Service) OpenExtraStream(ctx context.Context, e Extra, progressive bool
 			release()
 			return nil, nil, ctx.Err()
 		case <-f.live.first:
-			return nil, &liveTrailerReader{ctx: ctx, fill: f, release: release}, nil
+			readCtx, cancel := context.WithCancel(ctx)
+			return nil, &liveTrailerReader{ctx: readCtx, cancel: cancel, fill: f, release: release}, nil
 		}
 	}
 	defer release()
@@ -175,7 +180,9 @@ func (s *Service) muxLiveExtra(ctx context.Context, r Resolved, live *liveTraile
 		proxies, headers = nil, nil
 		videoManaged = true
 	}
-	inputs, err := muxInputArgs(urls, headers, proxies)
+	// Keep the remux on self-contained media inputs. A remote playlist
+	// could otherwise direct FFmpeg outside the configured egress relay.
+	inputs, err := muxInputArgs(urls, headers, proxies, "mov,matroska,webm")
 	if err != nil {
 		return err
 	}
@@ -192,7 +199,7 @@ func (s *Service) muxLiveExtra(ctx context.Context, r Resolved, live *liveTraile
 			live.close()
 		}
 	}()
-	args := append([]string{"-nostdin", "-v", "error", "-xerror", "-threads", "1"}, inputs...)
+	args := append([]string{"-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output+empty_output_stream", "-threads", "1"}, inputs...)
 	args = append(args, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
 		"-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "1000000",
 		"-flush_packets", "1", "-f", "mp4", "pipe:1")

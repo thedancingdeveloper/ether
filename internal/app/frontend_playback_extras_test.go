@@ -34,11 +34,14 @@ func (splitTrailerVideos) MovieVideos(context.Context, int64, string) ([]tmdb.Vi
 }
 
 type splitTrailerFixture struct {
-	surface extraSurface
-	clip    extras.Extra
-	parent  core.Title
-	release func()
-	calls   *atomic.Int32
+	surface  extraSurface
+	clip     extras.Extra
+	parent   core.Title
+	release  func()
+	calls    *atomic.Int32
+	requests *atomic.Int32
+	canceled <-chan struct{}
+	cacheDir string
 }
 
 func newSplitTrailerFixture(t *testing.T) splitTrailerFixture {
@@ -70,7 +73,9 @@ func newSplitTrailerFixture(t *testing.T) splitTrailerFixture {
 		}
 	}
 
-	resume := make(chan struct{})
+	resume, canceled := make(chan struct{}), make(chan struct{})
+	requests := &atomic.Int32{}
+	sawCancel := sync.OnceFunc(func() { close(canceled) })
 	release := sync.OnceFunc(func() { close(resume) })
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, ok := inputs[r.URL.Path]
@@ -78,6 +83,7 @@ func newSplitTrailerFixture(t *testing.T) splitTrailerFixture {
 			http.NotFound(w, r)
 			return
 		}
+		requests.Add(1)
 		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
 		split := len(data) * 3 / 4
 		_, _ = w.Write(data[:split])
@@ -86,12 +92,14 @@ func newSplitTrailerFixture(t *testing.T) splitTrailerFixture {
 		case <-resume:
 			_, _ = w.Write(data[split:])
 		case <-r.Context().Done():
+			sawCancel()
 		}
 	}))
 	t.Cleanup(upstream.Close)
 	calls := &atomic.Int32{}
+	cacheDir := filepath.Join(dir, "cache")
 	service := extras.New(extras.Options{
-		Videos: splitTrailerVideos{}, CacheDir: filepath.Join(dir, "cache"),
+		Videos: splitTrailerVideos{}, CacheDir: cacheDir,
 		Config:      func() config.Extras { return config.Extras{Enabled: true, ResolverCommand: "yt-dlp"} },
 		LookPath:    func(s string) (string, error) { return s, nil },
 		ThemeFFmpeg: func() string { return ffmpeg },
@@ -108,7 +116,7 @@ func newSplitTrailerFixture(t *testing.T) splitTrailerFixture {
 		t.Fatalf("register split trailer: %v %v", clips, err)
 	}
 	return splitTrailerFixture{surface: extraSurface{extras: service}, clip: clips[0], parent: parent,
-		release: release, calls: calls}
+		release: release, calls: calls, requests: requests, canceled: canceled, cacheDir: cacheDir}
 }
 
 func (f splitTrailerFixture) mediaBrowser(t *testing.T, surface frontend.Frontend) *httptest.Server {
@@ -117,10 +125,14 @@ func (f splitTrailerFixture) mediaBrowser(t *testing.T, surface frontend.Fronten
 		ExtraStreams: f.surface,
 		Sessions:     frontendtest.Sessions{}, Capabilities: frontendtest.Capabilities{},
 		Identity: frontendtest.Identity{ResolveFunc: func(_ context.Context, token string) (*frontend.Viewer, error) {
-			if token != "valid" {
+			switch token {
+			case "viewer-1":
+				return &frontend.Viewer{ID: 1}, nil
+			case "viewer-2":
+				return &frontend.Viewer{ID: 2}, nil
+			default:
 				return nil, frontend.ErrUnauthorized
 			}
-			return &frontend.Viewer{ID: 1}, nil
 		}},
 		Experience: frontendtest.Experience{ItemFunc: func(_ context.Context, req frontend.ItemRequest) (frontend.ItemDetail, error) {
 			if req.Key != f.parent.Key {
@@ -138,13 +150,13 @@ func (f splitTrailerFixture) mediaBrowser(t *testing.T, surface frontend.Fronten
 	return server
 }
 
-func requestSplitTrailer(t *testing.T, client *http.Client, ctx context.Context, method, url, rangeValue string) *http.Response {
+func requestSplitTrailer(t *testing.T, client *http.Client, ctx context.Context, method, url, rangeValue, token string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("X-Emby-Token", "valid")
+	req.Header.Set("X-Emby-Token", token)
 	if rangeValue != "" {
 		req.Header.Set("Range", rangeValue)
 	}
@@ -187,7 +199,7 @@ func TestMediaBrowserStreamsColdSplitTrailerBeforeUpstreamCompletes(t *testing.T
 			id := ids.RatingKeyGUID(f.clip.Key)
 			infoCtx, cancelInfo := context.WithTimeout(ctx, time.Second)
 			defer cancelInfo()
-			info := requestSplitTrailer(t, server.Client(), infoCtx, http.MethodPost, server.URL+"/Items/"+id+"/PlaybackInfo?IsPlayback=true", "")
+			info := requestSplitTrailer(t, server.Client(), infoCtx, http.MethodPost, server.URL+"/Items/"+id+"/PlaybackInfo?IsPlayback=true", "", "viewer-1")
 			var decoded struct {
 				MediaSources []struct{ DirectStreamURL string }
 			}
@@ -195,7 +207,7 @@ func TestMediaBrowserStreamsColdSplitTrailerBeforeUpstreamCompletes(t *testing.T
 				t.Fatalf("PlaybackInfo: status %d sources %+v resolver calls %d", info.StatusCode, decoded, f.calls.Load())
 			}
 			url := server.URL + decoded.MediaSources[0].DirectStreamURL
-			resp := requestSplitTrailer(t, server.Client(), ctx, http.MethodGet, url, "bytes=0-")
+			resp := requestSplitTrailer(t, server.Client(), ctx, http.MethodGet, url, "bytes=0-", "viewer-1")
 			if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "video/mp4") {
 				t.Fatalf("live stream status %d headers %v", resp.StatusCode, resp.Header)
 			}
@@ -214,11 +226,67 @@ func TestMediaBrowserStreamsColdSplitTrailerBeforeUpstreamCompletes(t *testing.T
 			if err != nil || !strings.Contains(string(out), "h264") || !strings.Contains(string(out), "aac") {
 				t.Fatalf("verify muxed tracks: %v %s", err, out)
 			}
-			ranged := requestSplitTrailer(t, server.Client(), ctx, http.MethodGet, url, "bytes=128-159")
+			ranged := requestSplitTrailer(t, server.Client(), ctx, http.MethodGet, url, "bytes=128-159", "viewer-1")
 			part, err := io.ReadAll(ranged.Body)
 			if err != nil || ranged.StatusCode != 206 || !bytes.Equal(part, full[128:160]) || f.calls.Load() != 1 {
 				t.Fatalf("cached range: %d, %x, %v, resolver calls %d", ranged.StatusCode, part, err, f.calls.Load())
 			}
 		})
+	}
+}
+
+func TestLiveTrailerSharesProducerAndCancelsAfterLastReader(t *testing.T) {
+	f := newSplitTrailerFixture(t)
+	server := f.mediaBrowser(t, mediabrowser.Jellyfin{MachineID: "test"})
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	firstCtx, cancelFirst := context.WithCancel(ctx)
+	defer cancelFirst()
+	url := server.URL + "/Videos/" + ids.RatingKeyGUID(f.clip.Key) + "/stream?Static=true"
+	first := requestSplitTrailer(t, server.Client(), firstCtx, http.MethodGet, url, "", "viewer-1")
+	initial := readTrailerFragment(t, first.Body)
+	requests := f.requests.Load()
+
+	secondCtx, cancelSecond := context.WithCancel(ctx)
+	defer cancelSecond()
+	second := requestSplitTrailer(t, server.Client(), secondCtx, http.MethodGet, url, "", "viewer-2")
+	replayed := make([]byte, len(initial))
+	if _, err := io.ReadFull(second.Body, replayed); err != nil || !bytes.Equal(initial, replayed) || f.requests.Load() != requests {
+		t.Fatalf("late viewer did not share first viewer's mux: %v", err)
+	}
+
+	cancelFirst()
+	_ = first.Body.Close()
+	select {
+	case <-f.canceled:
+		t.Fatal("leaving the first viewer canceled the shared mux")
+	case <-time.After(150 * time.Millisecond):
+	}
+	cancelSecond()
+	_ = second.Body.Close()
+	select {
+	case <-f.canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream is still open after both viewers left")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		entries, err := os.ReadDir(f.cacheDir)
+		if err == nil && len(entries) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("abandoned mux left cached or staged bytes: %v %v", entries, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	f.release()
+	retry := requestSplitTrailer(t, server.Client(), ctx, http.MethodGet, url, "", "viewer-2")
+	if retry.StatusCode != http.StatusOK {
+		t.Fatalf("retry after cancel: %d", retry.StatusCode)
+	}
+	if _, err := io.Copy(io.Discard, retry.Body); err != nil || f.requests.Load() <= requests {
+		t.Fatalf("retry did not restart the abandoned mux: %v", err)
 	}
 }
