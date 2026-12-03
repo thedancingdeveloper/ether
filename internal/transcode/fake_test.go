@@ -52,6 +52,9 @@ type fakeRunner struct {
 	dashEnd  time.Duration
 	dashHold bool // keep the bounded producer alive until Stop, to test cleanup before exit
 
+	// Progressive Matroska simulation.
+	httpPayload []byte
+
 	// Chunked HLS simulation (keyframe-planned sessions): source keyframe
 	// interval (default 2.5s), end of video input (0 = never) and end of
 	// trailing audio in the final Matroska chunk (0 = same as chunkEnd).
@@ -264,7 +267,7 @@ func (f *fakeRunner) Start(cmd Command) (Process, error) {
 		emptyAt = startNum
 	}
 	if argValue(cmd.Args, "-f") == "matroska" {
-		go p.simulateHTTP(cmd)
+		go p.simulateHTTP(cmd, f.httpPayload)
 	} else if argValue(cmd.Args, "-f") == "dash" {
 		go p.simulateDASH(cmd, f.segDelay, f.dashEnd, f.dashHold, f.failAfter, fail, stderr)
 	} else if fakeChunked(cmd.Args) {
@@ -355,10 +358,13 @@ func (p *fakeProc) Resume() error {
 	return nil
 }
 
-func (p *fakeProc) simulateHTTP(cmd Command) {
+func (p *fakeProc) simulateHTTP(cmd Command, payload []byte) {
 	defer close(p.done)
 	if cmd.Stdout != nil {
-		_, _ = io.WriteString(cmd.Stdout, "\x1aE\xdf\xa3fake-matroska")
+		if payload == nil {
+			payload = []byte("\x1aE\xdf\xa3fake-matroska")
+		}
+		_, _ = cmd.Stdout.Write(payload)
 	}
 	select {
 	case <-p.kill:
