@@ -356,10 +356,28 @@ func (i *instance) autoSwitchPlan(ctx context.Context, r *http.Request, scope fr
 	alt.Version, alt.ResolvedRelease = handle, release
 	alt.Intent.ExactVersion, alt.Intent.AutoVersion = true, true
 	plan, err := i.host.Sessions.Plan(ctx, alt)
-	if err != nil || plan.Estimated {
+	if err != nil || plan.Estimated || plan.Media.Estimated {
 		return base, frontend.PlayPlan{}, "", false
 	}
 	return alt, plan, handle, true
+}
+
+// tryCompatibleRelease probes other ranked releases after Auto's actual
+// source failed negotiation. Estimates can omit the tracks that decide
+// compatibility, so only a successful foreground plan can replace Auto.
+func (i *instance) tryCompatibleRelease(ctx context.Context, r *http.Request, scope frontend.VersionScope, base frontend.PlanRequest, variants []frontend.ReleaseVariant) (frontend.PlanRequest, frontend.PlayPlan, string, string) {
+	for _, variant := range variants[1:] {
+		if ctx.Err() != nil {
+			break
+		}
+		if variant.Release.ID == "" || variant.Release.ID == variants[0].Release.ID {
+			continue
+		}
+		if alt, plan, handle, ok := i.autoSwitchPlan(ctx, r, scope, base, variant.Release.ID); ok {
+			return alt, plan, variant.Release.ID, handle
+		}
+	}
+	return base, frontend.PlayPlan{}, "", ""
 }
 
 func (i *instance) issueReleaseHandle(r *http.Request, scope frontend.VersionScope, key frontend.RatingKey, release string) string {

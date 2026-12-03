@@ -938,6 +938,45 @@ func TestProfileDecisionNegotiatesAnotherAudioCodecForTrueHD(t *testing.T) {
 	}
 }
 
+func TestRokuTranscodeWithRequiredOutputBitrate(t *testing.T) {
+	info := core.MediaInfo{Container: "mkv", BitrateKbps: 48000, Streams: []core.StreamInfo{
+		{Index: 0, Type: "video", Codec: "hevc", Width: 3840, Height: 2160, FrameRate: 24, BitrateKbps: 43000,
+			DolbyVision: true, DolbyVisionProfile: 8, DolbyVisionCompatibilityID: 1, ColorTransfer: "smpte2084"},
+		{Index: 1, Type: "audio", Codec: "truehd", Channels: 8, BitrateKbps: 5000},
+		{Index: 2, Type: "subtitle", Codec: "pgs"},
+	}}
+	profiles := &core.ClientCapabilityProfiles{
+		DirectPlay: []core.ClientDirectPlayProfile{{MediaType: "video", Containers: []string{"mkv"}, VideoCodecs: []string{"hevc"}, AudioCodecs: []string{"aac"}}},
+		Transcoding: []core.ClientTranscodeProfile{
+			{MediaType: "audio", Delivery: "http", Containers: []string{"aac"}, AudioCodecs: []string{"aac"}},
+			{MediaType: "video", Delivery: "hls", Containers: []string{"ts"}, VideoCodecs: []string{"h264", "hevc"}, AudioCodecs: []string{"aac"}, MaxAudioChannels: "2",
+				Conditions: []core.ClientProfileCondition{{Property: "Height", Operator: "LessThanEqual", Value: "1080", Required: true}}},
+		},
+		Codecs: []core.ClientCodecProfile{
+			{MediaType: "video", Codecs: []string{"h264"}, Conditions: []core.ClientProfileCondition{
+				{Property: "VideoBitrate", Operator: "LessThanEqual", Value: "4000000", Required: true},
+			}},
+			{MediaType: "videoaudio", Codecs: []string{"aac"}, Conditions: []core.ClientProfileCondition{
+				{Property: "AudioProfile", Operator: "NotEquals", Value: "Main", Required: true},
+			}},
+		},
+	}
+	req := frontend.PlanRequest{Protocol: "jellyfin",
+		Caps: core.ClientCaps{Protocol: "jellyfin", Product: "Jellyfin Roku", Profiles: profiles,
+			Containers: []string{"mkv"}, VideoCodecs: []string{"h264", "hevc"}, AudioCodecs: []string{"aac"}},
+		Intent: frontend.PlayIntent{Options: core.DecideOptions{
+			DirectPlay: true, DirectStream: true, AudioStream: 1, SubtitleStream: 2,
+		}},
+	}
+	b := &Broker{deps: BrokerDeps{SurfacePolicy: testSessionPolicy, Transcoder: profileTranscoder{}}}
+	d, err := b.decideProfile(&core.PlaySession{Info: info}, req)
+	videoKbps, _ := transcode.EncodedBitrates(info, d)
+	if err != nil || d.Kind != core.DecisionTranscode || d.VideoCodec != "h264" || d.AudioCodec != "aac" ||
+		d.AudioChannels != 2 || !d.BurnSubtitles || !d.ToneMap || d.MaxHeight > 1080 || videoKbps > 4000 {
+		t.Fatalf("decision %+v err=%v", d, err)
+	}
+}
+
 func TestSubtitleProfilesCoverProbedImageNames(t *testing.T) {
 	for _, tc := range []struct{ declared, probed string }{
 		{"pgssub", "pgs"},

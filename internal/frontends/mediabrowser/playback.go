@@ -520,6 +520,14 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 			plan, err = i.host.Sessions.Plan(planCtx, planBase)
 		}
 	}
+	var incompatible *frontend.NoCompatiblePathError
+	if playback && version == "" && errors.As(err, &incompatible) && len(variants) > 1 && !variants[0].Pinned {
+		planBase, plan, autoSwitchedRelease, version = i.tryCompatibleRelease(planCtx, r, scope, planBase, variants)
+		if version != "" {
+			err = nil
+			triedAlternatives = true
+		}
+	}
 	if err != nil {
 		if i.protocol == "jellyfin" {
 			i.playbackInfoFailure(w, r, v, "plan", err)

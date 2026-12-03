@@ -234,15 +234,16 @@ type DecideOptions struct {
 	// DisableVideoTranscode prevents optional enhancement from promoting direct playback.
 	DisableVideoTranscode bool
 
-	DirectPlay     bool     // client allows direct play
-	DirectStream   bool     // client allows remux
-	MaxBitrateKbps int      // client-requested cap (maxVideoBitrate)
-	MaxHeight      int      // from videoResolution
-	MaxWidth       int      // explicit output width ceiling
-	AudioStream    int      // selected stream index, -1 default
-	SubtitleStream int      // -1 none
-	AudioFilters   []string // trusted owner/viewer audio processing; forces audio encoding
-	BurnSubtitles  bool
+	DirectPlay       bool     // client allows direct play
+	DirectStream     bool     // client allows remux
+	MaxBitrateKbps   int      // client-requested cap (maxVideoBitrate)
+	MaxHeight        int      // from videoResolution
+	MaxWidth         int      // explicit output width ceiling
+	AudioStream      int      // selected stream index, -1 default
+	SubtitleStream   int      // -1 none
+	AudioFilters     []string // trusted owner/viewer audio processing; forces audio encoding
+	ForceAudioEncode bool     // a copied track failed the negotiated output profile
+	BurnSubtitles    bool
 	// BurnTextSubtitles lets BurnSubtitles burn a text track too. Set for
 	// a client that draws no soft text track in this playback (Plex Web
 	// asking to burn an ASS track). Additive.

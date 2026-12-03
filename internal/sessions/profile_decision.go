@@ -1058,6 +1058,8 @@ func profileDeliveryAllowed(p *core.ClientCapabilityProfiles, d core.Decision, i
 	}
 	output := info
 	output.Container = d.Container
+	output.BitrateKbps = d.BitrateKbps
+	videoKbps, audioKbps := transcode.EncodedBitrates(info, d)
 	// Segmented output maps one video and the selected audio, not every
 	// track in the input file. Retain their input indices for the encoder,
 	// but evaluate output predicates (notably IsSecondaryAudio) against
@@ -1086,7 +1088,8 @@ func profileDeliveryAllowed(p *core.ClientCapabilityProfiles, d core.Decision, i
 						s.Profile, s.BitDepth, s.FrameRate = "High", 8, d.H264FrameRate
 					}
 				}
-				s.BitrateKbps = 0
+				s.BitrateKbps = videoKbps
+				s.ReferenceFrames = nil
 				stampEncodedVideoRange(s, d)
 			} else if d.StripDolbyVision {
 				stampEncodedVideoRange(s, d)
@@ -1101,8 +1104,15 @@ func profileDeliveryAllowed(p *core.ClientCapabilityProfiles, d core.Decision, i
 			if !d.AudioCopy {
 				s.Channels = encodedAudioChannels(d, info)
 				s.SampleRate = d.AudioSampleRate
-				s.BitrateKbps = 0
+				if s.SampleRate == 0 {
+					s.SampleRate = 48000
+				}
+				s.BitrateKbps = audioKbps
 				s.Profile = ""
+				s.BitsPerRawSample = nil
+				if d.AudioCodec == "aac" {
+					s.Profile = "LC"
+				}
 			}
 		}
 	}
@@ -1392,12 +1402,16 @@ func (b *Broker) decideProfile(ps *core.PlaySession, req frontend.PlanRequest) (
 			reject("delivery", reasonVideoTranscodingOff)
 		} else {
 			reject("delivery", outputRejection(d, ps.Info, req.Intent.AllowTranscoding))
+			if d.Reason != "" {
+				reject("delivery", d.Reason)
+			}
 		}
 	}
 	var encodeFallback *core.Decision
 	for _, candidate := range req.Caps.Profiles.Transcoding {
 		reject(candidate.Delivery, "no output matches declared containers ["+strings.Join(candidate.Containers, ",")+"] video ["+strings.Join(candidate.VideoCodecs, ",")+"] audio ["+strings.Join(candidate.AudioCodecs, ",")+"] and profile constraints")
-		if !strings.EqualFold(candidate.Delivery, "hls") && !strings.EqualFold(candidate.Delivery, "dash") {
+		if (candidate.MediaType != "" && !strings.EqualFold(candidate.MediaType, "video")) ||
+			(!strings.EqualFold(candidate.Delivery, "hls") && !strings.EqualFold(candidate.Delivery, "dash")) {
 			continue
 		}
 		tryOutput := func(videoCodecs, audioCodecs []string) (core.Decision, bool) {
@@ -1429,6 +1443,26 @@ func (b *Broker) decideProfile(ps *core.PlaySession, req frontend.PlanRequest) (
 					opts.MaxHeight = stricterLimit(opts.MaxHeight, limit)
 				case "width", "videowidth":
 					opts.MaxWidth = stricterLimit(opts.MaxWidth, limit)
+				case "videobitrate", "containerbitrate":
+					if limit >= 1000 {
+						opts.MaxBitrateKbps = stricterLimit(opts.MaxBitrateKbps, limit/1000)
+					}
+				}
+			}
+			// Codec-level bitrate caps apply to the encoded output too.
+			// Use a conservative total budget to satisfy the video cap.
+			for _, profile := range caps.Profiles.Codecs {
+				if !strings.EqualFold(profile.MediaType, "video") || len(profile.ApplyConditions) != 0 ||
+					len(videoCodecs) != 1 || !profileContains(profile.Codecs, videoCodecs[0]) ||
+					(len(candidate.Containers) != 0 && !slices.ContainsFunc(candidate.Containers, func(c string) bool { return profileContains(profile.Containers, c) })) {
+					continue
+				}
+				for _, condition := range profile.Conditions {
+					if strings.EqualFold(condition.Property, "VideoBitrate") && strings.EqualFold(condition.Operator, "LessThanEqual") {
+						if bps, err := strconv.Atoi(condition.Value); err == nil && bps >= 1000 {
+							opts.MaxBitrateKbps = stricterLimit(opts.MaxBitrateKbps, bps/1000)
+						}
+					}
 				}
 			}
 			// Retry only bounded output heights; never raise a client or request
@@ -1463,6 +1497,16 @@ func (b *Broker) decideProfile(ps *core.PlaySession, req frontend.PlanRequest) (
 				decision, matched, valid := tryAttempt(attempt)
 				if matched {
 					return decision, true
+				}
+				// A decodable codec can still have an incompatible profile
+				// (for example, AAC Main). Encode it without discarding a
+				// usable video track.
+				if valid && decision.AudioCopy && profileStream(ps.Info, "audio", decision.AudioStream) != nil {
+					encodedAudio := attempt
+					encodedAudio.ForceAudioEncode = true
+					if alternate, matched, _ := tryAttempt(encodedAudio); matched {
+						return alternate, true
+					}
 				}
 				if !videoOff && valid && decision.VideoCopy && attempt.DirectStream {
 					attempt.DirectStream = false
@@ -1527,7 +1571,10 @@ func (b *Broker) decideProfile(ps *core.PlaySession, req frontend.PlanRequest) (
 			if !profileContains(candidate.VideoCodecs, codec) {
 				continue
 			}
-			if len(req.Caps.VideoCodecs) > 0 && !req.Caps.SupportsVideo(codec) {
+			// MediaBrowser's file decoders and HLS targets are separate lists.
+			// A codec listed for HLS can be absent from DirectPlayProfiles.
+			if req.Protocol != "jellyfin" && req.Protocol != "emby" &&
+				len(req.Caps.VideoCodecs) > 0 && !req.Caps.SupportsVideo(codec) {
 				continue
 			}
 			if decision, ok := try([]string{codec}); ok {

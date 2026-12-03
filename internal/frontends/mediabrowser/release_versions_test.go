@@ -260,6 +260,38 @@ func TestAutoSkipsVideoTranscodeVariant(t *testing.T) {
 	}
 }
 
+func TestAutoTriesNextReleaseWhenNoPlaybackPath(t *testing.T) {
+	variants := []frontend.ReleaseVariant{
+		{Auto: true, Release: frontend.Release{ID: "auto-rel"}},
+		releaseVariant("bad", "Unplayable", 2160, 10),
+		releaseVariant("good", "Playable", 1080, 5),
+	}
+	handles := newVariantHandles(5, "bad", "good")
+	var tried []string
+	sessions := frontendtest.Sessions{PlanFunc: func(_ context.Context, req frontend.PlanRequest) (frontend.PlayPlan, error) {
+		if !req.Intent.Estimate {
+			tried = append(tried, req.ResolvedRelease)
+		}
+		if req.ResolvedRelease != "good" || req.Intent.Estimate {
+			return frontend.PlayPlan{}, &frontend.NoCompatiblePathError{}
+		}
+		return frontend.PlayPlan{ID: "fallback", Decision: frontend.Decision{Kind: "transcode"}}, nil
+	}}
+	inst := mountVariants(t, Jellyfin{MachineID: "test"}, &variantEditions{variants: variants}, handles, sessions,
+		frontend.ItemDetail{Title: frontend.Title{Key: 5, Type: "movie", Title: "Movie"}})
+	r := httptest.NewRequest("POST", "/Items/"+ids.RatingKeyGUID(5)+"/PlaybackInfo", strings.NewReader(`{"IsPlayback":true}`))
+	r.Header.Set("X-Emby-Token", "grant")
+	w := httptest.NewRecorder()
+	inst.Handler().ServeHTTP(w, r)
+	if w.Code != 200 || strings.Join(tried, ",") != ",bad,good" {
+		t.Fatalf("status=%d tried=%v body=%s", w.Code, tried, w.Body.String())
+	}
+	sources := mediaSourcesFrom(t, w.Body.Bytes())
+	if len(sources) != 1 || sources[0]["Id"] != handleFor("good") {
+		t.Fatalf("fallback source = %v", sources)
+	}
+}
+
 func TestAutoGivesUpAfterThreeTrials(t *testing.T) {
 	variants := []frontend.ReleaseVariant{
 		{Auto: true, Release: frontend.Release{ID: "auto-rel"}, Info: frontend.MediaInfo{Estimated: true, Streams: []frontend.StreamInfo{{Type: "video", Height: 2160}}}},
