@@ -934,6 +934,11 @@ describe("Settings", () => {
       target: { value: "first-key" },
     });
     fireEvent.click(within(ratingsSetup).getByRole("button", { name: "Save and enable" }));
+    // The setup drawer renders the same settings; let it close first.
+    await waitFor(
+      () => expect(screen.queryByRole("dialog", { name: "Set up OMDb and MDBList" })).toBeNull(),
+      WAIT,
+    );
     fireEvent.click(await screen.findByRole("link", { name: "Manage OMDb and MDBList" }));
     fireEvent.change(await screen.findByLabelText("API key", {}, WAIT), {
       target: { value: "omdb-key" },
