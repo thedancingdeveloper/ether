@@ -580,12 +580,21 @@ func (p *realDebrid) acquire(ctx context.Context, req AcquireRequest) (_ *Acquir
 	id, added := req.TorrentID, false
 	key := answerKey{hash: req.InfoHash}
 	if id == "" {
-		if previous := p.pace.answer(ctx, key, p.opts.Now()); previous.needsReconciliation() {
+		now := p.opts.Now()
+		if previous := p.pace.answer(ctx, key, now); previous.needsReconciliation() {
 			p.pace.noteRemembered()
-			if previous.verdict == answerReconcileWait && p.opts.Now().Before(previous.expires.Add(-answerHoldTTL+listTTL)) {
-				return nil, errRDAddUnconfirmed
+			if previous.verdict == answerReconcileWait {
+				retryAfter := previous.retryAfter
+				if retryAfter == 0 { // entries written before retry time was stored separately
+					retryAfter = previous.expires.Add(-answerHoldTTL + listTTL).Unix()
+				}
+				if now.Unix() < retryAfter {
+					return nil, errRDAddUnconfirmed
+				}
 			}
-			p.pace.writeAnswer(ctx, key, learnedAnswer{verdict: answerReconcileWait}, p.opts.Now())
+			previous.verdict = answerReconcileWait
+			previous.retryAfter = now.Add(listTTL).Unix()
+			p.pace.writeAnswer(ctx, key, previous, now)
 			id, err = p.reconcileAdd(ctx, req.InfoHash, previous.expires.Add(-answerHoldTTL))
 			if err != nil {
 				return nil, err
@@ -600,13 +609,18 @@ func (p *realDebrid) acquire(ctx context.Context, req AcquireRequest) (_ *Acquir
 			case err == nil && out.ID != "":
 				id, added = out.ID, true
 			case err == nil, errors.Is(err, ErrTransport), errors.Is(err, errDuplicateTorrent):
-				p.pace.writeAnswer(ctx, key, learnedAnswer{verdict: answerReconcile}, p.opts.Now())
+				unconfirmedAt := p.opts.Now()
+				unconfirmed := learnedAnswer{verdict: answerReconcile, expires: unconfirmedAt.Add(answerHoldTTL)}
+				p.pace.writeAnswer(ctx, key, unconfirmed, unconfirmedAt)
 				if ctx.Err() != nil {
 					return nil, errRDAddUnconfirmed
 				}
 				id, err = p.reconcileAdd(ctx, req.InfoHash, time.Time{})
 				if err != nil {
-					p.pace.writeAnswer(ctx, key, learnedAnswer{verdict: answerReconcileWait}, p.opts.Now())
+					retry := p.opts.Now()
+					unconfirmed.verdict = answerReconcileWait
+					unconfirmed.retryAfter = retry.Add(listTTL).Unix()
+					p.pace.writeAnswer(ctx, key, unconfirmed, retry)
 					return nil, err
 				}
 			default:

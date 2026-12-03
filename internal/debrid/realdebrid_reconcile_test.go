@@ -499,3 +499,43 @@ func TestRealDebridGoneRetryStillListedFailedAddsNothing(t *testing.T) {
 		t.Fatalf("play: %v, requests %v", err, a.requests())
 	}
 }
+
+func TestRealDebridInconclusiveReconciliationKeepsOriginalDeadline(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	clk := &rdClock{at: start}
+	a := newRDAccount(t, 300)
+	var adds atomic.Int32
+	rd, svc := a.startWith(clk, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method != http.MethodPost || r.URL.Path != "/torrents/addMagnet" {
+			return false
+		}
+		if adds.Add(1) == 1 {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return true
+		}
+		return false
+	})
+	rd.pace.answers = &answerStore{db: store.OpenTest(t)}
+	hash := strings.Repeat("ab", 20)
+
+	for _, offset := range []time.Duration{0, 2 * time.Hour, 4 * time.Hour, answerHoldTTL - listTTL/2} {
+		clk.add(start.Add(offset).Sub(clk.now()))
+		if _, err := rdPlay(t, svc, hash); !errors.Is(err, core.ErrSourceUnavailable) {
+			t.Fatalf("play at %s: %v", offset, err)
+		}
+		answer := rd.pace.answer(t.Context(), answerKey{hash: hash}, clk.now())
+		if !answer.expires.Equal(start.Add(answerHoldTTL)) {
+			t.Fatalf("play at %s moved the original expiry to %s", offset, answer.expires)
+		}
+		requests := len(a.requests())
+		if _, err := rdPlay(t, svc, hash); !errors.Is(err, core.ErrSourceUnavailable) || len(a.requests()) != requests {
+			t.Fatalf("cooldown did not suppress another lookup at %s: %v", offset, a.requests())
+		}
+	}
+	// The last retry's cooldown would still be active, but it must not
+	// keep an inconclusive original add alive past its own deadline.
+	clk.add(listTTL/2 + time.Second)
+	if p, err := rdPlay(t, svc, hash); err != nil || p.TorrentID != "NEW" || adds.Load() != 2 {
+		t.Fatalf("play after expiry = %q, %v, requests %v", p.TorrentID, err, a.requests())
+	}
+}
