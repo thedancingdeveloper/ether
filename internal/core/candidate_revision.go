@@ -23,14 +23,21 @@ func DigestCandidateIDs(ids []string) string {
 
 type rankedCandidatePoolKey struct{}
 
+// RankedCandidatePool identifies the ranked releases. Reusable is false when
+// an auxiliary discovery cache still needs to be refreshed.
+type RankedCandidatePool struct {
+	Revision string
+	Reusable bool
+}
+
 // WithRankedCandidatePool observes the revision ranked by this resolve.
 // The resolver reports it synchronously before returning.
-func WithRankedCandidatePool(ctx context.Context, report func(string)) context.Context {
+func WithRankedCandidatePool(ctx context.Context, report func(RankedCandidatePool)) context.Context {
 	return context.WithValue(ctx, rankedCandidatePoolKey{}, report)
 }
 
-func ReportRankedCandidatePool(ctx context.Context, revision string) {
-	if report, ok := ctx.Value(rankedCandidatePoolKey{}).(func(string)); ok && revision != "" {
-		report(revision)
+func ReportRankedCandidatePool(ctx context.Context, pool RankedCandidatePool) {
+	if report, ok := ctx.Value(rankedCandidatePoolKey{}).(func(RankedCandidatePool)); ok && pool.Revision != "" {
+		report(pool)
 	}
 }

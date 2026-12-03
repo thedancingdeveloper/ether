@@ -118,3 +118,46 @@ func TestFailedRescueMarksSearchIncomplete(t *testing.T) {
 		t.Fatal("a partial search left a revision")
 	}
 }
+
+type validationEvidenceHealth struct {
+	err error
+}
+
+func (h validationEvidenceHealth) Check(_ context.Context, payload []byte) (bool, error) {
+	if string(payload) == "nzb:first" {
+		return false, h.err
+	}
+	return true, nil
+}
+
+func TestCandidateSearchResultAccountsForEarlierSourceValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		firstErr error
+		want     core.CandidateSearchResult
+	}{
+		{name: "temporary source failure", firstErr: errors.New("connection reset"), want: core.CandidateSearchIncomplete},
+		{name: "permanently missing article", firstErr: core.ErrArticleMissing, want: core.CandidateSearchFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			idx := &fakeIndexer{releases: []core.Release{
+				revRel("first", "The.Signal.1999.1080p.BluRay.x264-First"),
+				revRel("second", "The.Signal.1999.720p.BluRay.x264-Second"),
+			}}
+			cfg := testCfg()
+			cfg.Resolver.OptimisticStart = false
+			s := New(idx, validationEvidenceHealth{tc.firstErr}, nil, cfg, Options{})
+			defer s.Close()
+			ctx, _ := core.WithAudioSearch(core.WithExplicitPlay(t.Context()), nil)
+			result := core.CandidateSearchIncomplete
+			ctx = core.WithCandidateSearchResult(ctx, func(report core.CandidateSearchResult) { result = report })
+			res, err := s.Resolve(ctx, core.ResolveRequest{Title: matrixTitle(), Client: webCaps()})
+			if err != nil || res == nil || res.Release.ID != "second" {
+				t.Fatalf("resolved %#v, %v, want second", res, err)
+			}
+			if result != tc.want {
+				t.Fatalf("search result = %v, want %v", result, tc.want)
+			}
+		})
+	}
+}

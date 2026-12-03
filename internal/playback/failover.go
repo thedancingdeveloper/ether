@@ -164,11 +164,13 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	wanted, _ := m.wantedAudioLanguages(s, profile)
 	var audioSearch *core.AudioSearch
 	var evidence searchEvidence
-	ctx = withSearchEvidence(ctx, &evidence)
+	_, supportsAudioVerdicts := m.deps.Resolver.(candidateRevisioner)
+	if auto && len(wanted) > 0 && supportsAudioVerdicts {
+		ctx = withSearchEvidence(ctx, &evidence)
+	}
 	// A prepared source carries no evidence about the current candidate pool.
 	var searchScope audioFallbackScope
-	searchScopeOK, checkedAudioPool := false, false
-	_, supportsAudioVerdicts := m.deps.Resolver.(candidateRevisioner)
+	searchScopeOK, checkedAudioPool, reuseAudioVerdict := false, false, false
 	if auto && (len(wanted) != 0 || len(profile.ReleaseRules) != 0) {
 		ctx, audioSearch = core.WithAudioSearch(ctx, func(rel core.Release) bool {
 			info, ok := m.CachedReleaseProbe(rel)
@@ -233,7 +235,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			}
 			m.mu.Unlock()
 			resolveCtx := releasehealth.WithLookupBudget(core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback))
-			next, recheckErr := checker.RecheckPreparedAuto(resolveCtx, req, res)
+			next, recheckErr := resolveWithSearchEvidence(resolveCtx, func(ctx context.Context) (*core.Resolution, error) {
+				return checker.RecheckPreparedAuto(ctx, req, res)
+			})
 			if recheckErr == nil && next != nil {
 				if next.Release.ID == res.Release.ID {
 					// Keep the warmed probe when the resolver returned the same payload.
@@ -480,17 +484,19 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			if continuing {
 				resolveCtx = core.WithValidationPass(ctx, continuation, morePasses == maxMoreCandidatePasses)
 			}
-			var rankedRevision string
+			var rankedPool core.RankedCandidatePool
 			checkAudioPool := !checkedAudioPool && auto && len(wanted) > 0 && supportsAudioVerdicts && len(tried) == 0 && len(alternates) == 0
 			if checkAudioPool {
 				checkedAudioPool = true
-				resolveCtx = core.WithRankedCandidatePool(resolveCtx, func(revision string) { rankedRevision = revision })
+				resolveCtx = core.WithRankedCandidatePool(resolveCtx, func(pool core.RankedCandidatePool) { rankedPool = pool })
 			}
+			evidence.exhausted = false
 			res, err = m.nextResolutionTracking(resolveCtx, s, &tried, audioRejected, alternates, searchAllAlternates)
 			continuing, continuation = false, nil
-			if err == nil && rankedRevision != "" {
+			if err == nil && rankedPool.Revision != "" {
 				searchScope, searchScopeOK = m.audioFallbackScope(s, wanted)
-				searchScopeOK = searchScopeOK && searchScope.revision == rankedRevision
+				searchScopeOK = searchScopeOK && searchScope.revision == rankedPool.Revision
+				reuseAudioVerdict = rankedPool.Reusable
 			}
 			if err == nil && len(tried) == 0 && s.prefer != "" && !s.exact && !isSlot && !res.MatchesVersion(s.prefer) {
 				// The picked version fell back to normal ranking. Play the
@@ -523,7 +529,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				}
 				if !errors.Is(ctx.Err(), context.Canceled) && m.ctx.Err() == nil {
 					if fallbackGen != nil {
-						return adoptFallback(searchExhausted(err))
+						return adoptFallback(evidence.exhausted && searchExhausted(err))
 					}
 					if g, aerr := adoptRuntimeFallback(); g != nil || aerr != nil {
 						return g, aerr
@@ -681,7 +687,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				audioOK = true
 			}
 			if !audioOK && required == "" && !burned && len(wanted) > 0 {
-				if searchScopeOK {
+				if reuseAudioVerdict && searchScopeOK && !searchIncomplete && !evidence.transient.Load() && !evidence.coverage.Incomplete() {
 					if sc, ok := m.audioFallbackScope(s, wanted); ok && sc == searchScope && m.audioFallbackCached(s.ident.key, s.profileKey, sc, res.Release.ID) {
 						audioOK = true
 						m.selectAudioFallback(ctx, s, g, wanted[0])
@@ -836,6 +842,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 // resolve attempts, which return only their last error.
 type searchEvidence struct {
 	transient atomic.Bool
+	exhausted bool // only the most recent resolve can attest to exhaustion
 	// coverage collects every indexer gap any resolve of this play noted: a
 	// paused or silent indexer, a failed or skipped rescue, a failed search.
 	coverage *core.SearchCoverage
@@ -856,6 +863,23 @@ func noteTransientSearch(ctx context.Context) {
 	}
 }
 
+// resolveWithSearchEvidence keeps missing or incomplete resolver reports
+// sticky across retries, including a successful retry after a source failure.
+func resolveWithSearchEvidence(ctx context.Context, resolve func(context.Context) (*core.Resolution, error)) (*core.Resolution, error) {
+	evidence, _ := ctx.Value(searchEvidenceKey{}).(*searchEvidence)
+	if evidence == nil {
+		return resolve(ctx)
+	}
+	result := core.CandidateSearchIncomplete
+	ctx = core.WithCandidateSearchResult(ctx, func(report core.CandidateSearchResult) { result = report })
+	res, err := resolve(ctx)
+	evidence.exhausted = result == core.CandidateSearchExhausted && searchExhausted(err)
+	if !evidence.exhausted && (result != core.CandidateSearchFound || err != nil || res == nil) {
+		evidence.transient.Store(true)
+	}
+	return res, err
+}
+
 // searchExhausted reports whether a resolve error means the candidate set ran
 // out, as opposed to a timeout, cancellation, uncached or auth failure that
 // may clear on the next play.
@@ -863,7 +887,7 @@ func searchExhausted(err error) bool {
 	return errors.Is(err, core.ErrNotAvailable) &&
 		!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) &&
 		!errors.Is(err, core.ErrMoreCandidates) && !errors.Is(err, core.ErrNotCached) &&
-		!errors.Is(err, core.ErrDebridAuth)
+		!errors.Is(err, core.ErrDebridAuth) && !errors.Is(err, core.ErrSourceUnavailable)
 }
 
 // settledOpenFailure reports whether a release failed to open for a reason
@@ -1079,7 +1103,9 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 			}
 		}
 	}
-	res, err := m.deps.Resolver.Resolve(ctx, req)
+	res, err := resolveWithSearchEvidence(ctx, func(ctx context.Context) (*core.Resolution, error) {
+		return m.deps.Resolver.Resolve(ctx, req)
+	})
 	if err != nil {
 		return nil, err
 	}

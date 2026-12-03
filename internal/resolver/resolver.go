@@ -1617,18 +1617,29 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		}
 	}
 
-	// The pool this resolve ranked, feed, library and rescue releases
-	// included, names the candidate set a playback verdict was reached on. A
-	// resolve with exclusions skips the feed and library, so its pool is a
-	// subset and is not recorded.
-	if searchErr == nil && !hasExclude {
-		defer func() {
-			if !coverage.Incomplete() && ctx.Err() == nil {
-				revision := s.notePoolRevision(t.Key, results)
-				core.ReportRankedCandidatePool(ctx, revision)
-			}
-		}()
-	}
+	// Report only after ranking and source validation. Early pins, feed
+	// answers and incomplete searches do not attest to the whole search.
+	exhausted := false
+	defer func() {
+		if searchErr != nil || coverage.Incomplete() || ctx.Err() != nil {
+			return
+		}
+		// Exclusion retries skip feed and library discovery, so their
+		// subset must never overwrite the full pool's revision.
+		if !hasExclude {
+			revision := s.notePoolRevision(t.Key, results)
+			core.ReportRankedCandidatePool(ctx, core.RankedCandidatePool{Revision: revision, Reusable: s.currentRescuePool(sreq)})
+		}
+		if failedPreference != "" || !settledCandidateChecks(trace.Candidates) {
+			return
+		}
+		switch {
+		case resolveErr == nil && resolved != nil && !resolved.ValidationFallback && !trace.Unverified:
+			core.ReportCandidateSearchResult(ctx, core.CandidateSearchFound)
+		case exhausted && errors.Is(resolveErr, core.ErrNotAvailable) && !errors.Is(resolveErr, core.ErrSourceUnavailable):
+			core.ReportCandidateSearchResult(ctx, core.CandidateSearchExhausted)
+		}
+	}()
 
 	failed := func(fallback error) error {
 		if searchErr != nil {
@@ -1668,6 +1679,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			trace.Err = langErr.Error()
 			return nil, failed(fmt.Errorf("%q: %w", t.Title, langErr))
 		}
+		exhausted = !rescueSkipped && rescueTried
 		trace.Err = "no acceptable candidates"
 		return nil, failed(fmt.Errorf("%q: %w", t.Title, core.ErrNotAvailable))
 	}
@@ -1820,10 +1832,14 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	// Retry discovery once after the initially ranked releases failed health.
 	if !rescueTried && searchErr == nil && ctx.Err() == nil && core.SpeculativeIndexerWork(ctx) {
 		rescueSkipped = true
+		core.NoteSearchIncomplete(ctx)
 	} else if !rescueTried && searchErr == nil && ctx.Err() == nil {
 		rescueCands, updatedResults, rejected, rerr := s.rescueCandidates(ctx, req, sreq, profile, results, &trace, pinID)
 		results = updatedResults
 		clientRejected = clientRejected || rejected
+		if rerr != nil {
+			core.NoteSearchIncomplete(ctx)
+		}
 		if rerr == nil && len(rescueCands) > 0 {
 			var rescueChecks candidateChecks
 			defer rescueChecks.close()
@@ -1837,6 +1853,9 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 				index, nzb, verr := s.validateCandidates(ctx, rescuePrimary, &trace, rcfg.HealthRace)
 				if verr == nil && index >= 0 {
 					return s.acceptResolution(ctx, t.Key, rescuePrimary, index, nzb, &trace), nil
+				}
+				if verr != nil {
+					core.NoteSearchIncomplete(ctx)
 				}
 			}
 			downgrades = append(downgrades, rescueDowngrades...)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -102,13 +103,27 @@ type revisionResolver struct {
 }
 
 func (r *revisionResolver) Resolve(ctx context.Context, req core.ResolveRequest) (*core.Resolution, error) {
+	// Match the real ranker's probe feedback. A locally rejected result
+	// from a fake resolver cannot attest that its pool is exhausted.
+	r.fakeResolver.mu.Lock()
+	candidates := slices.Clone(r.fakeResolver.candidates)
+	r.fakeResolver.mu.Unlock()
+	for _, candidate := range candidates {
+		if core.PlaybackAudioSearch(ctx).KnownWrong(candidate) {
+			req.Exclude = append(req.Exclude, candidate.ID)
+		}
+	}
 	res, err := r.fakeResolver.Resolve(ctx, req)
-	if err == nil && len(req.ExcludeReleases) == 0 {
-		if revision, ok := r.CandidateRevision(req.Title); ok {
-			core.ReportRankedCandidatePool(ctx, revision)
+	if err == nil {
+		core.ReportCandidateSearchResult(ctx, core.CandidateSearchFound)
+		if len(req.ExcludeReleases) == 0 {
+			if revision, ok := r.CandidateRevision(req.Title); ok {
+				core.ReportRankedCandidatePool(ctx, core.RankedCandidatePool{Revision: revision, Reusable: true})
+			}
 		}
 	}
 	if err != nil && errors.Is(err, core.ErrNotAvailable) {
+		core.ReportCandidateSearchResult(ctx, core.CandidateSearchExhausted)
 		r.mu.Lock()
 		r.bumped = r.bumped || r.bumpOnExhaust
 		if r.partial || r.partialOnce {

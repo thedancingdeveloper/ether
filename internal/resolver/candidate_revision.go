@@ -56,3 +56,31 @@ func (s *Service) dropPoolRevision(key core.RatingKey) {
 	delete(s.poolRevisions, key)
 	s.mu.Unlock()
 }
+
+// currentRescuePool checks the auxiliary search cache without querying an
+// indexer. Rescue results are merged into the primary pool when discovered.
+func (s *Service) currentRescuePool(req core.SearchRequest) bool {
+	if _, ok := s.indexer.(rescueSearcher); !ok {
+		return true
+	}
+	if req.Fresh {
+		return false
+	}
+	key := searchCacheKey(req) + "|rescue"
+	s.mu.RLock()
+	entry, ok := s.searchCache[key]
+	s.mu.RUnlock()
+	return ok && s.now().Before(entry.expires) && entry.serves(req)
+}
+
+// settledCandidateChecks rejects a resolve that skipped past an unsettled
+// source check before returning another release.
+func settledCandidateChecks(candidates []CandidateTrace) bool {
+	for _, candidate := range candidates {
+		if candidate.Attempted && candidate.Rejected &&
+			!permanentFailure(candidate.err) && (candidate.HealthChecked || !permanentGrabFailure(candidate.err)) {
+			return false
+		}
+	}
+	return true
+}

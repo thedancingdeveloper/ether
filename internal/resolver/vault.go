@@ -41,6 +41,7 @@ func (s *Service) libraryCandidates(ctx context.Context, req core.ResolveRequest
 	}
 	entries, err := s.vault.Search(ctx, search)
 	if err != nil {
+		core.NoteSearchIncomplete(ctx)
 		return nil, nil, false, nil
 	}
 	var releases []core.Release
