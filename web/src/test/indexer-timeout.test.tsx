@@ -65,7 +65,10 @@ describe("Newznab indexer request timeout field", () => {
     // Clearing back to blank saves 0 (Automatic).
     fireEvent.change(reloaded, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Save indexer" }));
-    await waitFor(() => expect(calls(second.fake, "PUT", "/config/indexers")).toHaveLength(1), WAIT);
+    await waitFor(
+      () => expect(calls(second.fake, "PUT", "/config/indexers")).toHaveLength(1),
+      WAIT,
+    );
     expect(second.fake.state.config.indexers?.[0]?.timeoutSeconds).toBe(0);
   });
 });

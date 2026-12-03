@@ -988,9 +988,7 @@ function ProtocolSettings({
                   <Switch
                     aria-label={t("Offer Calendar")}
                     checked={draft.offerCalendar !== false}
-                    onChange={(e) =>
-                      setDraft({ ...draft, offerCalendar: e.currentTarget.checked })
-                    }
+                    onChange={(e) => setDraft({ ...draft, offerCalendar: e.currentTarget.checked })}
                   />
                 }
               />
