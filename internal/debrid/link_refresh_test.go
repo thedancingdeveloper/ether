@@ -2,6 +2,7 @@ package debrid
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -106,11 +107,12 @@ func (r *debridgeRig) readAfterWait(t *testing.T, wait time.Duration, before fun
 	}
 	picked := make(chan struct{}, 1)
 	r.svc.now = func() time.Time {
+		now := r.clock.now()
 		select {
 		case picked <- struct{}{}:
 		default:
 		}
-		return r.clock.now()
+		return now
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -271,13 +273,30 @@ func TestDebridgeDueLinkSentAfterAdmission(t *testing.T) {
 
 // One that waited past the link's expiry sends on a new link.
 func TestDebridgeRelinksAfterAdmission(t *testing.T) {
-	r := newDebridgeRig(t, `,"ttl_seconds":60`)
+	media := newMediaServer(t, debridgeRigSize)
+	var r *debridgeRig
+	var admitted atomic.Bool
+	var checkAdmission atomic.Bool
+	r = newDebridgeRig(t, `,"ttl_seconds":60`, func(n int64) string {
+		if checkAdmission.Load() {
+			r.eng.gate.mu.Lock()
+			admitted.Store(r.eng.gate.busy[dialAddr(media.URL)] == 1)
+			r.eng.gate.mu.Unlock()
+		}
+		return media.issue(fmt.Sprintf("db-%d", n))
+	})
 	base := int64(0)
-	if err := r.readAfterWait(t, 35*time.Second, func() { base = r.requests.Load() }); err != nil {
+	if err := r.readAfterWait(t, 35*time.Second, func() {
+		base = r.requests.Load()
+		checkAdmission.Store(true)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.requests.Load() - base; got != 1 {
 		t.Fatalf("%d stream requests after admission, want 1", got)
+	}
+	if !admitted.Load() || media.requests.Load() != 1 {
+		t.Fatalf("refreshed during admission: %v, media requests: %d", admitted.Load(), media.requests.Load())
 	}
 }
 
@@ -327,7 +346,7 @@ func TestDebridgeRelinkToAnotherHost(t *testing.T) {
 	}
 }
 
-// A short link that falls due during host backoff is not sent: the range
+// A short link that expires during host backoff is not sent: the range
 // takes a fresh link instead.
 func TestDebridgeRelinksAfterHostBackoff(t *testing.T) {
 	r := newDebridgeRig(t, `,"ttl_seconds":60`)
@@ -520,6 +539,55 @@ func TestDebridgeReplacementLeavesReplayEdge(t *testing.T) {
 	}
 }
 
+func TestDebridgeReplacementUsesPluginRouting(t *testing.T) {
+	var routed atomic.Bool
+	guarded := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		routed.Store(req.Header.Get("X-Test-Route") == "plugin")
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", testBlock-1, debridgeRigSize))
+		w.Header().Set("Content-Length", fmt.Sprint(testBlock))
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(make([]byte, testBlock))
+	}))
+	defer guarded.Close()
+	r := (&debridgeRig{withDB: true}).start(t, `,"ttl_seconds":60`)
+	err := r.readAfterWait(t, 35*time.Second, func() {
+		p, _ := r.f.payload()
+		p.Kind, p.Provider = "plugin:example", "plugin:example/debrid"
+		p.URL, p.Link, p.Origin = guarded.URL+"/file", guarded.URL+"/file", guarded.URL
+		p.Headers = map[string]string{"X-Test-Route": "plugin"}
+		p.Expires, p.RefreshAt = time.Time{}, time.Time{}
+		r.svc.savePayload(context.Background(), p)
+	})
+	if err != nil || !routed.Load() || r.media.requests.Load() != 0 {
+		t.Fatalf("replacement used plugin routing: %v, original media requests: %d, error: %v", routed.Load(), r.media.requests.Load(), err)
+	}
+}
+
+func TestDebridgeReplacementHonorsAnalysisPause(t *testing.T) {
+	r := newDebridgeRig(t, `,"ttl_seconds":60`)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	release, err := r.svc.BeginAnalysis(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	r.clock.add(29 * time.Second)
+	limit := r.eng.gate.limit
+	var admitted atomic.Bool
+	r.eng.gate.limit = func(addr string) (int, time.Time) {
+		if admitted.CompareAndSwap(false, true) {
+			r.clock.add(35 * time.Second)
+			r.svc.applyRemoteAnalysisPause("db", r.clock.now().Add(time.Minute))
+		}
+		return limit(addr)
+	}
+	err = r.readBlock(context.WithValue(ctx, analysisReadKey{}, true))
+	if !errors.Is(err, core.ErrBudgetExhausted) || r.media.requests.Load() != 0 {
+		t.Fatalf("media requests during analysis pause: %d, error: %v", r.media.requests.Load(), err)
+	}
+}
+
 // A replacement on another host waits out that host's backoff, not the old
 // host's.
 func TestDebridgeReplacementWaitsOnItsHost(t *testing.T) {
@@ -552,7 +620,15 @@ func TestDebridgeReplacementWaitsOnItsHost(t *testing.T) {
 // limit: each attempt takes at most its lookup's link and one after
 // admission, and none is sent.
 func TestDebridgeExpiringLinksBounded(t *testing.T) {
-	r := newDebridgeRig(t, `,"ttl_seconds":1`)
+	first, second := newMediaServer(t, debridgeRigSize), newMediaServer(t, debridgeRigSize)
+	r := newDebridgeRig(t, `,"ttl_seconds":1`, func(n int64) string {
+		host := first
+		// Each attempt's replacement moves hosts and passes admission again.
+		if n%2 == 0 {
+			host = second
+		}
+		return host.issue(fmt.Sprintf("db-%d", n))
+	})
 	base := r.requests.Load()
 	r.svc.now = func() time.Time {
 		r.clock.add(2 * time.Second) // each check finds the link expired
@@ -561,8 +637,8 @@ func TestDebridgeExpiringLinksBounded(t *testing.T) {
 	if err := r.readBlock(context.Background()); err == nil {
 		t.Fatal("range read succeeded on expired links")
 	}
-	if got := r.requests.Load() - base; got > 2*maxRangeAttempts || r.media.requests.Load() != 0 {
-		t.Fatalf("%d stream requests, %d media requests; want at most %d and 0", got, r.media.requests.Load(), 2*maxRangeAttempts)
+	if got, sent := r.requests.Load()-base, first.requests.Load()+second.requests.Load(); got != 2*maxRangeAttempts || sent != 0 {
+		t.Fatalf("%d stream requests, %d media requests; want %d and 0", got, sent, 2*maxRangeAttempts)
 	}
 }
 

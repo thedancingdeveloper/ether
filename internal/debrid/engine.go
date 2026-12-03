@@ -1926,6 +1926,9 @@ func (f *remoteFile) rangeGet(ctx context.Context, start, end int64, urgent bool
 				return admittedRequest{}, errLinkExpired // the replacement expired too: retry
 			}
 			next, g, err := f.link(ctx, false)
+			if err == nil && isAnalysisRead(ctx) {
+				err = f.e.svc.checkAnalysisAccount(next.Provider)
+			}
 			if err == nil {
 				err = f.checkMediaPause(next.Provider, next.URL)
 			}
