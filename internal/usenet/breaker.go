@@ -236,6 +236,10 @@ func (b *breaker) connectOK(probeID uint64) {
 // article. The exchange also proves the provider is reachable, so the
 // connect ladder clears with it.
 func (b *breaker) success() {
+	b.bodyOK(0)
+}
+
+func (b *breaker) bodyOK(probeID uint64) {
 	var notify bool
 	var trans bool
 	var prevState, curState string
@@ -254,12 +258,16 @@ func (b *breaker) success() {
 	prevState, prevErr = b.reportedLocked()
 	b.commandFailures = 0
 	b.commandUntil = time.Time{}
-	b.connectFailures = 0
-	b.connectUntil = time.Time{}
-	b.networkProbe = 0
-	b.cause = tripNone
+	if probeID == 0 || b.networkProbe == probeID {
+		b.connectFailures = 0
+		b.connectUntil = time.Time{}
+		b.networkProbe = 0
+		b.cause = tripNone
+	} else if b.cause == tripCommand {
+		b.cause = tripConnect
+	}
 	b.signalLocked()
-	if b.commandFailures == 0 && b.authErr == nil {
+	if b.connectFailures == 0 && b.authErr == nil {
 		b.lastErr = nil
 		b.lastAt = time.Time{}
 	}

@@ -116,3 +116,44 @@ func TestLateWarmProbeCannotCompleteNewerProbe(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedRequestProbeDiscardsSocketAndRenewsCooldown(t *testing.T) {
+	for _, command := range []string{"STAT", "BODY"} {
+		t.Run(command, func(t *testing.T) {
+			s := nntptest.Start(t, nntptest.Options{})
+			s.SetFault(func(cmd, _ string) nntptest.Fault {
+				if cmd == command {
+					return nntptest.Fault{Code: 502, Text: "unavailable"}
+				}
+				return nntptest.Fault{}
+			})
+			p := newRecoveryTestPool(t, s)
+			openConnectBackoff(p)
+			expireConnectBackoff(p)
+
+			var err error
+			if command == "STAT" {
+				_, err = p.stat(context.Background(), "a@x")
+			} else {
+				_, _, err = p.body(context.Background(), "a@x", nil, core.PriorityLive)
+			}
+			if !errors.Is(err, ErrServiceUnavailable) {
+				t.Fatalf("first %s returned %v, want service unavailable", command, err)
+			}
+			st := p.stats()
+			if st.IdleConnections != 0 || st.LiveConnections != 0 ||
+				!st.BackoffUntil.After(time.Now()) || probeReserved(p) {
+				t.Fatalf("failed %s probe left idle=%d live=%d cooldown=%v reserved=%t",
+					command, st.IdleConnections, st.LiveConnections, st.BackoffUntil, probeReserved(p))
+			}
+			if _, err := p.brk.admit(); !errors.Is(err, ErrProviderBackoff) {
+				t.Fatalf("next dial during cooldown: %v", err)
+			}
+			s.SetFault(nil)
+			expireConnectBackoff(p)
+			if _, err := p.stat(context.Background(), "a@x"); err != nil {
+				t.Fatalf("next probe could not recover: %v", err)
+			}
+		})
+	}
+}

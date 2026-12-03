@@ -984,8 +984,13 @@ func (p *pool) withConn(ctx context.Context, prio core.Priority, fn func(*Conn) 
 		err = fn(c)
 		// Before put releases a connect probe. A completed command, including
 		// a 430, is what re-opens concurrent dials; the dial alone does not.
+		if err != nil && c.recoveryProbe != 0 {
+			err = p.commandFailed(c, err, reused, ctx)
+			p.put(c, prio)
+			return err
+		}
 		if err == nil || errors.Is(err, ErrNoSuchArticle) {
-			p.brk.connectOK(0)
+			p.brk.connectOK(c.recoveryProbe)
 			c.recoveryProbe = 0
 		}
 		p.put(c, prio)
@@ -1157,6 +1162,31 @@ func (p *pool) warm(ctx context.Context, n int) error {
 	close(release)
 	wg.Wait()
 	return first
+}
+
+// commandFailed finishes a recovery probe before its socket can go back to the
+// pool. An article miss proves the connection. Cancellation and local input
+// errors discard an unproven socket without penalizing the provider.
+func (p *pool) commandFailed(c *Conn, err error, reused bool, ctx context.Context) error {
+	probe := c.recoveryProbe
+	if probe == 0 {
+		return p.failed(err, reused, ctx)
+	}
+	if ctxErr(ctx) == nil && errors.Is(err, ErrNoSuchArticle) {
+		p.misses.Add(1)
+		p.brk.connectOK(probe)
+		c.recoveryProbe = 0
+		return err
+	}
+	_ = c.Close()
+	if cause := ctxErr(ctx); cause != nil {
+		return cause
+	}
+	if !errors.Is(err, ErrInvalidMessageID) && !errors.Is(err, core.ErrBudgetExhausted) {
+		p.errs.Add(1)
+		p.brk.connFailureProbe(probe, err)
+	}
+	return err
 }
 
 // failed classifies and records an error from a request on this pool.
