@@ -149,7 +149,7 @@ func (s *Server) discoveryRemoveContinue(ctx context.Context, pr *Request, key f
 	return s.discovery().Personal.RemoveContinue(ctx, pr.User.ID, key)
 }
 
-func (s *Server) decorateDiscoveryMetadata(ctx context.Context, pr *Request, t, show *frontend.Title, m *model.Metadata, detail bool) {
+func (s *Server) decorateDiscoveryMetadata(ctx context.Context, pr *Request, t, show *frontend.Title, m *model.Metadata, allowTranslation bool) {
 	d := s.discovery()
 	if d == nil || t == nil || pr.User == nil || !s.titleAllowed(pr.User, t) {
 		return
@@ -162,7 +162,7 @@ func (s *Server) decorateDiscoveryMetadata(ctx context.Context, pr *Request, t, 
 		m.Tagline = localized.Tagline
 	}
 	if d.OverviewTranslate != nil && pr.Language != "" {
-		if summary, tagline, ok := d.OverviewTranslate(ctx, t, pr.Language, detail); ok {
+		if summary, tagline, ok := d.OverviewTranslate(ctx, t, pr.Language, allowTranslation); ok {
 			if summary != "" {
 				m.Summary = summary
 			}

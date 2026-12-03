@@ -1449,7 +1449,9 @@ func (s *Server) handleDecision(w http.ResponseWriter, r *http.Request) {
 		s.write(w, r, s.decisionError(ctx, pr, t, err, p))
 		return
 	}
+	renderStarted := time.Now()
 	mc := s.decisionContainer(ctx, pr, t, ps, dec, p)
+	renderTime := time.Since(renderStarted)
 	if playbackAdmissionInterrupted(w, r, ctx) {
 		return
 	}
@@ -1481,7 +1483,8 @@ func (s *Server) handleDecision(w http.ResponseWriter, r *http.Request) {
 		"directPlay", p.opts.DirectPlay, "directStream", p.opts.DirectStream,
 		"maxBitrate", p.opts.MaxBitrateKbps, "maxHeight", p.opts.MaxHeight,
 		"audioStream", p.audioSel, "subtitles", p.subtitles, "subtitleStream", p.subSel,
-		"audioTracks", audio, "subtitleTracks", subtitles, "selectedSubtitle", selectedSubtitle)
+		"audioTracks", audio, "subtitleTracks", subtitles, "selectedSubtitle", selectedSubtitle,
+		"renderTime", renderTime)
 	s.write(w, r, mc)
 }
 
@@ -1578,7 +1581,7 @@ func (s *Server) decisionError(ctx context.Context, pr *Request, t *frontend.Tit
 	mc := libraryContainer()
 	if t != nil {
 		mc = s.titleContainer(ctx, t)
-		md := s.metadata(ctx, pr, t, renderOpts{detail: true})
+		md := s.metadata(ctx, pr, t, renderOpts{detail: true, playbackResponse: true})
 		decisionItem(&md) // shaped and typed like a successful decision's item
 		mc.Metadata = []model.Metadata{md}
 	}
@@ -1627,7 +1630,7 @@ func decisionItem(md *model.Metadata) {
 
 func (s *Server) decisionContainer(ctx context.Context, pr *Request, t *frontend.Title, ps *frontend.PlaySession, dec frontend.Decision, p playRequest) *model.MediaContainer {
 	mc := s.titleContainer(ctx, t)
-	md := s.metadata(ctx, pr, t, renderOpts{detail: true, media: true})
+	md := s.metadata(ctx, pr, t, renderOpts{detail: true, media: true, playbackResponse: true})
 	decisionItem(&md)
 	// With hasMDE=1 and direct play allowed, the client's own decision
 	// engine decides: PMS answers with the source media as direct play and
@@ -1797,7 +1800,7 @@ func (s *Server) decisionMedia(t *frontend.Title, ps *frontend.PlaySession, dec 
 	part.Selected = model.Ptr(true)
 	part.SetAlphabetical()
 	sel := selection{audio: p.audioSel, audioSet: p.audioSel >= 0, subtitle: p.subSel, subtitleSet: p.subSet}
-	streams := s.issuedStreams(t.Key, ik, m.ID, info, sel, u)
+	streams, sources := s.issuedStreamsWithSources(t.Key, ik, m.ID, info, sel, u)
 	for i := range streams {
 		streams[i].SetAlphabetical()
 		if streams[i].StreamType == 1 {
@@ -1813,7 +1816,8 @@ func (s *Server) decisionMedia(t *frontend.Title, ps *frontend.PlaySession, dec 
 	// Vision enhancement stream remains probe metadata, not a second player track.
 	videoSeen := false
 	playableStreams := streams[:0]
-	for _, st := range streams {
+	playableSources := sources[:0]
+	for i, st := range streams {
 		if st.StreamType == 1 {
 			if videoSeen {
 				continue
@@ -1821,6 +1825,7 @@ func (s *Server) decisionMedia(t *frontend.Title, ps *frontend.PlaySession, dec 
 			videoSeen = true
 		}
 		playableStreams = append(playableStreams, st)
+		playableSources = append(playableSources, sources[i])
 	}
 	streams = playableStreams
 	// Android builds its picker from this response even while some source
@@ -1839,13 +1844,12 @@ func (s *Server) decisionMedia(t *frontend.Title, ps *frontend.PlaySession, dec 
 	}
 	applyTranscodeMedia(&m, dec, p.protocol, selectedAudioStream(info, dec), info.Video())
 	var kept []model.Stream
-	for _, st := range streams {
-		binding, rerr := s.resolveIssuedStream(context.Background(), u, p.caps.ClientID, st.ID)
-		if rerr != nil && !streamMiss(rerr) {
-			continue
-		}
-		if shaped, keep := applyStreamDecision(st, binding.Info, dec, selectedAudioOnly, selectedSubtitleOnly, p.listAllTracks, p.subtitles, p.softText); keep {
-			if plexAndroidClient(&Request{Product: p.caps.Product, Device: p.caps.Device}) && shaped.Decision == "burn" && frontend.IsImageSubtitle(binding.Info.Codec) && p.protocol == frontend.ProtocolHLS {
+	for i, st := range streams {
+		// These IDs were issued above from the already-admitted media.
+		// A client-supplied ID still goes through the broker's current-policy check.
+		src := info.Streams[playableSources[i]]
+		if shaped, keep := applyStreamDecision(st, src, dec, selectedAudioOnly, selectedSubtitleOnly, p.listAllTracks, p.subtitles, p.softText); keep {
+			if plexAndroidClient(&Request{Product: p.caps.Product, Device: p.caps.Device}) && shaped.Decision == "burn" && frontend.IsImageSubtitle(src.Codec) && p.protocol == frontend.ProtocolHLS {
 				shaped.Location = "segments-av"
 				shaped.Extra = append(shaped.Extra, model.A("burn", "1"))
 			}

@@ -21,6 +21,7 @@ import (
 type renderOpts struct {
 	membershipChecked bool // the page was filtered before slicing
 	detail            bool // full tags, Guid children, streams
+	playbackResponse  bool // serve cached description translations only
 	batchDetail       bool // multi-key metadata batch: keep list season counts for ungrouped shows
 	slotPage          *slotMediaPage
 	listRender        bool // multi-item render: never trigger plugin /resolve per row
@@ -673,7 +674,7 @@ func (s *Server) metadataInto(ctx context.Context, pr *Request, t *frontend.Titl
 			finish(media)
 		}
 	}
-	s.decorateDiscoveryMetadata(ctx, pr, t, show, m, o.detail)
+	s.decorateDiscoveryMetadata(ctx, pr, t, show, m, o.detail && !o.playbackResponse)
 }
 
 // imageTags are an item's <Image> children, composed like PMS's:
@@ -1309,6 +1310,11 @@ func (s *Server) buildStreams(key frontend.RatingKey, info frontend.MediaInfo, s
 // issuedStreams renders a Media's streams with the ids this client was
 // already issued for that Media (see play_identity.go).
 func (s *Server) issuedStreams(key frontend.RatingKey, ik playIdentityKey, mediaID int64, info frontend.MediaInfo, sel selection, u *frontend.User, requests ...*Request) []model.Stream {
+	out, _ := s.issuedStreamsWithSources(key, ik, mediaID, info, sel, u, requests...)
+	return out
+}
+
+func (s *Server) issuedStreamsWithSources(key frontend.RatingKey, ik playIdentityKey, mediaID int64, info frontend.MediaInfo, sel selection, u *frontend.User, requests ...*Request) ([]model.Stream, []int) {
 	out, src := s.renderStreams(key, mediaID, info, sel, u)
 	if ik.valid() && ik.key == key && s.playIDs != nil {
 		s.playIDs.issueStreams(ik, mediaID, out, src, info, s.now())
@@ -1316,7 +1322,7 @@ func (s *Server) issuedStreams(key frontend.RatingKey, ik playIdentityKey, media
 	if len(requests) > 0 && requests[0] != nil {
 		projectStreamTitles(out, src, info, requests[0])
 	}
-	return out
+	return out, src
 }
 
 // renderStreams also returns, per rendered stream, its index in info.Streams.
