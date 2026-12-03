@@ -378,6 +378,7 @@ type apiRequest struct {
 	form       url.Values // urlencoded body
 	body       io.Reader  // raw body (with contentType)
 	ctype      string
+	hash       string // the add's info hash, for Real-Debrid decline tracking
 }
 
 // apiReply is the status and headers of a provider response.

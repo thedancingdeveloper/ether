@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -16,6 +17,8 @@ const (
 	blockedHashTTL           = 7 * 24 * time.Hour
 	defaultRDAddSpacing      = 20 * time.Second
 	rdAddDeclineRecentWindow = 2 * time.Hour
+	rdAddDeclineRecords      = 32
+	rdAddDeclineRecordsMax   = 256
 )
 
 var defaultRDAddHoldSteps = [...]time.Duration{5 * time.Minute, 15 * time.Minute, time.Hour}
@@ -55,6 +58,7 @@ type accountPacer struct {
 	waiting, foreground, background   int
 	until, lastLimited                time.Time
 	addUntil, lastAdd, lastAddDecline time.Time
+	addDeclines                       []rdAddDecline
 	addSpacing                        time.Duration
 	addHoldLevel                      int
 	addHoldSteps                      []time.Duration
@@ -69,6 +73,12 @@ type accountPacer struct {
 	onPause                           func(*accountPacer, time.Time)
 	onAddPause                        func(*accountPacer, time.Time)
 	share                             func(int) int
+}
+
+// rdAddDecline is a declined hash and the time of its first decline.
+type rdAddDecline struct {
+	hash string
+	at   time.Time
 }
 
 type pacedProvider interface {
@@ -212,13 +222,42 @@ func (p *accountPacer) configureRDAdds(spacing time.Duration, holdSteps []time.D
 // noteRDAddDecline reports whether this decline follows another recent one.
 // The first isolated answer remains a release verdict. Later answers are
 // treated as a possible account hold and escalate the add-only pause.
-func (p *accountPacer) noteRDAddDecline(now time.Time) (bool, time.Time) {
+// A hash declined again within the window of its own first decline is
+// answered as held but neither renews the window nor escalates: it says
+// nothing new about the account. Declined again after that window, it is a
+// release verdict like an isolated decline. When the record is full, the
+// entries whose window has passed are returned as finalised, for the caller
+// to record their verdicts; entries still in their window are kept.
+func (p *accountPacer) noteRDAddDecline(now time.Time, hash string) (bool, time.Time, []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if i := slices.IndexFunc(p.addDeclines, func(d rdAddDecline) bool { return hash != "" && d.hash == hash }); i >= 0 {
+		if now.Sub(p.addDeclines[i].at) <= rdAddDeclineRecentWindow {
+			return true, time.Time{}, nil
+		}
+		p.addDeclines = slices.Delete(p.addDeclines, i, i+1)
+		return false, time.Time{}, nil
+	}
+	var finalised []string
+	if hash != "" {
+		if len(p.addDeclines) >= rdAddDeclineRecords {
+			p.addDeclines = slices.DeleteFunc(p.addDeclines, func(d rdAddDecline) bool {
+				if now.Sub(d.at) > rdAddDeclineRecentWindow {
+					finalised = append(finalised, d.hash)
+					return true
+				}
+				return false
+			})
+			if len(p.addDeclines) >= rdAddDeclineRecordsMax {
+				p.addDeclines = slices.Delete(p.addDeclines, 0, 1)
+			}
+		}
+		p.addDeclines = append(p.addDeclines, rdAddDecline{hash: hash, at: now})
+	}
 	if p.lastAddDecline.IsZero() || now.Sub(p.lastAddDecline) > rdAddDeclineRecentWindow {
 		p.lastAddDecline = now
 		p.addHoldLevel = 0
-		return false, time.Time{}
+		return false, time.Time{}, finalised
 	}
 	p.lastAddDecline = now
 	steps := p.addHoldSteps
@@ -226,14 +265,14 @@ func (p *accountPacer) noteRDAddDecline(now time.Time) (bool, time.Time) {
 		steps = defaultRDAddHoldSteps[:]
 	}
 	if len(steps) == 0 {
-		return true, p.addUntil
+		return true, p.addUntil, finalised
 	}
 	delay := steps[min(p.addHoldLevel, len(steps)-1)]
 	p.addHoldLevel = min(p.addHoldLevel+1, len(steps)-1)
 	if until := now.Add(delay); until.After(p.addUntil) {
 		p.addUntil = until
 	}
-	return true, p.addUntil
+	return true, p.addUntil, finalised
 }
 
 func (p *accountPacer) applyAddPause(until time.Time) {

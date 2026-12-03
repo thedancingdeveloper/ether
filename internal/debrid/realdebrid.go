@@ -106,8 +106,12 @@ func (p *realDebrid) request(ctx context.Context, r apiRequest, out any) error {
 	var e rdError
 	_ = decodeJSON("real-debrid", body, &e)
 	if r.path == "/torrents/addMagnet" && (status == http.StatusUnavailableForLegalReasons || e.ErrorCode == 35) {
-		if held, until := p.pace.noteRDAddDecline(time.Now()); held {
-			if p.pace.onAddPause != nil {
+		held, until, finalised := p.pace.noteRDAddDecline(time.Now(), strings.ToLower(r.hash))
+		for _, hash := range finalised {
+			p.pace.writeAnswer(ctx, answerKey{hash: hash}, learnedAnswer{verdict: answerBlockedHash}, p.opts.Now())
+		}
+		if held {
+			if !until.IsZero() && p.pace.onAddPause != nil {
 				p.pace.onAddPause(p.pace, until)
 			}
 			return errRDAddPaused
@@ -563,7 +567,7 @@ func (p *realDebrid) acquire(ctx context.Context, req AcquireRequest) (_ *Acquir
 				ID string `json:"id"`
 			}
 			form := url.Values{"magnet": {req.Magnet}}
-			err := p.do(ctx, apiRequest{method: http.MethodPost, path: "/torrents/addMagnet", form: form}, &out)
+			err := p.do(ctx, apiRequest{method: http.MethodPost, path: "/torrents/addMagnet", form: form, hash: req.InfoHash}, &out)
 			switch {
 			case err == nil && out.ID != "":
 				id, added = out.ID, true

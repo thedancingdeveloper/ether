@@ -138,18 +138,85 @@ func TestRealDebridAddSpacingDoesNotDelayReads(t *testing.T) {
 func TestRealDebridAddHoldEscalatesAndDecays(t *testing.T) {
 	var pacer accountPacer
 	at := time.Unix(1_800_000_000, 0)
-	if held, _ := pacer.noteRDAddDecline(at); held {
+	if held, _, _ := pacer.noteRDAddDecline(at, ""); held {
 		t.Fatal("isolated decline started a hold")
 	}
 	for _, want := range defaultRDAddHoldSteps {
 		at = at.Add(time.Second)
-		held, until := pacer.noteRDAddDecline(at)
+		held, until, _ := pacer.noteRDAddDecline(at, "")
 		if !held || until.Sub(at) != want {
 			t.Fatalf("hold = %v until %s, want %s", held, until.Sub(at), want)
 		}
 		at = until
 	}
-	if held, _ := pacer.noteRDAddDecline(at.Add(rdAddDeclineRecentWindow + time.Second)); held {
+	if held, _, _ := pacer.noteRDAddDecline(at.Add(rdAddDeclineRecentWindow+time.Second), ""); held {
 		t.Fatal("decline history did not decay")
+	}
+}
+
+// Two releases that are both blocked, asked in turn after each pause, do not
+// keep the window open: neither repeat renews it or steps the pause up, and
+// each becomes a release verdict once declined again after its own window.
+func TestRealDebridAddDeclinesFinaliseRepeatedReleases(t *testing.T) {
+	var pacer accountPacer
+	t0 := time.Unix(1_800_000_000, 0)
+	a, b, c := hashN(61), hashN(62), hashN(63)
+	if held, _, _ := pacer.noteRDAddDecline(t0, a); held {
+		t.Fatal("isolated decline started a hold")
+	}
+	if held, _, _ := pacer.noteRDAddDecline(t0.Add(time.Second), b); !held {
+		t.Fatal("second release did not start a hold")
+	}
+	for at := t0.Add(10 * time.Minute); at.Before(t0.Add(rdAddDeclineRecentWindow)); at = at.Add(20 * time.Minute) {
+		for _, h := range []string{a, b} {
+			if held, until, _ := pacer.noteRDAddDecline(at, h); !held || !until.IsZero() {
+				t.Fatalf("repeat at %s: held=%v until %s", at.Sub(t0), held, until)
+			}
+		}
+	}
+	end := t0.Add(rdAddDeclineRecentWindow + 2*time.Second)
+	for _, h := range []string{a, b} {
+		if held, _, _ := pacer.noteRDAddDecline(end, h); held {
+			t.Fatalf("%s not finalised after its own window", h[:4])
+		}
+	}
+	if held, _, _ := pacer.noteRDAddDecline(end, c); held {
+		t.Fatal("repeats renewed the decline window")
+	}
+}
+
+// More declined releases than the record's usual size, all asked again
+// within their own window, are still recognised as repeats.
+func TestRealDebridAddDeclineRecordKeepsOpenEntries(t *testing.T) {
+	var pacer accountPacer
+	t0 := time.Unix(1_800_000_000, 0)
+	hashes := make([]string, rdAddDeclineRecords+1)
+	for i := range hashes {
+		hashes[i] = hashN(100 + i)
+		pacer.noteRDAddDecline(t0.Add(time.Duration(i)*time.Second), hashes[i])
+	}
+	at := t0.Add(time.Hour)
+	for _, h := range hashes {
+		if held, until, _ := pacer.noteRDAddDecline(at, h); !held || !until.IsZero() {
+			t.Fatalf("repeat of %s: held=%v until %s", h[:4], held, until)
+		}
+	}
+}
+
+// A full record finalises the entries whose window has passed instead of
+// dropping them, so their verdicts are recorded.
+func TestRealDebridAddDeclineRecordFinalisesExpiredEntries(t *testing.T) {
+	var pacer accountPacer
+	t0 := time.Unix(1_800_000_000, 0)
+	for i := range rdAddDeclineRecords {
+		pacer.noteRDAddDecline(t0.Add(time.Duration(i)*time.Second), hashN(200+i))
+	}
+	late := hashN(200 + rdAddDeclineRecords)
+	_, _, finalised := pacer.noteRDAddDecline(t0.Add(rdAddDeclineRecentWindow+time.Hour), late)
+	if len(finalised) != rdAddDeclineRecords || finalised[0] != hashN(200) {
+		t.Fatalf("finalised %d entries", len(finalised))
+	}
+	if held, _, _ := pacer.noteRDAddDecline(t0.Add(rdAddDeclineRecentWindow+time.Hour), late); !held {
+		t.Fatal("the new decline was not recorded")
 	}
 }

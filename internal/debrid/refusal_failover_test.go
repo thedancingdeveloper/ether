@@ -1,6 +1,8 @@
 package debrid
 
 import (
+	"encoding/base32"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -35,7 +37,7 @@ func newRefusingRD(t *testing.T, refuse ...string) (*refusingRD, *realDebrid) {
 	mux.HandleFunc("POST /torrents/addMagnet", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		m := r.PostForm.Get("magnet")
-		hash := strings.ToLower(m[strings.Index(m, "btih:")+5:][:40])
+		hash, _, _ := strings.Cut(strings.ToLower(m[strings.Index(m, "btih:")+5:]), "&")
 		f.mu.Lock()
 		f.adds[hash]++
 		refused := f.refuse[hash]
@@ -179,6 +181,52 @@ func TestRealDebridRecentAddDeclinesPauseWithoutVerdict(t *testing.T) {
 	}
 	if st := svc.Stats()[0]; st.Blocked != 1 || st.Failures != 0 {
 		t.Fatalf("Real-Debrid stats %+v", st)
+	}
+}
+
+// A release that keeps being declined while the account is held is asked
+// again after each pause, but that repeat says nothing new about the
+// account: it fails over as before without starting a longer pause.
+func TestRealDebridRepeatedAddDeclineDoesNotExtendHold(t *testing.T) {
+	for _, base32Magnet := range []bool{false, true} {
+		t.Run(fmt.Sprint("base32=", base32Magnet), func(t *testing.T) {
+			now := time.Unix(1_800_000_000, 0)
+			h1, h2, h3 := hashN(21), hashN(22), hashN(23)
+			var magnet, asked string // the second release's magnet and the hash Real-Debrid sees
+			if base32Magnet {
+				raw, _ := hex.DecodeString(h2)
+				asked = strings.ToLower(base32.StdEncoding.EncodeToString(raw))
+				magnet = "magnet:?xt=urn:btih:" + strings.ToUpper(asked)
+			} else {
+				asked = h2
+			}
+			f, rd := newRefusingRD(t, h1, asked)
+			tb := newFakeProvider("torbox", newMediaServer(t, 1<<10), movieFiles(1<<30))
+			tb.cached[h1], tb.cached[h2], tb.cached[h3] = true, true, true
+			svc := refusalService(t, rd, tb, true, &now)
+			rd.pace.configureRDAdds(time.Millisecond, []time.Duration{50 * time.Millisecond, time.Minute, time.Minute})
+
+			play := func(id, hash, magnet, want string) {
+				t.Helper()
+				rel := core.Release{ID: id, Name: "Movie.2024.1080p.WEB-DL-GRP", Protocol: core.ProtocolTorrent, InfoHash: hash, MagnetURL: magnet}
+				b, err := svc.Acquire(t.Context(), rel)
+				if err != nil {
+					t.Fatalf("%s: %v", id, err)
+				}
+				if p, _ := DecodePayload(b); p.Provider != want {
+					t.Fatalf("%s served by %q, want %q", id, p.Provider, want)
+				}
+			}
+
+			play("first", h1, "", "tb")
+			play("second", h2, magnet, "tb")
+			time.Sleep(60 * time.Millisecond)
+			play("second-again", h2, magnet, "tb")
+			play("other", h3, "", "rd")
+			if f.addCount(asked) != 2 || f.addCount(h3) != 1 {
+				t.Fatalf("Real-Debrid adds h2=%d h3=%d", f.addCount(asked), f.addCount(h3))
+			}
+		})
 	}
 }
 
