@@ -1081,6 +1081,11 @@ func (p *pool) statSequential(ctx context.Context, prio core.Priority, ids []str
 	for len(ids) > 0 {
 		batch := ids[:min(statSequentialBatchSize, len(ids))]
 		err := p.withConn(ctx, prio, func(c *Conn) error {
+			if c.recoveryProbe != 0 {
+				// Complete the breaker probe on the first reply before
+				// attempting any more commands on this connection.
+				batch = batch[:1]
+			}
 			started := time.Now()
 			defer func() {
 				p.statBatches.Add(1)
@@ -1136,6 +1141,18 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 		var stalled bool
 		err := p.withConn(ctx, prio, func(c *Conn) error {
 			started := time.Now()
+			if c.recoveryProbe != 0 {
+				// Try one STAT before pipelining on an unproven connection.
+				present, err := c.Stat(ctx, sub[0])
+				p.statBatches.Add(1)
+				p.statBatchTime.Add(int64(time.Since(started)))
+				if err == nil {
+					result[sub[0]] = present
+					rtt = c.lastRTT
+					rest = remaining[1:]
+				}
+				return err
+			}
 			partial, e := c.StatMany(ctx, sub)
 			p.statBatches.Add(1)
 			p.statBatchTime.Add(int64(time.Since(started)))

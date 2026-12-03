@@ -239,3 +239,33 @@ func TestFailedWarmDialPublishesCooldownAndReleaseTogether(t *testing.T) {
 		})
 	}
 }
+
+func TestStatManyProvesRecoveryWithOneCommand(t *testing.T) {
+	for _, limit := range []int32{defaultStatPipelineLimit, 1} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			s := nntptest.Start(t, nntptest.Options{})
+			addSeg(t, s, "present@x", []byte("present"))
+			p := newRecoveryTestPool(t, s)
+			p.statPipeLimit.Store(limit)
+			openConnectBackoff(p)
+			expireConnectBackoff(p)
+			s.SetFault(func(cmd, arg string) nntptest.Fault {
+				if cmd == "STAT" && arg == "present@x" {
+					// The first STAT answered 430. That reply must finish
+					// the probe before the second command is sent.
+					id, err := p.brk.admit()
+					if id != 0 || err != nil {
+						p.brk.releaseProbe(id)
+						return nntptest.Fault{Code: 502, Text: "previous STAT did not complete the probe"}
+					}
+				}
+				return nntptest.Fault{}
+			})
+			got, err := p.statMany(context.Background(), []string{"missing@x", "present@x"})
+			missing, checked := got["missing@x"]
+			if err != nil || !got["present@x"] || !checked || missing {
+				t.Fatalf("STAT batch on half-open breaker = (%v, %v)", got, err)
+			}
+		})
+	}
+}
