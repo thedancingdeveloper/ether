@@ -60,25 +60,6 @@ function sourceBadge(lib: Library): string {
   return lib.pluginName || lib.pluginId || t("Plugin");
 }
 
-function protocolLabel(key: string): string {
-  switch (key) {
-    case "vela":
-      return "Vela";
-    case "plex":
-      return "Plex";
-    case "mediaBrowser":
-      return t("Jellyfin & Emby");
-    case "stremio":
-      return "Stremio";
-    case "xtream":
-      return "Xtream";
-    case "silo":
-      return "Silo";
-    default:
-      return t("Its own app");
-  }
-}
-
 export function isDisabledPluginError(raw?: string): boolean {
   if (!raw) return false;
   return raw.toLowerCase().includes("plugin is disabled");
@@ -333,7 +314,7 @@ function LibrariesList() {
                       <EyeOff size={13} aria-hidden /> {t("Hidden from apps")}
                     </>
                   ) : shown.length ? (
-                    t("In apps: {apps}", { apps: shown.map(protocolLabel).join(", ") })
+                    t("In apps: {apps}", { apps: shown.join(", ") })
                   ) : (
                     t("Not shown in any app yet")
                   )}

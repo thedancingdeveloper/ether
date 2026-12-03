@@ -19,6 +19,28 @@ describe("Libraries workspace", () => {
     expect(screen.queryByText(/Titles from:/)).not.toBeInTheDocument();
   });
 
+  it("publishes a library to its named adapter and saves adapter visibility", async () => {
+    const { fake } = renderApp("/libraries");
+    const card = await screen.findByRole("region", { name: "Music" });
+    expect(
+      within(card).getByText(/In apps: Vela, Plex, Jellyfin & Emby, Subsonic/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(card).getByRole("link", { name: "Music" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Settings" }));
+    const toggle = await screen.findByRole("switch", { name: "Show in Subsonic" });
+    expect(toggle).toBeChecked();
+    fireEvent.click(toggle);
+    expect(screen.getByText("In apps: Vela, Plex, Jellyfin & Emby")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await settleUi(() => {
+      expect(calls(fake, "PATCH", "/libraries/9").at(-1)?.body).toMatchObject({
+        presentApps: { adapters: { "plugin:ether.music:subsonic": false } },
+      });
+      expect(screen.getByRole("switch", { name: "Show in Subsonic" })).not.toBeChecked();
+    });
+  });
+
   it("explains disabled plugin libraries with a link to Plugins and keeps card actions in the menu", async () => {
     const { fake } = renderApp("/libraries", {}, (server) => {
       const base = server.fetch;

@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import type { PluginFailure } from "../../components/PluginFailure";
 import { apiFetch } from "../../lib/api";
 import type { SourceDescriptor } from "../../lib/rules";
@@ -61,6 +62,7 @@ export interface ResolvedPresentations {
 }
 
 export interface AppSwitchPatch {
+  adapters?: Record<string, boolean>;
   adapterOnly?: boolean;
   vela?: boolean;
   plex?: boolean;
@@ -346,6 +348,7 @@ export interface Library {
   present?: Presentations;
   /** Server-resolved per-app presentations separating HOW (plugin/inferred/unavailable) from WHETHER (owner switches). */
   presentations: ResolvedPresentations;
+  adapterApps?: { id: string; label: string; visible: boolean }[];
   hasVideo: boolean;
   logo?: string;
   tabs?: LibraryTab[];
@@ -671,21 +674,31 @@ export const librariesApi = {
     ),
 };
 
-/** Protocols a library is published to, for list-card badges. */
+export function appTitle(app: PresentationAppKey): string {
+  switch (app) {
+    case "vela":
+      return "Vela";
+    case "plex":
+      return "Plex";
+    case "mediaBrowser":
+      return t("Jellyfin & Emby");
+    case "stremio":
+      return "Stremio";
+    case "xtream":
+      return "Xtream";
+    case "silo":
+      return "Silo";
+  }
+}
+
+/** Display names of the apps a library is published to. */
 export function publishedTo(lib: Library): string[] {
   if (lib.hidden) return [];
-  if (lib.source === "builtin")
-    return ["vela", "plex", "mediaBrowser", "stremio", "xtream", "silo"];
-  const p = lib.present ?? {};
-  const out: string[] = [];
-  if (p.adapterOnly) out.push("adapter");
-  if (p.vela) out.push("vela");
-  if (p.plex) out.push("plex");
-  if (p.mediaBrowser) out.push("mediaBrowser");
-  if (p.stremio) out.push("stremio");
-  if (p.xtream) out.push("xtream");
-  if (p.silo) out.push("silo");
-  return out;
+  const apps: PresentationAppKey[] = ["vela", "plex", "mediaBrowser", "stremio", "xtream", "silo"];
+  return [
+    ...apps.filter((app) => lib.source === "builtin" || lib.present?.[app]).map(appTitle),
+    ...(lib.adapterApps ?? []).filter((app) => app.visible).map((app) => app.label),
+  ];
 }
 
 export function artUrl(item: KindItem, role = "poster"): string {

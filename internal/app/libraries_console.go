@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
+	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
@@ -21,6 +22,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/libraryfilter"
 	"github.com/braedonsaunders/ether/internal/pluginitems"
 	"github.com/braedonsaunders/ether/internal/plugins"
+	"github.com/braedonsaunders/ether/internal/plugins/frontendadapter"
 )
 
 // Owner console API for Libraries (spec §11, slice H). Mounted as the
@@ -126,8 +128,29 @@ func kindDTOs(items []core.KindItem) []kindItemDTO {
 	return out
 }
 
+type libraryAdapterApp struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Visible bool   `json:"visible"`
+}
+
+func libraryAdapterApps(cfg config.Config, rec plugins.Record, lib core.Library) []libraryAdapterApp {
+	if lib.Source != core.LibraryPlugin || lib.PluginID != rec.ID {
+		return nil
+	}
+	var apps []libraryAdapterApp
+	for _, meta := range enabledAdapterMetas(rec) {
+		id := string(frontendadapter.AdapterID(rec.ID, meta.Key))
+		if cfg.Frontends[id].Enabled && slices.Contains(meta.Libraries, lib.KindKey) {
+			apps = append(apps, libraryAdapterApp{ID: id, Label: strings.TrimSpace(meta.Label), Visible: lib.PresentOverrides.AdapterEnabled(id)})
+		}
+	}
+	return apps
+}
+
 type libraryDTO struct {
 	core.Library
+	AdapterApps       []libraryAdapterApp         `json:"adapterApps,omitempty"`
 	EffectiveTabs     []core.LibraryTab           `json:"effectiveTabs,omitempty"`
 	Presentations     *core.ResolvedPresentations `json:"presentations,omitempty"`
 	NoVisibleTitles   bool                        `json:"noVisibleTitles,omitempty"`
@@ -275,6 +298,7 @@ func (c *librariesConsole) decorateLocalized(ctx context.Context, lib core.Libra
 		if c.app.pluginsRT != nil && c.app.pluginsRT.mgr != nil {
 			if rec, err := c.app.pluginsRT.mgr.Get(ctx, lib.PluginID); err == nil {
 				dto.PluginName = rec.Name
+				dto.AdapterApps = libraryAdapterApps(c.app.cfg.Get(), rec, lib)
 				dto.Logo = c.app.pluginsRT.mgr.CatalogueIconURL(ctx, rec, lib.KindKey)
 			}
 		}
@@ -645,6 +669,20 @@ func (c *librariesConsole) handler() http.Handler {
 		}
 		ctx := r.Context()
 		svc := c.app.libraries
+		if body.PresentApps != nil && len(body.PresentApps.Adapters) > 0 {
+			var apps []libraryAdapterApp
+			if rt := c.app.pluginsRT; rt != nil && rt.mgr != nil {
+				if rec, err := rt.mgr.Get(ctx, lib.PluginID); err == nil {
+					apps = libraryAdapterApps(c.app.cfg.Get(), rec, lib)
+				}
+			}
+			for id := range body.PresentApps.Adapters {
+				if !slices.ContainsFunc(apps, func(app libraryAdapterApp) bool { return app.ID == id }) {
+					libError(w, http.StatusBadRequest, "Adapter is unavailable for this library")
+					return
+				}
+			}
+		}
 		sectionsChanged := false
 		if body.CollectionID != nil {
 			if err := svc.SetCollection(ctx, lib.ID, *body.CollectionID); err != nil {

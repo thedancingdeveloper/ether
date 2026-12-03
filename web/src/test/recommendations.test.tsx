@@ -254,8 +254,7 @@ describe("Recommendations designer", () => {
   it("opens the page and row a link names", async () => {
     renderApp("/recommendations?page=library:9/home");
     await waitFor(
-      () =>
-        expect(screen.getByRole("button", { name: "Page" })).toHaveTextContent("Field Recordings"),
+      () => expect(screen.getByRole("button", { name: "Page" })).toHaveTextContent("Music"),
       WAIT,
     );
     fireEvent.click(screen.getByRole("button", { name: "Page" }));

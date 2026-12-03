@@ -34,6 +34,7 @@ import {
 import { useQuality } from "../releases/useQuality";
 import {
   librariesApi,
+  appTitle,
   publishedTo,
   type AppSwitchPatch,
   type Library,
@@ -119,8 +120,12 @@ const APP_ORDER: PresentationAppKey[] = [
   "silo",
 ];
 
-function initialAppSwitches(resolved: ResolvedPresentations): AppSwitchPatch {
-  const out: AppSwitchPatch = { adapterOnly: Boolean(resolved.adapterOnly) };
+function initialAppSwitches(library: Library): AppSwitchPatch {
+  const resolved = library.presentations;
+  const out: AppSwitchPatch = {
+    adapterOnly: Boolean(resolved.adapterOnly),
+    adapters: Object.fromEntries((library.adapterApps ?? []).map((app) => [app.id, app.visible])),
+  };
   for (const app of resolved.apps) {
     out[app.app] = app.available ? app.enabled : false;
   }
@@ -137,23 +142,6 @@ function previewPresent(resolved: ResolvedPresentations, switches: AppSwitchPatc
     }
   }
   return next;
-}
-
-function appTitle(app: PresentationAppKey): string {
-  switch (app) {
-    case "vela":
-      return "Vela";
-    case "plex":
-      return "Plex";
-    case "mediaBrowser":
-      return t("Jellyfin & Emby");
-    case "stremio":
-      return "Stremio";
-    case "xtream":
-      return "Xtream";
-    case "silo":
-      return "Silo";
-  }
 }
 
 function libraryKindValue(lib: Library): string {
@@ -328,6 +316,24 @@ function PresentationsEditor({
           }
         />
       ) : null}
+      {library.adapterApps?.map((app) => (
+        <SettingsRow
+          key={app.id}
+          title={app.label}
+          control={
+            <Switch
+              aria-label={t("Show in {app}", { app: app.label })}
+              checked={switches.adapters?.[app.id] ?? app.visible}
+              onChange={(e) =>
+                onChange({
+                  ...switches,
+                  adapters: { ...switches.adapters, [app.id]: e.target.checked },
+                })
+              }
+            />
+          }
+        />
+      ))}
     </SettingsSection>
   );
 }
@@ -601,7 +607,7 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
       name: library.name,
       hidden: library.hidden,
       cardShape: storedCardShape,
-      presentApps: initialAppSwitches(resolvedPresentations),
+      presentApps: initialAppSwitches(library),
       sources: library.sources ?? [],
       collectionId: library.collectionId,
       metadataSource: library.metadataSource ?? "",
@@ -643,6 +649,11 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
             patch[app.app] = draft.presentApps[app.app];
           }
         }
+        for (const [id, visible] of Object.entries(draft.presentApps.adapters ?? {})) {
+          if (visible !== stored.presentApps.adapters?.[id]) {
+            (patch.adapters ??= {})[id] = visible;
+          }
+        }
         body.presentApps = patch;
       }
       if (JSON.stringify(draft.sources) !== JSON.stringify(stored.sources))
@@ -665,11 +676,15 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
       setSaving(false);
     }
   };
-  const summaryLibrary = {
+  const shown = publishedTo({
     ...library,
     hidden: draft.hidden,
     present: previewPresent(resolvedPresentations, draft.presentApps),
-  };
+    adapterApps: library.adapterApps?.map((app) => ({
+      ...app,
+      visible: draft.presentApps.adapters?.[app.id] ?? app.visible,
+    })),
+  });
   return (
     <>
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
@@ -895,23 +910,8 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
               ? t("Hidden from apps")
               : setupBlocked
                 ? t("Waiting for plugin setup")
-                : publishedTo(summaryLibrary).length
-                  ? t("In apps: {apps}", {
-                      apps: publishedTo(summaryLibrary)
-                        .map(
-                          (app) =>
-                            ({
-                              vela: "Vela",
-                              mediaBrowser: t("Jellyfin & Emby"),
-                              plex: "Plex",
-                              stremio: "Stremio",
-                              xtream: "Xtream",
-                              silo: "Silo",
-                              adapter: t("Its own app"),
-                            })[app] ?? app,
-                        )
-                        .join(", "),
-                    })
+                : shown.length
+                  ? t("In apps: {apps}", { apps: shown.join(", ") })
                   : t("Not shown in any app yet")}
           </p>
         </aside>

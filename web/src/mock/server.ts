@@ -2547,6 +2547,9 @@ export function createFakeServer(opts: FakeOptions = {}) {
       health: "unknown",
       libraries: [],
     }));
+  const subsonicId = "plugin:ether.music:subsonic";
+  const subsonicEnabled = () =>
+    state.config.setupComplete && (state.config.frontends?.[subsonicId]?.enabled ?? true);
   const mockLibs: Record<string, unknown>[] = [
     {
       id: 1,
@@ -2740,10 +2743,10 @@ export function createFakeServer(opts: FakeOptions = {}) {
   });
   mockLibs.push({
     id: 9,
-    key: "pk-demo-music",
-    name: "Field Recordings",
+    key: "pk-ether.music",
+    name: "Music",
     source: "plugin",
-    pluginId: "demo-music",
+    pluginId: "ether.music",
     kindKey: "recording",
     present: {
       vela: { type: "shows" },
@@ -2758,12 +2761,12 @@ export function createFakeServer(opts: FakeOptions = {}) {
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
     itemCount: 18,
-    pluginName: "Field Recordings",
+    pluginName: "Ether Music",
     kind: {
       key: "recording",
       label: "Field recordings",
       media: "music",
-      library: { name: "Field Recordings", card: "square" },
+      library: { name: "Music", card: "square" },
       levels: [
         { key: "album", label: "Album", role: "album", container: true },
         { key: "track", label: "Track", role: "track", playable: true },
@@ -2777,7 +2780,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
       browse: { sorts: ["title", "added"], search: true },
       sync: { mode: "push" },
     },
-    sync: { pluginId: "demo-music", kindKey: "recording", generation: 1, items: 18 },
+    sync: { pluginId: "ether.music", kindKey: "recording", generation: 1, items: 18 },
   });
   const pagesMock = createPagesMock({
     metadataListsAvailable: () =>
@@ -3034,6 +3037,18 @@ export function createFakeServer(opts: FakeOptions = {}) {
   const mockCatalogSync = { running: false, titlesSeen: 0, failed: false, finished: false };
 
   function hydrateLib(lib: Record<string, unknown>) {
+    if (lib.id === 9) {
+      const overrides = lib.presentOverrides as { adapters?: Record<string, boolean> } | undefined;
+      lib.adapterApps = subsonicEnabled()
+        ? [
+            {
+              id: subsonicId,
+              label: "Subsonic",
+              visible: overrides?.adapters?.[subsonicId] ?? true,
+            },
+          ]
+        : [];
+    }
     if (!lib.sources)
       lib.sources = [
         lib.source === "plugin"
@@ -3411,7 +3426,9 @@ export function createFakeServer(opts: FakeOptions = {}) {
       if (method === "PATCH") {
         if (b.presentApps && typeof b.presentApps === "object") {
           const resolved = mockResolvePresentations(lib);
-          const patch = b.presentApps as Record<string, boolean | undefined>;
+          const { adapters, ...patch } = b.presentApps as Record<string, boolean | undefined> & {
+            adapters?: Record<string, boolean>;
+          };
           const curPresent = (
             lib.present && typeof lib.present === "object"
               ? { ...(lib.present as Record<string, unknown>) }
@@ -3444,6 +3461,14 @@ export function createFakeServer(opts: FakeOptions = {}) {
               else delete curPresent[app.app];
             }
             lib.present = curPresent;
+          }
+          if (adapters) {
+            const overrides = lib.presentOverrides as
+              { adapters?: Record<string, boolean> } | undefined;
+            lib.presentOverrides = {
+              ...overrides,
+              adapters: { ...overrides?.adapters, ...adapters },
+            };
           }
           const rest = { ...b };
           delete rest.presentApps;
@@ -4541,7 +4566,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
       ...(state.config.setupComplete
         ? [
             {
-              id: "plugin:ether.music:subsonic",
+              id: subsonicId,
               name: "Subsonic",
               auth: "query_credentials",
               protocolHint: "subsonic",
@@ -4555,9 +4580,11 @@ export function createFakeServer(opts: FakeOptions = {}) {
         protocolDefs.map((descriptor) => {
           const entry = state.config.frontends?.[descriptor.id];
           const enabled =
-            entry?.enabled ??
-            (descriptor.id === "vela" ||
-              (state.config.frontends == null && descriptor.id === "plex"));
+            descriptor.id === subsonicId
+              ? subsonicEnabled()
+              : (entry?.enabled ??
+                (descriptor.id === "vela" ||
+                  (state.config.frontends == null && descriptor.id === "plex")));
           const configuredPort =
             descriptor.id === "plex"
               ? (state.config.frontendPorts?.plex ??
