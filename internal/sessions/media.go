@@ -1156,6 +1156,15 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 					return
 				}
 			}
+			if tracker, ok := b.deps.Playback.(interface {
+				TrackProgressiveDelivery(string) (func(int), func())
+			}); ok {
+				record, finish := tracker.TrackProgressiveDelivery(s.playID)
+				if r.Method == http.MethodGet {
+					defer finish()
+					w = &progressiveDeliveryWriter{ResponseWriter: w, record: record}
+				}
+			}
 			httpSess.ServeHTTP(w, r)
 			return
 		}
@@ -1239,6 +1248,44 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 		}
 	}
 	http.NotFound(w, r)
+}
+
+// progressiveDeliveryWriter counts media accepted by the HTTP response,
+// excluding error bodies and redirects. Unwrap preserves response control
+// (including flush and write deadlines) for streaming encoders.
+type progressiveDeliveryWriter struct {
+	http.ResponseWriter
+	record func(int)
+	status int
+}
+
+func (w *progressiveDeliveryWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *progressiveDeliveryWriter) Flush() { _ = w.FlushError() }
+
+func (w *progressiveDeliveryWriter) FlushError() error {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+func (w *progressiveDeliveryWriter) WriteHeader(status int) {
+	if w.status == 0 && status >= 200 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *progressiveDeliveryWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(p)
+	if n > 0 && (w.status == http.StatusOK || w.status == http.StatusPartialContent) {
+		w.record(n)
+	}
+	return n, err
 }
 
 // writeRungVariant writes one EXT-X-STREAM-INF entry for a ladder rung.

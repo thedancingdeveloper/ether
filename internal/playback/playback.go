@@ -1571,10 +1571,14 @@ func (m *Manager) sessionLiveness(s *session, now time.Time) core.SessionLivenes
 		IdleTimeout:      m.opts.IdleTimeout,
 		PauseRetention:   m.pauseRetention(),
 	}
+	progressiveOutput := s.progressiveOutput
 	s.mu.Unlock()
 	if m.deps.HLSLookup != nil {
 		if hls, ok := m.deps.HLSLookup(s.id); ok && hls != nil {
 			in.IsHLS = true
+			if _, progressive := hls.(core.HTTPSession); progressive && progressiveOutput {
+				return core.EvaluateSessionLiveness(in, now)
+			}
 			var la time.Time
 			if tracker, ok := hls.(core.MediaAccessTracker); ok {
 				la = tracker.LastMediaAccess()
@@ -1624,6 +1628,32 @@ func (m *Manager) BeginMediaRead(id string) func() {
 		s.activeReads.Add(-1)
 		s.touchMedia(m.now())
 	}
+}
+
+// TrackProgressiveDelivery attaches a brokered HTTP encoder response to its
+// source session. Only successful client writes count as media, and the
+// response keeps the session active until the writer is finished.
+func (m *Manager) TrackProgressiveDelivery(id string) (record func(int), finish func()) {
+	s := m.lookup(id)
+	if s == nil {
+		return func(int) {}, func() {}
+	}
+	s.mu.Lock()
+	s.progressiveOutput = true
+	s.mu.Unlock()
+	active := false
+	return func(n int) {
+			if !active {
+				active = true
+				s.activeReads.Add(1)
+			}
+			s.recordMediaBytes(n, m.now())
+		}, func() {
+			if active {
+				s.touchMedia(m.now())
+				s.activeReads.Add(-1)
+			}
+		}
 }
 
 // Session returns a snapshot of a live session.

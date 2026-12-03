@@ -342,6 +342,10 @@ type session struct {
 	decision         core.DecisionKind
 	decisionReason   string
 	deliveryDecision *core.Decision
+
+	// Brokered HTTP counts bytes written to the viewer instead of encoder input.
+	progressiveOutput bool
+
 	// Whether the current decision copies each stream; a remux with
 	// decisionAudioCopy false is transcoding only the audio.
 	decisionVideoCopy bool
@@ -584,6 +588,15 @@ func (s *session) toSource(g *generation, v int64) int64 {
 	return MapOffset(v, virtual, g.timeMapSnapshot())
 }
 
+// servedBytesLocked preserves source-byte accounting for transports that
+// do not meter their client output. Caller holds s.mu.
+func (s *session) servedBytesLocked() int64 {
+	if s.progressiveOutput {
+		return s.mediaBytes.Load()
+	}
+	return s.bytes.Load()
+}
+
 func (s *session) snapshot(now time.Time) *core.PlaySession {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -606,7 +619,7 @@ func (s *session) snapshot(now time.Time) *core.PlaySession {
 		DecisionReason:    s.decisionReason,
 		DecisionVideoCopy: s.decisionVideoCopy,
 		DecisionAudioCopy: s.decisionAudioCopy,
-		BytesServed:       s.bytes.Load(),
+		BytesServed:       s.servedBytesLocked(),
 		SpeedBps:          s.rate.rate(now),
 		LastActive:        s.lastActive,
 		ViewerState:       s.viewerState,
