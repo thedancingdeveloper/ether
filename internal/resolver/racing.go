@@ -238,7 +238,7 @@ func (s *Service) validateCandidates(ctx context.Context, cands []candidate, tr 
 	if race <= 0 {
 		return s.validateRanked(ctx, cands, tr)
 	}
-	ctx, cancelBudget := context.WithTimeout(ctx, validationBudget)
+	ctx, cancelBudget := validationContext(ctx, cands)
 	defer cancelBudget()
 	attempts := &atomic.Int64{}
 	ctx = context.WithValue(ctx, healthAttemptsKey{}, attempts)
@@ -331,6 +331,11 @@ func (s *Service) validateCandidates(ctx context.Context, cands []candidate, tr 
 				wg.Wait()
 				drainValidations(ctx, cands, results)
 				return -1, nil, ctx.Err()
+			}
+			if origLeader.rel.OpensOnDemand() && (errors.Is(v.err, core.ErrPreparing) || errors.Is(v.err, context.Canceled)) {
+				cancel()
+				wg.Wait()
+				return -1, nil, v.err
 			}
 			if ct.Healthy {
 				if v.healthChecked && !v.healthCached {

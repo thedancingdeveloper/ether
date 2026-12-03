@@ -2509,6 +2509,9 @@ func (s *Service) Refresh(ctx context.Context, p Payload, force bool) (Payload, 
 		// An addon's link resolves itself on every request: a failed
 		// redirect target is replaced by asking the link again.
 		if force {
+			if p.OnDemand {
+				return Payload{}, core.ErrSourceUnavailable
+			}
 			p.URL = p.Link
 		}
 		return p, nil

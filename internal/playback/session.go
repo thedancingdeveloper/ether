@@ -284,6 +284,7 @@ type session struct {
 
 	// stopCtx cancels background recovery when playback ends. Unlike a
 	// generation context, it survives retiring an input during a healthy swap.
+	addonPlay      *core.OnDemandPlay // guarded by mu when the session is reused
 	stopCtx        context.Context
 	stopCancel     context.CancelFunc
 	failSem        chan struct{} // serialises failovers
@@ -396,6 +397,7 @@ func newSession(id string, ident identity, user *core.User, caps core.ClientCaps
 		id:               id,
 		sources:          newSourceLifetime(user.ID, string(caps.Protocol), caps.ClientID),
 		stopCtx:          stopCtx,
+		addonPlay:        &core.OnDemandPlay{},
 		stopCancel:       stopCancel,
 		ident:            ident,
 		user:             *user,

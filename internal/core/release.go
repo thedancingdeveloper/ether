@@ -122,6 +122,9 @@ type Release struct {
 	// StremioMovieLookup records the IMDb or TMDB ID used on the add-on's
 	// movie stream route. It is lookup provenance, not a reported title ID.
 	StremioMovieLookup IDs `json:"stremioMovieLookup,omitzero"`
+	// StremioEpisodeIMDb is the show's IMDb ID from the episode stream request.
+	// It scopes the lookup and carries no independently reported title evidence.
+	StremioEpisodeIMDb string `json:"stremioEpisodeImdb,omitempty"`
 	// FileName retains the add-on's matched filename for torrent file selection.
 	FileName string `json:"fileName,omitempty"`
 
@@ -175,6 +178,7 @@ type Release struct {
 	// importing it on request), so every open costs the source real work
 	// (additive). See OpensOnDemand.
 	StreamOnDemand bool `json:"streamOnDemand,omitempty"`
+	StreamUncached bool `json:"streamUncached,omitempty"`
 	// AddonSubtitles contains sealed references for sidecars offered with this file.
 	AddonSubtitles []AddonSubtitle `json:"addonSubtitles,omitempty"`
 	// IndexerSubtitles are the subtitle languages the indexer lists for the

@@ -153,7 +153,7 @@ const maxMoreCandidatePasses = 8
 // resume release when it was resolved for the same profile, else the
 // resolver's answer, moving to the next candidate when a release fails.
 func (m *Manager) openInitial(ctx context.Context, s *session, profile core.QualityProfile) (selected *generation, err error) {
-	ctx = releasehealth.WithPlayback(ctx)
+	ctx = core.WithOnDemandPlay(releasehealth.WithPlayback(ctx), s.addonPlay)
 	original := ""
 	if s.title != nil {
 		original = s.title.Language
@@ -514,6 +514,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				m.notePreferenceStale(ctx, s, res.Release.ID, "picked version was unavailable; resolver selected Auto")
 			}
 			if err != nil {
+				if errors.Is(err, core.ErrPreparing) {
+					return nil, err
+				}
 				if errors.Is(err, core.ErrMoreCandidates) && ctx.Err() == nil && morePasses < maxMoreCandidatePasses {
 					morePasses++
 					continuing = true
@@ -1000,8 +1003,14 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 			if !core.PlaybackAudioSearch(ctx).Admit() {
 				return nil, core.ErrNotAvailable
 			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			nzb, err := fetch(ctx, alt)
 			if err != nil {
+				if alt.OpensOnDemand() && (errors.Is(err, core.ErrPreparing) || errors.Is(err, context.Canceled)) {
+					return nil, err
+				}
 				if ctx.Err() != nil {
 					if errors.Is(ctx.Err(), context.DeadlineExceeded) && m.ctx.Err() == nil {
 						m.log.Warn("alternate nzb fetch failed", "session", s.id, "release", alt.Name, "err", err)
@@ -1925,7 +1934,15 @@ func (s *session) takeStallContinue(cur *generation) bool {
 // observed the same failing generation share one swap: the first does the
 // work and the others return the generation it installed.
 func (m *Manager) failoverWith(ctx context.Context, s *session, observed *generation, at time.Duration, fo failoverOpts) (result *generation, retErr error) {
-	ctx = releasehealth.WithPlayback(ctx)
+	ctx, cancel := context.WithCancel(releasehealth.WithPlayback(ctx))
+	defer cancel()
+	if s.stopCtx != nil {
+		stop := context.AfterFunc(s.stopCtx, cancel)
+		defer stop()
+		if s.stopCtx.Err() != nil {
+			return nil, s.stopCtx.Err()
+		}
+	}
 	if err := lock(ctx, s.failSem); err != nil {
 		return nil, err
 	}
@@ -1943,6 +1960,7 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 
 	s.mu.Lock()
 	cur, closed, failovers := s.cur, s.closed, s.failovers
+	ctx = core.WithOnDemandPlay(ctx, s.addonPlay)
 	// A release that is provably unreadable (corrupt or missing data) can
 	// never deliver this session, wherever its selection came from.
 	var sourceErr error
@@ -2053,6 +2071,9 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 	current := cur.res.Release
 	current.Size = cur.src.Size()
 	orderAlternates := func(alts []core.Release) []core.Release {
+		if core.SingleOnDemandAddon(alts) != "" {
+			return alts
+		}
 		if fo.down {
 			return orderLowerBitrateFirst(alts, current)
 		}

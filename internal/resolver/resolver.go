@@ -339,6 +339,7 @@ type Service struct {
 	quality              config.Quality
 	catalogLang          string // catalogue metadata language ("en-US"): the server's language
 	debridCachedOnly     bool
+	directSourceAccounts bool
 	pinUpkeep            bool // config.Availability.PinUpkeep (pin_upkeep.go)
 	videoTranscodingOff  bool
 	videoUnavailable     func() bool
@@ -556,6 +557,8 @@ func (s *Service) UpdateConfig(cfg config.Config) {
 	s.quality = cfg.Quality
 	s.catalogLang = cfg.Catalog.Language
 	s.debridCachedOnly = cfg.Debrid.CachedOnly
+	s.directSourceAccounts = slices.ContainsFunc(cfg.Debrid.Providers, func(p config.DebridProvider) bool { return p.Enabled }) ||
+		slices.ContainsFunc(cfg.Usenet.Providers, func(p config.UsenetProvider) bool { return p.Enabled })
 	s.pinUpkeep = cfg.Availability.PinUpkeep
 	s.videoTranscodingOff = cfg.Transcode.VideoTranscodingOff() || cfg.Transcode.VideoEncodeBlocked()
 	s.remoteMaxBitrateKbps = cfg.Transcode.RemoteMaxBitrateKbps
@@ -982,6 +985,9 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 		dec.profile.MinHeight = min(dec.profile.MinHeight, dec.profile.MaxHeight)
 	}
 	profile := dec.profile
+	if core.OnDemandPlayFrom(ctx) == nil && core.OnDemandStreamsAllowed(ctx) {
+		ctx = core.WithOnDemandPlay(ctx, &core.OnDemandPlay{})
+	}
 	req = s.withClientDeliveryBudget(req)
 	// Continuation payloads belong to one playback retry chain.
 	if previous, final := core.ValidationPass(ctx); previous != nil || final || core.PlaybackAudioSearch(ctx) != nil || preparedAutoSource(ctx) != nil {
@@ -1838,6 +1844,10 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	if len(primary) > 0 {
 		index, nzb, err := s.validateCandidates(ctx, primary, &trace, rcfg.HealthRace)
 		if err != nil {
+			if errors.Is(err, core.ErrPreparing) || errors.Is(err, context.Canceled) {
+				trace.Err = err.Error()
+				return nil, err
+			}
 			if ctx.Err() == nil && !errors.Is(err, errOnDemandForeground) && onlyUncachedOrDead(primary, &trace) {
 				primaryErr = err
 				primaryUncached = true
@@ -2619,6 +2629,14 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 	// Windows) instead of on the ranking.
 	now := s.now()
 	rc := s.rankContext(profile, t, rcfg, now)
+	s.cfgMu.RLock()
+	directAccounts := s.directSourceAccounts
+	s.cfgMu.RUnlock()
+	addon := core.SingleOnDemandAddon(results)
+	inferAddonOrder := addon != "" && !directAccounts
+	if inferAddonOrder {
+		rc.addonOrder = map[string]bool{addon: true}
+	}
 	original := titleOriginalLanguage(t)
 	preferOriginal := original != "" && releasepolicy.PrefersOriginalAudio(profile, req.User)
 	preferSubs := prefersViewerSubtitles(profile, req.User)
@@ -2971,7 +2989,12 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		markAutoDeliveryReasons(cands, t)
 	}
 	ordered := s.orderCandidates(cands, req.Title, trace)
-	if len(ordered) > 0 && core.IsAutoVersionSelector(req.Prefer) {
+	if inferAddonOrder {
+		sort.SliceStable(ordered, func(i, j int) bool {
+			return ordered[i].keys.addonOrder < ordered[j].keys.addonOrder
+		})
+	}
+	if !inferAddonOrder && len(ordered) > 0 && core.IsAutoVersionSelector(req.Prefer) {
 		mode := rcfg.PreferDirectVersions
 		if videoOff && menu {
 			// Menus keep video-ineligible candidates for display. Auto
@@ -3309,6 +3332,14 @@ func rejectIdentityMetadata(rel core.Release, t *core.Title, sreq core.SearchReq
 	}
 	// Title / obfuscation.
 	wantTitle := sreq.Title
+	addonEpisode, lookupConflict := releaseparse.CompareTitleIDs(core.IDs{IMDB: rel.StremioEpisodeIMDb}, sreq.IDs)
+	if isEpisode && lookupConflict {
+		return "add-on episode lookup identifier mismatch"
+	}
+	addonEpisode = addonEpisode && isEpisode && sreq.Season > 0
+	if addonEpisode && !sreq.Anime && releaseparse.SeriesTitleConflicts(rel.Info.Title, wantTitle, t.Countries, expectedTitlesFor(t, sreq)) {
+		return formatTitleMismatch(rel.Info.Title, expectedTitlesFor(t, sreq))
+	}
 	miniseriesPart := 0
 	if isEpisode && sreq.Season == 1 && len(rel.Info.Episodes) == 0 && !rel.Info.FullSeason {
 		if partTitle, partNum, ok := releaseparse.MiniseriesPart(rel.Name); ok {
@@ -3322,14 +3353,20 @@ func rejectIdentityMetadata(rel core.Release, t *core.Title, sreq core.SearchReq
 		}
 	}
 	canRecoverTitle := titleMismatchRecoverable(rel.Info.Title, t, sreq)
-	titleOK := (metadataMatch && canRecoverTitle) || miniseriesPart > 0 ||
-		releaseparse.TitleMatches(rel.Info, wantTitle) ||
-		(sreq.OriginalTitle != "" && releaseparse.TitleMatches(rel.Info, sreq.OriginalTitle)) ||
-		(!isEpisode && t.OriginalTitle != "" && releaseparse.TitleMatches(rel.Info, t.OriginalTitle)) ||
-		(isEpisode && t.ShowOriginalTitle != "" && releaseparse.TitleMatches(rel.Info, t.ShowOriginalTitle)) ||
-		(sreq.EnglishTitle != "" && releaseparse.TitleMatches(rel.Info, sreq.EnglishTitle)) ||
-		(!isEpisode && t.EnglishTitle != "" && releaseparse.TitleMatches(rel.Info, t.EnglishTitle)) ||
-		(isEpisode && t.ShowEnglishTitle != "" && releaseparse.TitleMatches(rel.Info, t.ShowEnglishTitle)) ||
+	matchesTitle := releaseparse.TitleMatches
+	if isEpisode {
+		matchesTitle = func(info core.ReleaseInfo, want string) bool {
+			return releaseparse.EpisodeSeriesMatches(info.Title, want)
+		}
+	}
+	titleOK := (addonEpisode && releaseparse.SeriesTitleUnknown(rel.Info.Title)) || (metadataMatch && canRecoverTitle) || miniseriesPart > 0 ||
+		matchesTitle(rel.Info, wantTitle) ||
+		(sreq.OriginalTitle != "" && matchesTitle(rel.Info, sreq.OriginalTitle)) ||
+		(!isEpisode && t.OriginalTitle != "" && matchesTitle(rel.Info, t.OriginalTitle)) ||
+		(isEpisode && t.ShowOriginalTitle != "" && matchesTitle(rel.Info, t.ShowOriginalTitle)) ||
+		(sreq.EnglishTitle != "" && matchesTitle(rel.Info, sreq.EnglishTitle)) ||
+		(!isEpisode && t.EnglishTitle != "" && matchesTitle(rel.Info, t.EnglishTitle)) ||
+		(isEpisode && t.ShowEnglishTitle != "" && matchesTitle(rel.Info, t.ShowEnglishTitle)) ||
 		matchesAlternativeTitle(rel.Info, sreq.AlternativeTitles) ||
 		(!isEpisode && matchesAlternativeTitle(rel.Info, t.AlternativeTitles)) ||
 		(isEpisode && matchesAlternativeTitle(rel.Info, t.ShowAlternativeTitles))
@@ -3366,7 +3403,7 @@ func rejectIdentityMetadata(rel core.Release, t *core.Title, sreq core.SearchReq
 			matchesAlternativeTitle(prefix, sreq.AlternativeTitles) ||
 			matchesAlternativeTitle(prefix, t.ShowAlternativeTitles)
 	}
-	if titleOK && !idMatch && regionTagConflicts(rel.Info.Title, wantTitle, t.Countries) {
+	if titleOK && !idMatch && releaseparse.SeriesRegionConflicts(rel.Info.Title, wantTitle, t.Countries) {
 		titleOK = false
 	}
 	if !titleOK && !(idMatch && canRecoverTitle) {
@@ -3385,7 +3422,7 @@ func rejectIdentityMetadata(rel core.Release, t *core.Title, sreq core.SearchReq
 			(sreq.ManualQuery != "" || !longRunningEpisodeYear(rel, t, sreq, releaseYear) && (acceptYear == nil || !acceptYear(releaseYear))) {
 			return "series year mismatch"
 		}
-		if sreq.Season != 0 && releaseYear == 0 && !idMatch && !metadataMatch && !localizedEpisodeTitle(rel.Info, t, catalogLang) && !episodeTitleMatchesRelease(rel, sreq.EpisodeTitle) && !releaseparse.EpisodeTitleEvidence(rel.Name, sreq.EpisodeTitle) {
+		if sreq.Season != 0 && releaseYear == 0 && !idMatch && !metadataMatch && !addonEpisode && !localizedEpisodeTitle(rel.Info, t, catalogLang) && !episodeTitleMatchesRelease(rel, sreq.EpisodeTitle) && !releaseparse.EpisodeTitleEvidence(rel.Name, sreq.EpisodeTitle) {
 			return "episode title mismatch"
 		}
 		if rel.Info.FullSeason {
@@ -3407,7 +3444,7 @@ func rejectIdentityMetadata(rel core.Release, t *core.Title, sreq core.SearchReq
 			if miniseriesPart != sreq.Episode {
 				return "season/episode mismatch"
 			}
-		} else if !(sreq.Season == 0 && len(rel.Info.Seasons) == 0 && len(rel.Info.Episodes) == 0 && len(rel.Info.AbsoluteEpisodes) == 0 && releaseparse.SpecialTitleEvidence(rel.Name, sreq.EpisodeTitle, specialShowTitles(sreq)...)) && !episodeMatchesRequest(rel.Info, sreq) {
+		} else if !(sreq.Season == 0 && len(rel.Info.Seasons) == 0 && len(rel.Info.Episodes) == 0 && len(rel.Info.AbsoluteEpisodes) == 0 && releaseparse.SpecialTitleEvidence(rel.Name, sreq.EpisodeTitle, specialShowTitles(sreq)...)) && !(addonEpisode && releaseparse.EpisodeNumberingUnknown(rel.Info)) && !episodeMatchesRequest(rel.Info, sreq) {
 			return "season/episode mismatch"
 		}
 	} else {
@@ -3751,42 +3788,6 @@ func effectiveMinSizeMBPerMin(profileMin float64, info core.ReleaseInfo) float64
 	default:
 		return profileMin
 	}
-}
-
-// regionTagConflicts reports whether a release's trailing regional tag
-// ("The.Office.UK") conflicts with the catalogue title's known origin countries.
-func regionTagConflicts(releaseTitle, wantTitle string, countries []string) bool {
-	relRegion := releaseparse.TrailingRegionTag(releaseTitle)
-	if relRegion == "" || releaseparse.TrailingRegionTag(wantTitle) == relRegion {
-		return false
-	}
-	if wantRegion := releaseparse.TrailingRegionTag(wantTitle); wantRegion != "" && wantRegion != relRegion {
-		return true
-	}
-	var known []string
-	for _, c := range countries {
-		switch strings.ToLower(strings.TrimSpace(c)) {
-		case "us", "usa", "united states", "united states of america":
-			known = append(known, "us")
-		case "gb", "uk", "united kingdom", "great britain":
-			known = append(known, "uk")
-		case "au", "aus", "australia":
-			known = append(known, "au")
-		case "ca", "can", "canada":
-			known = append(known, "ca")
-		case "nz", "new zealand":
-			known = append(known, "nz")
-		}
-	}
-	if len(known) == 0 {
-		return false
-	}
-	for _, k := range known {
-		if k == relRegion {
-			return false
-		}
-	}
-	return true
 }
 
 // releaseNumbers keeps canonical single-episode numbers when they fit. Packs

@@ -399,11 +399,12 @@ func (m *Manager) hasFlightLocked(id identity) bool {
 
 // flight is one in-progress Prepare shared by concurrent callers.
 type flight struct {
-	sources  *sourceLifetime
-	done     chan struct{}
-	cancel   context.CancelFunc
-	waiters  int
-	detached bool
+	sources   *sourceLifetime
+	addonPlay *core.OnDemandPlay
+	done      chan struct{}
+	cancel    context.CancelFunc
+	waiters   int
+	detached  bool
 	// playRequest: a play request (Prepare, or a bounded PrepareWithin
 	// wait) joined, so the flight outlives its callers for a grace
 	// (abandonFlightLocked). Surface plans and detail pages cancel at once.
@@ -1090,6 +1091,10 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 						// in openFailures and the resolver's bad-source store.
 						s.invalidateDirectRetryLocked()
 						s.resetTriedForNewPlayLocked()
+						if s.viewerState != "paused" || s.stoppedBySurface {
+							s.addonPlay.Cancel()
+							s.addonPlay = &core.OnDemandPlay{}
+						}
 						s.setViewerStateLocked("", now)
 						s.failovers, s.downFailovers, s.stallContinues = 0, 0, 0
 						if s.cur != nil {
@@ -1166,7 +1171,7 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		}
 		wctx, cancel := context.WithTimeout(parent, m.opts.PrepareTimeout)
 		wctx, play := core.WithExplicitPlayLatch(wctx)
-		f = &flight{sources: newSourceLifetime(user.ID, string(caps.Protocol), caps.ClientID), done: make(chan struct{}), cancel: cancel, play: play}
+		f = &flight{addonPlay: &core.OnDemandPlay{}, sources: newSourceLifetime(user.ID, string(caps.Protocol), caps.ClientID), done: make(chan struct{}), cancel: cancel, play: play}
 		m.flights[fk] = f
 		u := *user
 		go m.runFlight(wctx, f, fk, &u, caps)
@@ -1220,7 +1225,11 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		return m.snapshotForAdmission(ctx, f.sess, caps, prepareStarted, wait)
 	case <-ctx.Done():
 		m.mu.Lock()
-		if f.waiters--; f.waiters == 0 && !f.detached {
+		f.waiters--
+		if f.waiters == 0 {
+			f.addonPlay.Cancel()
+		}
+		if f.waiters == 0 && !f.detached {
 			f.noteCancellation(ctx.Err(), m.now())
 			if caps.BroadcastBitrateKbps > 0 {
 				m.cancelFlightLocked(fk, f)
@@ -1400,6 +1409,9 @@ func (m *Manager) prepare(ctx context.Context, id identity, user *core.User, cap
 	f.title = title
 	profile := m.selectProfile(caps, user, title.Key)
 	s := newSession(randomID(16), id, user, caps, title, profileKey(profile), m.now())
+	if f.addonPlay != nil {
+		s.addonPlay = f.addonPlay
+	}
 	s.timelineEnabled = !core.IsBackgroundAnalysis(ctx)
 	log = log.With("session", s.id)
 	if kind != nil {
@@ -1811,6 +1823,7 @@ func (m *Manager) setSurfacePrepared(id string, prepared bool) bool {
 	changed := s.preparedOnly != prepared
 	s.preparedOnly = prepared
 	if prepared {
+		s.addonPlay.Cancel()
 		s.stoppedBySurface = true
 	} else {
 		s.stoppedBySurface = false
@@ -1977,6 +1990,7 @@ func (m *Manager) detachSessionLocked(s *session) *generation {
 	}
 	s.mu.Lock()
 	s.closed = true
+	s.addonPlay.Cancel()
 	if s.stopCancel != nil {
 		s.stopCancel()
 	}
@@ -2126,6 +2140,13 @@ func (m *Manager) RequiresRemux(sessionID string) bool {
 func (m *Manager) Timeline(userID int64, key core.RatingKey, state string) {
 	now := m.now()
 	m.mu.Lock()
+	if state == "stopped" {
+		for k, f := range m.flights {
+			if k.id.userID == userID && k.id.key == key {
+				f.addonPlay.Cancel()
+			}
+		}
+	}
 	var list []*session
 	for _, s := range m.sessions {
 		if s.ident.userID == userID && s.ident.key == key {
@@ -2137,6 +2158,7 @@ func (m *Manager) Timeline(userID int64, key core.RatingKey, state string) {
 		if state == "stopped" {
 			s.mu.Lock()
 			s.stopAt = now.Add(m.opts.StoppedGrace)
+			s.addonPlay.Cancel()
 			s.setViewerStateLocked("stopped", now)
 			s.invalidateDirectRetryLocked()
 			s.mu.Unlock()

@@ -1,6 +1,8 @@
 package releaseparse
 
 import (
+	"slices"
+
 	"strings"
 	"unicode"
 
@@ -902,4 +904,95 @@ func AnimeSearchEpisode(req core.SearchRequest) int {
 		return req.Episode
 	}
 	return 0
+}
+
+// SeriesRegionConflicts reports whether a release's trailing regional tag
+// ("The.Office.UK") conflicts with the catalogue title's known origin countries.
+func SeriesRegionConflicts(releaseTitle, wantTitle string, countries []string) bool {
+	relRegion := TrailingRegionTag(releaseTitle)
+	if relRegion == "" || TrailingRegionTag(wantTitle) == relRegion {
+		return false
+	}
+	if wantRegion := TrailingRegionTag(wantTitle); wantRegion != "" && wantRegion != relRegion {
+		return true
+	}
+	var known []string
+	for _, c := range countries {
+		switch strings.ToLower(strings.TrimSpace(c)) {
+		case "us", "usa", "united states", "united states of america":
+			known = append(known, "us")
+		case "gb", "uk", "united kingdom", "great britain":
+			known = append(known, "uk")
+		case "au", "aus", "australia":
+			known = append(known, "au")
+		case "ca", "can", "canada":
+			known = append(known, "ca")
+		case "nz", "new zealand":
+			known = append(known, "nz")
+		}
+	}
+	if len(known) == 0 {
+		return false
+	}
+	for _, k := range known {
+		if k == relRegion {
+			return false
+		}
+	}
+	return true
+}
+
+// EpisodeSeriesMatches uses the ordinary title matcher and accepts an
+// initialism for a series' explicit subtitle (Law & Order: SVU).
+func EpisodeSeriesMatches(name, want string) bool {
+	return TitlesMatch(name, want) || subtitleInitialismMatches(name, want) || subtitleInitialismMatches(want, name)
+}
+
+func subtitleInitialismMatches(name, want string) bool {
+	stem, subtitle, ok := strings.Cut(want, ":")
+	if !ok {
+		return false
+	}
+	words := strings.Fields(NormalizeTitle(subtitle))
+	if len(words) < 3 {
+		return false
+	}
+	var initials strings.Builder
+	for _, word := range words {
+		if word[0] < 'a' || word[0] > 'z' {
+			return false
+		}
+		initials.WriteByte(word[0])
+	}
+	return TitlesMatch(name, stem+" "+initials.String())
+}
+
+// SeriesTitleUnknown reports that a parsed label cannot identify a series.
+func SeriesTitleUnknown(name string) bool {
+	if IsObfuscated(name) || TitleTooGeneric(name) {
+		return true
+	}
+	label := spacify(name)
+	return reSE.FindString(label) == label || reXEpisode.FindString(label) == label || reBareEpisode.FindString(label) == label
+}
+
+// SeriesTitleConflicts checks readable add-on titles against the catalogue
+// series and its aliases. Regional contradictions take precedence over aliases.
+func SeriesTitleConflicts(name, want string, countries, aliases []string) bool {
+	if want == "" || SeriesTitleUnknown(name) {
+		return false
+	}
+	if SeriesRegionConflicts(name, want, countries) {
+		return true
+	}
+	stripped, _ := StripTrailingLanguage(name)
+	match := func(title string) bool {
+		return EpisodeSeriesMatches(name, title) || (stripped != "" && EpisodeSeriesMatches(stripped, title))
+	}
+	return !match(want) && !slices.ContainsFunc(aliases, match)
+}
+
+// EpisodeNumberingUnknown reports that the label carries no episode coordinates.
+func EpisodeNumberingUnknown(info core.ReleaseInfo) bool {
+	return len(info.Seasons) == 0 && len(info.Episodes) == 0 && len(info.AbsoluteEpisodes) == 0 && info.AirDate == "" && !info.FullSeason
 }

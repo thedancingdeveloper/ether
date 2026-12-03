@@ -518,7 +518,7 @@ func (x *Indexer) playable(r core.Release) (core.Release, bool) {
 		if r.StreamURL == "" {
 			return r, false
 		}
-		if x.svc.Config().CachedOnly && len(r.DebridUncached) > 0 && len(r.DebridCached) == 0 {
+		if x.svc.Config().CachedOnly && r.AddonMarkedUncached() {
 			return r, false
 		}
 		return r, true
@@ -532,7 +532,7 @@ func (x *Indexer) playable(r core.Release) (core.Release, bool) {
 			return r, false
 		}
 		r.Protocol = core.ProtocolHTTP
-		return r, true
+		return r, !x.svc.Config().CachedOnly || !r.AddonMarkedUncached()
 	}
 	return r, true
 }

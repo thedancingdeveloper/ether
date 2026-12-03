@@ -60,7 +60,11 @@ func (s *Service) runValidation(workCtx context.Context, cand candidate, i int, 
 		return validation{index: i, err: errHealthBudget, budgetExhausted: true}
 	}
 	runMemberCtx := func(parent context.Context, m candidate, final bool) validation {
-		checkCtx, cancel := context.WithTimeout(parent, checkBudgetFor(parent, m.rel, final))
+		budget := checkBudgetFor(parent, m.rel, final)
+		if end, ok := parent.Deadline(); ok && m.rel.OpensOnDemand() && m.keys.addonOrder > 0 && playbackSearch(parent) {
+			budget = time.Until(end)
+		}
+		checkCtx, cancel := context.WithTimeout(parent, budget)
 		defer cancel()
 		var mv validation
 		if m.prepared != nil {
@@ -199,7 +203,7 @@ func (s *Service) runValidation(workCtx context.Context, cand candidate, i int, 
 		v = runMemberCtx(workCtx, cand, finalWave && len(cand.fallbacks) == 0)
 	}
 
-	if v.promoted == nil && (!v.healthy || v.err != nil) && len(cand.fallbacks) > 0 && workCtx.Err() == nil {
+	if v.promoted == nil && (!v.healthy || v.err != nil) && !errors.Is(v.err, core.ErrPreparing) && len(cand.fallbacks) > 0 && workCtx.Err() == nil {
 		if workCtx.Value(speculativeHealthKey{}) == nil && (v.err == nil || permanentFailure(v.err) || (!v.healthChecked && permanentGrabFailure(v.err))) {
 			s.recordFailedValidation(workCtx, cand.rel, v)
 		}
