@@ -1012,19 +1012,21 @@ func (im *Images) readDiskRaw(key string) ([]byte, time.Time, bool) {
 		return nil, time.Time{}, false
 	}
 	p := im.diskPath(key)
-	fi, err := os.Stat(p)
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, time.Time{}, false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
 	if err != nil || fi.Size() == 0 {
 		return nil, time.Time{}, false
 	}
-	mod := fi.ModTime()
-	data, err := os.ReadFile(p)
+	data, err := io.ReadAll(f)
 	if err != nil || len(data) == 0 {
 		return nil, time.Time{}, false
 	}
-	now := im.now()
-	_ = os.Chtimes(p, now, now) // recency across restarts
-	im.diskTouch(p)
-	return data, mod, true
+	im.diskTouch(p, fi)
+	return data, fi.ModTime(), true
 }
 
 func (im *Images) readDisk(key string) ([]byte, string, bool) {
@@ -1148,12 +1150,26 @@ func (im *Images) diskPutLocked(p string, size int64) {
 	im.diskUsed += size
 }
 
-func (im *Images) diskTouch(p string) {
+func (im *Images) diskTouch(p string, read os.FileInfo) {
+	now := im.now()
 	im.diskMu.Lock()
+	defer im.diskMu.Unlock()
+
+	// Read the current identity under the same lock used for replacement,
+	// removal and reconciliation. A read of an old inode cannot touch a
+	// replacement or restore accounting for an already removed file.
+	current, err := os.Stat(p)
+	if err != nil || !os.SameFile(read, current) {
+		return
+	}
+	_ = os.Chtimes(p, now, now) // recency across restarts
 	if e, ok := im.diskIdx[p]; ok {
 		im.diskLRU.MoveToFront(e.elem)
+		return
 	}
-	im.diskMu.Unlock()
+	// Startup may have scanned this file but not indexed it yet. Record this
+	// hit now so reconcile preserves its recency and counts its bytes once.
+	im.diskPutLocked(p, current.Size())
 }
 
 // removeDisk deletes a cached file and its accounting together.

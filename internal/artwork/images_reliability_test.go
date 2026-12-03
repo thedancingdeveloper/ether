@@ -563,3 +563,41 @@ func TestFailedUnlinkStaysAccountedAndEvictionContinues(t *testing.T) {
 		t.Fatalf("after failed invalidate accounted %d, want 80", got)
 	}
 }
+
+func TestReconcileKeepsAFileReadAfterScan(t *testing.T) {
+	dir := t.TempDir()
+	im := NewImages(ImagesOptions{Dir: dir, DiskBytes: 1000})
+	im.waitBackground()
+	im.writeDisk("read", bytes.Repeat([]byte{1}, 60))
+	im.writeDisk("other", bytes.Repeat([]byte{2}, 60))
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(im.diskPath("read"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	im.Close()
+
+	scanned, resume := make(chan struct{}), make(chan struct{})
+	reopened := NewImages(ImagesOptions{Dir: dir, DiskBytes: 100, scanHook: func() {
+		close(scanned)
+		<-resume
+	}})
+	defer reopened.Close()
+	var once sync.Once
+	defer once.Do(func() { close(resume) })
+	select {
+	case <-scanned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup scan did not finish")
+	}
+	if _, _, ok := reopened.readDiskRaw("read"); !ok {
+		t.Fatal("could not read the old file during reconciliation")
+	}
+	once.Do(func() { close(resume) })
+	reopened.waitBackground()
+	if _, err := os.Stat(reopened.diskPath("read")); err != nil {
+		t.Fatalf("recently read file was evicted: %v", err)
+	}
+	if got, want := diskAccounted(reopened), dirSize(dir); got != 60 || got != want {
+		t.Fatalf("accounted %d bytes, disk has %d, want 60", got, want)
+	}
+}
