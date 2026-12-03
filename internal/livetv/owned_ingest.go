@@ -226,6 +226,12 @@ func (in *hlsIngest) step(ctx context.Context) (progress bool, err error) {
 		in.prefetch(ctx, segs[from:min(len(segs), from+in.startSegs)])
 	}
 	defer func() { in.prefetched = nil }()
+	// A local muxer can list several opening cuts in one update. Publish
+	// those together before waking the tune so the player can fetch them
+	// immediately. No extra poll or network request is needed.
+	batchOpening := in.ownTarget && !in.tl.started()
+	var opening []*ownedSegment
+	defer func() { in.tl.ingestBatch(opening) }()
 	for i := from; i < len(segs); i++ {
 		s := segs[i]
 		if s.gap {
@@ -274,7 +280,16 @@ func (in *hlsIngest) step(ctx context.Context) (progress bool, err error) {
 			}
 			part.disc = part.disc || in.gapNext || disc
 			in.gapNext, disc = false, false
-			in.tl.ingest(part)
+			if batchOpening {
+				opening = append(opening, part)
+				if len(opening) == 3 {
+					in.tl.ingestBatch(opening)
+					opening = nil
+					batchOpening = false
+				}
+			} else {
+				in.tl.ingest(part)
+			}
 			in.media += part.dur
 			progress = true
 		}

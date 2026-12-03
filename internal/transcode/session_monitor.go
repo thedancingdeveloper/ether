@@ -243,6 +243,13 @@ func (s *Session) poll(r *run, playlist string, exited bool) {
 		if n < r.startSeg || (n <= r.maxDone && r.produced > 0) {
 			continue
 		}
+		if r.spec.LiveKeyframeOpening && n != r.next() {
+			// A large connect burst can advance the private rolling
+			// playlist before the collector sees all its entries. Retry
+			// with the normal open-ended muxer instead of publishing a hole.
+			s.failRunOutputLocked(r, fmt.Errorf("transcode: missed live segment %d before %d", r.next(), n))
+			break
+		}
 		if ready, err := s.initCodecConfigLocked(r, exited); err != nil {
 			s.failRunOutputLocked(r, err)
 			break

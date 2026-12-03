@@ -187,6 +187,7 @@ func (s *Service) newRelayProducer(ss *session, info core.MediaInfo, caps core.C
 	if keyframeRelayOpening(info, dec) {
 		tl.startMinMedia, tl.startMedia = 0, 0
 		tl.startSegs, tl.startAheadSegs = 1, 0
+		tl.startBurstSegments = 3
 	}
 	if browserRelayStartup(caps) {
 		tl.requireStartSegments = true
@@ -477,6 +478,15 @@ func (p *relayProducer) accept(seg *ownedSegment) bool {
 	}
 	if copyMode && seg.ext == "ts" && !p.damaged.Load() && damageCheckable(seg.format) && p.s != nil {
 		if damaged, detail := p.s.segmentDamaged(seg.data); damaged {
+			// A connection can join mid-GOP, ahead of the parameter sets.
+			// Give subsequent opening cuts a chance before escalating.
+			if p.ingest != nil && p.ingest.ownTarget && !opened && dropped < maxOpeningSkewDrops {
+				p.mu.Lock()
+				p.droppedSkewed++
+				p.mu.Unlock()
+				p.log.Warn("owned relay skipped a damaged opening segment", "detail", detail)
+				return false
+			}
 			// Copy hands damaged pictures straight to the player, which drops
 			// them (seconds of frozen picture). Keep this one off the
 			// playlist; the producer switches to a re-encode that conceals.

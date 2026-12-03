@@ -55,6 +55,7 @@ type ownedTimeline struct {
 	targetFloor          time.Duration
 	startSegs            int  // segments the first playlist waits for
 	requireStartSegments bool // browsers reject a live playlist with fewer segments
+	startBurstSegments   int  // include these when already available at first publication
 	// startMedia, when set, also starts the first playlist once that much
 	// media is in hand (a real-time producer's long first segment).
 	startMedia time.Duration
@@ -284,6 +285,13 @@ func (t *ownedTimeline) hasResource(name string) bool {
 // ingest queues a fetched segment. A producer sets disc for source
 // discontinuities, gaps and source changes; codec changes are detected here.
 func (t *ownedTimeline) ingest(seg *ownedSegment) {
+	t.ingestBatch([]*ownedSegment{seg})
+}
+
+func (t *ownedTimeline) ingestBatch(segments []*ownedSegment) {
+	if len(segments) == 0 {
+		return
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
@@ -293,7 +301,7 @@ func (t *ownedTimeline) ingest(seg *ownedSegment) {
 	if t.firstAt.IsZero() {
 		t.firstAt = now
 	}
-	t.pending = append(t.pending, seg)
+	t.pending = append(t.pending, segments...)
 	t.tickLocked(now)
 }
 
@@ -471,7 +479,7 @@ func (t *ownedTimeline) tickLocked(now time.Time) {
 		// The first playlist carries at least startSegs segments and enough
 		// media to cover minMedia; any further backlog stays pending as the
 		// reserve.
-		n := min(t.startSegs, len(t.pending))
+		n := min(max(t.startSegs, t.startBurstSegments), len(t.pending))
 		if ahead {
 			n = min(max(n, t.startAheadSegs), len(t.pending))
 		}
