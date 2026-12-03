@@ -31,4 +31,12 @@ func TestPluginTitlePresentationWire(t *testing.T) {
 	if string(encoded) != want {
 		t.Fatalf("presentation = %s, want %s", encoded, want)
 	}
+	thumb := object{"kind": "thumb"}
+	poster := object{"kind": "poster"}
+	if art := typeAheadPrimaryArtwork(title, []object{thumb, poster}); len(art) != 1 || art[0]["kind"] != "poster" {
+		t.Fatalf("typeahead should prefer the cover: %#v", art)
+	}
+	if art := typeAheadPrimaryArtwork(title, []object{thumb}); len(art) != 1 || art[0]["kind"] != "thumb" {
+		t.Fatalf("typeahead should fall back to the screenshot: %#v", art)
+	}
 }
