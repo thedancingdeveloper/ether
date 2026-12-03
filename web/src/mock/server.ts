@@ -2524,7 +2524,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
       mediaTypes:
         descriptor.id === "tmdbNetwork"
           ? ["show"]
-          : ["letterboxdList", "stevenlu"].includes(descriptor.id)
+          : ["tmdbCollection", "letterboxdList", "stevenlu"].includes(descriptor.id)
             ? ["movie"]
             : ["movie", "show"],
       enabled: true,

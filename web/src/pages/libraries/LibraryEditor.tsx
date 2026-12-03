@@ -32,7 +32,7 @@ export function LibrarySourceRow({
   title: string;
   description?: string;
 } & (
-  | { onClick: () => void; disabled?: boolean }
+  | { onClick: () => void; disabled?: boolean; current?: boolean }
   | {
       checkbox: Pick<
         ComponentProps<typeof Checkbox>,
@@ -43,9 +43,10 @@ export function LibrarySourceRow({
   const titleId = useId();
   const descriptionId = useId();
   const disabled = "checkbox" in control ? control.checkbox.disabled : control.disabled;
-  const className = `flex w-full items-center gap-3 rounded-xl border border-border p-4 text-left focus-visible:ring-2 focus-visible:ring-ring/50 has-focus-visible:ring-2 has-focus-visible:ring-ring/50 ${
+  const current = "onClick" in control && control.current;
+  const className = `flex w-full items-center gap-3 rounded-xl border p-4 text-left focus-visible:ring-2 focus-visible:ring-ring/50 has-focus-visible:ring-2 has-focus-visible:ring-ring/50 ${
     disabled ? "opacity-50" : "cursor-pointer hover:bg-surface-hover"
-  }`;
+  } ${current ? "border-primary bg-surface-hover" : "border-border"}`;
   const content = (
     <>
       <span className="grid size-5 shrink-0 place-items-center" aria-hidden>
@@ -68,7 +69,11 @@ export function LibrarySourceRow({
           aria-describedby={description ? descriptionId : undefined}
         />
       ) : null}
-      <ChevronRight size={16} className="shrink-0 text-fg-muted" aria-hidden />
+      {current ? (
+        <Check size={16} className="shrink-0 text-primary" aria-hidden />
+      ) : (
+        <ChevronRight size={16} className="shrink-0 text-fg-muted" aria-hidden />
+      )}
     </>
   );
 
@@ -82,6 +87,7 @@ export function LibrarySourceRow({
       aria-describedby={description ? descriptionId : undefined}
       onClick={control.onClick}
       disabled={disabled}
+      aria-current={current ? "true" : undefined}
     >
       {content}
     </button>
@@ -691,35 +697,14 @@ export function CollectionLibraryEditor({
             <span>{t("Collection")}</span>
             <div className="flex flex-col gap-1">
               {collections.map((c) => (
-                <div
+                <LibrarySourceRow
                   key={c.id}
-                  role="button"
-                  tabIndex={0}
+                  icon={<Layers size={18} />}
+                  title={c.name}
+                  description={tn(c.itemCount, "{count} title", "{count} titles")}
+                  current={c.id === collectionId}
                   onClick={() => chooseCollection(c)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      chooseCollection(c);
-                    }
-                  }}
-                  aria-current={c.id === collectionId ? "true" : undefined}
-                  className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-left transition-colors ${
-                    c.id === collectionId
-                      ? "border-primary bg-surface-hover"
-                      : "border-border hover:border-border-strong"
-                  }`}
-                >
-                  <Layers size={16} className="shrink-0 text-fg-muted" aria-hidden />
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium text-fg">{c.name}</span>
-                    <span className="block text-sm text-fg-muted">
-                      {tn(c.itemCount, "{count} title", "{count} titles")}
-                    </span>
-                  </span>
-                  {c.id === collectionId ? (
-                    <Check size={16} className="shrink-0 text-primary" aria-hidden />
-                  ) : null}
-                </div>
+                />
               ))}
             </div>
           </div>

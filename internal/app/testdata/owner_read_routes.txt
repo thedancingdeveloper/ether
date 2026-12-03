@@ -141,6 +141,7 @@ app/admin.go buildAdmin GET /api/status/catalog-jobs -> a.catalog.JobsStatus | r
 app/adoption.go adoptionHandlers mount "adoption/backups" | mount
 app/adoption.go adoptionHandlers mount "adoption/migration" | mount
 app/agent.go agentHandlers mount "agent" | mount
+app/arr_integrations.go arrIntegrationsHandler GET /{$} | read
 app/build_integrations.go buildIntegrations * / | shell
 app/build_integrations.go buildIntegrations * /.well-known/oauth-authorization-server | protocol
 app/build_integrations.go buildIntegrations * /.well-known/oauth-protected-resource | protocol
@@ -206,6 +207,7 @@ app/libraries_console.go handler GET /{id}/live/sessions/{session}/resource/{res
 app/libraries_console.go handler GET /{id}/live/thumb/{hash} | derived
 app/libraries_console.go handler GET /{id}/setup | read
 app/libraries_console.go handler GET /{id}/tabs | read
+app/libraries_console.go libraryHandlers mount "arr-integrations" | mount
 app/libraries_console.go libraryHandlers mount "libraries" | mount
 app/libraries_console.go libraryHandlers mount "plugins-setup" | mount
 app/libraries_console.go setupHandler GET /{$} | read

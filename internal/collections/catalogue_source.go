@@ -66,7 +66,7 @@ func LibrarySourceMediaTypes(kind string) []string {
 	switch kind {
 	case "tmdbNetwork":
 		return []string{"show"}
-	case "stevenlu", "letterboxdList":
+	case "tmdbCollection", "stevenlu", "letterboxdList":
 		return []string{"movie"}
 	default:
 		return []string{"movie", "show"}
