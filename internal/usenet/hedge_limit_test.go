@@ -291,6 +291,18 @@ func TestIsTemporaryHedgeCapacityRefusalClassification(t *testing.T) {
 			want:        false,
 		},
 		{
+			name:        "400 maintenance reply mentioning connections is an outage",
+			err:         &ProtocolError{Cmd: "greeting", Code: 400, Msg: "connections disabled for scheduled maintenance"},
+			established: 4,
+			want:        false,
+		},
+		{
+			name:        "502 maintenance reply mentioning connections is an outage",
+			err:         refusal("connections disabled for scheduled maintenance"),
+			established: 4,
+			want:        false,
+		},
+		{
 			name:        "cold 502 with zero established sockets is an outage",
 			err:         refusal("too many connections"),
 			established: 0,
@@ -315,5 +327,81 @@ func TestIsTemporaryHedgeCapacityRefusalClassification(t *testing.T) {
 				t.Fatalf("isTemporaryHedgeCapacityRefusal(%v, %d) = %v, want %v", tc.err, tc.established, got, tc.want)
 			}
 		})
+	}
+}
+
+// With a two-connection cap and one QUIT held open, a live request must reuse
+// the other socket as soon as it returns to the idle pool instead of waiting
+// for the close to finish.
+func TestCheckoutReusesIdleSocketWhileCloseHeld(t *testing.T) {
+	quitEntered := make(chan struct{}, 2)
+	releaseQuit := make(chan struct{})
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(releaseQuit)
+		}
+	}
+	s := nntptest.Start(t, nntptest.Options{MaxConns: 2})
+	// Registered after Start so it runs first (LIFO) and unblocks any held
+	// QUIT before the server waits for its handlers on close.
+	t.Cleanup(release)
+	s.SetFault(func(cmd, _ string) nntptest.Fault {
+		if cmd == "QUIT" {
+			select {
+			case quitEntered <- struct{}{}:
+			default:
+			}
+			<-releaseQuit
+		}
+		return nntptest.Fault{}
+	})
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 2)}, Options{
+		MinIdle: -1, KeepAlive: -1,
+		limits: limitTiming{teardownGrace: 50 * time.Millisecond},
+	})
+	if err := f.Warm(context.Background(), 2); err != nil {
+		t.Fatal(err)
+	}
+	p := poolFor(t, f, "p")
+
+	// Hold one socket in use, close the other (QUIT held open).
+	held, err := p.get(context.Background(), core.PriorityLive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.setShare(1)
+	select {
+	case <-quitEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("QUIT was not sent")
+	}
+	p.setShare(2)
+
+	// A live request waits behind the pending close; returning the held
+	// socket must wake it well before QUIT completes.
+	res := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		c, err := p.get(ctx, core.PriorityLive)
+		if err == nil {
+			p.put(c, core.PriorityLive)
+		}
+		res <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	p.put(held, core.PriorityLive)
+	select {
+	case err := <-res:
+		if err != nil {
+			t.Fatalf("get while QUIT held = %v, want success via idle socket", err)
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("request did not reuse the idle socket while QUIT was held")
+	}
+	if got := statsFor(f, "p").LimitRefusals; got != 0 {
+		t.Fatalf("LimitRefusals = %d, want 0", got)
 	}
 }

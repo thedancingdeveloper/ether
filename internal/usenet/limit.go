@@ -244,18 +244,24 @@ func isTemporaryHedgeCapacityRefusal(err error, established int) bool {
 	if established <= 0 || isIPLimitErr(err) || statedConnLimit(err) > 0 {
 		return false
 	}
-	if errors.Is(err, ErrConnectionLimit) {
-		return true
-	}
 	var pe *ProtocolError
-	if errors.As(err, &pe) {
-		msg := strings.ToLower(pe.Msg)
-		return strings.Contains(msg, "connection") ||
-			strings.Contains(msg, "session") ||
-			strings.Contains(msg, "limit") ||
-			strings.Contains(msg, "too many")
+	if !errors.As(err, &pe) {
+		return errors.Is(err, ErrConnectionLimit)
 	}
-	return false
+	msg := strings.ToLower(pe.Msg)
+	// Maintenance and other outage text may mention "connections"
+	// ("connections disabled for scheduled maintenance"); that is not a
+	// capacity refusal.
+	if strings.Contains(msg, "maintenance") || strings.Contains(msg, "disabled") ||
+		strings.Contains(msg, "unavailable") || strings.Contains(msg, "shutting down") {
+		return false
+	}
+	return strings.Contains(msg, "too many") ||
+		strings.Contains(msg, "limit") ||
+		strings.Contains(msg, "max connections") ||
+		strings.Contains(msg, "maximum number of connections") ||
+		strings.Contains(msg, "no free connection") ||
+		strings.Contains(msg, "connections in use")
 }
 
 // noteCloseLocked is noteClose with p.mu held.

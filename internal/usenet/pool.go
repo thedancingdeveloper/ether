@@ -304,7 +304,15 @@ func (p *pool) checkout(ctx context.Context) (*Conn, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	c, err = p.dialNew(ctx, probe)
+	c, err = p.dialConn(ctx, probe, false, true)
+	if errors.Is(err, errIdleAvailable) {
+		// An idle socket came back while we waited out a pending close: use
+		// it rather than dialing (or timing out behind the close).
+		if probe {
+			p.brk.releaseProbe()
+		}
+		return p.checkout(ctx)
+	}
 	if err != nil {
 		if probe {
 			p.brk.releaseProbe()
@@ -402,18 +410,22 @@ func (p *pool) takeIdle() (*Conn, error) {
 // the circuit breaker's half-open recovery dial, which the breaker already
 // paced.
 func (p *pool) dialNew(ctx context.Context, probe bool) (*Conn, error) {
-	return p.dialConn(ctx, probe, false)
+	return p.dialConn(ctx, probe, false, false)
 }
+
+// errIdleAvailable is returned to a checkout that was waiting for a pending
+// close to finish when an idle socket became available instead.
+var errIdleAvailable = errors.New("usenet: idle connection available")
 
 // dialHedge dials one fresh connection for an admitted hedge. It consumes one
 // hedgeReserved count atomically under p.mu, never dials past effectiveLocked
 // (including sockets still in teardown grace) or while dials are paused, and
 // never lowers the learned connection limit if the server refuses it.
 func (p *pool) dialHedge(ctx context.Context) (*Conn, error) {
-	return p.dialConn(ctx, false, true)
+	return p.dialConn(ctx, false, true, false)
 }
 
-func (p *pool) dialConn(ctx context.Context, probe, hedge bool) (*Conn, error) {
+func (p *pool) dialConn(ctx context.Context, probe, hedge, wakeIdle bool) (*Conn, error) {
 	// Only a pool whose last handshake failed waits here; cold dials start
 	// at once and in parallel. Speculative hedges never wait on a dial pause.
 	if !probe && !hedge {
@@ -446,14 +458,23 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge bool) (*Conn, error) {
 		// callers wake as soon as teardown completes instead of failing out of
 		// errAtLimit retries or over-dialing into a 502.
 		for !p.closed && p.live+p.limit.closing >= p.effectiveLocked() && p.limit.closing > 0 {
+			if wakeIdle && len(p.idle) > 0 {
+				p.mu.Unlock()
+				return nil, errIdleAvailable
+			}
 			ch := p.limit.closeWake
 			if ch == nil {
 				ch = make(chan struct{})
 				p.limit.closeWake = ch
 			}
+			var idleCh <-chan struct{}
+			if wakeIdle {
+				idleCh = p.idleWake
+			}
 			p.mu.Unlock()
 			select {
 			case <-ch:
+			case <-idleCh:
 			case <-ctx.Done():
 				return nil, ctxErr(ctx)
 			case <-p.stop:
