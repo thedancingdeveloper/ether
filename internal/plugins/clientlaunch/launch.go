@@ -3,6 +3,7 @@
 package clientlaunch
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -49,13 +50,25 @@ type StorageSpec struct {
 }
 
 type Plan struct {
-	Modules    map[string]string   `json:"modules"`
-	Controller *Controller         `json:"controller"`
-	PadDir     string              `json:"padDir"`
-	Descriptor json.RawMessage     `json:"descriptor"`
-	Script     string              `json:"script"`
-	Resources  map[string]BlobSpec `json:"resources"`
-	Storage    []StorageSpec       `json:"storage"`
+	Companion   *CompanionSpec      `json:"companion"`
+	MenuActions []MenuAction        `json:"menuActions"`
+	Modules     map[string]string   `json:"modules"`
+	Controller  *Controller         `json:"controller"`
+	PadDir      string              `json:"padDir"`
+	Descriptor  json.RawMessage     `json:"descriptor"`
+	Script      string              `json:"script"`
+	Resources   map[string]BlobSpec `json:"resources"`
+	Storage     []StorageSpec       `json:"storage"`
+}
+
+type launchResponse struct {
+	Version     int                  `json:"version"`
+	TitleID     string               `json:"titleId"`
+	ExpiresAt   time.Time            `json:"expiresAt"`
+	PlayerURL   string               `json:"playerUrl"`
+	Companion   *companionDescriptor `json:"companion,omitempty"`
+	MenuActions []MenuAction         `json:"menuActions,omitempty"`
+	Payload     json.RawMessage      `json:"payload"`
 }
 
 type Service struct {
@@ -87,12 +100,15 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-func (s *Service) Issue(viewer int64, item string, plan Plan, base, origin, parent string) (json.RawMessage, error) {
+func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, origin, parent string) (json.RawMessage, error) {
 	if !clientnet.ValidClientLaunchParent(parent) || origin == "" || !clientnet.ValidOrigin(origin) || plan.Script == "" || !validName(plan.Script) {
 		return nil, errors.New("invalid launch plan")
 	}
 	if plan.Controller != nil && (plan.Controller.Players < 1 || plan.Controller.Players > 8 || len(plan.Controller.Buttons) > 32 || !validName(plan.PadDir)) {
 		return nil, errors.New("invalid local controller declaration")
+	}
+	if err := plan.validateClientOptions(); err != nil {
+		return nil, err
 	}
 	if len(plan.Modules) > 16 {
 		return nil, errors.New("too many launch modules")
@@ -105,20 +121,34 @@ func (s *Service) Issue(viewer int64, item string, plan Plan, base, origin, pare
 	}
 	names := make(map[string]bool)
 	for _, spec := range plan.Storage {
-		if !validName(spec.Path) || strings.Contains(spec.Path, "/") || spec.Path == "player" ||
+		if !validName(spec.Path) || strings.Contains(spec.Path, "/") || spec.Path == "player" || spec.Path == "companion" ||
 			names[spec.Path] || spec.Slots < 0 || spec.Slots > 10 || spec.MaxBytes < 1 || spec.MaxBytes > 32<<20 {
 			return nil, errors.New("invalid launch storage")
 		}
 		names[spec.Path] = true
 	}
 	var descriptor map[string]any
-	if err := json.Unmarshal(plan.Descriptor, &descriptor); err != nil || descriptor == nil {
+	decoder := json.NewDecoder(bytes.NewReader(plan.Descriptor))
+	decoder.UseNumber()
+	if err := decoder.Decode(&descriptor); err != nil || descriptor == nil || decoder.Decode(new(any)) != io.EOF {
 		return nil, errors.New("invalid launch descriptor")
 	}
 	token := hex.EncodeToString(randomBytes())
 	expires := s.now().Add(lifetime).UTC()
 	descriptor["expiresAt"] = expires.Format(time.RFC3339)
-	resolved, err := json.Marshal(expand(descriptor, base+Prefix+token+"/"))
+	ticketURL := base + Prefix + token + "/"
+	resolved, err := json.Marshal(expand(descriptor, ticketURL))
+	if err != nil {
+		return nil, err
+	}
+	reply := launchResponse{
+		Version: 1, TitleID: titleID, ExpiresAt: expires, PlayerURL: ticketURL + "player/",
+		Payload: resolved, MenuActions: plan.MenuActions,
+	}
+	if plan.Companion != nil {
+		reply.Companion = plan.Companion.descriptor(ticketURL)
+	}
+	body, err := json.Marshal(reply)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +166,7 @@ func (s *Service) Issue(viewer int64, item string, plan Plan, base, origin, pare
 		return nil, errors.New("launch capacity exceeded")
 	}
 	s.tickets[token] = ticket{base, viewer, item, plan, resolved, expires, origin, parent}
-	return resolved, nil
+	return body, nil
 }
 
 func randomBytes() []byte {
@@ -182,11 +212,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox")
 	h.Add("Vary", "Origin")
-	if r.Header.Get("Origin") == "null" {
+	token, resource, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, Prefix), "/")
+	name, companion := strings.CutPrefix(resource, companionPrefix)
+	if !companion && r.Header.Get("Origin") == "null" {
 		h.Set("Access-Control-Allow-Origin", "null")
 		h.Set("Access-Control-Expose-Headers", "ETag, Content-Range, Accept-Ranges, Retry-After")
 	}
-	token, resource, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, Prefix), "/")
 	if !ok || len(token) != 48 {
 		http.NotFound(w, r)
 		return
@@ -196,6 +227,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	if !ok || !s.now().Before(grant.expiry) || s.Check(r.Context(), grant.viewer, grant.item) != nil {
 		http.NotFound(w, r)
+		return
+	}
+	if companion {
+		s.serveCompanion(w, r, grant, name)
 		return
 	}
 	if r.Method == http.MethodOptions && r.Header.Get("Origin") == "null" {

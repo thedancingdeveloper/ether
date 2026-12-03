@@ -115,7 +115,7 @@ func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewe
 	if json.Unmarshal(resp.Body, &reply) != nil {
 		return nil, 409, "runtime_unavailable", ""
 	}
-	desc, err := s.Issue(viewer.ID, ref.String(), reply.Launch, origin.BaseURL(""), origin.Scheme+"://"+origin.Host, parent)
+	desc, err := s.Issue(viewer.ID, ref.String(), titleID, reply.Launch, origin.BaseURL(""), origin.Scheme+"://"+origin.Host, parent)
 	if err != nil {
 		return nil, 409, "runtime_unavailable", ""
 	}
@@ -164,6 +164,13 @@ func (a *App) openLaunchResource(ctx context.Context, viewer int64, item string,
 	ref, _, libID, err := a.launchItem(ctx, viewer, item)
 	if err != nil {
 		return clientlaunch.Resource{}, err
+	}
+	if asset, ok := strings.CutPrefix(name, "companion/"); ok && plan.Companion != nil {
+		body, found := a.pluginsRT.mgr.PackageFile(ctx, ref.Plugin(), plan.Companion.Dir+"/"+asset)
+		if !found {
+			return clientlaunch.Resource{}, core.ErrNotFound
+		}
+		return clientlaunch.Resource{Reader: readSeekBuffer{bytes.NewReader(body)}}, nil
 	}
 	module, moduleAllowed := plan.Modules[strings.TrimPrefix(name, "player/")]
 	moduleAllowed = moduleAllowed && strings.HasPrefix(name, "player/")

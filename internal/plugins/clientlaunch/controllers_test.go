@@ -25,13 +25,18 @@ func TestControllerRelayScopesInputToAssignedSlot(t *testing.T) {
 	server := httptest.NewServer(s)
 	defer server.Close()
 	plan := Plan{Descriptor: json.RawMessage(`{"url":"{launch}/controllers/socket"}`), Script: "player.mjs",
-		PadDir: "assets/pad", Controller: &Controller{Players: 4, Buttons: []string{"A"}, Analog: true}}
-	raw, err := s.Issue(1, "title", plan, server.URL, server.URL, "")
+		PadDir: "assets/pad", Controller: &Controller{Players: 4, Buttons: []string{"A"}, Analog: true},
+		Companion: &CompanionSpec{FirstSlot: 2, LastSlot: 4, Dir: "assets/pad", Configuration: json.RawMessage(`{"buttons":["A"]}`)}}
+	raw, err := s.Issue(1, "item", "title", plan, server.URL, server.URL, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	var reply launchResponse
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		t.Fatal(err)
+	}
 	var desc struct{ URL string }
-	if err = json.Unmarshal(raw, &desc); err != nil {
+	if err = json.Unmarshal(reply.Payload, &desc); err != nil {
 		t.Fatal(err)
 	}
 	socket := func(target string, origin string) *websocket.Conn {
@@ -86,7 +91,7 @@ func TestControllerRelayScopesInputToAssignedSlot(t *testing.T) {
 		t.Fatal("pad did not serve at the canonical scope")
 	}
 	phone := socket(reserved.URL+"/socket", "null")
-	if event := read(phone, "joined"); event.Slot != 3 || event.Controller.Players != 4 {
+	if event := read(phone, "joined"); event.Slot != 3 || event.Controller != nil || string(event.Configuration) != `{"buttons":["A"]}` {
 		t.Fatal("incorrect phone assignment")
 	}
 	read(host, "joined")

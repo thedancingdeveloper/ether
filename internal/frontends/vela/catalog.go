@@ -107,6 +107,9 @@ func titleWireForRegions(t frontend.Title, regions []string) object {
 			out["showName"] = name
 		}
 	}
+	if t.KindLaunchable {
+		out["clientLaunch"] = object{"version": 1}
+	}
 	if t.KindLevel != "" {
 		out["level"] = t.KindLevel
 		if t.LibraryID > 0 {

@@ -33,23 +33,27 @@ func TestScopedPlayerAndStorage(t *testing.T) {
 		},
 	}
 	plan := Plan{
-		Descriptor: json.RawMessage(`{"titleId":"game","url":"{launch}/player/","untrusted":"</script><script>alert(1)</script>"}`),
+		Descriptor: json.RawMessage(`{"titleId":"sample-title","url":"{launch}/player/","untrusted":"</script><script>alert(1)</script>"}`),
 		Script:     "player.js",
 		Storage:    []StorageSpec{{Path: "sram", MaxBytes: 4}, {Path: "states", Slots: 2, MaxBytes: 8, Compatibility: "build-a"}},
 	}
 	issue := func(viewer int64, p Plan) string {
 		t.Helper()
-		body, err := s.Issue(viewer, "test-item", p, "https://ether.example/proxy", "https://ether.example", "https://vela.example")
+		body, err := s.Issue(viewer, "test-item", "sample-title", p, "https://ether.example/proxy", "https://ether.example", "https://vela.example")
 		if err != nil {
 			t.Fatal(err)
 		}
-		var descriptor map[string]string
-		if err = json.Unmarshal(body, &descriptor); err != nil {
+		var reply launchResponse
+		if err = json.Unmarshal(body, &reply); err != nil {
 			t.Fatal(err)
 		}
-		playerURL, err := url.Parse(descriptor["url"])
+		if reply.Version != 1 || reply.TitleID != "sample-title" || !reply.ExpiresAt.Equal(now.Add(lifetime)) ||
+			reply.Companion != nil || !strings.Contains(string(reply.Payload), reply.PlayerURL) {
+			t.Fatalf("wrong launch envelope: %s", body)
+		}
+		playerURL, err := url.Parse(reply.PlayerURL)
 		if err != nil || !strings.HasPrefix(playerURL.Path, "/proxy"+Prefix) {
-			t.Fatalf("player URL %q", descriptor["url"])
+			t.Fatalf("player URL %q", reply.PlayerURL)
 		}
 		return strings.TrimSuffix(strings.TrimPrefix(playerURL.Path, "/proxy"), "player/")
 	}

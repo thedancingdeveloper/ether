@@ -23,6 +23,14 @@ func TestPluginTitlePresentationWire(t *testing.T) {
 	if wire["level"] != "release" || wire["libraryId"] != "38" || wire["kind"] != "movie" || wire["showName"] != nil {
 		t.Fatalf("wrong plugin title linkage: %#v", wire)
 	}
+	if fact, ok := wire["clientLaunch"].(object); !ok || fact["version"] != 1 {
+		t.Fatalf("wrong launch fact: %#v", wire["clientLaunch"])
+	}
+	title.KindLaunchable = false
+	if _, ok := titleWire(title)["clientLaunch"]; ok {
+		t.Fatal("non-launchable title carries a launch fact")
+	}
+	title.KindLaunchable = true
 	encoded, err := json.Marshal(wire["presentation"])
 	if err != nil {
 		t.Fatal(err)

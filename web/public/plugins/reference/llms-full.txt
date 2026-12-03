@@ -2727,8 +2727,9 @@ and `episode`. Season zero represents specials.
 
 A hosted content plugin can declare `launchable: true` on a leaf instead of
 `playable: true`. The item participates in ordinary browse. Stream endpoints
-only accept the standard playable levels. Use `library.experience` and an
-explicit level role if a client needs to identify the runtime's UI.
+only accept the standard playable levels. Titles projected from a launchable
+level carry `clientLaunch: {version: 1}` in the Vela API. Clients use that fact
+to select the launch route.
 
 Vela starts a runtime through `POST /vela/v0/titles/{id}/launch`. After
 checking viewer access, Ether sends `POST /ether/v1/kinds/{kind}/resolve`
@@ -2741,7 +2742,7 @@ characters and limits the message to 512 Unicode characters. Other resolver
 failures use `runtime_unavailable`; preparation still uses `preparing`.
 
 A ready plugin returns `{launch: {descriptor, script,
-modules?, resources, storage?, controller?, padDir?}}`:
+modules?, resources, storage?, controller?, padDir?, companion?, menuActions?}}`:
 
 - `descriptor` is a JSON object for the client. Ether replaces string values
   beginning with `{launch}/` with ticket-scoped URLs and adds `expiresAt`.
@@ -2769,6 +2770,35 @@ modules?, resources, storage?, controller?, padDir?}}`:
   `pad.js`. The controller shape is `{players, buttons, analog, touchscreen}`.
   The runtime hosts the relay through its ticket and distributes separate,
   single-use phone pairing URLs.
+- `companion` declares `{firstSlot, lastSlot, dir, assets, configuration?}`
+  for a companion bundle that the embedder can serve locally. Slots are
+  inclusive and within 2–8. `dir` is the package directory containing
+  `index.html`. List up to 16 sibling `.js`, `.mjs`, `.css` or `.json`
+  files in `assets`. Each name must start with an ASCII letter or digit,
+  contain only ASCII letters, digits, dots, underscores and hyphens, and fit
+  within 64 characters. `configuration` is opaque JSON up to 8 KiB.
+- `menuActions` declares up to 16 actions with
+  `{id, label, successLabel?, parameter?}`. IDs are unique and match
+  `^[a-z][a-z0-9_]{0,63}$`. The plugin supplies localized plain-text labels
+  up to 480 UTF-8 bytes each. An optional `parameter` is
+  `{label, min, max, default}` with signed 32-bit integer values. The range
+  is inclusive, spans at most 1000 increments and contains the default.
+
+The launch endpoint returns `{version: 1, titleId, expiresAt, playerUrl,
+companion?, menuActions?, payload}`. The host supplies the version, canonical
+title ID, RFC 3339 expiry, and scoped player URL ending in `/player/`.
+The opaque `payload` is the resolved descriptor exposed to the player as
+`window.ETHER_LAUNCH`. Renew by calling the launch endpoint again and sending
+the new response's `payload` as the bridge `renew` command payload.
+
+An optional `companion` response supplies
+`{firstSlot, lastSlot, pageUrl, assets, configuration?}`. `pageUrl` ends
+in `/companion/index.html` under the same launch ticket as `playerUrl`.
+The embedder fetches that page and its listed relative asset names with
+credentials omitted. Companion asset requests are GET or HEAD, with CORS
+granted to the authorized parent origin. On the companion socket, the
+assigned viewer receives `{type: "joined", slot, configuration?}`. The
+same configuration is used when paired through Ether's relay.
 
 The player response uses a script-only CSP sandbox. Runtime requests use
 the ticket, with credential-free opaque-origin CORS. Ether rechecks
@@ -2794,10 +2824,18 @@ id?, payload?}`. Receivers accept only the message types for their direction.
   gesture and emits `ready` when startup completes.
 - Commands carry a string `id` for correlation. The player replies with
   `ack` or `error` and the same ID after processing the command. Commands
-  include `init` (optional `{muted}`), `pause`, `resume`, `captureState`
-  and `loadState` (`{slot}`), `renew` (the replacement descriptor), and
-  `quit`. A player with persistent state flushes it before acknowledging
-  pause or quit. It also emits a `quit` event when it closes.
+  include `init` (optional `{muted}`), `pause`, `resume`, `renew` (the
+  opaque replacement payload), and `quit`. A player with persistent state
+  flushes it before acknowledging pause or quit. It emits a `quit` event
+  when it closes.
+- To run a declared menu action, the embedder sends `invoke` with
+  `{actionId, value?}`, including the integer value for an action with a
+  parameter. The player checks the action and value and answers with
+  `ack` or `error`.
+- An error may include `confirmation: {label, token}` in its payload.
+  Display the label as plain text. On confirmation, retry the same command
+  and payload with `confirmationToken: token` and a fresh command ID.
+  The player binds the token to the pending operation and consumes it on use.
 - The embedder owns menu actions and application visibility. A menu can send
   `pause` while retaining pairings. When the app is hidden, the embedder
   stops its input sources and sends `pause` with `{background: true}`.
@@ -2811,7 +2849,7 @@ id?, payload?}`. Receivers accept only the message types for their direction.
   index from 0 through 16 and a boolean `down`,
   `{slot: 1, type: "axis", axis, value}` where `axis` is `lx`, `ly`, `rx`
   or `ry` and `value` is finite and between −1 and 1, or
-  `{slot: 1, type: "reset"}` to release held inputs. Slots 2–4 use the
+  `{slot: 1, type: "reset"}` to release held inputs. Companion slots use the
   declared controller layout. Send `joined` before input and `left` on
   disconnect. For `button` and `axis` events, send a strictly increasing
   integer `seq` within the join, and use the declared `button` label and

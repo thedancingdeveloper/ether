@@ -22,15 +22,16 @@ type Controller struct {
 }
 
 type controllerMessage struct {
-	Type       string      `json:"type"`
-	Slot       int         `json:"slot,omitempty"`
-	Seq        int64       `json:"seq,omitempty"`
-	Button     string      `json:"button,omitempty"`
-	Down       *bool       `json:"down,omitempty"`
-	Axis       string      `json:"axis,omitempty"`
-	Value      *float64    `json:"value,omitempty"`
-	URL        string      `json:"url,omitempty"`
-	Controller *Controller `json:"controller,omitempty"`
+	Configuration json.RawMessage `json:"configuration,omitempty"`
+	Type          string          `json:"type"`
+	Slot          int             `json:"slot,omitempty"`
+	Seq           int64           `json:"seq,omitempty"`
+	Button        string          `json:"button,omitempty"`
+	Down          *bool           `json:"down,omitempty"`
+	Axis          string          `json:"axis,omitempty"`
+	Value         *float64        `json:"value,omitempty"`
+	URL           string          `json:"url,omitempty"`
+	Controller    *Controller     `json:"controller,omitempty"`
 }
 
 type controllerSession struct {
@@ -261,7 +262,12 @@ func (s *Service) controllerPhone(w http.ResponseWriter, r *http.Request, p *pai
 	}()
 	_ = socket.SetWriteDeadline(time.Now().Add(3 * time.Second))
 	controller := p.session.grant.plan.Controller
-	if socket.WriteJSON(controllerMessage{Type: "joined", Slot: p.slot, Controller: controller}) != nil {
+	joined := controllerMessage{Type: "joined", Slot: p.slot, Controller: controller}
+	if companion := p.session.grant.plan.Companion; companion != nil {
+		joined.Controller = nil
+		joined.Configuration = companion.Configuration
+	}
+	if socket.WriteJSON(joined) != nil {
 		return
 	}
 	_ = socket.SetReadDeadline(p.session.grant.expiry)
