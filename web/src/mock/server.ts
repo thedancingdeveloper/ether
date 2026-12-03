@@ -8121,6 +8121,35 @@ export function createFakeServer(opts: FakeOptions = {}) {
       return json({ done: true, token: "mock-owner-token" });
     if (method === "POST" && seg[0] === "plex" && seg[1] === "pin" && seg.length === 3)
       return json({ done: true });
+    if (seg[0] === "maintenance") {
+      if (method === "POST") {
+        return json({ queued: true });
+      }
+      const day = 24 * 60 * 60 * 1000;
+      const next = new Date();
+      next.setHours(3, 0, 0, 0);
+      if (+next <= Date.now()) next.setDate(next.getDate() + 1);
+      return json({
+        canRun: true,
+        tasks: [
+          "retention",
+          "database",
+          "media-cache",
+          "collections",
+          "catalogue",
+          "backup",
+          "vault",
+          "ratings",
+          "recommendations",
+          "plugin-updates",
+        ].map((id) => ({
+          id,
+          running: false,
+          lastRun: new Date(+next - day + 60000).toISOString(),
+          nextRun: next.toISOString(),
+        })),
+      });
+    }
     if (seg.join("/") === "status/database/compact") {
       return json({
         value: {

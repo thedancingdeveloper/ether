@@ -240,6 +240,8 @@ func (a *App) buildAdmin() http.Handler {
 		},
 		DatabaseCheck:         a.checkDatabase,
 		DatabaseCompactStatus: a.compactionStatus,
+		MaintenanceStatus:     a.maintenanceStatus,
+		RunMaintenance:        a.requestMaintenance,
 		DatabaseCompact:       a.startCompaction,
 		ExtraStatus: map[string]admin.StatusFunc{
 			"catalog-jobs":  a.catalog.JobsStatus,

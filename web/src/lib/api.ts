@@ -592,6 +592,13 @@ export const api = {
   supportArchive: (id: string) =>
     apiBlob(`${API_BASE}/support/captures/${encodeURIComponent(id)}/archive`),
 
+  maintenanceStatus: (signal?: AbortSignal) =>
+    apiFetch<{ canRun: boolean; tasks: MaintenanceTask[] }>("/maintenance", { signal }),
+  runMaintenance: (task: string, confirmed: boolean) =>
+    post<{ confirmationRequired?: boolean }>(`/maintenance/${encodeURIComponent(task)}`, {
+      confirmed,
+    }),
+
   // ---- Updates -----------------------------------------------------------------
   checkUpdates: () => post<UpdateStatus>("/updates/check", {}),
   updateStatus: () => apiFetch<UpdateStatus>("/updates/"),
@@ -888,4 +895,12 @@ export function errorMessage(err: unknown): string {
   }
   if (err instanceof Error) return err.message;
   return String(err);
+}
+
+export interface MaintenanceTask {
+  id: string;
+  lastRun?: string;
+  nextRun?: string;
+  running: boolean;
+  failure?: string;
 }

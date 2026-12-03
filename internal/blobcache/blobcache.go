@@ -372,9 +372,14 @@ func (c *Cache) Namespace(libraryKey string, quota Quota) *Namespace {
 
 // SweepAll sweeps every namespace and enforces the shared cap and disk floor.
 func (c *Cache) SweepAll() {
-	unlock, err := c.guard(context.Background())
+	_ = c.SweepAllContext(context.Background())
+}
+
+// SweepAllContext checks cancellation between namespaces.
+func (c *Cache) SweepAllContext(ctx context.Context) error {
+	unlock, err := c.guard(ctx)
 	if err != nil {
-		return
+		return err
 	}
 	defer unlock()
 	c.mu.Lock()
@@ -384,11 +389,18 @@ func (c *Cache) SweepAll() {
 	}
 	c.mu.Unlock()
 	for _, ns := range nss {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		ns.sweep(0, "")
 	}
 	c.evictMu.Lock()
 	defer c.evictMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.enforceGlobalLimitLocked(0, nil, "")
+	return ctx.Err()
 }
 
 // TotalStats returns aggregate bytes and blob count across all namespaces.

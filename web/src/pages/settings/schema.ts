@@ -792,6 +792,31 @@ export const SUBSOURCE: FieldGroup[] = localized(() => [
   },
 ]);
 
+export const MAINTENANCE_WINDOW: FieldGroup[] = localized(() => [
+  {
+    title: t("Maintenance window"),
+    description: t(
+      "Ether schedules routine upkeep and automatic updates during these hours. Times use the server’s local clock.",
+    ),
+    fields: [
+      {
+        key: "maintenanceStart",
+        label: t("Maintenance window starts"),
+        kind: "text",
+        placeholder: "03:00",
+        help: t("24-hour local time."),
+      },
+      {
+        key: "maintenanceEnd",
+        label: t("Maintenance window ends"),
+        kind: "text",
+        placeholder: "06:00",
+        help: t("May wrap past midnight."),
+      },
+    ],
+  },
+]);
+
 export const UPDATES: FieldGroup[] = localized(() => [
   {
     title: t("Release channel"),
@@ -819,20 +844,6 @@ export const UPDATES: FieldGroup[] = localized(() => [
       },
     ],
     more: [
-      {
-        key: "maintenanceStart",
-        label: t("Maintenance window starts"),
-        kind: "text",
-        placeholder: "03:00",
-        help: t("24-hour local time."),
-      },
-      {
-        key: "maintenanceEnd",
-        label: t("Maintenance window ends"),
-        kind: "text",
-        placeholder: "06:00",
-        help: t("May wrap past midnight."),
-      },
       {
         key: "feedUrl",
         label: t("Update feed"),

@@ -331,6 +331,7 @@ function resolveBuiltinSubparts(
       return [];
     }
     case "maintenance": {
+      if (tab === "schedule") return [t("Schedule")];
       if (tab === "updates") return [t("Updates")];
       if (tab === "health") return [t("Health")];
       if (tab === "logs") return [t("Logs")];

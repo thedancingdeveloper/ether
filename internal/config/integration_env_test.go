@@ -86,3 +86,30 @@ func TestIntegrationEnvironmentLocksKeepConsoleSettings(t *testing.T) {
 		t.Fatal("environment-only frontend entry was persisted")
 	}
 }
+
+func TestMaintenanceEnvironmentLocks(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ETHER_MAINTENANCE_START", "23:00")
+	t.Setenv("ETHER_MAINTENANCE_END", "02:00")
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := s.Get().Updates
+	if cfg.MaintenanceStart != "23:00" || cfg.MaintenanceEnd != "02:00" {
+		t.Fatalf("wrong effective window: %+v", cfg)
+	}
+	if s.EnvironmentLock("updates.maintenanceStart") != "ETHER_MAINTENANCE_START" {
+		t.Fatal("missing lock source")
+	}
+	if err := s.Update(func(c *Config) error {
+		c.Updates.MaintenanceStart = "03:00"
+		return nil
+	}); err == nil {
+		t.Fatal("changed a locked time")
+	}
+	t.Setenv("ETHER_MAINTENANCE_START", "26:00")
+	if _, err := Open(dir); err == nil {
+		t.Fatal("accepted an invalid clock time")
+	}
+}

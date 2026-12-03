@@ -382,7 +382,7 @@ func (e *Engine) scheduler(ctx context.Context) {
 	lastPurge := time.Time{}
 	tick := func() {
 		e.refreshActive(ctx)
-		if e.now().Round(0).Sub(lastPurge.Round(0)) > 24*time.Hour {
+		if !e.opts.ScheduleMaintenanceExternally && e.now().Round(0).Sub(lastPurge.Round(0)) > 24*time.Hour {
 			lastPurge = e.now()
 			if n, err := e.store.purge(ctx, e.now(), e.opts.Retention); err != nil {
 				e.log.Warn("personalize: retention failed", "err", err)

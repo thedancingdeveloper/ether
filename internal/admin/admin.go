@@ -277,6 +277,8 @@ type Deps struct {
 	// DatabaseCompactStatus reports what compacting the database would take
 	// and any compaction running; DatabaseCompact starts one. Both optional.
 	DatabaseCompactStatus StatusFuncE
+	MaintenanceStatus     StatusFuncE
+	RunMaintenance        func(context.Context, string, bool) (any, error)
 	DatabaseCompact       StatusFuncE
 
 	// ResolverTraces backs GET /ether/api/traces.
@@ -650,6 +652,8 @@ func (h *Handler) routes() *route.Mux {
 	api("GET /api/status", h.handleWidget)
 	api("GET /api/status/{name}", h.handleStatus)
 	api("POST /api/status/database/check", h.handleDatabaseCheck)
+	api("GET /api/maintenance", h.handleMaintenance)
+	api("POST /api/maintenance/{task}", h.handleMaintenance)
 	api("GET /api/status/database/compact", h.handleDatabaseCompact)
 	api("POST /api/status/database/compact", h.handleDatabaseCompact)
 	api("GET /api/traces", h.handleTraces)

@@ -13,6 +13,7 @@ import { useAsync } from "../../lib/hooks";
 import { ServerAddressPanel, type HubFrontendInfo } from "../apps/ConnectionHub";
 import type { UpdateStatus } from "../../lib/types";
 import Logs from "../Logs";
+import { MaintenanceSchedule } from "./MaintenanceSchedule";
 import { BackupsAndImport } from "./Backups";
 import { ClusterOverview, useClustered } from "./Cluster";
 import { ConsolePortSection } from "./ConsolePortDrawer";
@@ -135,6 +136,7 @@ const BACKUP_TABS = localized(
 const MAINTENANCE_TABS = localized(
   () =>
     [
+      { key: "schedule", label: t("Schedule") },
       { key: "backups", label: t("Backups & import") },
       { key: "updates", label: t("Updates") },
       { key: "health", label: t("Health") },
@@ -204,6 +206,7 @@ export function MaintenancePage() {
       tabs={tabs}
       active={tab}
     >
+      {tab === "schedule" ? <MaintenanceSchedule /> : null}
       {tab === "backups" ? <BackupsSettings /> : null}
       {tab === "updates" ? <UpdatesTab /> : null}
       {tab === "health" ? (

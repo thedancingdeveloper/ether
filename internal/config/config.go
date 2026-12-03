@@ -1197,9 +1197,9 @@ type Updates struct {
 	// the key keep updates manual).
 	AutoUpdate bool   `json:"autoUpdate"`
 	FeedURL    string `json:"feedUrl"`
-	// MaintenanceStart/End bound the local-time window ("HH:MM") in which
-	// a downloaded update may be installed automatically. The window may
-	// wrap midnight; equal values mean "any time".
+	// MaintenanceStart/End bound scheduled maintenance and automatic
+	// update installs in local time ("HH:MM"). The window may wrap
+	// midnight; equal values mean "any time".
 	MaintenanceStart string `json:"maintenanceStart"`
 	MaintenanceEnd   string `json:"maintenanceEnd"`
 	// MaxDrain bounds how long a clustered node about to install an update

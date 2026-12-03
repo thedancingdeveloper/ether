@@ -89,15 +89,16 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 		ffmpeg, ffprobe = a.transcoder.FFmpegPath(), a.transcoder.FFprobePath()
 	}
 	mgr, err := plugins.New(plugins.Deps{
-		OperatorPolicy:    a.cfg.OperatorPolicy(),
-		FFmpeg:            ffmpeg,
-		FFprobe:           ffprobe,
-		DurableStorage:    durableStorage,
-		EventBus:          a.EventBus(),
-		IsIndexerHost:     a.isConfiguredIndexerHost,
-		EventRegistry:     a.EventRegistry(),
-		FlowActions:       a.FlowsActions(),
-		ReadRuntimeConfig: func() config.Plugins { return a.cfg.Read().Plugins },
+		ScheduleManifestRefreshExternally: true,
+		OperatorPolicy:                    a.cfg.OperatorPolicy(),
+		FFmpeg:                            ffmpeg,
+		FFprobe:                           ffprobe,
+		DurableStorage:                    durableStorage,
+		EventBus:                          a.EventBus(),
+		IsIndexerHost:                     a.isConfiguredIndexerHost,
+		EventRegistry:                     a.EventRegistry(),
+		FlowActions:                       a.FlowsActions(),
+		ReadRuntimeConfig:                 func() config.Plugins { return a.cfg.Read().Plugins },
 		SaveRuntimeConfig: func(id string, limits config.PluginRuntimeLimits) error {
 			return a.cfg.Update(func(c *config.Config) error {
 				if id == "" {
@@ -716,7 +717,7 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 
 	go mgr.Run(runCtx)
 	if a.cfg.OperatorPolicy().Allows(operatorpolicy.Marketplace) {
-		go cat.Run(runCtx, catalogue.DefaultRefreshInterval)
+		go cat.RunRevocations(runCtx, catalogue.DefaultRefreshInterval)
 	}
 	a.closers = append(a.closers, func() {
 		cancelRun()

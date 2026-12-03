@@ -25,6 +25,7 @@ admin/admin.go routes GET /api/llm/providers | read
 admin/admin.go routes GET /api/logs | read
 admin/admin.go routes GET /api/logs/download | read
 admin/admin.go routes GET /api/logs/stream | read
+admin/admin.go routes GET /api/maintenance | read
 admin/admin.go routes GET /api/me | read
 admin/admin.go routes GET /api/me/apps | read
 admin/admin.go routes GET /api/me/devices | read

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -574,6 +575,26 @@ func (m *Manager) Run(ctx context.Context) {
 // manifest is re-read.
 const stremioManifestRefresh = time.Hour
 
+// RefreshManifests rereads enabled Stremio add-ons whose endpoints may
+// change without a version bump. The host runs it during maintenance.
+func (m *Manager) RefreshManifests(ctx context.Context) error {
+	recs, err := m.store.list(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, r := range recs {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if r.Enabled && r.Manifest.IsStremioOnly() && r.SourceKind == "url" {
+			_, _, err := m.CheckUpdate(ctx, r.ID)
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
 func (m *Manager) runOnce(ctx context.Context, lastHealth map[string]time.Time) {
 	recs, err := m.store.list(ctx)
 	if err != nil {
@@ -593,7 +614,7 @@ func (m *Manager) runOnce(ctx context.Context, lastHealth map[string]time.Time) 
 	cancelRetries()
 	m.refreshOnAir(ctx, recs, now)
 	for _, r := range recs {
-		if r.Enabled && r.Manifest.IsStremioOnly() && r.SourceKind == "url" && m.isLeader() {
+		if !m.deps.ScheduleManifestRefreshExternally && r.Enabled && r.Manifest.IsStremioOnly() && r.SourceKind == "url" && m.isLeader() {
 			// Stremio add-ons change catalogs and resources without a
 			// version bump; re-read the manifest hourly (cluster leader).
 			key := "stremio-manifest|" + r.ID

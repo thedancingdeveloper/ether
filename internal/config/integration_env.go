@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
 )
@@ -62,6 +63,21 @@ func integrationEnvironmentLocks() (map[string]settingLock, error) {
 			return nil, fmt.Errorf("%s: want a port between 1 and 65535", variable)
 		}
 		if err := add(path, variable, port); err != nil {
+			return nil, err
+		}
+	}
+	for path, variable := range map[string]string{
+		"updates.maintenanceStart": "ETHER_MAINTENANCE_START",
+		"updates.maintenanceEnd":   "ETHER_MAINTENANCE_END",
+	} {
+		value := strings.TrimSpace(os.Getenv(variable))
+		if value == "" {
+			continue
+		}
+		if _, err := time.Parse("15:04", value); err != nil || len(value) != 5 {
+			return nil, fmt.Errorf("%s: expected HH:MM", variable)
+		}
+		if err := add(path, variable, value); err != nil {
 			return nil, err
 		}
 	}

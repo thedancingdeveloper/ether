@@ -317,6 +317,7 @@ export function settingsIndex(): SettingHit[] {
       ["report-viewer", t("Report viewer")],
     ]),
     // Maintenance
+    ...groupHits(S.MAINTENANCE_WINDOW, "/maintenance/schedule", t("Schedule")),
     ...groupHits(S.UPDATES, "/maintenance/updates", t("Updates")),
     ...rows("/maintenance/health", t("Health"), [
       ["send-uptime-heartbeat", t("Send uptime heartbeat")],

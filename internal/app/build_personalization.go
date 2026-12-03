@@ -160,7 +160,8 @@ func (a *App) buildPersonalization(ctx context.Context, cfg config.Config) error
 	}
 	a.built = make(chan struct{})
 	personalizeOptions := personalize.Options{
-		Ready: a.built,
+		ScheduleMaintenanceExternally: true,
+		Ready:                         a.built,
 		PersonalWatchlist: func(ctx context.Context, u *core.User) ([]core.Title, error) {
 			if a.watchlist == nil {
 				return nil, nil

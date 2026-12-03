@@ -1018,6 +1018,37 @@ func DiskFree(path string) (int64, error) { _, free, err := datafs.Usage(path); 
 // DiskUsage reports the size and free bytes of the volume holding path.
 func DiskUsage(path string) (total, free int64, err error) { return datafs.Usage(path) }
 
+func (h *Handler) handleMaintenance(w http.ResponseWriter, r *http.Request) {
+	access, _ := RequestAccess(r.Context())
+	if !access.Owner {
+		writeError(w, http.StatusForbidden, "owner_required", "sign in as the owner to manage maintenance")
+		return
+	}
+	if h.deps.MaintenanceStatus == nil || h.deps.RunMaintenance == nil {
+		writeError(w, http.StatusNotImplemented, "not_implemented", "maintenance is unavailable")
+		return
+	}
+	var value any
+	var err error
+	if r.Method == http.MethodPost {
+		var input struct {
+			Confirmed bool `json:"confirmed"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid maintenance request")
+			return
+		}
+		value, err = h.deps.RunMaintenance(r.Context(), r.PathValue("task"), input.Confirmed)
+	} else {
+		value, err = h.deps.MaintenanceStatus(r.Context())
+	}
+	if err != nil {
+		writeError(w, http.StatusConflict, "maintenance_unavailable", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, value)
+}
+
 // handleDatabaseCompact reports (GET) or starts (POST) the owner's one-time
 // database compaction. POST returns at once; the compaction runs in the
 // background and GET reports it.

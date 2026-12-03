@@ -461,6 +461,11 @@ const PAGES = localized<PageDef[]>(() => [
     keywords: searchTerms(msg("server maintenance")),
   },
   {
+    href: "/maintenance/schedule",
+    title: t("Schedule"),
+    sections: [],
+  },
+  {
     href: "/maintenance/backups",
     title: t("Backups & import"),
     sections: [

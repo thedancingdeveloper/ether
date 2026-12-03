@@ -148,6 +148,8 @@ type Options struct {
 	// Busy reports whether anyone is streaming right now (nil = never).
 	// Background work that can wait, like retraining the ranker, waits.
 	Busy func() bool
+	// ScheduleMaintenanceExternally leaves retention and training to the host.
+	ScheduleMaintenanceExternally bool
 	// IntentEnabled reports whether live session intent (#32) is on
 	// (nil = on); consulted per signal so owner edits apply live.
 	IntentEnabled func() bool

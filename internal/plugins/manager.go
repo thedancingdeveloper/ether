@@ -100,19 +100,20 @@ type Backends struct {
 
 // Deps are the plugin host's explicit dependencies.
 type Deps struct {
-	OperatorPolicy    operatorpolicy.Policy
-	FFmpeg, FFprobe   string
-	DurableStorage    *blobcache.DurableStore
-	Busy              func() bool
-	ReadRuntimeConfig func() config.Plugins
-	SaveRuntimeConfig func(string, config.PluginRuntimeLimits) error
-	ImportStylePack   func(context.Context, string, map[string][]byte) error
-	OnAirContent      *onair.PluginContentCache
-	DB                *sql.DB
-	Sealer            config.FieldSealer
-	Registry          *extend.Registry
-	Tools             *tools.Catalogue
-	Notifications     *notify.Service
+	ScheduleManifestRefreshExternally bool
+	OperatorPolicy                    operatorpolicy.Policy
+	FFmpeg, FFprobe                   string
+	DurableStorage                    *blobcache.DurableStore
+	Busy                              func() bool
+	ReadRuntimeConfig                 func() config.Plugins
+	SaveRuntimeConfig                 func(string, config.PluginRuntimeLimits) error
+	ImportStylePack                   func(context.Context, string, map[string][]byte) error
+	OnAirContent                      *onair.PluginContentCache
+	DB                                *sql.DB
+	Sealer                            config.FieldSealer
+	Registry                          *extend.Registry
+	Tools                             *tools.Catalogue
+	Notifications                     *notify.Service
 	// EventBus, EventRegistry, and FlowActions wire structured plugin lifecycle
 	// events and Flows integration (F6): plugins publish schema-validated events
 	// to EventBus, register event schemas in EventRegistry, and contribute Flow

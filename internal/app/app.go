@@ -363,6 +363,9 @@ type App struct {
 	// integrity is the database's last integrity check (SQLite).
 	integrity         atomic.Pointer[store.Integrity]
 	integrityChecking atomic.Bool
+	maintenance       maintenanceControl
+	vaultCompact      func(context.Context) error
+
 	// compaction is the owner's "Compact database" action (dbcompact.go).
 	compaction databaseCompaction
 	// restart is an owner-requested restart (restart.go).
@@ -1011,10 +1014,9 @@ func (a *App) Run(ctx context.Context) error {
 	// Every node that serves search keeps its own long-tail index.
 	background.start(func() { a.catalog.RunTail(ctx) })
 	if parityRunCatalogueWorkers() {
-		background.start(func() { a.cluster.RunAsLeader(ctx, "catalogue sync", a.catalog.Run) })
+		background.start(func() { a.cluster.RunAsLeader(ctx, "catalogue sync", a.catalog.RunFeatureWorkers) })
 	}
 	background.start(func() { a.cluster.RunAsLeader(ctx, "release availability", a.availability.Run) })
-	background.start(func() { a.cluster.RunAsLeader(ctx, "collection refresh", a.collections.Run) })
 	background.start(func() { a.trakt.Start(ctx) })
 	if a.plexWatch != nil {
 		background.start(func() { a.plexWatch.Run(ctx) })
@@ -1034,14 +1036,14 @@ func (a *App) Run(ctx context.Context) error {
 		})
 	})
 	background.start(func() { a.load.Run(ctx) })
-	background.start(func() { a.cache.Run(ctx) })
+	background.start(func() { a.cache.RunAccounting(ctx) })
 	if a.cfg.OperatorPolicy().Allows(operatorpolicy.PersistentCache) {
 		background.start(func() { a.cachefill.Run(ctx) })
 	}
 
 	background.start(func() { a.housekeeping(ctx) })
 	background.start(func() { a.checkpointWAL(ctx) })
-	background.start(func() { a.cluster.RunAsLeader(ctx, "database maintenance", a.maintainDB) })
+	background.start(func() { a.cluster.RunAsLeader(ctx, "scheduled maintenance", a.runMaintenance) })
 	background.start(func() { a.cluster.RunAsLeader(ctx, "poll limiter maintenance", a.maintainPollBuckets) })
 	background.start(func() { a.stats.Run(ctx) })
 	if a.hostResources != nil {
@@ -1060,20 +1062,11 @@ func (a *App) Run(ctx context.Context) error {
 		background.start(func() { a.watchlist.RunAddedChecks(ctx) })
 		background.start(func() { a.cluster.RunAsLeader(ctx, "release calendar", a.calendar.Run) })
 	}
-	background.start(func() { a.ratings.Run(ctx) })
+	background.start(func() { a.ratings.RunQueue(ctx) })
 	if a.prerolls != nil {
 		background.start(func() { a.prerolls.Run(ctx) })
 	}
 	background.start(func() { a.discoveryFeatures.Run(ctx) })
-	background.start(func() {
-		a.cluster.RunAsLeader(ctx, "scheduled backups", func(ctx context.Context) {
-			alerts := &backupAlerts{log: a.log.With("component", "backup")}
-			if a.notifications != nil {
-				alerts.notify = func(err error) error { return a.notifications.BackupFailed(ctx, err) }
-			}
-			a.backups.Run(ctx, alerts.observe)
-		})
-	})
 	background.start(func() { a.runUpdates(ctx) })
 	background.start(func() { a.runClusterSync(ctx) })
 	background.start(func() { a.runBudgets(ctx) })
@@ -1102,7 +1095,6 @@ func (a *App) Run(ctx context.Context) error {
 	if a.registrar != nil {
 		a.registrar.ListenerReady()
 	}
-	background.start(func() { a.checkIntegrityLater(ctx) })
 	a.emitServerStarted()
 	a.notifyLifecycle("server.started", "Ether is online", cfg.Server.FriendlyName+" is ready for connections.")
 	// Hang watchdog: restart via the supervisor if we stop answering.
