@@ -47,6 +47,7 @@ type ClientCapabilityOverride = core.ClientCapabilityOverride
 type DASHSession = core.DASHSession
 type EncoderStatus = core.EncoderStatus
 type HLSLadderSession = core.HLSLadderSession
+type HLSPlaylistToucher = core.HLSPlaylistToucher
 type HLSRequest = core.HLSRequest
 type HLSSession = core.HLSSession
 type HTTPSession = core.HTTPSession

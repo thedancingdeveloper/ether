@@ -1312,7 +1312,7 @@ func (b *Broker) serveMaster(w http.ResponseWriter, r *http.Request, s *brokerSe
 		http.NotFound(w, r)
 		return
 	}
-	if t, ok := hs.(interface{ TouchPlaylist() }); ok {
+	if t, ok := hs.(core.HLSPlaylistToucher); ok {
 		t.TouchPlaylist()
 	}
 	var body strings.Builder

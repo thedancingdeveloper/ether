@@ -2481,7 +2481,7 @@ func (s *Server) writeMasterPlaylist(w http.ResponseWriter, r *http.Request, ses
 		http.Error(w, "playback unavailable", 503)
 		return
 	}
-	if t, ok := hs.(interface{ TouchPlaylist() }); ok {
+	if t, ok := hs.(frontend.HLSPlaylistToucher); ok {
 		t.TouchPlaylist()
 	}
 	entry, _ := s.transcodes.get(sessionID)
