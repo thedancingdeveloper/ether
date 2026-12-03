@@ -17,8 +17,8 @@ import (
 
 // awaitBroadcastCushion prefers three target durations for virtual
 // channels (and live handovers such as multiview tile replans) and one target
-// duration for cold providers. Only tune waits, with a bounded budget; the
-// first playlist never waits for this cushion. Returns an error if no segment
+// playable segment for cold providers. Only tune waits, with a bounded
+// budget; the first playlist never waits for this cushion. Returns an error if no segment
 // is published before the budget expires or the broadcast stops, so callers
 // never report ready before a manifest can be served.
 func awaitBroadcastCushion(ctx context.Context, lease *broadcastLease, provider bool, minSegments int) error {
@@ -27,7 +27,7 @@ func awaitBroadcastCushion(ctx context.Context, lease *broadcastLease, provider 
 		return err
 	}
 	segment := broadcastSegment(lease)
-	targets := 1
+	targets := 0
 	if !provider || core.LiveHandover(ctx) {
 		// Prefer AVPlayer's three-target startup buffer at tune time, and
 		// gather a full cushion during a live handover while the previous
@@ -59,11 +59,8 @@ func awaitBroadcastCushion(ctx context.Context, lease *broadcastLease, provider 
 			return core.ErrNotAvailable
 		}
 	}
-	if cushionLimit > 0 {
+	if targets > 0 && cushionLimit > 0 {
 		wait, cancel := context.WithTimeout(ctx, cushionLimit)
-		// Return the first playable cold provider segment immediately. The
-		// frame clock continues building the cushion while the client fetches
-		// its playlist.
 		first := index.Since(-1, 1)
 		for len(first) > 0 && latest.Start.Add(latest.Duration).Sub(first[0].Start) < segment*time.Duration(targets) {
 			if latest, err = index.Wait(wait, latest.Seq); err != nil {
