@@ -224,7 +224,7 @@ func (s *Server) routesWithWildcardObserver(observe func(string)) chi.Router {
 		}
 		r.Put("/library/metadata/{key}/poster", s.ownerOnly(s.handleOwnerArtwork))
 		r.Put("/library/metadata/{key}/art", s.ownerOnly(s.handleOwnerArtwork))
-		get("/library/metadata/{key}/person/{kind}/{identity}", s.handlePersonImage)
+		get("/library/metadata/{key}/person/{kind}/{identity}", directLookup(s.handlePersonImage))
 		get("/library/metadata/{key}/{element}", directLookup(s.handleImage))
 		get("/library/metadata/{key}/{element}/{ts}", directLookup(s.handleImage))
 		get("/library/people/{id}", s.handleLibraryPerson)
@@ -353,7 +353,7 @@ func (s *Server) routesWithWildcardObserver(observe func(string)) chi.Router {
 		get("/downloadQueue/{queue}/item/{item}/decision", s.handleDownloadItemDecision)
 		get("/downloadQueue/{queue}/item/{item}/media", s.handleDownloadItemMedia)
 
-		get("/library/metadata/{id}/discoveryPoster/{version}", s.handleDiscoveryPoster)
+		get("/library/metadata/{id}/discoveryPoster/{version}", directLookup(s.handleDiscoveryPoster))
 		s.registerLiveTVRoutes(r)
 	})
 	return r

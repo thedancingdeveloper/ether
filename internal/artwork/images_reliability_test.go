@@ -3,61 +3,296 @@ package artwork
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"image/color"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func TestUnlimitedDiskCacheRetainsImages(t *testing.T) {
-	imgA := testPNG(t, color.RGBA{R: 10, G: 20, B: 30, A: 255})
-	imgB := testPNG(t, color.RGBA{R: 40, G: 50, B: 60, A: 255})
-	imgC := testPNG(t, color.RGBA{R: 70, G: 80, B: 90, A: 255})
-
-	var hitsA atomic.Int32
+func TestDiskCacheStaysWithinBudgetAcrossRestart(t *testing.T) {
+	const n = 6
+	imgs := make([][]byte, n)
+	for i := range imgs {
+		imgs[i] = testPNG(t, color.RGBA{R: uint8(10 + i*30), G: 20, B: 30, A: 255})
+	}
+	var hits [n]atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/png")
-		switch r.URL.Path {
-		case "/t/p/w500/a.png":
-			hitsA.Add(1)
-			_, _ = w.Write(imgA)
-		case "/t/p/w500/b.png":
-			_, _ = w.Write(imgB)
-		case "/t/p/w500/c.png":
-			_, _ = w.Write(imgC)
-		default:
-			http.NotFound(w, r)
+		for i := range imgs {
+			if r.URL.Path == fmt.Sprintf("/t/p/w500/%d.png", i) {
+				hits[i].Add(1)
+				w.Header().Set("Content-Type", "image/png")
+				_, _ = w.Write(imgs[i])
+				return
+			}
 		}
+		http.NotFound(w, r)
 	}))
 	defer srv.Close()
 
+	// Room for three images, not six.
+	budget := int64(len(imgs[0]))*7/2 + 64
 	dir := t.TempDir()
+	open := func() *Images {
+		return NewImages(ImagesOptions{
+			Dir:         dir,
+			MemoryBytes: 1, // force disk reads
+			DiskBytes:   budget,
+			HTTPClient:  srv.Client(),
+			ImageURL:    func(path, size string) string { return srv.URL + "/t/p/" + size + path },
+		})
+	}
+	im := open()
+	ctx := context.Background()
+	base := time.Now().Add(-time.Hour)
+	for i := 0; i < n; i++ {
+		if _, _, err := im.Get(ctx, fmt.Sprintf("/%d.png", i), 500); err != nil {
+			t.Fatalf("Get(%d): %v", i, err)
+		}
+		// Order recency deterministically: later images are newer.
+		mod := base.Add(time.Duration(i) * time.Minute)
+		_ = os.Chtimes(im.diskPath(fmt.Sprintf("w500/%d.png", i)), mod, mod)
+	}
+	im.waitBackground()
+	im.Close()
+	if got := dirSize(dir); got > budget {
+		t.Fatalf("disk cache = %d bytes, want <= %d", got, budget)
+	}
+
+	// A new store over the same directory serves the retained (newest)
+	// images from disk and refetches only what was evicted.
+	im = open()
+	defer im.Close()
+	before := hits[n-1].Load()
+	if _, _, err := im.Get(ctx, fmt.Sprintf("/%d.png", n-1), 500); err != nil {
+		t.Fatalf("Get after restart: %v", err)
+	}
+	if hits[n-1].Load() != before {
+		t.Fatal("newest image was refetched after restart; want it served from disk")
+	}
+	if _, err := os.Stat(im.diskPath("w500/0.png")); err == nil {
+		t.Fatal("oldest image survived eviction")
+	}
+	if _, _, err := im.Get(ctx, "/0.png", 500); err != nil {
+		t.Fatalf("Get evicted image: %v", err)
+	}
+	if hits[0].Load() != 2 {
+		t.Fatalf("evicted image upstream hits = %d, want 2", hits[0].Load())
+	}
+}
+
+func TestDiskTrimRunsOffTheRequestPath(t *testing.T) {
+	img := testPNG(t, color.RGBA{R: 1, G: 2, B: 3, A: 255})
+	im := NewImages(ImagesOptions{Dir: t.TempDir(), DiskBytes: 1})
+	defer im.Close()
+	im.diskMu.Lock() // a trim that scans or evicts inline would block here
+	done := make(chan struct{})
+	go func() {
+		im.writeDisk("k", img)
+		close(done)
+	}()
+	im.diskMu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("writeDisk did not return")
+	}
+	im.waitBackground()
+	if got := dirSize(im.o.Dir); got > 1 {
+		t.Fatalf("disk cache = %d bytes after background trim, want <= 1", got)
+	}
+}
+
+func TestPendingFetchesAreCappedCoalescedAndCancelledOnClose(t *testing.T) {
+	release := make(chan struct{})
+	var active, peak atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := active.Add(1)
+		defer active.Add(-1)
+		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+		}
+		<-release
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	defer close(release)
+
 	im := NewImages(ImagesOptions{
-		Dir:         dir,
-		MemoryBytes: 1, // force disk reads
-		DiskBytes:   -1,
-		HTTPClient:  srv.Client(),
-		ImageURL:    func(path, size string) string { return srv.URL + "/t/p/" + size + path },
+		HTTPClient: srv.Client(),
+		ImageURL:   func(path, size string) string { return srv.URL + "/t/p/" + size + path },
+	})
+	ctx := context.Background()
+	errs := make(chan error, maxImmutablePending+1)
+	for i := 0; i < maxImmutablePending; i++ {
+		go func(i int) {
+			_, _, err := im.Get(ctx, fmt.Sprintf("/%d.png", i), 500)
+			errs <- err
+		}(i)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for im.inflight.Len() < maxImmutablePending {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d fetches admitted", im.inflight.Len())
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Handlers of cancelled requests linger, so judge the concurrency cap
+	// while the fetches are still live.
+	time.Sleep(50 * time.Millisecond)
+	if got := int(peak.Load()); got > maxImmutableFetches {
+		t.Fatalf("upstream saw %d concurrent fetches, want <= %d", got, maxImmutableFetches)
+	}
+
+	// A new distinct key is refused at once, not parked for 30 s.
+	start := time.Now()
+	if _, _, err := im.Get(ctx, "/extra.png", 500); !errors.Is(err, ErrBusy) {
+		t.Fatalf("over-cap Get error = %v, want ErrBusy", err)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("over-cap Get waited instead of failing fast")
+	}
+	// A key already in flight still joins, even at capacity.
+	go func() {
+		_, _, err := im.Get(ctx, "/0.png", 500)
+		errs <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	if im.inflight.Len() != maxImmutablePending {
+		t.Fatalf("same-key request changed in-flight keys to %d", im.inflight.Len())
+	}
+
+	closed := make(chan struct{})
+	go func() { im.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not cancel admitted fetches")
+	}
+	for i := 0; i < maxImmutablePending+1; i++ {
+		select {
+		case err := <-errs:
+			if err == nil {
+				t.Fatal("cancelled fetch returned no error")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("waiter was not released by Close")
+		}
+	}
+	if n := im.inflight.Len(); n != 0 {
+		t.Fatalf("%d fetches still in flight after Close", n)
+	}
+	if _, _, err := im.Get(ctx, "/after.png", 500); err == nil {
+		t.Fatal("Get after Close succeeded")
+	}
+}
+
+func TestDetachedFetchSurvivesCallerCancellation(t *testing.T) {
+	img := testPNG(t, color.RGBA{R: 9, G: 9, B: 9, A: 255})
+	release := make(chan struct{})
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		<-release
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(img)
+	}))
+	defer srv.Close()
+	im := NewImages(ImagesOptions{
+		HTTPClient: srv.Client(),
+		ImageURL:   func(path, size string) string { return srv.URL + "/t/p/" + size + path },
 	})
 	defer im.Close()
 
-	ctx := context.Background()
-	for _, p := range []string{"/a.png", "/b.png", "/c.png"} {
-		if _, _, err := im.Get(ctx, p, 500); err != nil {
-			t.Fatalf("Get(%s): %v", p, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	errc := make(chan error, 1)
+	go func() {
+		_, _, err := im.Get(ctx, "/slow.png", 500)
+		errc <- err
+	}()
+	for hits.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-errc; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled caller error = %v", err)
+	}
+	close(release)
+	im.waitBackground()
+	got, _, err := im.Get(context.Background(), "/slow.png", 500)
+	if err != nil || !bytes.Equal(got, img) {
+		t.Fatalf("Get after cancelled caller: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("upstream hits = %d, want 1 (the detached fetch filled the cache)", hits.Load())
+	}
+}
+
+func TestSlowSuccessDoesNotClearNewerHostPause(t *testing.T) {
+	img := testPNG(t, color.RGBA{R: 5, G: 6, B: 7, A: 255})
+	slowStarted := make(chan struct{})
+	releaseSlow := make(chan struct{})
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		switch r.URL.Path {
+		case "/t/p/w500/slow.png":
+			close(slowStarted)
+			<-releaseSlow
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(img)
+		case "/t/p/w500/limited.png":
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(img)
 		}
+	}))
+	defer srv.Close()
+	clock := newFakeClock()
+	im := NewImages(ImagesOptions{
+		HTTPClient: srv.Client(),
+		ImageURL:   func(path, size string) string { return srv.URL + "/t/p/" + size + path },
+		Now:        clock.Now,
+	})
+	defer im.Close()
+	ctx := context.Background()
+
+	slowDone := make(chan error, 1)
+	go func() {
+		_, _, err := im.Get(ctx, "/slow.png", 500)
+		slowDone <- err
+	}()
+	<-slowStarted
+	if _, _, err := im.Get(ctx, "/limited.png", 500); err == nil {
+		t.Fatal("expected the 429")
 	}
-	got, _, err := im.Get(ctx, "/a.png", 500)
-	if err != nil {
-		t.Fatalf("second Get(/a.png): %v", err)
+	close(releaseSlow)
+	if err := <-slowDone; err != nil {
+		t.Fatalf("slow success: %v", err)
 	}
-	if !bytes.Equal(got, imgA) {
-		t.Fatalf("second Get(/a.png) returned unexpected bytes")
+
+	before := hits.Load()
+	if _, _, err := im.Get(ctx, "/next.png", 500); err == nil {
+		t.Fatal("next key reached the CDN during the Retry-After pause")
 	}
-	if hitsA.Load() != 1 {
-		t.Fatalf("expected /a.png to be served from disk without eviction, got %d upstream hits", hitsA.Load())
+	if hits.Load() != before {
+		t.Fatal("the slow success cleared the newer host pause")
+	}
+
+	// Burst recovery: once the pause lapses, fetching resumes and a later
+	// success clears the host entry.
+	clock.Advance(61 * time.Second)
+	if _, _, err := im.Get(ctx, "/next.png", 500); err != nil {
+		t.Fatalf("Get after the pause: %v", err)
+	}
+	if _, paused := im.hostPausedUntil(urlHost(srv.URL), clock.Now()); paused {
+		t.Fatal("host still paused after a success that began after the pause")
 	}
 }
 
