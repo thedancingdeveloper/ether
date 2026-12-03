@@ -318,6 +318,24 @@ func (c *Client) requestTimeout() time.Duration {
 	return defaultHTTPTimeout
 }
 
+// withSearchBudget bounds one whole Search or SearchRescue (caps, primary and
+// every fallback hop) by a single fixed deadline of requestTimeout(). When the
+// budget itself expires, that is the indexer's own timeout and counts against
+// its breaker; the context is tagged as a search ceiling for that. A caller
+// deadline that is already shorter wins and stays neutral, as does a cancel.
+func (c *Client) withSearchBudget(ctx context.Context) (context.Context, context.CancelFunc) {
+	budget := c.requestTimeout()
+	if budget <= 0 {
+		return ctx, func() {}
+	}
+	own := time.Now().Add(budget)
+	bctx, cancel := context.WithTimeout(ctx, budget)
+	if dl, ok := bctx.Deadline(); ok && dl.Before(own) {
+		return bctx, cancel // the caller's earlier deadline governs
+	}
+	return withSearchCeiling(bctx), cancel
+}
+
 // searchClient returns a shallow copy of c.guarded whose Timeout reflects the
 // current live requestTimeout() so config reloads take effect immediately.
 func (c *Client) searchClient() *http.Client {
@@ -1660,11 +1678,8 @@ const primaryMissKey = "|primary-miss"
 func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Release, error) {
 	// Its own record of private copies, stored with its cached results.
 	ctx, _ = core.WithPrivateHashes(ctx)
-	if budget := c.requestTimeout(); budget > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, budget)
-		defer cancel()
-	}
+	ctx, cancelBudget := c.withSearchBudget(ctx)
+	defer cancelBudget()
 	cats, err := core.SearchCategories(req.Category)
 	if err != nil {
 		return nil, err
@@ -2143,6 +2158,10 @@ func (c *Client) SearchRescue(ctx context.Context, req core.SearchRequest) ([]co
 		return nil, nil
 	}
 	ctx, _ = core.WithPrivateHashes(ctx)
+	// Rescue is its own call with its own budget: one fixed deadline across
+	// its caps and every query, the same ceiling Search uses.
+	ctx, cancelBudget := c.withSearchBudget(ctx)
+	defer cancelBudget()
 	if cfg := c.Config(); !cfg.Enabled {
 		return nil, fmt.Errorf("indexer %q is disabled", c.Name())
 	}

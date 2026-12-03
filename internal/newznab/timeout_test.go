@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -293,7 +294,7 @@ func TestSlowServerStopsWithinOverallDeadlineEvenWithHugeTimeoutConfig(t *testin
 	start := time.Now()
 	_, err := c.Search(context.Background(), core.SearchRequest{
 		Title:    "Dune",
-		IMDBID:   "tt1160419",
+		IDs:      core.IDs{IMDB: "tt1160419"},
 		Category: "movie",
 	})
 	elapsed := time.Since(start)
@@ -334,5 +335,175 @@ func TestPlaybackCeilingVsBackgroundContinuationForProwlarr(t *testing.T) {
 	// Prowlarr requestTimeout (60s) on the client.
 	if got := c.searchClient().Timeout; got != prowlarrHTTPTimeout {
 		t.Fatalf("background Prowlarr searchClient().Timeout = %s, want %s", got, prowlarrHTTPTimeout)
+	}
+}
+
+// budgetServer answers caps and the imdbid primary query at once with an
+// empty result, and holds every other (fallback) query until the client
+// goes away, counting how many fallback requests arrived.
+func budgetServer(t *testing.T, fallbacks *atomic.Int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		w.Header().Set("Content-Type", "application/xml")
+		switch {
+		case q.Get("t") == "caps":
+			_, _ = w.Write([]byte(`<caps><searching><search available="yes"/><movie-search available="yes" supportedParams="q,imdbid"/></searching></caps>`))
+		case q.Get("imdbid") != "":
+			_, _ = w.Write([]byte(`<rss><channel></channel></rss>`))
+		default:
+			fallbacks.Add(1)
+			<-r.Context().Done()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func budgetClient(srv *httptest.Server, budget time.Duration) *Client {
+	return New(config.Indexer{ID: "budget", Name: "Budget", URL: srv.URL, Enabled: true},
+		nil, Options{HTTPClient: srv.Client(), RequestTimeout: budget})
+}
+
+var budgetReq = core.SearchRequest{
+	Title:    "Dune",
+	IDs:      core.IDs{IMDB: "tt1160419"},
+	Type:     core.MediaMovie,
+	Category: "movie",
+}
+
+func breakerFailures(c *Client) int {
+	c.br.mu.Lock()
+	defer c.br.mu.Unlock()
+	return c.br.failures
+}
+
+func TestSearchBudgetExpiringInFallbackHopCountsAgainstBreaker(t *testing.T) {
+	var fallbacks atomic.Int32
+	srv := budgetServer(t, &fallbacks)
+	c := budgetClient(srv, 400*time.Millisecond)
+
+	start := time.Now()
+	_, err := c.Search(context.Background(), budgetReq)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected the overall budget to end the search with an error")
+	}
+	if fallbacks.Load() == 0 {
+		t.Fatal("search never reached the fallback hop; the test proves nothing")
+	}
+	if elapsed > 1500*time.Millisecond {
+		t.Fatalf("search ran %s, want one ~400ms budget", elapsed)
+	}
+	if got := breakerFailures(c); got != 1 {
+		t.Fatalf("breaker failures = %d, want 1: the indexer's own timeout must count", got)
+	}
+}
+
+func TestSearchCallerCancelInFallbackHopStaysNeutral(t *testing.T) {
+	var fallbacks atomic.Int32
+	srv := budgetServer(t, &fallbacks)
+	c := budgetClient(srv, 10*time.Second)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for fallbacks.Load() == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if _, err := c.Search(ctx, budgetReq); err == nil {
+		t.Fatal("expected an error after the caller cancelled")
+	}
+	if got := breakerFailures(c); got != 0 {
+		t.Fatalf("breaker failures = %d, want 0: caller cancellation is neutral", got)
+	}
+}
+
+func TestSearchShorterCallerDeadlineStaysNeutral(t *testing.T) {
+	var fallbacks atomic.Int32
+	srv := budgetServer(t, &fallbacks)
+	c := budgetClient(srv, 10*time.Second)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := c.Search(ctx, budgetReq); err == nil {
+		t.Fatal("expected an error at the caller's deadline")
+	}
+	if fallbacks.Load() == 0 {
+		t.Fatal("search never reached the fallback hop")
+	}
+	if got := breakerFailures(c); got != 0 {
+		t.Fatalf("breaker failures = %d, want 0: a caller's shorter deadline is not the indexer's timeout", got)
+	}
+}
+
+func TestSearchRescueHasOneOverallBudget(t *testing.T) {
+	// Every rescue query hangs; each would get its own request timeout if the
+	// rescue were not bounded as a whole.
+	var queries atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("t") == "caps" {
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = w.Write([]byte(`<caps><searching><search available="yes"/><movie-search available="yes" supportedParams="q,imdbid"/></searching></caps>`))
+			return
+		}
+		queries.Add(1)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	c := budgetClient(srv, 400*time.Millisecond)
+
+	start := time.Now()
+	rescueReq := budgetReq
+	rescueReq.AlternativeTitles = []string{"Dune Part One", "Dune 2021 Extended"}
+	_, err := c.SearchRescue(context.Background(), rescueReq)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected the rescue budget to end the search with an error")
+	}
+	if queries.Load() == 0 {
+		t.Fatal("rescue never issued a query")
+	}
+	if elapsed > 1500*time.Millisecond {
+		t.Fatalf("rescue ran %s, want one ~400ms budget", elapsed)
+	}
+	// Rescue fans out in parallel, so each hop in flight records the timeout.
+	if got := breakerFailures(c); got < 1 {
+		t.Fatalf("breaker failures = %d, want >= 1: the rescue budget expiring is the indexer's timeout", got)
+	}
+}
+
+func TestBackgroundCeilingBeatsLongerIndexerBudget(t *testing.T) {
+	// A caller (playback's source resolve) sets a 300ms background ceiling;
+	// the indexer's own budget is 10s. The ceiling is the shorter, so it is
+	// the one that applies, and it still counts as the indexer's timeout.
+	var fallbacks atomic.Int32
+	srv := budgetServer(t, &fallbacks)
+	m := NewManager(nil, []config.Indexer{{ID: "budget", Name: "Budget", URL: srv.URL, Enabled: true, TimeoutSeconds: 10}},
+		Options{HTTPClient: srv.Client()})
+	defer m.Close()
+
+	start := time.Now()
+	res, err := m.SearchWithOptions(context.Background(), budgetReq, core.IndexerSearchOptions{
+		BackgroundTimeout: 300 * time.Millisecond,
+		WaitTimeout:       time.Second,
+	})
+	elapsed := time.Since(start)
+	_ = err
+	if elapsed > 2*time.Second {
+		t.Fatalf("search ran %s; the 300ms ceiling should have applied, not the 10s indexer budget", elapsed)
+	}
+	found := false
+	for _, st := range res.Indexers {
+		if st.IndexerID == "budget" {
+			found = true
+			if st.Status != core.IndexerStatusTimedOut {
+				t.Fatalf("status = %q, want %q", st.Status, core.IndexerStatusTimedOut)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no status for the indexer: %+v", res.Indexers)
 	}
 }
