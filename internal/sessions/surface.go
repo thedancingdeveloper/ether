@@ -994,12 +994,22 @@ func (s surface) SourceTrickplay(ctx context.Context, ps *core.PlaySession, requ
 	return ok && provider.SourceTrickplay(ctx, ps, request, frame)
 }
 
-func (s surface) ItemTrickplayBIF(ctx context.Context, a frontend.SessionAccess, item core.RatingKey, width int) ([]byte, error) {
+func (s surface) ItemTrickplayBIF(ctx context.Context, a frontend.SessionAccess, item core.RatingKey) ([]byte, error) {
 	if a.Protocol != s.protocol {
 		return nil, core.ErrUnauthorized
 	}
 	if provider, ok := s.broker.(frontend.ItemTrickplayBIF); ok {
-		return provider.ItemTrickplayBIF(ctx, a, item, width)
+		return provider.ItemTrickplayBIF(ctx, a, item)
+	}
+	return nil, core.ErrNotFound
+}
+
+func (s surface) ItemTrickplayFrame(ctx context.Context, a frontend.SessionAccess, item core.RatingKey, at time.Duration) ([]byte, error) {
+	if a.Protocol != s.protocol {
+		return nil, core.ErrUnauthorized
+	}
+	if provider, ok := s.broker.(frontend.ItemTrickplayBIF); ok {
+		return provider.ItemTrickplayFrame(ctx, a, item, at)
 	}
 	return nil, core.ErrNotFound
 }

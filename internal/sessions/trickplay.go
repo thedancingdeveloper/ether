@@ -509,13 +509,9 @@ func (b *Broker) SourceTrickplay(ctx context.Context, ps *core.PlaySession, requ
 	return true
 }
 
-func (b *Broker) ItemTrickplayBIF(ctx context.Context, a frontend.SessionAccess, item core.RatingKey, requestedWidth int) ([]byte, error) {
+func (b *Broker) ItemTrickplayBIF(ctx context.Context, a frontend.SessionAccess, item core.RatingKey) ([]byte, error) {
 	req := core.TrickplayRequest{Coarse: true}
 	if b == nil || !previewDemandEnabled(b.deps.Trickplay) {
-		return nil, core.ErrNotFound
-	}
-	_, previewWidth := trickplayShape(b.deps.Trickplay)
-	if requestedWidth != 0 && previewWidth != requestedWidth {
 		return nil, core.ErrNotFound
 	}
 	key, _, _, _, ok := b.trickplayReady(ctx, a, item, &req)
@@ -524,6 +520,21 @@ func (b *Broker) ItemTrickplayBIF(ctx context.Context, a frontend.SessionAccess,
 	}
 	if data, ok := b.deps.Trickplay.TrickplayBIF(key); ok {
 		return data, nil
+	}
+	return nil, core.ErrNotAvailable
+}
+
+func (b *Broker) ItemTrickplayFrame(ctx context.Context, a frontend.SessionAccess, item core.RatingKey, at time.Duration) ([]byte, error) {
+	if b == nil || !previewDemandEnabled(b.deps.Trickplay) {
+		return nil, core.ErrNotFound
+	}
+	req := core.TrickplayRequest{Start: at, Slots: 1}
+	key, info, _, _, ok := b.trickplayReady(ctx, a, item, &req)
+	if !ok || at < 0 || at >= info.Duration {
+		return nil, core.ErrNotFound
+	}
+	if frame, ok := b.deps.Trickplay.TrickplayFrame(key, at); ok {
+		return frame, nil
 	}
 	return nil, core.ErrNotAvailable
 }

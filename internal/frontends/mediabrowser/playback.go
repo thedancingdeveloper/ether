@@ -1261,10 +1261,16 @@ func chapterDTOs(known []frontend.Chapter) []any {
 	return chapters
 }
 func (i *instance) playbackRoutes() error {
+	if err := i.router.Handle("GET", "/Items/{id}/ThumbnailSet", http.HandlerFunc(i.thumbnailSet)); err != nil {
+		return err
+	}
 	if err := i.router.Handle("GET", "/Playback/BitrateTest", http.HandlerFunc(i.bitrateTest)); err != nil {
 		return err
 	}
 	for _, method := range []string{"GET", "HEAD"} {
+		if err := i.router.Handle(method, "/Items/{id}/Images/Thumbnail", http.HandlerFunc(i.thumbnailFrame)); err != nil {
+			return err
+		}
 		if err := i.router.Handle(method, "/Videos/{id}/index.bif", http.HandlerFunc(i.trickplayBIF)); err != nil {
 			return err
 		}

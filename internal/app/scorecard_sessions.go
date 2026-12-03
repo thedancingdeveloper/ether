@@ -550,9 +550,16 @@ func (s scorecardSessionWrapper) SourceTrickplay(ctx context.Context, ps *core.P
 	return ok && provider.SourceTrickplay(ctx, ps, request, frame)
 }
 
-func (s scorecardSessionWrapper) ItemTrickplayBIF(ctx context.Context, a frontend.SessionAccess, item core.RatingKey, width int) ([]byte, error) {
+func (s scorecardSessionWrapper) ItemTrickplayBIF(ctx context.Context, a frontend.SessionAccess, item core.RatingKey) ([]byte, error) {
 	if provider, ok := s.embeddedScorecardSessions.(frontend.ItemTrickplayBIF); ok {
-		return provider.ItemTrickplayBIF(ctx, a, item, width)
+		return provider.ItemTrickplayBIF(ctx, a, item)
+	}
+	return nil, core.ErrNotFound
+}
+
+func (s scorecardSessionWrapper) ItemTrickplayFrame(ctx context.Context, a frontend.SessionAccess, item core.RatingKey, at time.Duration) ([]byte, error) {
+	if provider, ok := s.embeddedScorecardSessions.(frontend.ItemTrickplayBIF); ok {
+		return provider.ItemTrickplayFrame(ctx, a, item, at)
 	}
 	return nil, core.ErrNotFound
 }

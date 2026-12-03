@@ -1769,5 +1769,6 @@ type SourceTrickplay interface {
 
 // ItemTrickplayBIF serves a coarse index for the authorized playing item.
 type ItemTrickplayBIF interface {
-	ItemTrickplayBIF(context.Context, SessionAccess, RatingKey, int) ([]byte, error)
+	ItemTrickplayBIF(context.Context, SessionAccess, RatingKey) ([]byte, error)
+	ItemTrickplayFrame(context.Context, SessionAccess, RatingKey, time.Duration) ([]byte, error)
 }
