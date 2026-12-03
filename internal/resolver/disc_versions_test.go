@@ -185,3 +185,55 @@ func TestCompleteBluRayIsAMovieRelease(t *testing.T) {
 		t.Fatalf("season disc unexpectedly accepted: %s", reason)
 	}
 }
+
+func TestLocalVersionSlotsKeepAutoWhenDiscDiscoveredBeforeSnapshot(t *testing.T) {
+	svc := New(&fakeIndexer{}, fakeHealth{}, nil, testCfg(), Options{})
+	t.Cleanup(func() { _ = svc.Close() })
+	req := core.ResolveRequest{Title: matrixTitle(), Client: appleTVCaps()}
+	req.Client.Protocol = "vela"
+	ctx := core.WithLocalResponse(t.Context())
+	// Hold the detail workers at their limit so this models the exact interval
+	// between discovery publishing the disc and the detail snapshot arriving.
+	svc.detailVariantWorkers = 2
+	before, err := svc.VersionSlots(ctx, req, core.MaxVariants, true)
+	if err != nil || len(before) == 0 || !before[0].Auto {
+		t.Fatalf("cold Auto offer = %+v, %v", before, err)
+	}
+	disc := withParsed(core.Release{ID: "disc", Name: "The.Signal.1999.1080p.COMPLETE.BLURAY-GRP", Size: 25 << 30})
+	live := svc.beginLiveSearch(searchRequestFor(req.Title))
+	live.add(svc, []core.Release{disc})
+	t.Cleanup(func() { svc.finishLiveSearch(live, nil) })
+	after, err := svc.VersionSlots(ctx, req, core.MaxVariants, true)
+	if err != nil || len(after) == 0 || after[0].ID != before[0].ID || !after[0].Auto {
+		t.Fatalf("Auto selector %s missing after disc discovery: %+v, %v", before[0].ID, after, err)
+	}
+	if got := firstDiscVariant(after); got == nil || got.ID != disc.ID {
+		t.Fatalf("disc offer missing after discovery: %+v", after)
+	}
+}
+
+func TestDiscVariantsReusesCompletedSearchWithoutDisc(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		releases []core.Release
+	}{
+		{name: "ordinary movie", releases: []core.Release{rel("hd", "The.Signal.1999.1080p.WEB-DL.H264.AAC-GRP", 4000)}},
+		{name: "no results"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			idx := &fakeIndexer{releases: tc.releases}
+			svc := New(idx, fakeHealth{}, nil, testCfg(), Options{})
+			t.Cleanup(func() { _ = svc.Close() })
+			req := core.ResolveRequest{Title: matrixTitle(), Client: appleTVCaps()}
+			for range 2 {
+				got, err := svc.DiscVariants(t.Context(), req, "", nil)
+				if err != nil || firstDiscVariant(got) != nil {
+					t.Fatalf("disc discovery = %+v, %v", got, err)
+				}
+			}
+			if n := idx.searches.Load(); n != 1 {
+				t.Fatalf("indexer searches = %d, want 1", n)
+			}
+		})
+	}
+}

@@ -25,13 +25,7 @@ func devicePlaybackCaps(caps core.ClientCaps, remoteCap int, requireCopy bool) (
 	if requireCopy {
 		return caps, remoteCap
 	}
-	caps.MaxBitrateKbps = 0
-	caps.QualityRuleMaxBitrateKbps = 0
-	caps.UploadBudgetCapKbps = 0
-	if caps.DeviceMaxHeightCaptured {
-		caps.MaxHeight = caps.DeviceMaxHeight
-	}
-	return caps, 0
+	return caps.SourceCompatibilityCaps(), 0
 }
 
 func releaseVideoPenalty(rel core.Release, title *core.Title, caps core.ClientCaps, remoteCap int, probe core.MediaInfo, probed bool) int {
@@ -266,7 +260,7 @@ func (s *Service) autoVersionCandidates(caps core.ClientCaps, candidates []candi
 func (s *Service) includeVideoCopyVersion(ctx context.Context, req core.ResolveRequest, candidates []candidate, versions []core.ReleaseVariant, wanted []string, limit int) []core.ReleaseVariant {
 	videoOff, remoteCap := s.transcodeSettingsFor(req.Client)
 	mode := s.resolverCfg().PreferDirectVersions
-	caps, remoteCap := devicePlaybackCaps(req.Client, remoteCap, videoOff || mode == "only")
+	caps, remoteCap := devicePlaybackCaps(req.Client, remoteCap, videoOff)
 	if len(versions) == 0 || len(candidates) == 0 || req.Client.Download {
 		return versions
 	}

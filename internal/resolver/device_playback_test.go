@@ -322,3 +322,60 @@ func TestVelaAutoRechecksRememberedSDRAgainstNewEpisodeReleases(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyWhenPossibleKeepsDeviceCompatibleSourceUnderOutputCap(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		unavailable bool
+		want        string
+	}{
+		{name: "encoding available", want: "uhd"},
+		{name: "encoding unavailable", unavailable: true, want: "hd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testCfg()
+			cfg.Resolver.PreferDirectVersions = "only"
+			cfg.Quality.DefaultAway = "4K"
+			cfg.Transcode.RemoteMaxBitrateKbps = 8000
+			uhd := rel("uhd", "The.Signal.1999.2160p.UHD.BluRay.HDR10.x265-GRP", 20000)
+			hd := rel("hd", "The.Signal.1999.1080p.WEB-DL.H264.AAC-GRP", 4000)
+			svc := New(&fakeIndexer{releases: []core.Release{uhd, hd}}, fakeHealth{}, nil, cfg, Options{})
+			t.Cleanup(func() { _ = svc.Close() })
+			svc.SetVideoUnavailable(func() bool { return tc.unavailable })
+			req := core.ResolveRequest{Title: matrixTitle(), Client: core.ClientCaps{
+				Remote: true, MaxHeight: 2160, VideoCodecs: []string{"hevc", "h264"}, HDR10: true,
+			}}
+			res, err := svc.Resolve(t.Context(), req)
+			if err != nil || res.Release.ID != tc.want {
+				t.Fatalf("Auto = %+v, %v, want %s", res, err, tc.want)
+			}
+			versions, err := svc.VersionSlots(t.Context(), req, core.MaxVariants, true)
+			if err != nil || len(versions) == 0 || versions[0].Release.ID != tc.want {
+				t.Fatalf("version Auto = %+v, %v, want %s", versions, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestOnlyWhenPossibleKeepsExplicitVersionOrderUnderOutputCap(t *testing.T) {
+	cfg := testCfg()
+	cfg.Resolver.PreferDirectVersions = "only"
+	svc := New(nil, nil, nil, cfg, Options{})
+	t.Cleanup(func() { _ = svc.Close() })
+	req := core.ResolveRequest{Title: matrixTitle(), Client: core.ClientCaps{
+		Remote: true, MaxHeight: 2160, VideoCodecs: []string{"hevc", "h264"},
+	}}
+	offer := func(id, codec string, height, bitrate int) core.ReleaseVariant {
+		return core.ReleaseVariant{ID: id, Release: core.Release{ID: id}, Info: core.MediaInfo{
+			Container: "mkv", BitrateKbps: bitrate,
+			Streams: []core.StreamInfo{{Type: "video", Codec: codec, Width: height * 16 / 9, Height: height}},
+		}}
+	}
+	uhd, hd := offer("uhd", "hevc", 2160, 20000), offer("hd", "h264", 1080, 4000)
+	got := svc.includeVideoCopyVersion(t.Context(), req,
+		[]candidate{{rel: uhd.Release}, {rel: hd.Release}},
+		[]core.ReleaseVariant{{Auto: true}, uhd, hd}, nil, core.MaxVariants)
+	if got[1].ID != uhd.ID || got[2].ID != hd.ID {
+		t.Fatalf("explicit version order = [%s %s], want [uhd hd]", got[1].ID, got[2].ID)
+	}
+}

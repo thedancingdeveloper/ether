@@ -6,12 +6,14 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/transcode"
 )
 
 // preferVideoCopy holds the primary while verifying compatible alternatives
 // within the existing alternate preparation budget.
 func (m *Manager) preferVideoCopy(ctx context.Context, s *session, profile core.QualityProfile, primary *generation, tried []string) *generation {
-	if m.config().Resolver.PreferDirectVersions == "off" && !m.videoOff(s.caps) {
+	mode, videoOff := m.config().Resolver.PreferDirectVersions, m.videoOff(s.caps)
+	if mode == "off" && !videoOff {
 		return nil
 	}
 	// A disc open keeps the authored disc it resolved. A video file that copies
@@ -50,6 +52,27 @@ func (m *Manager) preferVideoCopy(ctx context.Context, s *session, profile core.
 	// A strict pin, or a preferred release that is playing, is not replaced.
 	if d.Kind == "" || d.Kind == core.DecisionDirectPlay || d.BurnSubtitles || !d.EncodesVideo(info) || m.ownerChoiceCovers(s, primary.releaseID()) {
 		return nil
+	}
+	if !videoOff {
+		budget, _ := m.deps.Transcoder.(interface{ VideoEncoderBusy(string) bool })
+		if budget == nil || !budget.VideoEncoderBusy(s.caps.MultiviewGroup) {
+			releaseID := primary.releaseID()
+			if reader, ok := m.deps.Resolver.(viewerChoiceReader); ok && releaseID != "" &&
+				reader.ActiveViewerChoiceRelease(core.ResolveRequest{Title: s.title, Client: s.caps, User: &s.user, Prefer: s.prefer}) == releaseID {
+				return nil
+			}
+			if mode == "only" {
+				// An output cap can require encoding even when the device
+				// supports the source. Use the negotiated device capabilities
+				// with the delivery limits cleared to distinguish the two.
+				compatOpts := opts
+				compatOpts.MaxBitrateKbps, compatOpts.MaxHeight, compatOpts.MaxWidth = 0, 0, 0
+				compat := transcode.Decide(info, s.caps.SourceCompatibilityCaps(), compatOpts, transcode.Policy{})
+				if compat.Kind != "" && !compat.EncodesVideo(info) {
+					return nil
+				}
+			}
+		}
 	}
 	canCopy := func(info core.MediaInfo, res *core.Resolution) bool {
 		if v := info.Video(); v == nil || v.Codec == "" ||

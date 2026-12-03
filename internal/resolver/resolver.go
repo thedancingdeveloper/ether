@@ -2493,7 +2493,7 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 	videoOff, remoteCap := s.transcodeSettingsFor(req.Client)
 	menu, _ := ctx.Value(versionMenuKey{}).(bool)
 	policy, hot, exclude, rcfg, wanted, accepted := env.policy, env.hot, env.exclude, env.rcfg, env.wanted, env.accepted
-	deviceCaps, deviceRemoteCap := devicePlaybackCaps(req.Client, remoteCap, videoOff || rcfg.PreferDirectVersions == "only")
+	deviceCaps, deviceRemoteCap := devicePlaybackCaps(req.Client, remoteCap, videoOff)
 	upscales := presumedUpscales(results, t.IsAnime())
 	ids := make([]string, len(results))
 	targeted := make([]core.Release, len(results))

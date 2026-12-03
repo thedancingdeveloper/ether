@@ -162,48 +162,95 @@ func TestFallbackSessionKeepsPreferenceTried(t *testing.T) {
 	}
 }
 
-type encoderBusyTranscoder struct{ core.Transcoder }
+type encoderBusyTranscoder struct {
+	core.Transcoder
+	busy bool
+}
 
-func (encoderBusyTranscoder) VideoEncoderBusy(string) bool { return true }
+type rememberedPreferenceResolver struct {
+	*preferenceResolver
+	release string
+}
+
+func (r *rememberedPreferenceResolver) ActiveViewerChoiceRelease(core.ResolveRequest) string {
+	return r.release
+}
+
+func (t encoderBusyTranscoder) VideoEncoderBusy(string) bool { return t.busy }
 
 // A healthy preferred release that is playing is not replaced to save the
 // encoder, exactly like a strict pin; another release still is.
 func TestEncoderCapacityKeepsPlayingPreference(t *testing.T) {
-	h := newHarness(t, nil, []string{"A", "B"})
+	h := newHarness(t, []*fakeRelease{mkv("B", 4<<20, time.Minute)}, []string{"A", "B"})
 	pins := &preferenceResolver{Resolver: h.resolver}
-	h.m.deps.Resolver = pins
-	h.m.deps.Transcoder = encoderBusyTranscoder{h.m.deps.Transcoder}
+	choices := &rememberedPreferenceResolver{preferenceResolver: pins}
+	h.m.deps.Resolver = choices
+	transcoder := h.m.deps.Transcoder
 	fetched := 0
-	h.m.deps.FetchNZB = func(context.Context, core.Release) ([]byte, error) {
+	h.m.deps.FetchNZB = func(_ context.Context, release core.Release) ([]byte, error) {
 		fetched++
-		return nil, errors.New("not needed")
+		return []byte("nzb-" + release.ID), nil
 	}
-	video := core.MediaInfo{Streams: []core.StreamInfo{{Type: "video", Codec: "hevc"}}}
-	ctx := core.WithSourceDecision(t.Context(), core.SourceDecision{
+	video := core.MediaInfo{Container: "mkv", BitrateKbps: 20000, Streams: []core.StreamInfo{
+		{Type: "video", Codec: "hevc", Width: 3840, Height: 2160},
+	}}
+	selection := core.SourceDecision{
 		Options: core.DecideOptions{DirectPlay: true, DirectStream: true, AudioStream: -1, SubtitleStream: -1},
 		Decide: func(_ core.MediaInfo, res *core.Resolution) core.Decision {
 			return core.Decision{Kind: core.DecisionTranscode, VideoCopy: res != nil && res.Release.ID == "B"}
 		},
-	})
+	}
 	alt := core.Release{ID: "B", Name: "The.Signal.1999.1080p.WEB-DL.H.264-GRP"}
 	primary := &generation{res: &core.Resolution{Title: movieKey, Release: core.Release{ID: "A", Name: "The.Signal.1999.2160p.HEVC-GRP"}, Alternates: []core.Release{alt}}, info: video}
 	for _, tc := range []struct {
-		name             string
-		strict, prefer   string
-		wantSubstitution bool
+		name, strict, prefer, remembered, codec string
+		idle, wantSubstitution                  bool
 	}{
 		{name: "no pin", wantSubstitution: true},
+		{name: "remembered UHD with idle encoder", remembered: "A", idle: true},
+		{name: "remembered UHD with busy encoder", remembered: "A", wantSubstitution: true},
+		{name: "remembered source failed before primary", remembered: "C", idle: true, wantSubstitution: true},
 		{name: "preference playing", prefer: "A"},
 		{name: "strict pin", strict: "A"},
 		{name: "preference elsewhere", prefer: "C", wantSubstitution: true},
+		{name: "only when possible with compatible UHD and output cap", codec: "hevc", idle: true},
+		{name: "only when possible with incompatible UHD and output cap", codec: "h264", idle: true, wantSubstitution: true},
 	} {
-		fetched = 0
-		pins.set(tc.strict, tc.prefer, true)
-		h.m.preferVideoCopy(ctx, preferenceSession(h), core.QualityProfile{}, primary, nil)
-		if (fetched > 0) != tc.wantSubstitution {
-			t.Fatalf("%s: substitution attempts %d", tc.name, fetched)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			fetched = 0
+			pins.set(tc.strict, tc.prefer, true)
+			choices.release = tc.remembered
+			h.m.deps.Transcoder = encoderBusyTranscoder{Transcoder: transcoder, busy: !tc.idle}
+			s := preferenceSession(h)
+			s.user = *owner
+			s.id = randomID(32)
+			s.sources = newSourceLifetime(owner.ID, "plex", s.caps.ClientID)
+			t.Cleanup(s.sources.seal)
+			decision := selection
+			if tc.codec != "" {
+				cfg := h.m.config()
+				cfg.Resolver.PreferDirectVersions = "only"
+				h.m.SetConfig(cfg)
+				s.caps.MaxHeight = 2160
+				s.caps.VideoCodecs = []string{tc.codec}
+				s.caps.Containers = []string{"mkv"}
+				decision.Options.MaxBitrateKbps = 8000
+			}
+			got := primary.releaseID()
+			if replacement := h.m.preferVideoCopy(core.WithSourceDecision(t.Context(), decision), s, core.QualityProfile{}, primary, nil); replacement != nil {
+				got = replacement.releaseID()
+				h.m.dropGeneration(replacement)
+			}
+			want := primary.releaseID()
+			if tc.wantSubstitution {
+				want = alt.ID
+			}
+			if got != want || (fetched > 0) != tc.wantSubstitution {
+				t.Fatalf("selected %s after %d substitution attempts, want %s", got, fetched, want)
+			}
+		})
 	}
+	choices.release = ""
 	pins.set("", "A", true)
 	if !h.m.hasAuthoritativeAutoChoice(preferenceSession(h), "A") || h.m.hasAuthoritativeAutoChoice(preferenceSession(h), "B") {
 		t.Fatal("delivery estimate protection does not follow the playing preference")

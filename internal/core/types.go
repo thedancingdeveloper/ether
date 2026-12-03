@@ -690,6 +690,17 @@ type ClientCaps struct {
 	AlwaysEncodeVideo bool `json:"alwaysEncodeVideo,omitempty"`
 }
 
+// SourceCompatibilityCaps keeps device capabilities and removes delivery caps.
+func (c ClientCaps) SourceCompatibilityCaps() ClientCaps {
+	c.MaxBitrateKbps = 0
+	c.QualityRuleMaxBitrateKbps = 0
+	c.UploadBudgetCapKbps = 0
+	if c.DeviceMaxHeightCaptured {
+		c.MaxHeight = c.DeviceMaxHeight
+	}
+	return c
+}
+
 // AudioLimit applies to one audio codec, or all codecs when Codec is "*".
 type AudioLimit struct {
 	Codec, Name, Type string

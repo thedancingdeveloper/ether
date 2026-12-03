@@ -56,36 +56,32 @@ func (s *Service) VersionSlots(ctx context.Context, req core.ResolveRequest, lim
 		if err != nil {
 			return versions, err
 		}
-		// Concrete detail snapshots deliberately outlive individual searches,
-		// but an authored-disc offer is an action capability, not just a label.
-		// Merge currently known disc offers so an older Auto snapshot cannot
-		// hide Title.disc after discovery has found a menu-capable version.
-		if req.Title != nil {
-			if current := s.currentDiscVariants(ctx, req, limit); len(current) > 0 {
-				versions = mergeDiscVariants(versions, current)
-			}
-		}
-		if len(versions) > 0 && versions[0].Release.ID != versions[0].ID {
-			return versions, nil
-		}
-		if req.Title != nil && core.ColdDetail(ctx, req.Title.Key) {
+		if (len(versions) == 0 || versions[0].Release.ID == versions[0].ID) && req.Title != nil && core.ColdDetail(ctx, req.Title.Key) {
 			// The already-cached search can supply tracks before a background
 			// version snapshot exists. Plugin ranking remains off the read path.
 			if results, ok := s.peekSearchCache(searchCacheKey(searchRequestFor(req.Title))); ok && len(results) > 0 {
 				dec := decideProfile(s.qualityCfg(), req.Client, req.User, titleTarget(req.Title, s.membershipFor(ctx, req.Title)))
 				if !usesPluginRanking(dec.profile) {
 					if cached, err := s.versionSlotsWithResults(ctx, req, limit, true, results, true); err == nil && len(cached) > 0 {
-						return cached, nil
+						versions = cached
 					}
 				}
 			}
 		}
-		if len(versions) > 0 {
-			return versions, nil
+		// Establish the configured selectors even when discovery has published
+		// a disc offer before the detail worker has published its snapshot.
+		if len(versions) == 0 {
+			versions, err = s.versionSlots(ctx, req, limit, false)
+			if err != nil {
+				return versions, err
+			}
 		}
-		// The configured menu needs no release ranking. Missing labels never
-		// remove or renumber a choice while background discovery fills them.
-		return s.versionSlots(ctx, req, limit, false)
+		if req.Title != nil && req.Client.Protocol == "vela" && !req.Client.Download {
+			if current := s.currentDiscVariants(ctx, req, limit); len(current) > 0 {
+				versions = mergeDiscVariants(versions, current)
+			}
+		}
+		return versions, nil
 	}
 	versions, partialLive, err := s.evalVersionSlots(ctx, req, limit, labels, true)
 	if err == nil && labels && len(versions) > 0 && !partialLive {
@@ -1305,10 +1301,13 @@ func (s *Service) DiscVariants(ctx context.Context, req core.ResolveRequest, exa
 		return hasEligible(results)
 	}
 	ctx = context.WithValue(ctx, searchPreparationKey{}, prep)
-	fresh := len(exclude) > 0 || s.searchNeedsRefresh(ctx, req.Title, search)
-	if !fresh {
-		cached, _ := s.peekSearchCache(searchCacheKey(search))
-		fresh = !hasEligible(cached)
+	// A complete, unexpired search also answers the ordinary case where
+	// there is no disc. An exact offer may come from an older snapshot or
+	// partial discovery, so give that request a fresh lookup if needed.
+	fresh := len(exclude) > 0
+	if exact != "" && !fresh {
+		cached, ok := s.peekSearchCacheFor(search)
+		fresh = !ok || !hasEligible(cached)
 	}
 	results, _, err := s.searchWithNumbering(ctx, &search, fresh)
 	if err != nil {
