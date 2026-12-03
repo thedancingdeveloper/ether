@@ -217,6 +217,11 @@ func (mvMultiIdentityFake) GrantScopeCurrent(_ context.Context, scope string, _ 
 
 func newVelaMultiviewHarness(t *testing.T, live *mvBrokerLiveFake) (http.Handler, *sessions.Broker) {
 	t.Helper()
+	return newVelaLiveHarness(t, live, mvLiveGuideFake{})
+}
+
+func newVelaLiveHarness(t *testing.T, live *mvBrokerLiveFake, liveTV frontend.LiveTV) (http.Handler, *sessions.Broker) {
+	t.Helper()
 	ctx := context.Background()
 	active := func(_ context.Context, id int64) (*core.Viewer, error) { return &core.Viewer{ID: id}, nil }
 	events := sessions.NewEventBus(nil, active)
@@ -253,7 +258,7 @@ func newVelaMultiviewHarness(t *testing.T, live *mvBrokerLiveFake) (http.Handler
 		Identity:     mvMultiIdentityFake{},
 		Experience:   frontendtest.Experience{},
 		Sessions:     sessions.BindSurface(broker, "vela"),
-		LiveTV:       mvLiveGuideFake{},
+		LiveTV:       liveTV,
 		Capabilities: frontendtest.Capabilities{},
 		Now:          func() time.Time { return time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC) },
 	}

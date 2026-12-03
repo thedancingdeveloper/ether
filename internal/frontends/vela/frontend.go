@@ -1370,5 +1370,10 @@ func (i *instance) serveMedia(w http.ResponseWriter, r *http.Request) {
 		i.serveCatchUpMedia(w, r, viewer, s, strings.TrimPrefix(tail, "archive/"))
 		return
 	}
+	if key, resource, ok := strings.Cut(tail, "/"); ok {
+		if file, live := strings.CutPrefix(resource, "live/"); live && i.serveCatchUpHandoff(w, r, viewer, s, key, file) {
+			return
+		}
+	}
 	i.serveObservedMedia(w, r)
 }

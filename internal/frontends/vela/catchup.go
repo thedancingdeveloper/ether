@@ -96,6 +96,10 @@ type catchUpPlayback struct {
 	savedState string
 }
 
+type catchUpLiveMedia interface {
+	ServeLiveSessionMedia(http.ResponseWriter, *http.Request, *frontend.Viewer, string, string)
+}
+
 // catchUpSaveEvery spaces out watch-state saves while an airing plays or stays paused.
 const catchUpSaveEvery = 10 * time.Second
 
@@ -261,23 +265,15 @@ func (i *instance) failCatchUp(w http.ResponseWriter, r *http.Request, v *fronte
 func (i *instance) serveCatchUpMedia(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, s *playSession, tail string) {
 	key, file, ok := strings.Cut(tail, "/")
 	s.mu.Lock()
-	if !ok || s.archive == nil || key != s.archive.mediaKey || !s.ended.IsZero() || s.stopping {
+	if !ok || s.archive == nil || s.archive.info.ChannelID == "" || key != s.archive.mediaKey || !s.ended.IsZero() || s.stopping {
 		s.mu.Unlock()
 		http.NotFound(w, r)
 		return
 	}
-	id, live := s.archive.tuneID, s.archive.info.ChannelID == ""
+	id := s.archive.tuneID
 	s.mu.Unlock()
 	done := s.beginMediaRead()
 	defer done()
-	if live {
-		if media, ok := i.host.LiveTV.(interface {
-			ServeLiveSessionMedia(http.ResponseWriter, *http.Request, *frontend.Viewer, string, string)
-		}); ok {
-			media.ServeLiveSessionMedia(w, r, v, id, file)
-			return
-		}
-	}
 	if file == "index.m3u8" {
 		i.host.LiveTV.ServePlaylist(w, r, id, v)
 		return
@@ -299,6 +295,28 @@ func (i *instance) serveCatchUpMedia(w http.ResponseWriter, r *http.Request, v *
 		}
 	}
 	i.host.LiveTV.ServeRelaySegment(w, r, id, n, v)
+}
+
+// serveCatchUpHandoff serves the tune owned by a Start over session after Go
+// live. Ordinary live sessions keep using the broker's media route.
+func (i *instance) serveCatchUpHandoff(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, s *playSession, key, file string) bool {
+	s.mu.Lock()
+	a := s.archive
+	if a == nil {
+		s.mu.Unlock()
+		return false
+	}
+	if a.info.ChannelID != "" || a.mediaKey != key || !s.ended.IsZero() || s.stopping {
+		s.mu.Unlock()
+		http.NotFound(w, r)
+		return true
+	}
+	id := a.tuneID
+	s.mu.Unlock()
+	done := s.beginMediaRead()
+	defer done()
+	i.host.LiveTV.(catchUpLiveMedia).ServeLiveSessionMedia(w, r, v, id, file)
+	return true
 }
 
 func (i *instance) stopPlayback(ctx context.Context, access frontend.SessionAccess, id string, s *playSession) error {
@@ -402,11 +420,27 @@ func (i *instance) catchUpCommand(w http.ResponseWriter, r *http.Request, v *fro
 			problem(w, 400, "request", "invalid_command")
 			return
 		}
+		if _, ok := i.host.LiveTV.(catchUpLiveMedia); !ok {
+			i.unavailable(w, r)
+			return
+		}
 		var live frontend.LiveTVSessionInfo
-		channel := a.info.ChannelID
+		channel, caps, device := a.info.ChannelID, s.declaredCaps, s.device
+		next := &playSession{plan: object{"live": object{"mode": "adaptive"}}, archive: &catchUpPlayback{}}
+		s.goingLive = true
+		defer func() { s.goingLive = false }()
 		if !s.port(w, func() {
-			live, err = i.host.LiveTV.TuneWithSession(r.Context(), v, channel, s.declaredCaps, s.device)
+			live, err = i.host.LiveTV.TuneWithSession(r.Context(), v, channel, caps, device)
+			if err == nil {
+				next.archive.tuneID = live.ID
+				i.refreshLiveWindow(r.Context(), live.ID, next)
+			}
 		}) {
+			if err == nil {
+				s.mu.Unlock()
+				_ = i.host.LiveTV.Stop(context.WithoutCancel(r.Context()), live.ID, v)
+				s.mu.Lock()
+			}
 			return
 		}
 		if err == nil {
@@ -416,17 +450,15 @@ func (i *instance) catchUpCommand(w http.ResponseWriter, r *http.Request, v *fro
 			delete(s.plan, "catchUp")
 			delete(s.plan, "durationSeconds")
 			s.plan["channelId"], s.plan["title"] = channel, live.Channel.Name
-			s.plan["live"] = object{"mode": "adaptive"}
+			s.plan["live"] = next.plan["live"]
 			s.plan["state"] = "ready"
 			selected := selectedPlaybackPath(s.plan, s.plan["paths"].([]object))
-			selected["url"] = archiveMediaURL(s.id, a.mediaKey, "")
+			selected["url"] = "/sessions/media/" + s.id + "/" + a.mediaKey + "/live/index.m3u8"
 			selected["timelineOriginSeconds"] = float64(0)
+			selected["kind"] = "remux"
 			s.source++
 			s.seek++
 			s.position = 0
-			if !s.portSnapshot(w, func(copy *playSession) { i.refreshOutput(r.Context(), s.id, copy) }) {
-				return
-			}
 			alignUnobservedLivePosition(s)
 		}
 	default:

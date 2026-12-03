@@ -94,6 +94,7 @@ type playSession struct {
 	lastActivityNano atomic.Int64
 
 	commandActive                    bool
+	goingLive                        bool
 	stopping                         bool
 	commandMu                        sync.Mutex
 	mu                               sync.Mutex
@@ -1405,7 +1406,9 @@ func (i *instance) observe(w http.ResponseWriter, r *http.Request) {
 	if stale(w, s, b.SourceGeneration, b.SeekGeneration) {
 		return
 	}
-	if !s.ended.IsZero() || s.stopping {
+	// Go live replaces the archive tune before publishing the new generation.
+	// An observation for the retiring archive must not report a lost session.
+	if !s.ended.IsZero() || s.stopping || s.goingLive {
 		send(w, 200, object{"accepted": true})
 		return
 	}
@@ -1492,7 +1495,7 @@ func (i *instance) observe(w http.ResponseWriter, r *http.Request) {
 	if stale(w, s, b.SourceGeneration, b.SeekGeneration) {
 		return
 	}
-	if b.Sequence <= s.sequence || !s.ended.IsZero() || s.stopping {
+	if b.Sequence <= s.sequence || !s.ended.IsZero() || s.stopping || s.goingLive {
 		send(w, 200, object{"accepted": true})
 		return
 	}
