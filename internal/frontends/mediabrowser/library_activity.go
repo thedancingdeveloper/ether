@@ -145,6 +145,13 @@ func (i *instance) libraryActivity(w http.ResponseWriter, r *http.Request, lates
 			return
 		}
 	}
+	// Infuse Direct requests a Latest shelf for each UserViews folder.
+	// Keep its library navigation intact and use the Designer folders for
+	// shelf content. The unscoped Latest endpoint still serves recent media.
+	if latest && view != "" && i.hasDesignerHome() && strings.EqualFold(device(r).Client, "Infuse-Direct") {
+		i.replyItems(w, r, []any{})
+		return
+	}
 	service, ok := i.host.Experience.(frontend.LibraryActivity)
 	if !ok {
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)

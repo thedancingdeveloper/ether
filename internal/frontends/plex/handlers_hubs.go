@@ -695,7 +695,11 @@ func (s *Server) buildHomeHubs(r *http.Request, promotedOnly bool) homeBuild {
 	if source, ok := s.recommender().(collectionCardHubSource); ok {
 		hubs = append(hubs, source.CollectionCardHubs(ctx, pr.User, hc, count)...)
 	}
-	includeContinue := !metadataOptionOn(q.Get("excludeContinueWatching"))
+	excludeContinue := metadataOptionOn(q.Get("excludeContinueWatching"))
+	layout, hasLayout := s.recommender().(frontend.SavedHomePageReporter)
+	composed := hasLayout && layout.HasSavedHomePage() && selected == nil
+	// A hidden progress row still claims its Designer slot, as on scoped Home.
+	includeContinue := !excludeContinue || composed
 	progress := s.homeProgressSpecs(ctx, pr, selected, includeContinue, count)
 	var discovery []frontend.Hub
 	for _, spec := range s.discoveryHubs(ctx, pr, count) {
@@ -760,6 +764,13 @@ func (s *Server) buildHomeHubs(r *http.Request, promotedOnly bool) homeBuild {
 		},
 	}
 	rows, served := assembly.Rows(hubs, includeContinue, promotedOnly, true, frontend.HomePurpose)
+	if excludeContinue && composed {
+		rows = slices.DeleteFunc(rows, func(row model.Hub) bool {
+			return row.HubIdentifier == "home.continue" || row.HubIdentifier == "home.ondeck"
+		})
+		delete(served, "home.continue")
+		delete(served, "home.ondeck")
+	}
 	mc.Hub = heroReadyHomeHubs(stableHomeHubs(pr, rows))
 	if pr.HasPage {
 		total := len(mc.Hub)

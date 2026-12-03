@@ -451,9 +451,8 @@ func (i *instance) emptyItemCompanions(w http.ResponseWriter, r *http.Request) {
 }
 
 // homeSections is the Emby home layout the native apps request at startup
-// (GET /Users/{userId}/HomeSections, Emby Server 4.10+). Ether has no
-// per-user section editor, so it answers the standard layout: library
-// tiles, Continue Watching, Next Up, then Latest Media per visible library.
+// (GET /Users/{userId}/HomeSections, Emby Server 4.10+). A saved Designer
+// page supplies the ordered shelves. Otherwise use the standard Emby layout.
 // Known section types carry no DisplayText; the apps label them with their
 // own localized strings. The viewer scope comes from i.viewer, which also
 // rejects a {userId} that is not the caller.
@@ -467,11 +466,6 @@ func (i *instance) homeSections(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unavailable", 503)
 		return
 	}
-	views, err := i.host.Experience.Views(r.Context(), v)
-	if err != nil {
-		http.Error(w, "Unavailable", 503)
-		return
-	}
 	items := []any{}
 	add := func(sectionType, collectionID string) {
 		section := map[string]any{"Id": homeSectionID(sectionType, collectionID), "SectionType": sectionType}
@@ -479,6 +473,19 @@ func (i *instance) homeSections(w http.ResponseWriter, r *http.Request) {
 			section["CollectionId"] = collectionID
 		}
 		items = append(items, section)
+	}
+	if i.hasDesignerHome() {
+		for _, shelf := range i.loadedPersonalShelves(r.Context(), v, device(r)) {
+			add("LatestMedia", shelf.wireID)
+		}
+		add("SmallLibraryTiles", "")
+		jsonReply(w, i.queryResult(items, len(items), 0))
+		return
+	}
+	views, err := i.host.Experience.Views(r.Context(), v)
+	if err != nil {
+		http.Error(w, "Unavailable", 503)
+		return
 	}
 	var latestExcludedGUIDs map[string]bool
 	var redundant map[string]bool

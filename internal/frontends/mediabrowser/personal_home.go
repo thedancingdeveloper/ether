@@ -4,8 +4,8 @@
 // in view order, with no client sort. Swiftfin, Findroid, Streamyfin and
 // JellyCon open a view with SortBy=SortName; these folders still return rank
 // order. Infuse on Jellyfin calls /Items/Latest per view after /UserViews.
-// The Emby SDK sample browses /Items?ParentId. Continue Watching and Up Next
-// stay on their own routes. Home Designer controls membership and order.
+// The Emby SDK sample browses /Items?ParentId. Explicit Designer activity
+// rows also have folders, so they can occupy a position within the shelf list.
 package mediabrowser
 
 import (
@@ -50,6 +50,10 @@ func (i *instance) personalConfig() personalHomeConfig {
 		return personalHomeConfig{layout: i.host.ProfileRowPages.ViewerHomeLayoutStamp()}
 	}
 	return personalHomeConfig{}
+}
+
+func (i *instance) hasDesignerHome() bool {
+	return i.personalConfig().layout != ""
 }
 
 func validatePersonalSettings(s frontend.Settings) error {
@@ -458,12 +462,14 @@ func shelvesFromRows(v *frontend.Viewer, rows []frontend.Row, placement frontend
 }
 
 // personalShelfCompatible reports whether a Recommendations row becomes a
-// personal Home folder. Continue, Next Up and Jump back in stay the client's
-// own Resume and Next Up sections, Live stays Live TV, and plugin surface rows
-// have no titles to list.
+// personal Home folder. Explicit activity rows have Designer identities;
+// implicit activity stays on the native endpoints. Live and plugin surfaces
+// use their own client representations.
 func personalShelfCompatible(row frontend.Row) bool {
 	switch row.Purpose {
-	case frontend.RowContinue, frontend.RowNextUp, frontend.RowLive, frontend.RowRecentContexts:
+	case frontend.RowContinue, frontend.RowNextUp:
+		return row.Layout.Present.RowID != ""
+	case frontend.RowLive, frontend.RowRecentContexts:
 		return false
 	}
 	return row.Layout.Present.Surface == nil
@@ -1007,21 +1013,29 @@ func (i *instance) personalViewOrderWithViews(r *http.Request, v *frontend.Viewe
 	if len(shelves) == 0 || i.host.Experience == nil {
 		return nil
 	}
-	order := make([]string, 0, len(shelves)+len(views))
+	return personalViewOrder(shelves, libraryViewIDs(views))
+}
+
+func personalViewOrder(shelves []personalShelf, libraries []string) []string {
+	order := make([]string, 0, len(shelves)+len(libraries))
 	for _, shelf := range shelves {
 		order = append(order, shelf.wireID)
 	}
+	return append(order, libraries...)
+}
+
+func libraryViewIDs(views []frontend.View) []string {
+	out := make([]string, 0, len(views))
 	for _, view := range views {
 		n, err := ids.ParseDecimal(view.ID)
 		if err != nil || ids.PersonalView(n) {
 			continue
 		}
-		wire, err := ids.GUID(ids.View, n)
-		if err == nil {
-			order = append(order, wire)
+		if wire, err := ids.GUID(ids.View, n); err == nil {
+			out = append(out, wire)
 		}
 	}
-	return order
+	return out
 }
 
 const subsetLatestCompareLimit = 12
@@ -1152,19 +1166,28 @@ func (i *instance) storedUserConfig(r *http.Request, v *frontend.Viewer) (map[st
 }
 
 func (i *instance) applyOrderedViews(r *http.Request, v *frontend.Viewer, configuration map[string]any) {
-	if stored, ok := i.storedUserConfig(r, v); ok {
-		for _, key := range []string{"LatestItemsExcludes", "MyMediaExcludes", "HidePlayedInLatest"} {
-			value, exists := stored[key]
-			if !exists {
-				continue
-			}
-			if list, ok := value.([]any); ok && i.protocol == "jellyfin" {
-				// jellyfin-sdk-kotlin reads these as UUID lists; one id it
-				// cannot parse fails the whole user response.
-				value = uuidStrings(list)
-			}
-			configuration[key] = value
+	stored, hasStored := i.storedUserConfig(r, v)
+	for _, key := range []string{"LatestItemsExcludes", "MyMediaExcludes", "HidePlayedInLatest"} {
+		value, exists := stored[key]
+		if !exists {
+			continue
 		}
+		if list, ok := value.([]any); ok && i.protocol == "jellyfin" {
+			// jellyfin-sdk-kotlin reads these as UUID lists; one id it
+			// cannot parse fails the whole user response.
+			value = uuidStrings(list)
+		}
+		configuration[key] = value
+	}
+	if i.hasDesignerHome() && v != nil && i.host.Experience != nil {
+		views, _ := i.host.Experience.Views(r.Context(), v)
+		libraries := libraryViewIDs(views)
+		shelves := i.personalShelves(r, v)
+		configuration["OrderedViews"] = personalViewOrder(shelves, libraries)
+		configuration["LatestItemsExcludes"] = libraries
+		return
+	}
+	if hasStored {
 		if values, ok := stored["OrderedViews"].([]any); ok {
 			order := make([]string, 0, len(values))
 			for _, shelf := range i.personalShelves(r, v) {
@@ -1309,6 +1332,19 @@ func (i *instance) applyHomeSectionDefaults(r *http.Request, v *frontend.Viewer,
 	if prefs == nil {
 		prefs = map[string]any{}
 		object["CustomPrefs"] = prefs
+	}
+	if i.hasDesignerHome() {
+		for key := range prefs {
+			if strings.HasPrefix(strings.ToLower(key), "homesection") {
+				delete(prefs, key)
+			}
+		}
+		prefs["homesection0"] = "latestmedia"
+		prefs["homesection1"] = "smalllibrarytiles"
+		for index := 2; index < 10; index++ {
+			prefs["homesection"+strconv.Itoa(index)] = "none"
+		}
+		return
 	}
 	for key := range prefs {
 		if strings.HasPrefix(strings.ToLower(key), "homesection") {

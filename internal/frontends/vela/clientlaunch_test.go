@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,4 +100,56 @@ func TestClientLaunchUsesTitleAuthAndPreservesProxyPrefix(t *testing.T) {
 		t.Fatalf("launch problem: HTTP %d, %s", w.Code, w.Body.String())
 	}
 
+}
+
+type launchResumeTestHost struct{ launchTestHost }
+
+func (*launchResumeTestHost) RecentResumeTitles(context.Context, *frontend.Viewer, frontend.Device, int) []frontend.Title {
+	return []frontend.Title{{Key: core.MovieKey(2), Title: "Saved game", Type: core.TypeMovie}}
+}
+
+func (*launchResumeTestHost) ResumeDetails(context.Context, *frontend.Viewer, frontend.RatingKey) (frontend.ClientResume, bool) {
+	return frontend.ClientResume{}, false
+}
+
+func (*launchResumeTestHost) ResumeRevision() uint64 { return 1 }
+
+type launchHomePages struct{ frontend.ProfileRowPages }
+
+func (launchHomePages) ViewerHomeLayoutStamp() string { return "saved" }
+
+func TestClientResumeKeepsDesignerHomeMembership(t *testing.T) {
+	viewer := &frontend.Viewer{ID: 1}
+	i := &instance{host: frontend.Host{
+		ClientLaunch: &launchResumeTestHost{},
+		Experience: frontendtest.Experience{
+			RowsFunc: func(context.Context, frontend.RowRequest) ([]frontend.Row, error) {
+				return []frontend.Row{
+					{ID: "home.continue", Title: "Continue Watching", Purpose: frontend.RowContinue, Items: []frontend.Title{{Key: core.MovieKey(1), Title: "Movie", Type: core.TypeMovie}}},
+					{ID: "home.trending", Title: "Trending Today", Items: []frontend.Title{{Key: core.MovieKey(3), Title: "Trending movie", Type: core.TypeMovie}}},
+				}, nil
+			},
+			UserDataFunc: func(context.Context, *frontend.Viewer, []frontend.RatingKey) (map[frontend.RatingKey]frontend.WatchStatus, error) {
+				return nil, nil
+			},
+		},
+	}}
+	check := func(want []string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/vela/v0/rows", nil)
+		rows, _, err := i.homeVisit(req, viewer, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, row := range rows {
+			got = append(got, row["name"].(string))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("Home rows = %v, want %v", got, want)
+		}
+	}
+	check([]string{"Continue Watching", "Continue playing", "Trending Today"})
+	i.host.ProfileRowPages = launchHomePages{}
+	check([]string{"Continue Watching", "Trending Today"})
 }

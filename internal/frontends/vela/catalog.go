@@ -732,7 +732,8 @@ func (i *instance) homeVisit(r *http.Request, v *frontend.Viewer, token string, 
 			return hideRow(row.Kind, row.Purpose)
 		})
 	}
-	if placement == frontend.PlacementHome && r.PathValue("id") == "" {
+	designerHome := i.host.ProfileRowPages != nil && i.host.ProfileRowPages.ViewerHomeLayoutStamp() != ""
+	if placement == frontend.PlacementHome && r.PathValue("id") == "" && !designerHome {
 		if row, ok := i.resumeRow(r, v); ok {
 			insert := 0
 			for index := range rows {
