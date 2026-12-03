@@ -318,6 +318,9 @@ func (l *encoderLifetime) runWork(encoding bool) ([]*encoderWork, error) {
 	if err != nil || l == nil {
 		return work, err
 	}
+	releaseCalibration := vaapiCalibration.beginEncode()
+	var remaining atomic.Int32
+	remaining.Store(3)
 	if encoding {
 		l.runs.Add(1)
 		l.mu.Lock()
@@ -326,17 +329,17 @@ func (l *encoderLifetime) runWork(encoding bool) ([]*encoderWork, error) {
 			l.encoding.Store(true)
 		}
 		l.mu.Unlock()
-		var remaining atomic.Int32
-		remaining.Store(3)
-		for _, w := range work {
-			w.after = func() {
-				if remaining.Add(-1) == 0 {
-					if l.runs.Add(-1) == 0 && !l.encoding.Load() {
-						l.m.mu.Lock()
-						l.m.notifySlotsLocked()
-						l.m.mu.Unlock()
-					}
-				}
+	}
+	for _, w := range work {
+		w.after = func() {
+			if remaining.Add(-1) != 0 {
+				return
+			}
+			releaseCalibration()
+			if encoding && l.runs.Add(-1) == 0 && !l.encoding.Load() {
+				l.m.mu.Lock()
+				l.m.notifySlotsLocked()
+				l.m.mu.Unlock()
 			}
 		}
 	}

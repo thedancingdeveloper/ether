@@ -71,8 +71,16 @@ func (m *Manager) acquirePrioritySlotForGroup(ctx context.Context, p SlotPriorit
 	} else {
 		m.downloadEncodes++
 	}
+	releaseCalibration := vaapiCalibration.beginEncode()
 	var once sync.Once
-	release = func() { once.Do(func() { m.mu.Lock(); m.releaseSlotLocked(holder); m.mu.Unlock() }) }
+	release = func() {
+		once.Do(func() {
+			m.mu.Lock()
+			m.releaseSlotLocked(holder)
+			m.mu.Unlock()
+			releaseCalibration()
+		})
+	}
 	return jobCtx, holder, release, nil
 }
 
