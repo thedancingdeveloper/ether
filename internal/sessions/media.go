@@ -1312,6 +1312,9 @@ func (b *Broker) serveMaster(w http.ResponseWriter, r *http.Request, s *brokerSe
 		http.NotFound(w, r)
 		return
 	}
+	if t, ok := hs.(interface{ TouchPlaylist() }); ok {
+		t.TouchPlaylist()
+	}
 	var body strings.Builder
 	body.WriteString("#EXTM3U\n")
 	var rungs []core.HLSRung

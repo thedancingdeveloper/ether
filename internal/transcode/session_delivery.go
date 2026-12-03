@@ -67,14 +67,16 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 		s.adaptiveLastRequest = s.m.now()
 	}
 	touchAlive := !s.closed && !s.inputFailed && !s.sessionExhausted && s.stoppedAt.Load() == 0
-	s.mu.Unlock()
 	if touchAlive {
+		s.mediaReads.Add(1)
+		defer s.mediaReads.Add(-1)
 		if r == nil || r.Method != http.MethodHead {
-			s.touchMediaAccess()
+			s.touchMediaAccessLocked()
 		} else {
-			s.Touch()
+			s.touchLocked()
 		}
 	}
+	s.mu.Unlock()
 	warm := s.resumeSession(n)
 	if r != nil && r.Method == http.MethodGet {
 		s.mu.Lock()
@@ -793,14 +795,16 @@ func (s *Session) serveInit(w http.ResponseWriter, r *http.Request, t int) {
 		}()
 	}
 	touchAlive := !s.closed && !s.inputFailed && !s.sessionExhausted && s.stoppedAt.Load() == 0
-	s.mu.Unlock()
 	if touchAlive {
+		s.mediaReads.Add(1)
+		defer s.mediaReads.Add(-1)
 		if r == nil || r.Method != http.MethodHead {
-			s.touchMediaAccess()
+			s.touchMediaAccessLocked()
 		} else {
-			s.Touch()
+			s.touchLocked()
 		}
 	}
+	s.mu.Unlock()
 	if !hasInitSegment(s.container) || t < 0 || t >= len(s.done) {
 		http.NotFound(w, r)
 		return

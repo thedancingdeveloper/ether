@@ -18,12 +18,13 @@ type broadcastKey struct {
 	viewerID  int64
 }
 type broadcastRegistry struct {
-	mu        sync.Mutex
-	outputs   map[broadcastKey]*broadcast
-	retiring  map[*broadcast]broadcastKey
-	closed    bool
-	yielding  atomic.Int32
-	onAcquire func()
+	mu             sync.Mutex
+	outputs        map[broadcastKey]*broadcast
+	retiring       map[*broadcast]broadcastKey
+	closed         bool
+	yielding       atomic.Int32
+	onAcquire      func()
+	reclaimViewers func(string) bool
 }
 type broadcastLease struct {
 	mu        sync.Mutex
@@ -131,8 +132,11 @@ func (r *broadcastRegistry) acquire(ctx context.Context, key broadcastKey, id st
 		onAcquire()
 	}
 	_, err := b.addRendition(ctx, id, decision, caps...)
-	if err != nil && errors.Is(err, transcode.ErrTooManyTranscodes) && r.yieldIdleForCapacity(ctx, b) {
-		_, err = b.addRendition(ctx, id, decision, caps...)
+	if errors.Is(err, transcode.ErrTooManyTranscodes) && ctx.Err() == nil {
+		reclaimed := r.reclaimViewers != nil && r.reclaimViewers("")
+		if r.yieldIdleForCapacity(ctx, b) || reclaimed {
+			_, err = b.addRendition(ctx, id, decision, caps...)
+		}
 	}
 	b.mu.Lock()
 	if b.attaching > 0 {
@@ -323,7 +327,7 @@ func (r *broadcastRegistry) yieldIdleForCapacity(ctx context.Context, except *br
 			b.cancel()
 			delete(r.outputs, key)
 			idle = append(idle, b)
-		} else if !b.closed && b.hasIdleRenditionLocked() {
+		} else if !b.closed && b.attaching == 0 && b.hasIdleRenditionLocked() {
 			active = append(active, b)
 		}
 		b.mu.Unlock()

@@ -2481,6 +2481,9 @@ func (s *Server) writeMasterPlaylist(w http.ResponseWriter, r *http.Request, ses
 		http.Error(w, "playback unavailable", 503)
 		return
 	}
+	if t, ok := hs.(interface{ TouchPlaylist() }); ok {
+		t.TouchPlaylist()
+	}
 	entry, _ := s.transcodes.get(sessionID)
 	subtitleTags, subtitleGroup := s.textRenditionTags(r, sessionID, hs, entry, info, dec)
 	// A ladder-capable session advertises every rung; the client's native

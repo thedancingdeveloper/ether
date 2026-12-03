@@ -119,7 +119,7 @@ func (m *Manager) startHTTP(ctx context.Context, req core.HLSRequest, life *enco
 		life: life,
 
 		log:        stub.log,
-		lastAccess: time.Now(),
+		lastAccess: m.now(),
 	}
 	// This ticket retains responsibility for HTTP registry/pipe detachment even
 	// when Start is canceled before the lazy HTTP session is returned.
@@ -208,6 +208,14 @@ func (s *httpSession) Touch() {
 	s.mu.Unlock()
 }
 
+// PlaybackState keeps progressive output live when an authenticated client
+// polls while paused without an open response body.
+func (s *httpSession) PlaybackState(state string) {
+	if state == "paused" || state == "playing" {
+		s.Touch()
+	}
+}
+
 func (s *httpSession) touchMediaAccess() {
 	now := s.m.now()
 	s.mu.Lock()
@@ -226,6 +234,10 @@ func (s *httpSession) Closed() bool {
 func (s *httpSession) busy() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.busyLocked()
+}
+
+func (s *httpSession) busyLocked() bool {
 	if s.mux == nil {
 		return s.proc != nil
 	}
@@ -484,7 +496,7 @@ func (s *httpSession) serveAudioSpool(w http.ResponseWriter, r *http.Request) bo
 		s.mu.Unlock()
 		return false
 	}
-	s.lastAccess = time.Now()
+	s.lastAccess = s.m.now()
 	contentType := httpContentType(s.req.Info, s.req.Decision)
 	sp, err := s.ensureAudioSpoolLocked()
 	if err != nil {
@@ -587,7 +599,7 @@ func (s *httpSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "session closed", http.StatusGone)
 		return
 	}
-	s.lastAccess = time.Now()
+	s.lastAccess = s.m.now()
 	// A nonzero range needs the existing mux's bytes. A fresh encoder emits
 	// a new header and would also interrupt the original connection (#650).
 	if rng := r.Header.Get("Range"); rng != "" && (s.forceCPU || rangeStartsAfterZero(rng)) {
@@ -756,7 +768,7 @@ func (s *httpSession) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.m.httpHWFailedUntil.Store(time.Now().Add(5 * time.Minute).UnixNano())
 			s.log.Warn("progressive hardware encoder failed; next request will use CPU", "hwaccel", spec.Accel.Name)
 		}
-		s.lastAccess = time.Now()
+		s.lastAccess = s.m.now()
 		if s.proc == proc {
 			s.proc = nil
 		}

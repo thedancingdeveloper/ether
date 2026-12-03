@@ -14,7 +14,7 @@ import (
 // written nothing, when the session's media is not MPEG-TS (fMP4 timelines);
 // the caller then serves the HLS playlist instead.
 func (s *Service) ServeContinuous(w http.ResponseWriter, r *http.Request, id string, u *core.User) bool {
-	ss, err := s.getSession(r.Context(), id, u)
+	ss, err := s.getMediaSession(r.Context(), id, u)
 	if err != nil {
 		writeStreamError(w, err)
 		return true

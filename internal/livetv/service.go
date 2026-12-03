@@ -103,6 +103,7 @@ type Service struct {
 	personalLineup        map[int64]time.Time
 	personalClocks        map[personalKey]*personalClock
 	broadcasts            broadcastRegistry
+	broadcastReclaimMu    sync.Mutex
 	broadcastProviders    map[string]map[string]string
 	providerWait          providerWaitQueue
 	chanSnap              channelSnapshot // decoded lineup shared by request paths (channel_cache.go)
@@ -242,6 +243,7 @@ func New(o Options) (*Service, error) {
 	s.personalWake = make(chan struct{}, 1)
 	s.sweepWake = make(chan struct{}, 1)
 	s.broadcasts.onAcquire = s.wakeMaintenance
+	s.broadcasts.reclaimViewers = s.reclaimAbandonedBroadcastViewers
 	s.virtualGuide.wake = make(chan struct{}, 1)
 	s.appAvailability = appAvailabilityCache{entries: make(map[appAudience]*appAvailabilityEntry), work: make(chan func(), 32)}
 	s.appAvailabilityContext, s.appAvailabilityCancel = context.WithCancel(context.Background())
@@ -254,6 +256,9 @@ func New(o Options) (*Service, error) {
 	if err := o.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM livetv_channels LIMIT 1)`).Scan(&exists); err != nil {
 		cancel()
 		return nil, err
+	}
+	if tc, ok := o.Transcoder.(*transcode.Manager); ok {
+		tc.SetLiveEncoderReclaimer(s.reclaimBroadcastCapacity)
 	}
 	s.hasChannels.Store(exists)
 	s.ReconcileEnabled()
@@ -306,7 +311,7 @@ func (s *Service) ReconcileEnabled() {
 	}
 	if !enabled {
 		s.cancel()
-		s.broadcasts.close()
+		s.closeBroadcasts()
 		s.wg.Wait()
 		s.waitVirtualGuideInflight()
 		s.mu.Lock()
@@ -425,6 +430,9 @@ func (s *Service) ChannelLogoContext(ctx context.Context, c Channel, rawURL stri
 }
 func (s *Service) Close() error {
 	s.closeOnce.Do(func() {
+		if tc, ok := s.transcoder().(*transcode.Manager); ok {
+			tc.SetLiveEncoderReclaimer(nil)
+		}
 		s.searchMu.Lock()
 		s.searchClosed = true
 		s.searchMu.Unlock()
@@ -433,7 +441,7 @@ func (s *Service) Close() error {
 		close(s.lifetimeStop)
 		<-s.lifetimeDone
 		s.cancel()
-		s.broadcasts.close()
+		s.closeBroadcasts()
 		s.wg.Wait()
 		s.waitVirtualGuideInflight()
 		s.mu.Lock()

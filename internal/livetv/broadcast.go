@@ -369,7 +369,9 @@ func (b *broadcast) hasIdleRenditionLocked() bool {
 }
 
 func (b *broadcast) dropIdleRenditions() bool {
-	b.startMu.Lock()
+	if !b.startMu.TryLock() {
+		return false
+	}
 	defer b.startMu.Unlock()
 	b.mu.Lock()
 	if b.closed {

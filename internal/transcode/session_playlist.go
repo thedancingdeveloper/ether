@@ -29,6 +29,7 @@ func (s *Session) servePlaylist(w http.ResponseWriter, r *http.Request, growing 
 		s.ServeManifest(w, r)
 		return
 	}
+	s.TouchPlaylist()
 	if err := s.awaitLiveTarget(r.Context(), 0); err != nil {
 		message := "live playlist unavailable"
 		if s.measuredArchive {

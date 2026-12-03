@@ -123,6 +123,7 @@ func (s *Session) ServeManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	delay := s.m.opts.manifestWait
 	s.mu.Lock() // SwapInput replaces s.info
+	s.touchPlaylistLocked()
 	if s.info.Duration <= 0 {
 		delay = s.m.opts.segmentTimeout
 	}

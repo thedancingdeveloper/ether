@@ -801,7 +801,7 @@ func (s *Session) startRunWithDemandLocked(ctx context.Context, seg int, bigProb
 	}
 	resuming := s.pauseReleased
 	if resuming {
-		if err := s.reservePausedRunLocked(encoding); err != nil {
+		if err := s.reservePausedRunLocked(ctx, sequence, seg, encoding); err != nil {
 			return err
 		}
 		defer func() {
@@ -822,7 +822,7 @@ func (s *Session) startRunWithDemandLocked(ctx context.Context, seg int, bigProb
 		// Reserve under the same manager lock that admits other viewers.
 		// runWork takes over the charge until the process and stop fence drain.
 		if !resuming {
-			if err := s.reserveAdaptiveRunLocked(ctx, sequence, seg, demand); err != nil {
+			if err := s.reserveMediaRunLocked(ctx, sequence, seg, demand); err != nil {
 				return err
 			}
 		}

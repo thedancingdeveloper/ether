@@ -284,6 +284,7 @@ type Manager struct {
 	audioMatchBusy    atomic.Bool
 	rtx               rtxBackendState
 	encoders          map[*encoderLifetime]struct{}
+	reclaimLive       func(context.Context, string)
 	encoderIDs        map[string]*encoderLifetime
 	encoderLimit      int
 	encoderTimeout    time.Duration
@@ -931,7 +932,7 @@ func (m *Manager) StartHLS(ctx context.Context, req core.HLSRequest) (core.HLSSe
 		resume := *req.Resume
 		req.Resume = &resume
 	}
-	life, err := m.reserveEncoder()
+	life, err := m.reservePlaybackEncoder(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1833,7 +1834,7 @@ func (m *Manager) reapIdle(now time.Time) {
 			_ = s.Close()
 			continue
 		}
-		if idle := now.Sub(s.LastAccess()); idle > m.opts.idleTimeout && now.UnixNano() >= s.pauseDeadline() {
+		if idle, pauseExpired := s.idleFor(now); idle > m.opts.idleTimeout && pauseExpired {
 			s.log.Info("closing idle session", "idle", idle.Round(time.Second))
 			_ = s.Close()
 			continue
