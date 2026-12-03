@@ -54,14 +54,13 @@ type memoryTitles interface {
 	MemoryTitle(context.Context, frontend.RatingKey) (*frontend.Title, bool, error)
 }
 
-type storedTitles interface {
-	StoredTitle(context.Context, frontend.RatingKey) (*frontend.Title, error)
-}
-
-// StoredTitle reads a stored title without blocking poster grids on live TMDB
-// metadata refreshes when the local row already carries artwork paths. A search
-// or list hit without a row is read from memory so fetching its thumbnail never
-// promotes it into the library.
+// StoredTitle reads a stored title through Get, which refreshes a stale
+// row. When the mirrored row already carries artwork paths and passes the
+// catalogue's visibility gates (CachedGet: release, season and adult
+// checks), poster grids read it without waiting on a live metadata refresh.
+// A hidden, missing or artless row still goes through Get, which decides.
+// A search or list hit without a row is read from memory so fetching its
+// thumbnail never promotes it into the library.
 func (c refreshingArtworkCatalog) StoredTitle(ctx context.Context, key frontend.RatingKey) (*frontend.Title, error) {
 	if m, ok := c.Catalog.(memoryTitles); ok {
 		t, stored, err := m.MemoryTitle(ctx, key)
@@ -74,11 +73,10 @@ func (c refreshingArtworkCatalog) StoredTitle(ctx context.Context, key frontend.
 			return nil, frontend.ErrNotFound
 		}
 	}
-	if st, ok := c.Catalog.(storedTitles); ok {
-		if t, err := st.StoredTitle(ctx, key); err == nil && t != nil {
-			if t.PosterPath != "" || t.BackdropPath != "" || t.StillPath != "" {
-				return t, nil
-			}
+	if cached, ok := c.Catalog.(frontend.CachedTitleReader); ok {
+		if t, err := cached.CachedGet(ctx, key); err == nil && t != nil && t.Key == key &&
+			(t.PosterPath != "" || t.BackdropPath != "" || t.StillPath != "") {
+			return t, nil
 		}
 	}
 	return c.Get(ctx, key)
@@ -151,9 +149,7 @@ func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if ts := chi.URLParam(r, "ts"); ts != "" {
-		r = r.WithContext(context.WithValue(r.Context(), stampedArtworkKey{}, true))
-	}
+	r = r.WithContext(s.withArtworkStamp(r.Context(), key, element, chi.URLParam(r, "ts")))
 	s.serveItemImage(w, r, key, element)
 }
 
@@ -343,6 +339,32 @@ type stampedArtworkKey struct{}
 // URLs (/library/metadata/{key}/{element}/{ts}) locally for 7 days while
 // keeping responses private per viewer (Vary: X-Plex-Product, X-Plex-Token).
 const stampedArtworkCacheControl = "private, max-age=604800"
+
+// withArtworkStamp marks ctx for the 7-day policy only when ts is the stamp
+// this server issues today for key's element, so it names the artwork being
+// served. An arbitrary or outdated ts, a stamp that is only the placeholder
+// for a title with no update time, and a stamp that depends on overlay state
+// this check does not read all keep revalidating.
+func (s *Server) withArtworkStamp(ctx context.Context, key frontend.RatingKey, element, ts string) context.Context {
+	if ts == "" || ts == "1" || strings.HasPrefix(ts, "1-p") {
+		return ctx
+	}
+	t, err := (refreshingArtworkCatalog{s.catalog()}).StoredTitle(ctx, key)
+	if err != nil || t == nil || t.Key != key {
+		return ctx
+	}
+	var issued string
+	switch element {
+	case "thumb", "poster", "composite", "squareArt":
+		issued = s.stampedThumbURL(t, imageStamp(t))
+	case "art", "background":
+		issued = s.stampedArtURL(t, imageStamp(t))
+	}
+	if issued == "" || issued[strings.LastIndexByte(issued, '/')+1:] != ts {
+		return ctx
+	}
+	return context.WithValue(ctx, stampedArtworkKey{}, true)
+}
 
 func writeArtworkBytes(w http.ResponseWriter, r *http.Request, data []byte, contentType, cacheControl string) {
 	h := w.Header()
@@ -577,10 +599,7 @@ func (s *Server) handlePhotoTranscode(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(path, "/library/metadata/") {
 				ctx = frontend.WithDirectLookup(ctx)
 			}
-			if m[3] != "" {
-				ctx = context.WithValue(ctx, stampedArtworkKey{}, true)
-			}
-			r = r.WithContext(ctx)
+			r = r.WithContext(s.withArtworkStamp(ctx, key, m[2], m[3]))
 			inner := u.Query()
 			if strings.HasPrefix(path, "/library/metadata/") && !inner.Has("ranked") {
 				if _, kind, lang, ok := decodeDiscoveryArtworkToken(m[3]); ok && discoveryElementMatchesKind(m[2], kind) {

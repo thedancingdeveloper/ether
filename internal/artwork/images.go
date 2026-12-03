@@ -39,6 +39,11 @@ var (
 	ErrInvalidPath = errors.New("artwork: not a TMDB image path")
 	// ErrNotFound means the image does not exist upstream.
 	ErrNotFound = errors.New("artwork: image not found")
+	// ErrBusy means too many distinct images are already being fetched; the
+	// caller may retry shortly.
+	ErrBusy = errors.New("artwork: too many pending image fetches")
+
+	errClosed = errors.New("artwork: image store closed")
 )
 
 const (
@@ -53,6 +58,7 @@ const (
 	// library-grid bursts do not trigger 429/503 storms, and use short transient
 	// backoff instead of 15-minute host blackouts when no Retry-After is sent.
 	maxImmutableFetches         = 16
+	maxImmutablePending         = 128 // distinct keys admitted (active + waiting for a slot)
 	immutableTransientNegTTL    = 15 * time.Second
 	immutableHostBackoffDefault = 5 * time.Second
 
@@ -92,8 +98,8 @@ type ImagesOptions struct {
 	Dir string
 	// MemoryBytes bounds the in-memory LRU (default 64 MiB).
 	MemoryBytes int64
-	// DiskBytes bounds the disk cache (0 defaults to 512 MiB; < 0 disables
-	// disk eviction so cached artwork is retained long-term).
+	// DiskBytes bounds the disk cache (default 512 MiB). Trimming runs in the
+	// background, so the cache may briefly exceed it.
 	DiskBytes int64
 	// HTTPClient fetches images (default: 20 s timeout).
 	HTTPClient *http.Client
@@ -118,6 +124,7 @@ type Images struct {
 	negCache     *lru.Cache[string, *negEntry]
 	hostBackoff  *lru.Cache[string, *hostEntry]
 	blockedLog   *lru.Cache[string, bool]
+	hostSeq      uint64 // bumped on every recorded host pause
 	revalidating map[string]bool
 	revalCond    *sync.Cond
 	closed       bool
@@ -133,6 +140,12 @@ type Images struct {
 	diskMu          sync.Mutex
 	diskUsed        int64
 	diskKnown       bool
+
+	// bg tracks admitted immutable fetches and the disk trimmer so Close can
+	// wait for them. trimRunning/trimAgain are guarded by mu.
+	bg          sync.WaitGroup
+	trimRunning bool
+	trimAgain   bool
 }
 
 type memImage struct {
@@ -157,6 +170,7 @@ type negEntry struct {
 type hostEntry struct {
 	until    time.Time
 	failures int
+	seq      uint64 // hostSeq when recorded; a later success must not clear it
 }
 
 type diskImageMeta struct {
@@ -172,7 +186,7 @@ func NewImages(o ImagesOptions) *Images {
 	if o.MemoryBytes <= 0 {
 		o.MemoryBytes = 64 << 20
 	}
-	if o.DiskBytes == 0 {
+	if o.DiskBytes <= 0 {
 		o.DiskBytes = 512 << 20
 	}
 	if o.HTTPClient == nil {
@@ -195,10 +209,10 @@ func NewImages(o ImagesOptions) *Images {
 	im := &Images{
 		immutableSlots: make(chan struct{}, maxImmutableFetches),
 		posterSlots:    make(chan struct{}, maxPosterFetches),
-		posterHosts:   make(map[string]*posterHost),
-		o:             o,
-		log:           o.Logger,
-		guardedClient: guard.Client(o.HTTPClient),
+		posterHosts:    make(map[string]*posterHost),
+		o:              o,
+		log:            o.Logger,
+		guardedClient:  guard.Client(o.HTTPClient),
 		items: lru.New(lru.Options[string, *memImage]{MaxCost: o.MemoryBytes, Cost: func(_ string, img *memImage) int64 {
 			return int64(len(img.data))
 		}}),
@@ -232,7 +246,8 @@ func (im *Images) Wait() {
 	im.mu.Unlock()
 }
 
-// Close cancels background revalidations and waits for them to exit.
+// Close cancels background revalidations, admitted fetches and the disk
+// trimmer, and waits for them to exit.
 func (im *Images) Close() {
 	if im == nil {
 		return
@@ -242,7 +257,11 @@ func (im *Images) Close() {
 	im.mu.Unlock()
 	im.bgCancel()
 	im.Wait()
+	im.bg.Wait()
 }
+
+// waitBackground blocks until admitted fetches and the disk trimmer finish.
+func (im *Images) waitBackground() { im.bg.Wait() }
 
 // Get returns a TMDB image at the smallest size covering width w.
 // TMDB paths are immutable and are never revalidated once stored.
@@ -462,17 +481,25 @@ func (im *Images) getImmutableURL(ctx context.Context, key string, client *http.
 	}
 	im.mu.Unlock()
 
-	img, err := im.inflight.DoDetached(ctx, key, func(ctx context.Context) (*memImage, error) {
+	img, err := im.inflight.DoDetachedLimit(ctx, key, maxImmutablePending, func(ctx context.Context) (*memImage, error) {
 		im.mu.Lock()
+		if im.closed {
+			im.mu.Unlock()
+			return nil, errClosed
+		}
+		im.bg.Add(1) // under mu, so Close's Wait cannot miss it
 		if img, ok := im.items.Get(key); ok {
 			im.mu.Unlock()
+			im.bg.Done()
 			return img, nil
 		}
 		if err, ok := im.negErrorLocked(key, im.now()); ok {
 			im.mu.Unlock()
+			im.bg.Done()
 			return nil, err
 		}
 		im.mu.Unlock()
+		defer im.bg.Done()
 
 		if data, ct, ok := im.readDisk(key); ok {
 			img := &memImage{key: key, data: data, ct: ct}
@@ -482,13 +509,18 @@ func (im *Images) getImmutableURL(ctx context.Context, key string, client *http.
 			return img, nil
 		}
 
+		// The detached fetch outlives its callers but not the store.
 		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		defer context.AfterFunc(im.bgCtx, cancel)()
 		select {
 		case im.immutableSlots <- struct{}{}:
 			defer func() { <-im.immutableSlots }()
 		case <-fctx.Done():
 			return nil, fctx.Err()
+		}
+		if err := fctx.Err(); err != nil { // cancelled while a slot freed
+			return nil, err
 		}
 		res := im.fetchURL(fctx, client, rawURL, nil, false)
 		if res.err != nil {
@@ -509,6 +541,9 @@ func (im *Images) getImmutableURL(ctx context.Context, key string, client *http.
 		im.mu.Unlock()
 		return img, nil
 	})
+	if errors.Is(err, flight.ErrCapacity) {
+		return nil, "", ErrBusy
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -655,6 +690,7 @@ type fetchResult struct {
 func (im *Images) fetchURL(ctx context.Context, client *http.Client, rawURL string, old *memImage, withValidators bool) fetchResult {
 	host := urlHost(rawURL)
 	now := im.now()
+	startSeq := im.hostSeqNow()
 	if until, paused := im.hostPausedUntil(host, now); paused {
 		return fetchResult{
 			hostPaused: true,
@@ -701,7 +737,7 @@ func (im *Images) fetchURL(ctx context.Context, client *http.Client, rawURL stri
 		}
 	case resp.StatusCode == http.StatusNotModified && withValidators && old != nil:
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		im.clearHostBackoff(host)
+		im.clearHostBackoff(host, startSeq)
 		etag, lastMod, cc, expires, _ := parseCacheHeaders(
 			resp.Header, http.StatusNotModified, old.etag, old.lastModified, old.cacheControl, now, thirdPartyURLPolicy,
 		)
@@ -734,7 +770,7 @@ func (im *Images) fetchURL(ctx context.Context, client *http.Client, rawURL stri
 	if len(data) == 0 || !strings.HasPrefix(ct, "image/") {
 		return fetchResult{status: http.StatusOK, permanent: true, err: fmt.Errorf("artwork: %s is not an image", rawURL)}
 	}
-	im.clearHostBackoff(host)
+	im.clearHostBackoff(host, startSeq)
 	res := fetchResult{status: http.StatusOK, data: data, ct: ct}
 	if withValidators {
 		res.etag, res.lastModified, res.cacheControl, res.expires, _ = parseCacheHeaders(
@@ -857,16 +893,28 @@ func (im *Images) recordHostBackoff(host string, retryUntil time.Time, hasRetry 
 	if prevUntil.After(until) {
 		until = prevUntil
 	}
-	im.hostBackoff.Add(host, &hostEntry{until: until, failures: failures})
+	im.hostSeq++
+	im.hostBackoff.Add(host, &hostEntry{until: until, failures: failures, seq: im.hostSeq})
 	return until
 }
 
-func (im *Images) clearHostBackoff(host string) {
+func (im *Images) hostSeqNow() uint64 {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	return im.hostSeq
+}
+
+// clearHostBackoff lifts a host pause after a success of a request that began
+// at startSeq. A pause recorded since (a 429 that landed while this request
+// was slow) is newer than the success and stays.
+func (im *Images) clearHostBackoff(host string, startSeq uint64) {
 	if host == "" {
 		return
 	}
 	im.mu.Lock()
-	im.hostBackoff.Remove(host)
+	if e, ok := im.hostBackoff.Peek(host); ok && e.seq <= startSeq {
+		im.hostBackoff.Remove(host)
+	}
 	im.mu.Unlock()
 }
 
@@ -1026,17 +1074,54 @@ func (im *Images) writeDisk(key string, data []byte) {
 		_ = os.Remove(tmp)
 		return
 	}
-	if im.o.DiskBytes < 0 {
+	// The first write after start does not know the cache size; the scan and
+	// any eviction run in the background, never on the request path.
+	over := !im.diskKnown
+	if im.diskKnown {
+		im.diskUsed += int64(len(data)) - oldSize
+		over = im.diskUsed > im.o.DiskBytes
+	}
+	if over {
+		im.scheduleTrim()
+	}
+}
+
+// scheduleTrim starts the single background trimmer, or asks the running one
+// to go round again. It never blocks on the scan.
+func (im *Images) scheduleTrim() {
+	im.mu.Lock()
+	if im.closed {
+		im.mu.Unlock()
 		return
 	}
-	if !im.diskKnown {
-		im.diskUsed = dirSize(im.o.Dir)
-		im.diskKnown = true
-	} else {
-		im.diskUsed += int64(len(data)) - oldSize
+	if im.trimRunning {
+		im.trimAgain = true
+		im.mu.Unlock()
+		return
 	}
-	if im.diskUsed > im.o.DiskBytes {
-		im.diskUsed = trimDir(im.o.Dir, im.o.DiskBytes*9/10)
+	im.trimRunning = true
+	im.bg.Add(1)
+	im.mu.Unlock()
+	go im.trimLoop()
+}
+
+func (im *Images) trimLoop() {
+	defer im.bg.Done()
+	for {
+		total := trimDirCtx(im.bgCtx, im.o.Dir, im.o.DiskBytes, im.o.DiskBytes*9/10)
+		if im.bgCtx.Err() == nil {
+			im.diskMu.Lock()
+			im.diskUsed, im.diskKnown = total, true
+			im.diskMu.Unlock()
+		}
+		im.mu.Lock()
+		if !im.trimAgain || im.closed {
+			im.trimRunning = false
+			im.mu.Unlock()
+			return
+		}
+		im.trimAgain = false
+		im.mu.Unlock()
 	}
 }
 
@@ -1056,6 +1141,13 @@ func dirSize(dir string) int64 {
 // trimDir deletes the least recently used files until the directory is
 // under target bytes, and returns the new size.
 func trimDir(dir string, target int64) int64 {
+	return trimDirCtx(context.Background(), dir, target, target)
+}
+
+// trimDirCtx does nothing while the directory is within limit; over it, it
+// deletes the least recently used files down to target. It stops early when
+// ctx ends and returns the size it saw.
+func trimDirCtx(ctx context.Context, dir string, limit, target int64) int64 {
 	type file struct {
 		path string
 		size int64
@@ -1064,6 +1156,9 @@ func trimDir(dir string, target int64) int64 {
 	var files []file
 	var total int64
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err == nil && !d.IsDir() && !strings.HasSuffix(d.Name(), ".tmp") {
 			if fi, err := d.Info(); err == nil {
 				files = append(files, file{p, fi.Size(), fi.ModTime()})
@@ -1072,9 +1167,12 @@ func trimDir(dir string, target int64) int64 {
 		}
 		return nil
 	})
+	if total <= limit || ctx.Err() != nil {
+		return total
+	}
 	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
 	for _, f := range files {
-		if total <= target {
+		if total <= target || ctx.Err() != nil {
 			break
 		}
 		if os.Remove(f.path) == nil {
