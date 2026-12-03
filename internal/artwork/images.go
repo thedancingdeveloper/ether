@@ -114,6 +114,13 @@ type ImagesOptions struct {
 
 	// evictHook, for tests, runs before each eviction removes its victim.
 	evictHook func(path string)
+	// scanHook, for tests, runs after reconcile's directory scan and before it
+	// indexes anything. chunkHook runs between its locked chunks.
+	scanHook func()
+	// removeHook, for tests, runs before each cache unlink; an error stands in
+	// for a failed unlink.
+	removeHook func(path string) error
+	chunkHook  func()
 }
 
 // Images is a caching TMDB and third-party image store. Concurrent requests
@@ -162,6 +169,10 @@ type diskEntry struct {
 	path string
 	size int64
 	elem *list.Element
+	// stuck marks a file whose removal failed. It is still on disk, so it
+	// stays in the index and the byte count; eviction skips it and a later
+	// removal or rewrite retries or replaces it.
+	stuck bool
 }
 
 type memImage struct {
@@ -1133,15 +1144,41 @@ func (im *Images) diskTouch(p string) {
 }
 
 // removeDisk deletes a cached file and its accounting together.
+// A file that cannot be unlinked stays accounted for.
 func (im *Images) removeDisk(p string) {
 	im.diskMu.Lock()
 	defer im.diskMu.Unlock()
-	_ = os.Remove(p)
-	if e, ok := im.diskIdx[p]; ok {
+	im.removeLocked(p)
+}
+
+// removeLocked unlinks p and drops its entry only if the file is gone (or was
+// already). On any other failure the entry stays, marked stuck, so the byte
+// count still matches what is on disk. It reports whether the file is gone.
+func (im *Images) removeLocked(p string) bool {
+	err := im.removeFile(p)
+	gone := err == nil || errors.Is(err, os.ErrNotExist)
+	e, ok := im.diskIdx[p]
+	if !ok {
+		return gone
+	}
+	if gone {
 		im.diskLRU.Remove(e.elem)
 		delete(im.diskIdx, p)
 		im.diskUsed -= e.size
+		return true
 	}
+	e.stuck = true
+	im.diskLRU.MoveToFront(e.elem) // out of the evictor's way
+	return false
+}
+
+func (im *Images) removeFile(p string) error {
+	if im.o.removeHook != nil {
+		if err := im.o.removeHook(p); err != nil {
+			return err
+		}
+	}
+	return os.Remove(p)
 }
 
 // reconcileDisk indexes the files an earlier run left in the cache directory
@@ -1152,7 +1189,6 @@ func (im *Images) reconcileDisk() {
 	defer im.bg.Done()
 	type file struct {
 		path string
-		size int64
 		mod  time.Time
 	}
 	var files []file
@@ -1174,29 +1210,55 @@ func (im *Images) reconcileDisk() {
 			}
 			return nil
 		}
-		files = append(files, file{p, fi.Size(), fi.ModTime()})
+		files = append(files, file{p, fi.ModTime()})
 		return nil
 	})
 	if im.bgCtx.Err() != nil {
 		return
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
-	im.diskMu.Lock()
-	for _, f := range files {
-		if _, ok := im.diskIdx[f.path]; ok {
-			continue
-		}
-		e := &diskEntry{path: f.path, size: f.size}
-		e.elem = im.diskLRU.PushBack(e)
-		im.diskIdx[f.path] = e
-		im.diskUsed += f.size
+	if im.o.scanHook != nil {
+		im.o.scanHook()
 	}
+	// The scan is a snapshot: files may have been deleted or replaced since.
+	// Index in short chunks, and stat each file under the lock. Every delete
+	// and replace holds that lock, so a file seen here is the file that is on
+	// disk, at its current size, and one that is gone is skipped. A file
+	// already indexed was written or read since the scan and keeps its entry.
+	for start := 0; start < len(files); start += reconcileChunk {
+		if im.bgCtx.Err() != nil {
+			return
+		}
+		if start > 0 && im.o.chunkHook != nil {
+			im.o.chunkHook()
+		}
+		end := min(start+reconcileChunk, len(files))
+		im.diskMu.Lock()
+		for _, f := range files[start:end] {
+			if _, ok := im.diskIdx[f.path]; ok {
+				continue
+			}
+			fi, err := os.Stat(f.path)
+			if err != nil || fi.IsDir() {
+				continue
+			}
+			e := &diskEntry{path: f.path, size: fi.Size()}
+			e.elem = im.diskLRU.PushBack(e)
+			im.diskIdx[f.path] = e
+			im.diskUsed += e.size
+		}
+		im.diskMu.Unlock()
+	}
+	im.diskMu.Lock()
 	over := im.o.DiskBytes > 0 && im.diskUsed > im.o.DiskBytes
 	im.diskMu.Unlock()
 	if over {
 		im.scheduleTrim()
 	}
 }
+
+// reconcileChunk bounds how many files reconcile indexes per lock hold.
+const reconcileChunk = 128
 
 // scheduleTrim starts the single background evictor, or asks the running one
 // to go round again. It never blocks on eviction.
@@ -1240,25 +1302,34 @@ func (im *Images) evictToTarget() {
 	target := im.o.DiskBytes * 9 / 10
 	for im.bgCtx.Err() == nil {
 		im.diskMu.Lock()
-		back := im.diskLRU.Back()
-		if im.diskUsed <= target || back == nil {
+		victim := im.oldestEvictableLocked()
+		if im.diskUsed <= target || victim == nil {
 			im.diskMu.Unlock()
 			return
 		}
-		victim := back.Value.(*diskEntry)
 		im.diskMu.Unlock()
 		if im.o.evictHook != nil {
 			im.o.evictHook(victim.path)
 		}
 		im.diskMu.Lock()
-		if im.diskIdx[victim.path] == victim && im.diskLRU.Back() == victim.elem {
-			_ = os.Remove(victim.path)
-			im.diskLRU.Remove(victim.elem)
-			delete(im.diskIdx, victim.path)
-			im.diskUsed -= victim.size
+		// A failed unlink leaves the entry, marked stuck, and the next pass
+		// moves on to the next oldest file.
+		if im.diskIdx[victim.path] == victim && !victim.stuck && im.oldestEvictableLocked() == victim {
+			im.removeLocked(victim.path)
 		}
 		im.diskMu.Unlock()
 	}
+}
+
+// oldestEvictableLocked is the least recently used entry whose removal has not
+// failed, or nil.
+func (im *Images) oldestEvictableLocked() *diskEntry {
+	for el := im.diskLRU.Back(); el != nil; el = el.Prev() {
+		if e := el.Value.(*diskEntry); !e.stuck {
+			return e
+		}
+	}
+	return nil
 }
 
 func dirSize(dir string) int64 {

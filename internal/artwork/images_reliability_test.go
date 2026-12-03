@@ -446,3 +446,110 @@ func TestImmutableCDNGentleBackoffWithoutRetryAfter(t *testing.T) {
 		t.Fatalf("hits after recovery = %d, want 2", hits.Load())
 	}
 }
+
+func diskAccounted(im *Images) int64 {
+	im.diskMu.Lock()
+	defer im.diskMu.Unlock()
+	return im.diskUsed
+}
+
+func seedDiskCache(t *testing.T, dir string, sizes map[string]int) {
+	t.Helper()
+	prev := NewImages(ImagesOptions{Dir: dir, DiskBytes: 1 << 20})
+	base := time.Now().Add(-time.Hour)
+	i := 0
+	for key, n := range sizes {
+		prev.writeDisk(key, bytes.Repeat([]byte{1}, n))
+		mod := base.Add(time.Duration(i) * time.Minute)
+		_ = os.Chtimes(prev.diskPath(key), mod, mod)
+		i++
+	}
+	prev.Close()
+}
+
+// A file deleted or replaced between reconcile's scan and its indexing is
+// counted as it is on disk now, not as the scan saw it.
+func TestReconcileHandlesConcurrentDeleteAndReplace(t *testing.T) {
+	dir := t.TempDir()
+	seedDiskCache(t, dir, map[string]int{"gone": 32, "swap": 10, "keep": 20})
+	var open *Images
+	ready := make(chan struct{})
+	open = NewImages(ImagesOptions{Dir: dir, DiskBytes: 1 << 20, scanHook: func() {
+		<-ready // the store is assigned once ready is closed
+		_ = os.Remove(open.diskPath("gone"))
+		_ = os.WriteFile(open.diskPath("swap"), bytes.Repeat([]byte{2}, 50), 0o644)
+	}})
+	close(ready)
+	defer open.Close()
+	open.waitBackground()
+	if got, want := diskAccounted(open), dirSize(dir); got != want || got != 70 {
+		t.Fatalf("accounted %d bytes, disk has %d, want 70 (deleted file excluded, replacement at its new size)", got, want)
+	}
+}
+
+// Reconcile holds the request-facing lock in short chunks: between chunks the
+// lock is free and a write goes through.
+func TestReconcileLockIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	sizes := map[string]int{}
+	for i := 0; i < reconcileChunk*3; i++ {
+		sizes[fmt.Sprintf("k%d", i)] = 1
+	}
+	seedDiskCache(t, dir, sizes)
+	var open *Images
+	ready := make(chan struct{})
+	free := 0
+	wrote := false
+	im := NewImages(ImagesOptions{Dir: dir, DiskBytes: 1 << 20, chunkHook: func() {
+		<-ready
+		if open.diskMu.TryLock() {
+			free++
+			open.diskMu.Unlock()
+		}
+		if !wrote {
+			wrote = true
+			open.writeDisk("live", []byte("live"))
+		}
+	}})
+	open = im
+	close(ready)
+	defer im.Close()
+	im.waitBackground()
+	if free < 2 {
+		t.Fatalf("lock was free between %d chunk boundaries, want 2", free)
+	}
+	if got, want := diskAccounted(im), dirSize(dir); got != want {
+		t.Fatalf("accounted %d, disk %d", got, want)
+	}
+}
+
+// A file that cannot be unlinked stays accounted for, and eviction moves on to
+// other entries instead of dropping it from the index.
+func TestFailedUnlinkStaysAccountedAndEvictionContinues(t *testing.T) {
+	var stuckPath string
+	im := NewImages(ImagesOptions{Dir: t.TempDir(), DiskBytes: 100, removeHook: func(p string) error {
+		if p == stuckPath {
+			return errors.New("EPERM")
+		}
+		return nil
+	}})
+	defer im.Close()
+	stuckPath = im.diskPath("a")
+	im.writeDisk("a", bytes.Repeat([]byte{1}, 80)) // oldest, cannot be removed
+	im.writeDisk("b", bytes.Repeat([]byte{2}, 40)) // 120 > 100: eviction runs
+	im.waitBackground()
+	if _, err := os.Stat(stuckPath); err != nil {
+		t.Fatal("stuck file should still be on disk")
+	}
+	if _, err := os.Stat(im.diskPath("b")); err == nil {
+		t.Fatal("eviction stopped at the stuck file instead of moving on to b")
+	}
+	if got, want := diskAccounted(im), dirSize(im.o.Dir); got != want || got != 80 {
+		t.Fatalf("accounted %d bytes, disk has %d, want 80", got, want)
+	}
+	// Invalidation of a file that will not unlink keeps it accounted too.
+	im.removeDisk(stuckPath)
+	if got := diskAccounted(im); got != 80 {
+		t.Fatalf("after failed invalidate accounted %d, want 80", got)
+	}
+}
