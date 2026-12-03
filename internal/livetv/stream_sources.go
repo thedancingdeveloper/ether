@@ -761,7 +761,8 @@ func (s *Service) startIPTV(ctx context.Context, ss *session) error {
 		ss.startDeadline = time.Time{}
 		// ffmpeg and ffprobe read this input through a loopback grant, never
 		// with the provider URL or headers on their command line.
-		var spent time.Duration
+		var spent, openingWait time.Duration
+		admissionStarted := time.Now()
 		err = s.withProviderCapacity(ctx, c, src, func(admitCtx context.Context) error {
 			return s.grantInputForContext(admitCtx, ss, grantSrc, headers, true, s.latencyPolicy().TargetLatency())
 		})
@@ -769,12 +770,15 @@ func (s *Service) startIPTV(ctx context.Context, ss *session) error {
 		if err == nil {
 			_, err = s.paceSessionInput(ctx, ss)
 		}
+		admissionElapsed := time.Since(admissionStarted)
 		if err == nil {
 			probeStarted := time.Now()
 			err = s.startIPTVSource(ctx, ss, sniffBudget, probeBudget, primaryCount > 1 && index < primaryCount)
 			spent = time.Since(probeStarted)
 			if err == nil {
+				openingStarted := time.Now()
 				err = s.awaitOwnedStart(ctx, ss)
+				openingWait = time.Since(openingStarted)
 			}
 		}
 		remaining = max(remaining-min(resolveElapsed+spent, connectBudget), 0)
@@ -790,8 +794,9 @@ func (s *Service) startIPTV(ctx context.Context, ss *session) error {
 			}
 			if ss.info.ActiveSourceID == src.ID {
 				s.recordSourceHealth(c.ID, src, nil, false)
+				s.rememberTuneFacts(ss)
 			}
-			readyAttrs := []any{"elapsed", time.Since(started)}
+			readyAttrs := []any{"elapsed", time.Since(started), "resolve", resolveElapsed, "admission_and_pacing", admissionElapsed, "prepare_input_and_output", spent, "opening_window_wait", openingWait}
 			if index > 0 {
 				readyAttrs = append(readyAttrs, "from", candidates[0].ID, "to", src.ID)
 				readyAttrs = append(readyAttrs, s.duplicateFailoverLogAttrs(c, candidates[0], src)...)

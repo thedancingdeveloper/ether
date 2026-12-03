@@ -47,10 +47,11 @@ const (
 // SourceHistory is the learned evidence for one stream source. Counters
 // cover roughly the last historyWindow of media received.
 type SourceHistory struct {
-	Key       string    `json:"key"`
-	ChannelID string    `json:"channelId"`
-	SourceID  string    `json:"sourceId"`
-	Updated   time.Time `json:"updated"`
+	TuneFacts *tuneFacts `json:"tuneFacts,omitempty"`
+	Key       string     `json:"key"`
+	ChannelID string     `json:"channelId"`
+	SourceID  string     `json:"sourceId"`
+	Updated   time.Time  `json:"updated"`
 
 	// Availability, from every open of the source.
 	Failures     int       `json:"failures,omitempty"`     // consecutive failed opens

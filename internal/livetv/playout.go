@@ -1232,9 +1232,10 @@ func (s *Service) startIPTVSource(ctx context.Context, ss *session, sniffBudget,
 	c.StreamURL = ss.inputURL
 	analyze := len(ss.caps.VideoCodecs) > 0 || len(ss.caps.AudioCodecs) > 0 || ss.caps.ProbeLiveWithoutCodecs || (ss.caps.MultiviewGroup != "" && ss.caps.MaxHeight > 0) || broadcastUsesFMP4(ss.caps)
 	probe := analyze || c.Transcode || ss.caps.ProbeLiveInput
-	// Codec analysis overlaps the playlist prefix read. The first tune of a
-	// channel still waits on the probe; a retune inside liveProbeTTL does not.
-	probeCh, probeCancel := s.startEarlyProbe(probeCtx, ss, probe)
+	// A cold tune overlaps codec analysis with the prefix read. When a
+	// previous tune supplied facts, verify them while the relay starts.
+	facts := s.lastTuneFacts(ss)
+	probeCh, probeCancel := s.startEarlyProbe(probeCtx, ss, probe && facts == nil)
 	if probeCancel != nil {
 		defer probeCancel()
 	}
@@ -1296,6 +1297,13 @@ func (s *Service) startIPTVSource(ctx context.Context, ss *session, sniffBudget,
 	}
 	if s.transcoder() == nil {
 		return core.ErrNotAvailable
+	}
+	if facts != nil && len(prefix) > 0 && prefix[0] == 0x47 {
+		startCtx, stopStart := armStartBudget()
+		defer stopStart()
+		if used, err := s.startFromTuneFacts(startCtx, probeCtx, ss, facts, deferSilent); used {
+			return err
+		}
 	}
 	info, err = s.takeEarlyProbe(probeCtx, ss, probeCh)
 	if err != nil {
