@@ -1326,3 +1326,31 @@ func TestStatManySequentialFallbackYieldsBetweenBatches(t *testing.T) {
 		t.Fatalf("background StatMany: %v", err)
 	}
 }
+
+func TestStatManyRetriesDropBeforeFirstReplySequentially(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	addSeg(t, s, "present@x", []byte("present"))
+	var attempts atomic.Int32
+	s.SetFault(func(cmd, arg string) nntptest.Fault {
+		if cmd == "STAT" && arg == "present@x" && attempts.Add(1) == 1 {
+			return nntptest.Fault{Drop: true}
+		}
+		return nntptest.Fault{}
+	})
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 1)}, Options{MinIdle: -1, FailThreshold: 1, Retries: -1})
+	p := f.pools[0]
+	got, err := f.StatMany(context.Background(), []string{"present@x", "missing@x"})
+	missing, checked := got["missing@x"]
+	if err != nil || !got["present@x"] || !checked || missing {
+		t.Fatalf("STAT after first reply dropped = (%v, %v)", got, err)
+	}
+	if n := attempts.Load(); n != 2 {
+		t.Fatalf("present article queried %d times, want 2", n)
+	}
+	if got := p.statBatches.Load(); got != 2 {
+		t.Fatalf("STAT batches = %d, want one failed pipeline and one sequential batch", got)
+	}
+	if got := p.statPipeLimit.Load(); got != defaultStatPipelineLimit {
+		t.Fatalf("single drop changed the provider's pipeline limit to %d", got)
+	}
+}

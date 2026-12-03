@@ -997,8 +997,8 @@ func (p *pool) withConn(ctx context.Context, prio core.Priority, fn func(*Conn) 
 			c.recoveryProbe = 0
 		}
 		p.put(c, prio)
-		if err == nil {
-			return nil
+		if err == nil || err == errRetryStatSequential {
+			return err
 		}
 		err = p.failed(err, reused, ctx)
 		if !errors.Is(err, errStaleReuse) {
@@ -1041,6 +1041,10 @@ const (
 	statSequentialBatchSize  = 8
 )
 
+// A transport drop before the first reply needs a sequential check before
+// it can be attributed to a provider outage or to pipelining.
+var errRetryStatSequential = errors.New("nntp: retry STAT batch sequentially")
+
 func stepDownStatPipelineLimit(current int) int {
 	if current > 16 {
 		return 16
@@ -1072,6 +1076,36 @@ func isStatPipelineStallOrDrop(err error) bool {
 	return isNetworkError(err)
 }
 
+func (p *pool) statSequential(ctx context.Context, prio core.Priority, ids []string, result map[string]bool) (time.Duration, error) {
+	var rtt time.Duration
+	for len(ids) > 0 {
+		batch := ids[:min(statSequentialBatchSize, len(ids))]
+		err := p.withConn(ctx, prio, func(c *Conn) error {
+			started := time.Now()
+			defer func() {
+				p.statBatches.Add(1)
+				p.statBatchTime.Add(int64(time.Since(started)))
+			}()
+			for len(batch) > 0 {
+				id := batch[0]
+				present, err := c.Stat(ctx, id)
+				if err != nil {
+					return err
+				}
+				result[id] = present
+				rtt = c.lastRTT
+				batch = batch[1:]
+				ids = ids[1:]
+			}
+			return nil
+		})
+		if err != nil {
+			return 0, err
+		}
+	}
+	return rtt, nil
+}
+
 func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, error) {
 	result := make(map[string]bool, len(ids))
 	if len(ids) == 0 {
@@ -1087,29 +1121,12 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 		limit := max(1, int(p.statPipeLimit.Load()))
 		if limit == 1 {
 			n := min(statSequentialBatchSize, len(remaining))
-			batch := remaining[:n]
-			rest := remaining[n:]
-			remaining = rest
-			err := p.withConn(ctx, prio, func(c *Conn) error {
-				started := time.Now()
-				defer func() {
-					p.statBatches.Add(1)
-					p.statBatchTime.Add(int64(time.Since(started)))
-				}()
-				for i, id := range batch {
-					ok, e := c.Stat(ctx, id)
-					if e != nil {
-						remaining = append(batch[i:], rest...)
-						return e
-					}
-					result[id] = ok
-					rtt = c.lastRTT
-				}
-				return nil
-			})
+			var err error
+			rtt, err = p.statSequential(ctx, prio, remaining[:n], result)
 			if err != nil {
 				return nil, err
 			}
+			remaining = remaining[n:]
 			continue
 		}
 
@@ -1129,38 +1146,47 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 				rtt = c.lastRTT
 				return nil
 			}
+			if len(sub) <= 1 || ctxErr(ctx) != nil || !isStatPipelineStallOrDrop(e) {
+				return e
+			}
+			if len(partial) == 0 {
+				if !isTimeoutError(e) {
+					return errRetryStatSequential
+				}
+				return e
+			}
 			// If the server answered at least one pipelined STAT before
 			// stalling or dropping mid-batch, the provider is alive but does
 			// not reliably handle deep STAT pipelines. Preserve the partial
 			// replies, step down to sequential STAT for this provider, and
 			// finish the remaining IDs on a fresh connection without tripping
 			// the circuit breaker.
-			if len(partial) > 0 && len(sub) > 1 && ctx.Err() == nil && isStatPipelineStallOrDrop(e) {
-				for k, v := range partial {
-					result[k] = v
-				}
-				var unchecked []string
-				for _, id := range sub {
-					if _, done := partial[id]; !done {
-						unchecked = append(unchecked, id)
-					}
-				}
-				remaining = append(unchecked, rest...)
-				stalled = true
-				nextLimit := stepDownStatPipelineLimit(limit)
-				if p.statPipeLimit.CompareAndSwap(int32(limit), int32(nextLimit)) {
-					p.log.Info("usenet: STAT pipeline stalled mid-batch; stepping down STAT pipeline limit",
-						"from", limit,
-						"to", nextLimit,
-						"received", len(partial),
-						"batch_size", len(sub),
-						"err", e.Error(),
-					)
-				}
-				return nil
+			for k, v := range partial {
+				result[k] = v
 			}
-			return e
+			var unchecked []string
+			for _, id := range sub {
+				if _, done := partial[id]; !done {
+					unchecked = append(unchecked, id)
+				}
+			}
+			remaining = append(unchecked, rest...)
+			stalled = true
+			nextLimit := stepDownStatPipelineLimit(limit)
+			if p.statPipeLimit.CompareAndSwap(int32(limit), int32(nextLimit)) {
+				p.log.Info("usenet: STAT pipeline stalled mid-batch; stepping down STAT pipeline limit",
+					"from", limit,
+					"to", nextLimit,
+					"received", len(partial),
+					"batch_size", len(sub),
+					"err", e.Error(),
+				)
+			}
+			return nil
 		})
+		if err == errRetryStatSequential {
+			rtt, err = p.statSequential(ctx, prio, sub, result)
+		}
 		if err != nil {
 			return nil, err
 		}
