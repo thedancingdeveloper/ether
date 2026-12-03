@@ -1095,13 +1095,14 @@ func (s KindLibraryShelf) EffectiveFilters() map[string][]string {
 
 // KindLevel is one hierarchy level of a kind.
 type KindLevel struct {
-	Key       string `json:"key"`
-	Label     string `json:"label"`
-	Parent    string `json:"parent,omitempty"`    // optional earlier level key; defaults to the previous level
-	Media     string `json:"media,omitempty"`     // optional media class override: video|music|audiobook|book|podcast|photo
-	Role      string `json:"role,omitempty"`      // free-text semantic role (e.g. artist, album, track, concert)
-	Playable  bool   `json:"playable,omitempty"`  // leaves the resolver can open; at least one level
-	Container bool   `json:"container,omitempty"` // item is a container other leaves are extracted from
+	Key        string `json:"key"`
+	Label      string `json:"label"`
+	Parent     string `json:"parent,omitempty"`     // optional earlier level key; defaults to the previous level
+	Media      string `json:"media,omitempty"`      // optional media class override: video|music|audiobook|book|podcast|photo
+	Role       string `json:"role,omitempty"`       // free-text semantic role (e.g. artist, album, track, concert)
+	Launchable bool   `json:"launchable,omitempty"` // ticket-scoped client runtime, without a standard media source
+	Playable   bool   `json:"playable,omitempty"`   // leaves the resolver can open; at least one level
+	Container  bool   `json:"container,omitempty"`  // item is a container other leaves are extracted from
 	// Members: a list level (a playlist, a chart). Its items are roots of
 	// their own (no parent) and carry `members`, an ordered list of other
 	// items of the kind (by external id) that are their children. It is

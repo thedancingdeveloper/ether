@@ -811,6 +811,7 @@
                         "parent": {
                           "type": "string"
                         },
+                        "launchable": { "type": "boolean" },
                         "playable": {
                           "type": "boolean"
                         },

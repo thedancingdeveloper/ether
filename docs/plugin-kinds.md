@@ -1767,3 +1767,47 @@ optional `surface` identifies the app or writing plugin. Use `itemRef` for your
 own plugin's items. Catalogue events include available `tmdbId`, `tvdbId` and
 `imdbId` fields. For episodes these are the series IDs, paired with `season`
 and `episode`. Season zero represents specials.
+
+### Client runtime launches
+
+A hosted content plugin can declare `launchable: true` on a leaf instead of
+`playable: true`. The item participates in ordinary browse. Stream endpoints
+only accept the standard playable levels. Use `library.experience` and an
+explicit level role if a client needs to identify the runtime's UI.
+
+Vela starts a runtime through `POST /vela/v0/titles/{id}/launch`. After
+checking viewer access, Ether sends `POST /ether/v1/kinds/{kind}/resolve`
+with `{item, clientLaunch: true, titleId}`. The usual pending-resolver job
+contract applies. A ready plugin returns `{launch: {descriptor, script,
+modules?, resources, storage?, controller?, padDir?}}`:
+
+- `descriptor` is a JSON object for the client. Ether replaces string values
+  beginning with `{launch}/` with ticket-scoped URLs and adds `expiresAt`.
+  The player document is available at `{launch}/player/`. It loads the
+  package-relative `script` as a module and exposes the descriptor as
+  `window.ETHER_LAUNCH`. Additional ES module imports may be exposed as
+  `modules: {"relative.mjs":"package/path.mjs"}`.
+- `resources` maps relative paths to `{path?, ref?, text?, name?, mime?,
+  size?, mtime?, unzip?}`. Supply one of an owner-granted local file
+  (`path`), a cache reference in this item's library (`ref`), or bounded
+  inline JSON (`text`). `size` and Unix-second `mtime` pin a local file
+  to the scan result when size is nonzero. `unzip` requests extraction of
+  one regular ZIP member into the same library cache. Files support GET,
+  HEAD and byte ranges.
+- `storage` is an array of `{path, slots, maxBytes, compatibility?}`.
+  A zero slot count denotes a single binary object. Positive counts allow
+  GET of the collection and binary GET, HEAD, PUT and DELETE for each
+  numbered object. Ether scopes storage to the viewer and item, checks
+  HTTP write preconditions and enforces up to ten slots and 32 MiB per
+  object. Optional compatibility is checked against
+  `X-Ether-State-Compatibility` on writes and against the stored revision
+  on reads.
+- `controller` and `padDir` opt in to local controller pairing. The latter
+  names a package directory containing `index.html`, `pad.css` and
+  `pad.js`. The controller shape is `{players, buttons, analog, touchscreen}`.
+  The runtime hosts the relay through its ticket and distributes separate,
+  single-use phone pairing URLs.
+
+The player response uses a script-only CSP sandbox. Runtime requests use
+the ticket, with credential-free opaque-origin CORS. Ether rechecks
+viewer and item access on each ticket request.

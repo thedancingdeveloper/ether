@@ -485,6 +485,7 @@ type Images interface {
 	ServeHTTP(http.ResponseWriter, *http.Request)
 }
 type Host struct {
+	ClientLaunch ClientLaunch
 	// Support is an owner-initiated, bounded capture; nil disables recording.
 	Support            *diagnostics.Recorder
 	Experience         Experience

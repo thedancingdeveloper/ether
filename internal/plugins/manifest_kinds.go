@@ -267,12 +267,15 @@ func validateMediaKind(m Manifest, k MediaKindMeta, base string, hasProvider boo
 		if lv.Role != "" && !validKindLevelRole(lv.Role) {
 			add(lbase+".role", "must be trimmed printable text of at most 40 characters")
 		}
-		if lv.Playable {
+		if lv.Launchable && (lv.Playable || lv.Container || lv.Members) {
+			add(lbase+".launchable", "requires a leaf without standard playback")
+		}
+		if lv.Playable || lv.Launchable {
 			playable = true
 		}
 	}
 	if len(k.Levels) > 0 && !playable {
-		add(base+".levels", "at least one level must be playable")
+		add(base+".levels", "at least one level must be playable or launchable")
 	}
 	for j, lv := range k.Levels {
 		if lv.Parent != "" {
@@ -1150,8 +1153,8 @@ func ValidateMediaKindsUpgrade(prev, next []MediaKindMeta) error {
 			if nl.Key != lv.Key {
 				add(lbase+".key", "levels cannot be removed or reordered; add new levels at the end")
 			}
-			if nl.Playable != lv.Playable || nl.Container != lv.Container {
-				add(lbase, "level "+lv.Key+" changed its playable or container flag")
+			if nl.Playable != lv.Playable || nl.Launchable != lv.Launchable || nl.Container != lv.Container {
+				add(lbase, "level "+lv.Key+" changed its playable, launchable or container flag")
 			}
 			if old.LevelParent(lv.Key) != nk.LevelParent(nl.Key) {
 				add(lbase+".parent", "level "+lv.Key+" changed its parent")

@@ -1,0 +1,253 @@
+// Package clientlaunch serves ticket-scoped documents, assets and viewer data
+// for plugin content that runs inside a client embed.
+package clientlaunch
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io"
+	"net/http"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
+)
+
+const Prefix = "/vela/v0/launch/"
+const lifetime = 30 * time.Minute
+
+type Resource struct {
+	Reader io.ReadSeekCloser
+	MIME   string
+	Name   string
+}
+
+type BlobSpec struct {
+	Size  int64  `json:"size"`
+	Mtime int64  `json:"mtime"`
+	Text  string `json:"text"`
+	Unzip bool   `json:"unzip"`
+	Path  string `json:"path"`
+	Ref   string `json:"ref"`
+	MIME  string `json:"mime"`
+	Name  string `json:"name"`
+}
+
+type StorageSpec struct {
+	Path          string `json:"path"`
+	Slots         int    `json:"slots"` // zero denotes a single object
+	MaxBytes      int64  `json:"maxBytes"`
+	Compatibility string `json:"compatibility"`
+}
+
+type Plan struct {
+	Modules    map[string]string   `json:"modules"`
+	Controller *Controller         `json:"controller"`
+	PadDir     string              `json:"padDir"`
+	Descriptor json.RawMessage     `json:"descriptor"`
+	Script     string              `json:"script"`
+	Resources  map[string]BlobSpec `json:"resources"`
+	Storage    []StorageSpec       `json:"storage"`
+}
+
+type Service struct {
+	controllers controllerRelay
+	Root        string
+	Check       func(context.Context, int64, string) error
+	Open        func(context.Context, int64, string, Plan, string) (Resource, error)
+	Now         func() time.Time
+	mu          sync.Mutex
+	tickets     map[string]ticket
+	writes      sync.Mutex
+}
+
+type ticket struct {
+	base       string
+	viewer     int64
+	item       string
+	plan       Plan
+	descriptor []byte
+	expiry     time.Time
+	origin     string
+	parent     string
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Service) Issue(viewer int64, item string, plan Plan, base, origin, parent string) (json.RawMessage, error) {
+	if !clientnet.ValidOrigin(parent) || origin == "" || !clientnet.ValidOrigin(origin) || plan.Script == "" || !validName(plan.Script) {
+		return nil, errors.New("invalid launch plan")
+	}
+	if plan.Controller != nil && (plan.Controller.Players < 1 || plan.Controller.Players > 8 || len(plan.Controller.Buttons) > 32 || !validName(plan.PadDir)) {
+		return nil, errors.New("invalid local controller declaration")
+	}
+	if len(plan.Modules) > 16 {
+		return nil, errors.New("too many launch modules")
+	}
+	for route, filename := range plan.Modules {
+		if !validName(route) || strings.Contains(route, "/") || route == "script" || !validName(filename) ||
+			!strings.HasSuffix(route, ".mjs") || !strings.HasSuffix(filename, ".mjs") {
+			return nil, errors.New("invalid launch module")
+		}
+	}
+	names := make(map[string]bool)
+	for _, spec := range plan.Storage {
+		if !validName(spec.Path) || strings.Contains(spec.Path, "/") || spec.Path == "player" ||
+			names[spec.Path] || spec.Slots < 0 || spec.Slots > 10 || spec.MaxBytes < 1 || spec.MaxBytes > 32<<20 {
+			return nil, errors.New("invalid launch storage")
+		}
+		names[spec.Path] = true
+	}
+	var descriptor map[string]any
+	if err := json.Unmarshal(plan.Descriptor, &descriptor); err != nil || descriptor == nil {
+		return nil, errors.New("invalid launch descriptor")
+	}
+	token := hex.EncodeToString(randomBytes())
+	expires := s.now().Add(lifetime).UTC()
+	descriptor["expiresAt"] = expires.Format(time.RFC3339)
+	resolved, err := json.Marshal(expand(descriptor, base+Prefix+token+"/"))
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tickets == nil {
+		s.tickets = make(map[string]ticket)
+	}
+	for key, entry := range s.tickets {
+		if !s.now().Before(entry.expiry) {
+			delete(s.tickets, key)
+		}
+	}
+	if len(s.tickets) >= 1024 {
+		return nil, errors.New("launch capacity exceeded")
+	}
+	s.tickets[token] = ticket{base, viewer, item, plan, resolved, expires, origin, parent}
+	return resolved, nil
+}
+
+func randomBytes() []byte {
+	b := make([]byte, 24)
+	rand.Read(b)
+	return b
+}
+
+func expand(value any, base string) any {
+	switch v := value.(type) {
+	case string:
+		if tail, ok := strings.CutPrefix(v, "{launch}/"); ok {
+			return base + tail
+		}
+	case map[string]any:
+		for key, entry := range v {
+			v[key] = expand(entry, base)
+		}
+	case []any:
+		for index, entry := range v {
+			v[index] = expand(entry, base)
+		}
+	}
+	return value
+}
+
+func validName(name string) bool {
+	return name != "" && len(name) < 512 && name != "." && name != ".." &&
+		path.Clean(name) == name && !strings.HasPrefix(name, "/") && !strings.HasPrefix(name, "../") &&
+		!strings.ContainsAny(name, "\\%?#\x00\r\n")
+}
+
+var player = template.Must(template.New("player").Parse(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Player</title></head><body><main id="game"></main><script nonce="{{.Nonce}}">window.ETHER_LAUNCH = {{.Descriptor}}; window.ETHER_PARENT_ORIGIN = {{.Parent}};</script><script type="module" nonce="{{.Nonce}}" src="script" crossorigin="anonymous"></script></body></html>`))
+
+func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, PadPrefix) {
+		s.ServePad(w, r)
+		return
+	}
+	h := w.Header()
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox")
+	h.Add("Vary", "Origin")
+	if r.Header.Get("Origin") == "null" {
+		h.Set("Access-Control-Allow-Origin", "null")
+		h.Set("Access-Control-Expose-Headers", "ETag, Content-Range, Accept-Ranges, Retry-After")
+	}
+	token, resource, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, Prefix), "/")
+	if !ok || len(token) != 48 {
+		http.NotFound(w, r)
+		return
+	}
+	s.mu.Lock()
+	grant, ok := s.tickets[token]
+	s.mu.Unlock()
+	if !ok || !s.now().Before(grant.expiry) || s.Check(r.Context(), grant.viewer, grant.item) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method == http.MethodOptions && r.Header.Get("Origin") == "null" {
+		h.Set("Access-Control-Allow-Headers", "Content-Type, Range, If-Match, If-None-Match, X-Ether-State-Compatibility")
+		h.Set("Access-Control-Allow-Methods", "GET, HEAD, PUT, DELETE, OPTIONS")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if resource == "controllers/socket" {
+		s.controllerHost(w, r, token, grant)
+		return
+	}
+	for _, spec := range grant.plan.Storage {
+		if resource == spec.Path || spec.Slots > 0 && strings.HasPrefix(resource, spec.Path+"/") {
+			s.serveStorage(w, r, grant, spec, resource)
+			return
+		}
+	}
+	if !slices.Contains([]string{"GET", "HEAD"}, r.Method) {
+		h.Set("Allow", "GET, HEAD")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if resource == "player/" {
+		nonce := hex.EncodeToString(randomBytes())
+		ancestor := grant.parent
+		if ancestor == "" {
+			ancestor = "'none'"
+		}
+		source := grant.base + Prefix
+		websocketOrigin := "ws" + strings.TrimPrefix(source, "http")
+		// A raw navigation is sandboxed even outside the client's iframe.
+		h.Set("Content-Security-Policy", fmt.Sprintf("sandbox allow-scripts; default-src 'none'; script-src 'nonce-%s' %s blob: 'wasm-unsafe-eval'; connect-src %s %s; style-src %s 'unsafe-inline'; img-src %s blob: data:; worker-src blob: %s; base-uri 'none'; form-action 'none'; frame-ancestors %s", nonce, source, source, websocketOrigin, source, source, source, ancestor))
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		if r.Method == http.MethodGet {
+			_ = player.Execute(w, struct {
+				Nonce, Parent string
+				Descriptor    json.RawMessage
+			}{nonce, grant.parent, grant.descriptor})
+		}
+		return
+	}
+	if !validName(resource) {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := s.Open(r.Context(), grant.viewer, grant.item, grant.plan, resource)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Reader.Close()
+	h.Set("Content-Type", file.MIME)
+	http.ServeContent(w, r, file.Name, time.Time{}, file.Reader)
+}

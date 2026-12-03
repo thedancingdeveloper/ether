@@ -1259,3 +1259,13 @@ func (s *remoteFileSource) Name() string      { return s.name }
 func (s *remoteFileSource) ReleaseID() string { return s.releaseID }
 func (s *remoteFileSource) Origin() string    { return s.origin }
 func (s *remoteFileSource) Close() error      { s.closed.Store(true); return nil }
+
+// OpenGrantedFile rechecks the live folder grant and opens a regular file
+// relative to the granted directory handle.
+func (s *StreamSources) OpenGrantedFile(ctx context.Context, pluginID, rawPath string) (*os.File, error) {
+	resolved, _, err := s.validateLocalFile(ctx, pluginID, rawPath)
+	if err != nil {
+		return nil, err
+	}
+	return s.openGrantedLocalFile(ctx, pluginID, resolved)
+}

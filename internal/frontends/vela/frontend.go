@@ -731,6 +731,10 @@ func (i *instance) serverNow() time.Time {
 
 func (i *instance) serve(w http.ResponseWriter, r *http.Request) {
 	received := i.serverNow()
+	if i.host.ClientLaunch != nil && i.host.ClientLaunch.Scoped(r.URL.Path) {
+		i.host.ClientLaunch.ServeHTTP(w, r.WithContext(i.identityContext(r)))
+		return
+	}
 	if (strings.HasPrefix(r.URL.Path, "/vela/v0/") || strings.HasPrefix(r.URL.Path, "/sessions/media/")) && cors(w, r) {
 		return
 	}
@@ -776,7 +780,7 @@ func (i *instance) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Sign-out has no request payload or replay result that needs persistence.
-	if r.Pattern == "POST /vela/v0/auth/revoke" || r.Pattern == "DELETE /vela/v0/disc-sessions/{id}" {
+	if r.Pattern == "POST /vela/v0/titles/{id}/launch" || r.Pattern == "POST /vela/v0/auth/revoke" || r.Pattern == "DELETE /vela/v0/disc-sessions/{id}" {
 		i.mux.ServeHTTP(w, r)
 		return
 	}
@@ -1135,6 +1139,7 @@ func (i *instance) routes() {
 	i.route("GET", "/download/{ticket}/subtitles/{track}", i.downloadSubtitle)
 	i.route("HEAD", "/download/{ticket}/subtitles/{track}", i.downloadSubtitle)
 	i.route("POST", "/titles/{id}/read", i.read)
+	i.route("POST", "/titles/{id}/launch", i.launchClient)
 	i.route("GET", "/read/{ticket}", i.readFile)
 	i.route("HEAD", "/read/{ticket}", i.readFile)
 	i.route("POST", "/titles/{id}/reading-progress", i.readingProgress)
