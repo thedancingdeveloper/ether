@@ -20,13 +20,13 @@ func TestCompanionBundleUsesScopedAllowlist(t *testing.T) {
 	allowed := true
 	service := Service{
 		Now: func() time.Time { return now },
-		Check: func(context.Context, int64, string) error {
+		Check: func(context.Context, int64, string) (Access, error) {
 			if !allowed {
-				return errors.New("revoked")
+				return Access{}, errors.New("revoked")
 			}
-			return nil
+			return Access{}, nil
 		},
-		Open: func(_ context.Context, _ int64, _ string, _ Plan, name string) (Resource, error) {
+		Open: func(_ context.Context, _ Access, _ Plan, name string) (Resource, error) {
 			opened = append(opened, name)
 			return Resource{Reader: testResource{bytes.NewReader([]byte("test asset"))}}, nil
 		},
@@ -87,6 +87,7 @@ func TestCompanionBundleUsesScopedAllowlist(t *testing.T) {
 		t.Fatalf("opened unexpected assets: %s", got)
 	}
 	allowed = false
+	now = now.Add(accessTTL)
 	req := httptest.NewRequest("GET", strings.TrimPrefix(reply.Companion.PageURL, base), nil)
 	req.Header.Set("Origin", parent)
 	w := httptest.NewRecorder()

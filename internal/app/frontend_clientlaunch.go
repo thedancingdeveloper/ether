@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,17 +40,23 @@ func (a *App) frontendClientLaunch(protocol frontend.Protocol, exp frontend.Expe
 		app: a,
 		Service: &clientlaunch.Service{
 			Root: filepath.Join(a.opts.DataDir, "plugin-viewer-data"),
-			Check: func(ctx context.Context, viewerID int64, item string) error {
-				_, stored, _, err := a.launchItem(ctx, viewerID, item)
+			Check: func(ctx context.Context, viewerID int64, item string) (clientlaunch.Access, error) {
+				ref, stored, libID, err := a.launchItem(ctx, viewerID, item)
 				if err != nil {
-					return err
+					return clientlaunch.Access{}, err
 				}
 				viewer, err := a.users.PolicyUser(ctx, viewerID)
 				if err != nil || viewer == nil {
-					return core.ErrNotFound
+					return clientlaunch.Access{}, core.ErrNotFound
 				}
-				_, err = exp.Item(ctx, frontend.ItemRequest{Viewer: viewer, Key: stored.Key})
-				return err
+				if _, err = exp.Item(ctx, frontend.ItemRequest{Viewer: viewer, Key: stored.Key}); err != nil {
+					return clientlaunch.Access{}, err
+				}
+				lib, err := a.libraries.Get(ctx, libID)
+				if err != nil {
+					return clientlaunch.Access{}, err
+				}
+				return clientlaunch.Access{PluginID: ref.Plugin(), LibraryKey: lib.Key}, nil
 			},
 			Open: a.openLaunchResource,
 		},
@@ -160,17 +167,20 @@ type readSeekBuffer struct{ *bytes.Reader }
 
 func (readSeekBuffer) Close() error { return nil }
 
-func (a *App) openLaunchResource(ctx context.Context, viewer int64, item string, plan clientlaunch.Plan, name string) (clientlaunch.Resource, error) {
-	ref, _, libID, err := a.launchItem(ctx, viewer, item)
-	if err != nil {
-		return clientlaunch.Resource{}, err
+func launchBytes(body []byte, name, mime string) clientlaunch.Resource {
+	return clientlaunch.Resource{
+		Reader: readSeekBuffer{bytes.NewReader(body)}, Name: name, MIME: mime,
+		Digest: fmt.Sprintf("%x", sha256.Sum256(body)),
 	}
+}
+
+func (a *App) openLaunchResource(ctx context.Context, access clientlaunch.Access, plan clientlaunch.Plan, name string) (clientlaunch.Resource, error) {
 	if asset, ok := strings.CutPrefix(name, "companion/"); ok && plan.Companion != nil {
-		body, found := a.pluginsRT.mgr.PackageFile(ctx, ref.Plugin(), plan.Companion.Dir+"/"+asset)
+		body, found := a.pluginsRT.mgr.PackageFile(ctx, access.PluginID, plan.Companion.Dir+"/"+asset)
 		if !found {
 			return clientlaunch.Resource{}, core.ErrNotFound
 		}
-		return clientlaunch.Resource{Reader: readSeekBuffer{bytes.NewReader(body)}}, nil
+		return launchBytes(body, asset, ""), nil
 	}
 	module, moduleAllowed := plan.Modules[strings.TrimPrefix(name, "player/")]
 	moduleAllowed = moduleAllowed && strings.HasPrefix(name, "player/")
@@ -182,32 +192,34 @@ func (a *App) openLaunchResource(ctx context.Context, viewer int64, item string,
 		if !moduleAllowed && name != "player/script" {
 			packageName = plan.PadDir + "/" + path.Base(name)
 		}
-		body, ok := a.pluginsRT.mgr.PackageFile(ctx, ref.Plugin(), packageName)
+		body, ok := a.pluginsRT.mgr.PackageFile(ctx, access.PluginID, packageName)
 		if !ok {
 			return clientlaunch.Resource{}, core.ErrNotFound
 		}
-		return clientlaunch.Resource{Reader: readSeekBuffer{bytes.NewReader(body)}, Name: "player.js", MIME: "text/javascript; charset=utf-8"}, nil
+		return launchBytes(body, "player.js", "text/javascript; charset=utf-8"), nil
 	}
 	spec, ok := plan.Resources[name]
 	if !ok {
 		return clientlaunch.Resource{}, core.ErrNotFound
 	}
 	if spec.Text != "" && spec.MIME == "application/json" && json.Valid([]byte(spec.Text)) && len(spec.Text) <= 8192 {
-		return clientlaunch.Resource{Reader: readSeekBuffer{bytes.NewReader([]byte(spec.Text))}, Name: path.Base(name), MIME: spec.MIME}, nil
+		return launchBytes([]byte(spec.Text), path.Base(name), spec.MIME), nil
 	}
 	var file io.ReadSeekCloser
+	var digest string
+	var err error
 	switch {
 	case spec.Ref != "" && spec.Path == "":
-		lib, e := a.libraries.Get(ctx, libID)
-		if e != nil || a.pluginsRT.blobcache == nil {
+		if a.pluginsRT.blobcache == nil {
 			return clientlaunch.Resource{}, core.ErrNotFound
 		}
-		if _, e = blobcache.ParseRef(spec.Ref); e != nil {
+		digest, err = blobcache.ParseRef(spec.Ref)
+		if err != nil {
 			return clientlaunch.Resource{}, core.ErrNotFound
 		}
-		file, err = a.pluginsRT.blobcache.Namespace(lib.Key, blobcache.Quota{}).Open(blobcache.Ref(spec.Ref))
+		file, err = a.pluginsRT.blobcache.Namespace(access.LibraryKey, blobcache.Quota{}).Open(blobcache.Ref(spec.Ref))
 	case spec.Path != "" && spec.Ref == "" && a.streamSources() != nil:
-		local, openErr := a.streamSources().OpenGrantedFile(ctx, ref.Plugin(), spec.Path)
+		local, openErr := a.streamSources().OpenGrantedFile(ctx, access.PluginID, spec.Path)
 		if openErr != nil {
 			return clientlaunch.Resource{}, openErr
 		}
@@ -219,7 +231,7 @@ func (a *App) openLaunchResource(ctx context.Context, viewer int64, item string,
 		file = local
 		if spec.Unzip {
 			defer local.Close()
-			file, err = a.openLaunchZIP(ctx, libID, local, info)
+			file, err = a.openLaunchZIP(ctx, access.LibraryKey, local, info)
 		}
 	default:
 		return clientlaunch.Resource{}, core.ErrNotFound
@@ -236,21 +248,17 @@ func (a *App) openLaunchResource(ctx context.Context, viewer int64, item string,
 	default:
 		contentType = "application/octet-stream"
 	}
-	return clientlaunch.Resource{Reader: file, MIME: contentType, Name: path.Base(spec.Name)}, nil
+	return clientlaunch.Resource{Reader: file, MIME: contentType, Name: path.Base(spec.Name), Digest: digest}, nil
 }
 
 // openLaunchZIP accepts one regular member and materializes it in the existing
 // library cache so clients can seek without decoding the archive again.
-func (a *App) openLaunchZIP(ctx context.Context, libID core.LibraryID, file *os.File, info os.FileInfo) (io.ReadSeekCloser, error) {
+func (a *App) openLaunchZIP(ctx context.Context, libraryKey string, file *os.File, info os.FileInfo) (io.ReadSeekCloser, error) {
 	const ceiling = 256 << 20
 	if info.Size() > ceiling || a.pluginsRT.blobcache == nil {
 		return nil, core.ErrNotFound
 	}
-	lib, err := a.libraries.Get(ctx, libID)
-	if err != nil {
-		return nil, err
-	}
-	namespace := a.pluginsRT.blobcache.Namespace(lib.Key, blobcache.Quota{})
+	namespace := a.pluginsRT.blobcache.Namespace(libraryKey, blobcache.Quota{})
 	key := fmt.Sprintf("client-launch-zip:%s:%d:%d", file.Name(), info.Size(), info.ModTime().UnixNano())
 	if cached, ok := namespace.LookupKey(key); ok {
 		if source, err := namespace.Open(cached); err == nil {

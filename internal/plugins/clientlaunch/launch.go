@@ -24,11 +24,13 @@ import (
 
 const Prefix = "/vela/v0/launch/"
 const lifetime = 30 * time.Minute
+const accessTTL = 30 * time.Second
 
 type Resource struct {
 	Reader io.ReadSeekCloser
 	MIME   string
 	Name   string
+	Digest string // lowercase SHA-256 of immutable asset bytes; empty for private source files
 }
 
 type BlobSpec struct {
@@ -71,14 +73,20 @@ type launchResponse struct {
 	Payload     json.RawMessage      `json:"payload"`
 }
 
+// Access identifies the authorized source of a launch plan.
+type Access struct {
+	PluginID   string
+	LibraryKey string
+}
+
 type Service struct {
 	controllers controllerRelay
 	Root        string
-	Check       func(context.Context, int64, string) error
-	Open        func(context.Context, int64, string, Plan, string) (Resource, error)
+	Check       func(context.Context, int64, string) (Access, error)
+	Open        func(context.Context, Access, Plan, string) (Resource, error)
 	Now         func() time.Time
 	mu          sync.Mutex
-	tickets     map[string]ticket
+	tickets     map[string]*ticketEntry
 	writes      sync.Mutex
 }
 
@@ -91,6 +99,43 @@ type ticket struct {
 	expiry     time.Time
 	origin     string
 	parent     string
+}
+
+type ticketEntry struct {
+	grant   ticket
+	mu      sync.Mutex
+	until   time.Time
+	access  Access
+	allowed bool
+}
+
+func (s *Service) authorize(ctx context.Context, token string) (ticket, Access, bool) {
+	s.mu.Lock()
+	entry := s.tickets[token]
+	s.mu.Unlock()
+	if entry == nil {
+		return ticket{}, Access{}, false
+	}
+	// Coalesce refreshes for parallel requests without blocking other tickets.
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	now := s.now()
+	if !now.Before(entry.grant.expiry) || ctx.Err() != nil {
+		return ticket{}, Access{}, false
+	}
+	if !now.Before(entry.until) {
+		access, err := s.Check(ctx, entry.grant.viewer, entry.grant.item)
+		if ctx.Err() != nil {
+			return ticket{}, Access{}, false
+		}
+		entry.access, entry.allowed = access, err == nil
+		entry.until = now.Add(accessTTL)
+	}
+
+	s.mu.Lock()
+	active := s.tickets[token] == entry
+	s.mu.Unlock()
+	return entry.grant, entry.access, active && entry.allowed && s.now().Before(entry.grant.expiry)
 }
 
 func (s *Service) now() time.Time {
@@ -155,17 +200,17 @@ func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, ori
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.tickets == nil {
-		s.tickets = make(map[string]ticket)
+		s.tickets = make(map[string]*ticketEntry)
 	}
 	for key, entry := range s.tickets {
-		if !s.now().Before(entry.expiry) {
+		if !s.now().Before(entry.grant.expiry) {
 			delete(s.tickets, key)
 		}
 	}
 	if len(s.tickets) >= 1024 {
 		return nil, errors.New("launch capacity exceeded")
 	}
-	s.tickets[token] = ticket{base, viewer, item, plan, resolved, expires, origin, parent}
+	s.tickets[token] = &ticketEntry{grant: ticket{base, viewer, item, plan, resolved, expires, origin, parent}}
 	return body, nil
 }
 
@@ -222,15 +267,13 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.mu.Lock()
-	grant, ok := s.tickets[token]
-	s.mu.Unlock()
-	if !ok || !s.now().Before(grant.expiry) || s.Check(r.Context(), grant.viewer, grant.item) != nil {
+	grant, access, ok := s.authorize(r.Context(), token)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 	if companion {
-		s.serveCompanion(w, r, grant, name)
+		s.serveCompanion(w, r, grant, access, name)
 		return
 	}
 	if r.Method == http.MethodOptions && r.Header.Get("Origin") == "null" {
@@ -277,12 +320,16 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	file, err := s.Open(r.Context(), grant.viewer, grant.item, grant.plan, resource)
+	file, err := s.Open(r.Context(), access, grant.plan, resource)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	defer file.Reader.Close()
-	h.Set("Content-Type", file.MIME)
-	http.ServeContent(w, r, file.Name, time.Time{}, file.Reader)
+	if strings.HasPrefix(resource, "pad/") {
+		h.Set("Content-Type", file.MIME)
+		http.ServeContent(w, r, file.Name, time.Time{}, file.Reader)
+		return
+	}
+	s.serveAsset(w, r, file)
 }

@@ -17,8 +17,8 @@ import (
 
 func TestControllerRelayScopesInputToAssignedSlot(t *testing.T) {
 	s := &Service{
-		Check: func(context.Context, int64, string) error { return nil },
-		Open: func(context.Context, int64, string, Plan, string) (Resource, error) {
+		Check: func(context.Context, int64, string) (Access, error) { return Access{}, nil },
+		Open: func(context.Context, Access, Plan, string) (Resource, error) {
 			return Resource{Reader: testResource{bytes.NewReader([]byte("<button>Pad</button>"))}}, nil
 		},
 	}

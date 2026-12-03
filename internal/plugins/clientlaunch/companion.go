@@ -108,7 +108,7 @@ func companionAssetMIME(name string) string {
 	}
 }
 
-func (s *Service) serveCompanion(w http.ResponseWriter, r *http.Request, grant ticket, name string) {
+func (s *Service) serveCompanion(w http.ResponseWriter, r *http.Request, grant ticket, access Access, name string) {
 	c := grant.plan.Companion
 	if c == nil || name != companionIndex && !slices.Contains(c.Assets, name) {
 		http.NotFound(w, r)
@@ -119,7 +119,7 @@ func (s *Service) serveCompanion(w http.ResponseWriter, r *http.Request, grant t
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	file, err := s.Open(r.Context(), grant.viewer, grant.item, grant.plan, companionPrefix+name)
+	file, err := s.Open(r.Context(), access, grant.plan, companionPrefix+name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -133,7 +133,12 @@ func (s *Service) serveCompanion(w http.ResponseWriter, r *http.Request, grant t
 	if name != companionIndex {
 		mime = companionAssetMIME(name)
 	}
-	w.Header().Set("Content-Type", mime)
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'")
-	http.ServeContent(w, r, name, time.Time{}, file.Reader)
+	if name == companionIndex {
+		w.Header().Set("Content-Type", mime)
+		http.ServeContent(w, r, name, time.Time{}, file.Reader)
+		return
+	}
+	file.Name, file.MIME = name, mime
+	s.serveAsset(w, r, file)
 }

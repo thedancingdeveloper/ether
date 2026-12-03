@@ -22,13 +22,13 @@ func TestScopedPlayerAndStorage(t *testing.T) {
 	allowed := true
 	s := &Service{
 		Root: t.TempDir(), Now: func() time.Time { return now },
-		Check: func(context.Context, int64, string) error {
+		Check: func(context.Context, int64, string) (Access, error) {
 			if allowed {
-				return nil
+				return Access{}, nil
 			}
-			return errors.New("revoked")
+			return Access{}, errors.New("revoked")
 		},
-		Open: func(context.Context, int64, string, Plan, string) (Resource, error) {
+		Open: func(context.Context, Access, Plan, string) (Resource, error) {
 			return Resource{Reader: testResource{bytes.NewReader([]byte("abcdefgh"))}, MIME: "application/wasm"}, nil
 		},
 	}
@@ -77,7 +77,8 @@ func TestScopedPlayerAndStorage(t *testing.T) {
 	base := issue(1, plan)
 	w := request(base, http.MethodGet, "player/", "", nil)
 	require(w, 200)
-	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox allow-scripts") ||
+	if w.Header().Get("Cache-Control") != "private, no-store" ||
+		!strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox allow-scripts") ||
 		!strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors https://vela.example") ||
 		!strings.Contains(w.Header().Get("Content-Security-Policy"), "wss://ether.example/proxy/vela/v0/launch/ blob:") ||
 		!strings.Contains(w.Body.String(), `window.ETHER_LAUNCH = {"expiresAt"`) ||
@@ -100,7 +101,8 @@ func TestScopedPlayerAndStorage(t *testing.T) {
 	rev := w.Header().Get("ETag")
 	w = request(issue(1, plan), http.MethodGet, "sram", "", nil)
 	require(w, 200)
-	if w.Body.String() != "save" || rev == "" || w.Header().Get("ETag") != rev {
+	if w.Body.String() != "save" || rev == "" || w.Header().Get("ETag") != rev ||
+		w.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatal("same viewer did not get saved revision")
 	}
 	require(request(issue(2, plan), http.MethodGet, "sram", "", nil), 404)
@@ -121,6 +123,7 @@ func TestScopedPlayerAndStorage(t *testing.T) {
 	incompatible.Storage = []StorageSpec{{Path: "states", Slots: 2, MaxBytes: 8, Compatibility: "build-b"}}
 	require(request(issue(1, incompatible), http.MethodGet, "states/1", "", nil), 409)
 	allowed = false
+	now = now.Add(accessTTL)
 	require(request(base, http.MethodGet, "player/", "", nil), 404)
 	allowed = true
 	now = now.Add(lifetime)

@@ -37,6 +37,7 @@ type controllerMessage struct {
 type controllerSession struct {
 	socket *websocket.Conn
 	grant  ticket
+	token  string
 	out    chan controllerMessage
 	done   chan struct{}
 	slots  map[int]*pairing
@@ -104,7 +105,7 @@ func (s *Service) controllerHost(w http.ResponseWriter, r *http.Request, token s
 		return
 	}
 	defer socket.Close()
-	next := &controllerSession{socket: socket, grant: grant, slots: make(map[int]*pairing), out: make(chan controllerMessage, 128), done: make(chan struct{})}
+	next := &controllerSession{socket: socket, grant: grant, token: token, slots: make(map[int]*pairing), out: make(chan controllerMessage, 128), done: make(chan struct{})}
 	relay := &s.controllers
 	relay.mu.Lock()
 	if relay.hosts == nil {
@@ -189,11 +190,15 @@ func (s *Service) serveCompanionPair(w http.ResponseWriter, r *http.Request) {
 	pair := relay.pairs[token]
 	available := pair != nil && (pair.phone != nil && name != "socket" || pair.phone == nil && s.now().Before(pair.expiry))
 	relay.mu.Unlock()
-	if !available || !s.now().Before(pair.session.grant.expiry) {
+	if !available {
 		http.NotFound(w, r)
 		return
 	}
-	grant := pair.session.grant
+	grant, access, ok := s.authorize(r.Context(), pair.session.token)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
 	if !hasSlash {
 		http.Redirect(w, r, grant.base+CompanionPairPrefix+token+"/", http.StatusTemporaryRedirect)
 		return
@@ -217,7 +222,7 @@ func (s *Service) serveCompanionPair(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	asset, err := s.Open(r.Context(), grant.viewer, grant.item, grant.plan, "pad/"+name)
+	asset, err := s.Open(r.Context(), access, grant.plan, "pad/"+name)
 	if err != nil {
 		http.NotFound(w, r)
 		return
