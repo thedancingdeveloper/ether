@@ -80,12 +80,13 @@ func remuxOpenSegment(a adaptiveSettings, d core.Decision, v *core.StreamInfo) t
 // shortCopyOpening reuses indexed GOP boundaries and leaves the steady
 // grid unchanged. Without enough verified cuts, keep the existing plan.
 func shortCopyOpening(points []core.KeyframePoint, opening []time.Duration, steady time.Duration, count int) []time.Duration {
-	short := steady / 2
+	short := steady / 4
 	cuts := append([]time.Duration(nil), opening...)
 	var last time.Duration
 	for _, d := range cuts {
 		last += d
 	}
+	normal := last + time.Duration(count-len(cuts))*steady
 	for _, point := range points {
 		if len(cuts) == count {
 			break
@@ -93,13 +94,10 @@ func shortCopyOpening(points []core.KeyframePoint, opening []time.Duration, stea
 		if point.Time < last+short {
 			continue
 		}
-		if point.Time-last >= steady {
-			return opening
-		}
 		cuts = append(cuts, point.Time-last)
 		last = point.Time
 	}
-	if len(cuts) != count {
+	if len(cuts) != count || last >= normal {
 		return opening
 	}
 	return cuts

@@ -84,4 +84,9 @@ func TestShortCopyOpening(t *testing.T) {
 	if got := shortCopyOpening(points[:2], existing, 4*time.Second, 4); !slices.Equal(got, existing) {
 		t.Fatalf("partial keyframe index changed the existing opening: %v", got)
 	}
+	points = []core.KeyframePoint{{Time: time.Second}, {Time: 5 * time.Second}, {Time: 6 * time.Second}, {Time: 8 * time.Second}}
+	want = []time.Duration{time.Second, 4 * time.Second, time.Second, 2 * time.Second}
+	if got := shortCopyOpening(points, nil, 4*time.Second, 4); !slices.Equal(got, want) {
+		t.Fatalf("mixed GOP opening cuts = %v, want %v", got, want)
+	}
 }

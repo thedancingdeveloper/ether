@@ -1103,8 +1103,12 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 		return nil, err
 	}
 	healTimestamps := false
+	var damageProbeTime, packetSampleTime time.Duration
 	if !req.ArchiveInput && !videoOff && !(req.LazyStart && req.QualityRungs) && !atCap && proto == core.ProtocolHLS && (d.Container == ContainerMPEGTS || d.Container == ContainerFMP4) {
-		if damaged, heal := m.copyDamage(ctx, req, d, life); damaged {
+		probeStarted := time.Now()
+		damaged, heal := m.copyDamage(ctx, req, d, life)
+		damageProbeTime = time.Since(probeStarted)
+		if damaged {
 			healTimestamps = heal
 			d.Kind, d.VideoCopy, d.VideoCodec = core.DecisionTranscode, false, "h264"
 			if heal {
@@ -1112,7 +1116,7 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 			} else {
 				d.Reason += "; sampled video corruption; encoding video"
 			}
-			m.log.Info("sampled video damage; encoding video", "session", req.SessionID, "healTimestamps", heal)
+			m.log.Warn("sampled video damage; encoding video", "session", req.SessionID, "healTimestamps", heal)
 		}
 	}
 	if atCap && d.VideoCopy {
@@ -1299,7 +1303,9 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 	if sampledCopy {
 		// A bounded sample can prove a short source without container index
 		// metadata. A partial read must never authorize a copied variant.
+		probeStarted := time.Now()
 		copySample = m.sampleCopyIndex(ctx, req, offset, life)
+		packetSampleTime = time.Since(probeStarted)
 		if copySample.complete {
 			req.Info.Keyframes = copySample.points
 		}
@@ -1467,7 +1473,9 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 			if replayProbe.packetOffset == offset && len(replayProbe.packets.peakPoints) > 0 {
 				sample = replayProbe.packets
 			} else {
+				probeStarted := time.Now()
 				sample = m.sampleCopyIndex(ctx, req, offset, life)
+				packetSampleTime = time.Since(probeStarted)
 				replayProbe.packetOffset, replayProbe.packets = offset, sample
 			}
 		}
@@ -1667,7 +1675,8 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 	}
 	s.Touch()
 	s.log.Info("transcode session starting", "protocol", proto, "kind", d.Kind, "container", d.Container,
-		"offset", offset, "segment", startSeg, "segments", s.total, "reason", d.Reason)
+		"offset", offset, "segment", startSeg, "segments", s.total, "reason", d.Reason,
+		"damageProbe", damageProbeTime, "packetSample", packetSampleTime, "openingCuts", opening)
 
 	if len(warmAt) > 0 {
 		startSeg = warmAt[0]
