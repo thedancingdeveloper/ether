@@ -1,12 +1,33 @@
 package playback
 
-import "github.com/braedonsaunders/ether/internal/core"
+import (
+	"slices"
+
+	"github.com/braedonsaunders/ether/internal/core"
+)
 
 // sessionFitsSelection also checks whether a tighter delivery request merits
 // a fresh source selection.
 func (m *Manager) sessionFitsSelection(s *session, caps core.ClientCaps, prefer string, exact bool) bool {
 	if s == nil || s.closed || s.exact != exact {
 		return false
+	}
+	if caps.Protocol == "vela" && !exact && isAutoVersionSelector(prefer) {
+		if caps.HDR10 != s.caps.HDR10 || caps.DolbyVision != s.caps.DolbyVision ||
+			caps.DVProfilesExplicit != s.caps.DVProfilesExplicit || caps.DolbyVisionBaseOnly != s.caps.DolbyVisionBaseOnly ||
+			!slices.Equal(caps.HDRFormats, s.caps.HDRFormats) ||
+			!slices.Equal(caps.DVProfiles, s.caps.DVProfiles) ||
+			!slices.Equal(caps.DVProfileVariants, s.caps.DVProfileVariants) {
+			return false
+		}
+		if caps.HDR10 || caps.DolbyVision {
+			s.mu.Lock()
+			stopped := s.viewerState == "stopped" || s.stoppedBySurface
+			s.mu.Unlock()
+			if stopped {
+				return false
+			}
+		}
 	}
 	g := s.current()
 	if g == nil || m.releaseBlockedLocally(g.releaseID()) {

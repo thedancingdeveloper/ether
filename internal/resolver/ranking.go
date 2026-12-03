@@ -120,6 +120,9 @@ func compareCandidates(a, b candidate) bool {
 	if a.cf != b.cf {
 		return a.cf > b.cf
 	}
+	if a.rangeFit != b.rangeFit {
+		return a.rangeFit > b.rangeFit
+	}
 	if x.protocol != y.protocol {
 		return x.protocol
 	}
@@ -426,7 +429,7 @@ func weakerTrackPreference(played, lead candidate) bool {
 }
 
 func sameProfilePreferenceTier(a, b candidate) bool {
-	return a.videoPenalty == b.videoPenalty && a.audioPenalty == b.audioPenalty && a.trackPreference == b.trackPreference && a.audioUnverified == b.audioUnverified && a.localFirst == b.localFirst && a.belowScore == b.belowScore && a.fallback == b.fallback &&
+	return a.rangeFit == b.rangeFit && a.videoPenalty == b.videoPenalty && a.audioPenalty == b.audioPenalty && a.trackPreference == b.trackPreference && a.audioUnverified == b.audioUnverified && a.localFirst == b.localFirst && a.belowScore == b.belowScore && a.fallback == b.fallback &&
 		(!a.belowScore || a.counted == b.counted) && (!a.fallback || a.keys.height == b.keys.height)
 }
 

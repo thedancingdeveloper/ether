@@ -114,3 +114,43 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 	}
 	return alternates
 }
+
+type preparedAutoKey struct{}
+
+func preparedAutoSource(ctx context.Context) *core.Resolution {
+	res, _ := ctx.Value(preparedAutoKey{}).(*core.Resolution)
+	return res
+}
+
+// RecheckPreparedAuto puts the prepared source back into ordinary playback
+// ranking alongside current search results. Expired searches can discover
+// newly posted releases even when playback already has a usable payload.
+func (s *Service) RecheckPreparedAuto(ctx context.Context, req core.ResolveRequest, primary *core.Resolution) (*core.Resolution, error) {
+	return s.Resolve(context.WithValue(ctx, preparedAutoKey{}, primary), req)
+}
+
+// preparedHDRRefresh keeps lower-range replay sources from relying on a
+// successful but incomplete-in-practice search for its full cache lifetime.
+// Preserve the previous results as candidates if the refresh is incomplete.
+func (s *Service) preparedHDRRefresh(ctx context.Context, req core.ResolveRequest, search core.SearchRequest, profile core.QualityProfile, prepared *core.Resolution) ([]core.Release, bool) {
+	if prepared == nil || !playbackSearch(ctx) || core.CachedIndexerSearch(ctx) {
+		return nil, false
+	}
+	want := 1
+	if req.Client.DolbyVision && profile.AllowDolbyVision {
+		want = 2
+	}
+	s.mu.RLock()
+	cached, ok := s.searchCache[searchCacheKey(search)]
+	s.mu.RUnlock()
+	if !ok || !cached.serves(search) || !s.now().Before(cached.expires) || s.now().Sub(cached.refreshed) < freshReleaseCooloff {
+		return nil, false
+	}
+	probe, probed := s.probedMediaFor(prepared.Release)
+	caps, _ := devicePlaybackCaps(req.Client, 0, false)
+	if velaRangeFit(prepared.Release, req.Title, caps, probe, probed, profile) >= want {
+		return nil, false
+	}
+	core.NotePrivateHashes(ctx, cached.private)
+	return cached.results, true
+}

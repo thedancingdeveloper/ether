@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -158,6 +159,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	}
 	isSlot := core.IsExplicitVersionSlotSelector(s.prefer)
 	auto := !s.exact && isAutoVersionSelector(s.prefer)
+	hdrAuto := s.caps.Protocol == "vela" && (s.caps.DolbyVision && profile.AllowDolbyVision || s.caps.HDR10 && profile.AllowHDR)
 	wanted, _ := m.wantedAudioLanguages(s, profile)
 	var audioSearch *core.AudioSearch
 	if auto && (len(wanted) != 0 || len(profile.ReleaseRules) != 0) {
@@ -183,7 +185,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		s.mu.Unlock()
 	}
 	res, cached, fromResume := m.preparedResolution(ctx, s, profile, original, s.prefer)
-	if res == nil && s.prefer != "" && !s.exact && !isSlot {
+	if res == nil && !hdrAuto && s.prefer != "" && !s.exact && !isSlot {
 		if auto, facts, remembered := m.preparedResolution(ctx, s, profile, original, ""); auto != nil && !prefersFreshQualitySource(s, auto, facts) {
 			// Resolve only the explicit pick. Resolving a fresh automatic
 			// fallback would health-check a source we then discard in favour
@@ -213,7 +215,37 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	var preparedResume bool
 	if auto && res != nil && s.offlineOriginal == nil && !core.DiscNavigation(ctx) &&
 		!s.caps.Download && s.caps.BroadcastBitrateKbps == 0 && !m.hasAuthoritativeAutoChoice(s, res.Release.ID) {
-		if ranker, ok := m.deps.Resolver.(interface {
+		if checker, ok := m.deps.Resolver.(interface {
+			RecheckPreparedAuto(context.Context, core.ResolveRequest, *core.Resolution) (*core.Resolution, error)
+		}); ok && hdrAuto && !s.isKind() {
+			u := m.effectiveResolveUser(ctx, s.user)
+			req := core.ResolveRequest{Title: s.title, Client: s.caps, User: &u, Prefer: s.prefer}
+			m.mu.Lock()
+			for id := range m.openFailures[s.ident.key] {
+				req.Exclude = append(req.Exclude, id)
+			}
+			m.mu.Unlock()
+			resolveCtx := releasehealth.WithLookupBudget(core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback))
+			next, recheckErr := checker.RecheckPreparedAuto(resolveCtx, req, res)
+			if recheckErr == nil && next != nil {
+				if next.Release.ID == res.Release.ID {
+					// Keep the warmed probe when the resolver returned the same payload.
+					if !bytes.Equal(next.NZB, res.NZB) {
+						cached = nil
+					}
+				} else {
+					if !slices.ContainsFunc(next.Alternates, func(alt core.Release) bool { return alt.ID == res.Release.ID }) {
+						preparedFallback, preparedFacts, preparedResume = res, cached, fromResume
+					}
+					cached = nil
+				}
+				res, fromResume = next, false
+			} else {
+				copy := *res
+				copy.SelectionDetail = "the new source check could not confirm a replacement, so playback reused the prepared release"
+				res = &copy
+			}
+		} else if ranker, ok := m.deps.Resolver.(interface {
 			BetterPreparedReleases(context.Context, core.ResolveRequest, core.QualityProfile, *core.Resolution) []core.Release
 		}); ok {
 			u := m.effectiveResolveUser(ctx, s.user)
@@ -304,6 +336,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		if s.offlineOriginal == nil {
 			m.startGenerationFills(g)
 		}
+		if s.caps.Protocol == "vela" {
+			m.recordSourceSelection(s, g, profile, tried)
+		}
 		return g, nil
 	}
 	adoptFallback := func(extraTried ...string) (*generation, error) {
@@ -358,7 +393,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	var lastCapErr error
 	capFallbackAttempted := false
 	for attempt := 0; !capFallbackAttempted && (m.attemptAllowed(attempt) || res == nil && preparedFallback != nil) && ctx.Err() == nil && !audioSearch.Exhausted(); attempt++ {
-		if res == nil && preparedFallback != nil {
+		if res == nil && preparedFallback != nil && (!hdrAuto || len(alternates) == 0) {
 			res, cached, fromResume = preparedFallback, preparedFacts, preparedResume
 			preparedFallback = nil
 		}
@@ -421,8 +456,10 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				// automatic choice the warm-up (or resume) already holds, so
 				// the opening prefetch is not wasted on another release, and
 				// stop asking for the pick on every open.
-				if auto, autoCached, autoResume := m.preparedResolution(ctx, s, profile, original, ""); auto != nil && !prefersFreshQualitySource(s, auto, autoCached) {
-					res, cached, fromResume = auto, autoCached, autoResume
+				if !hdrAuto {
+					if auto, autoCached, autoResume := m.preparedResolution(ctx, s, profile, original, ""); auto != nil && !prefersFreshQualitySource(s, auto, autoCached) {
+						res, cached, fromResume = auto, autoCached, autoResume
+					}
 				}
 				m.notePreferenceStale(ctx, s, res.Release.ID, "picked version was unavailable; resolver selected Auto")
 			}
@@ -436,6 +473,10 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 					}
 					alternates = nil
 					attempt--
+					continue
+				}
+				if preparedFallback != nil && ctx.Err() == nil {
+					alternates = nil
 					continue
 				}
 				if !errors.Is(ctx.Err(), context.Canceled) && m.ctx.Err() == nil {

@@ -14,6 +14,7 @@ import (
 )
 
 type candidate struct {
+	rangeFit           int
 	sourcePreferred    bool     // source routing deliberately selected this candidate as the leader
 	knownCachedHint    bool     // caller already knows this torrent candidate is cached on debrid
 	identityWeak       bool     // shared title without evidence identifying this show

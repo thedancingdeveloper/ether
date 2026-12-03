@@ -170,7 +170,8 @@ type CandidateTrace struct {
 	FetchDuration    time.Duration `json:"fetchDuration"`
 	HealthDuration   time.Duration `json:"healthDuration"`
 	// err is the validation error behind Reason (uncached.go).
-	err error
+	err      error
+	rangeFit int
 }
 
 // Trace is one recorded resolution attempt, for the admin UI.
@@ -961,7 +962,7 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 	profile := dec.profile
 	req = s.withClientDeliveryBudget(req)
 	// Continuation payloads belong to one playback retry chain.
-	if previous, final := core.ValidationPass(ctx); previous != nil || final || core.PlaybackAudioSearch(ctx) != nil {
+	if previous, final := core.ValidationPass(ctx); previous != nil || final || core.PlaybackAudioSearch(ctx) != nil || preparedAutoSource(ctx) != nil {
 		return s.resolve(context.WithValue(ctx, observationTitleKey{}, req.Title), req, profile, q, dec)
 	}
 	videoOff, _ := s.transcodeSettingsFor(req.Client)
@@ -1087,8 +1088,17 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	if req.User != nil {
 		trace.UserID = req.User.ID
 	}
+	var choiceReason string
 	trace.Limits = &TraceLimits{ProfileMinHeight: profile.MinHeight, ProfileMaxHeight: profile.MaxHeight, ProfileConfiguredMaxHeight: traceConfiguredMaxHeight(profile), ClientMaxHeight: req.Client.MaxHeight, ClientMaxBitrateKbps: req.Client.MaxBitrateKbps, AllowHDR: profile.AllowHDR, AllowDolbyVision: profile.AllowDolbyVision}
 	defer func() {
+		if resolved != nil && req.Client.Protocol == "vela" {
+			copy := *resolved
+			if choiceReason == "" && core.IsExplicitVersionSlotSelector(selector) && slotRelease == resolved.Release.ID {
+				choiceReason = "the version you picked"
+			}
+			copy.SelectionDetail = sourceSelectionDetail(&trace, req, resolved, choiceReason)
+			resolved = &copy
+		}
 		trace.TotalDuration = time.Since(started)
 		trace.Queries, trace.QueriesDropped = queryLog.Queries()
 		if resolved != nil {
@@ -1140,6 +1150,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 					if autoVersion(req.Prefer) {
 						selector, slotRelease = req.Prefer, titleVC.Release.ID
 					}
+					choiceReason = "your saved version choice"
 					return out.resolution, nil
 				}
 			}
@@ -1252,7 +1263,13 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		}
 		s.mu.Unlock()
 	}
-	library, hit, retry, libErr := s.libraryCandidates(ctx, req, sreq, profile, fp, &trace, forgotten)
+	prepared := preparedAutoSource(ctx)
+	if prepared != nil {
+		core.NotePrivate(ctx, []core.Release{prepared.Release})
+		core.NotePrivate(ctx, prepared.Alternates)
+	}
+	hdrAuto := velaHDRSourcePreference(req.Client, profile) && core.IsAutoVersionSelector(req.Prefer)
+	library, hit, retry, libErr := s.libraryCandidates(ctx, req, sreq, profile, fp, &trace, forgotten || hdrAuto)
 	if libErr != nil {
 		trace.Err = libErr.Error()
 		return nil, libErr
@@ -1275,7 +1292,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 
 		// A locally verified feed answer can avoid a search. A slow feed
 		// gets only 100ms head start, then keeps checking alongside search.
-		if len(library) == 0 && len(discovered) > 0 && !early.disabled {
+		if !hdrAuto && len(library) == 0 && len(discovered) > 0 && !early.disabled {
 			deadline := time.NewTimer(100 * time.Millisecond)
 			tick := time.NewTicker(5 * time.Millisecond)
 		feedWait:
@@ -1314,7 +1331,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	// Nothing to search at all (no enabled indexer, or debrid as the only
 	// source without a torrent indexer) is a setup problem: say so instead
 	// of "not available", and record nothing about the title.
-	if sreq.AttachedKey == 0 && pin == nil && len(discovered) == 0 && len(library) == 0 {
+	if prepared == nil && sreq.AttachedKey == 0 && pin == nil && len(discovered) == 0 && len(library) == 0 {
 		if err := s.missingSources(); err != nil {
 			trace.Err = err.Error()
 			return nil, err
@@ -1358,6 +1375,12 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		}
 	}
 
+	var previousResults []core.Release
+	if hdrAuto {
+		previous, refresh := s.preparedHDRRefresh(ctx, req, sreq, profile, prepared)
+		forceFresh = forceFresh || refresh
+		previousResults = previous
+	}
 	searchStart := time.Now()
 	sreq.Fresh = forceFresh
 	var results []core.Release
@@ -1395,7 +1418,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	}
 	trace.SearchDuration = time.Since(searchStart)
 	if searchErr != nil {
-		if pin == nil && len(discovered) == 0 && len(library) == 0 {
+		if prepared == nil && pin == nil && len(discovered) == 0 && len(library) == 0 {
 			trace.Err = searchErr.Error()
 			return nil, searchErr
 		}
@@ -1408,11 +1431,19 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		observed := append([]core.Release(nil), results...)
 		s.persistBookkeeping(ctx, func(ctx context.Context) { s.searchObserved(ctx, t, observed) })
 	}
+	results = append(results, novelReleases(results, previousResults)...)
 	for _, r := range library {
 		results = withRelease(results, r)
 	}
 	for _, r := range discovered {
 		results = withRelease(results, r)
+	}
+	if prepared != nil {
+		// Use the current indexer record when both searches know the release.
+		results = withRelease(results, prepared.Release)
+		for _, alt := range prepared.Alternates {
+			results = withRelease(results, alt)
+		}
 	}
 	if pin != nil {
 		results = withRelease(results, pin.Release)
@@ -1447,6 +1478,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 				if autoVersion(req.Prefer) {
 					selector, slotRelease = req.Prefer, matched[idx].rel.ID
 				}
+				choiceReason = "your saved series version preference"
 				return s.resolution(t.Key, matched, idx, payload, &trace), nil
 			}
 		}
@@ -2746,6 +2778,9 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 			ct.CompatibilityReason = strings.TrimPrefix(ct.CompatibilityReason, "; ")
 		}
 		ct.AudioUnverified = audioUnverified
+		if velaHDRSourcePreference(req.Client, profile) && core.IsAutoVersionSelector(req.Prefer) {
+			ct.rangeFit = velaRangeFit(rel, t, deviceCaps, probe, probed, profile)
+		}
 		tr := -1
 		if trace != nil {
 			trace.Candidates = append(trace.Candidates, ct)
@@ -2819,7 +2854,7 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		if addonOrdered {
 			cf = 0
 		}
-		cands = append(cands, candidate{videoPenalty: videoPenalty, audio: audio, localFirst: localFirst(rc, rel, policyResult.Fallback, langOK), identityWeak: !pinned && identity.ambiguous(rel, t, sreq), identityConflict: namesake && identityEv == "" && episodeRegionConflict(rel, t), audioUnverified: audioUnverified, unverifiedLangs: unverifiedLangs, fallback: belowQuality, belowScore: belowScore, counted: sc.counted, policy: policyResult, rel: rel, trace: tr, verified: verified, langOK: langOK, preferredSubtitles: preferredSubtitles, trackPreference: trackPreference, subtitlePriority: subtitlePriority, langRank: langRank, starved: starved, bandwidth: bandwidth, preDeliveryBandwidth: baseBandwidth, deliveryDemotion: deliveryDemotion, delivery: delivery, yearGuessed: yearGuessed, cf: cf, keys: keys})
+		cands = append(cands, candidate{rangeFit: ct.rangeFit, videoPenalty: videoPenalty, audio: audio, localFirst: localFirst(rc, rel, policyResult.Fallback, langOK), identityWeak: !pinned && identity.ambiguous(rel, t, sreq), identityConflict: namesake && identityEv == "" && episodeRegionConflict(rel, t), audioUnverified: audioUnverified, unverifiedLangs: unverifiedLangs, fallback: belowQuality, belowScore: belowScore, counted: sc.counted, policy: policyResult, rel: rel, trace: tr, verified: verified, langOK: langOK, preferredSubtitles: preferredSubtitles, trackPreference: trackPreference, subtitlePriority: subtitlePriority, langRank: langRank, starved: starved, bandwidth: bandwidth, preDeliveryBandwidth: baseBandwidth, deliveryDemotion: deliveryDemotion, delivery: delivery, yearGuessed: yearGuessed, cf: cf, keys: keys})
 	}
 	if env.seaDex != nil && len(cands) > 0 {
 		s.addSeaDexScores(env.seaDex, cands, trace)

@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"slices"
 	"sort"
 
 	"github.com/braedonsaunders/ether/internal/core"
@@ -36,6 +37,47 @@ func devicePlaybackCaps(caps core.ClientCaps, remoteCap int, requireCopy bool) (
 func releaseVideoPenalty(rel core.Release, title *core.Title, caps core.ClientCaps, remoteCap int, probe core.MediaInfo, probed bool) int {
 	video, _ := releaseDevicePenalties(rel, title, caps, remoteCap, probe, probed, false, nil)
 	return video
+}
+
+// velaHDRSourcePreference applies to Auto within the owner's quality and
+// custom-format order. Prefer ranges that can survive playback on this device.
+func velaHDRSourcePreference(caps core.ClientCaps, p core.QualityProfile) bool {
+	return caps.Protocol == "vela" && !caps.Download && caps.BroadcastBitrateKbps == 0 &&
+		(caps.DolbyVision && p.AllowDolbyVision || caps.HDR10 && p.AllowHDR)
+}
+
+func velaRangeFit(rel core.Release, title *core.Title, caps core.ClientCaps, probe core.MediaInfo, probed bool, profile core.QualityProfile) int {
+	caps.DolbyVision = caps.DolbyVision && profile.AllowDolbyVision
+	caps.HDR10 = caps.HDR10 && profile.AllowHDR
+	if !probed && !rel.Info.DolbyVision && !rel.Info.HDR10 {
+		return 0
+	}
+	if !probed {
+		probe = estimateVariantInfo(title, sizedForEpisode(rel), nil)
+	}
+	v := probe.Video()
+	if v == nil {
+		return 0
+	}
+	if releaseVideoPenalty(rel, title, caps, 0, probe, probed) != 0 {
+		return 0
+	}
+	opts := core.DecideOptions{DirectPlay: true, DirectStream: true, AudioStream: -1, SubtitleStream: -1}
+	hdr10 := caps.HDR10 && (len(caps.HDRFormats) == 0 || slices.Contains(caps.HDRFormats, "hdr10"))
+	hlg := caps.HDR10 && (len(caps.HDRFormats) == 0 || slices.Contains(caps.HDRFormats, "hlg"))
+	if v.DolbyVision {
+		if caps.DolbyVision && transcode.DirectPlayDolbyVisionRejection(v, caps, opts) == "" {
+			return 2
+		}
+		if hdr10 && transcode.HasHDR10Base(v, caps) {
+			return 1
+		}
+		return 0
+	}
+	if hdr10 && v.ColorTransfer == "smpte2084" || hlg && v.ColorTransfer == "arib-std-b67" {
+		return 1
+	}
+	return 0
 }
 
 type audioFit uint8

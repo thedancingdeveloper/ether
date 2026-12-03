@@ -527,7 +527,8 @@ func (s *Service) slotAutoWithSource(req core.ResolveRequest, strict, pool []can
 		// A preferred pin wins Auto only when it is an eligible candidate.
 		return pin.Release, false
 	}
-	if req.PlayedRelease != "" && !core.IsExplicitVersionSlotSelector(req.PlayedSelector) {
+	if req.PlayedRelease != "" && !core.IsExplicitVersionSlotSelector(req.PlayedSelector) &&
+		!(req.Client.Protocol == "vela" && (req.Client.HDR10 || req.Client.DolbyVision)) {
 		for _, c := range strict {
 			if c.rel.ID != req.PlayedRelease || weakerTrackPreference(c, strict[0]) {
 				continue

@@ -179,3 +179,46 @@ func (s *Service) logPlayDecision(tr Trace) {
 	}
 	s.log.Info("resolver: play decision", "key", tr.TitleKey, "considered", len(candidates), "candidates", candidates, "chosen", tr.Winner, "why", why, "device_preference", devicePreference, "time_to_decision", tr.TotalDuration, "failover", tr.Failover)
 }
+
+// sourceSelectionDetail is scoped to the result of this request, including
+// concurrent plays by different viewers or devices.
+func sourceSelectionDetail(tr *Trace, req core.ResolveRequest, res *core.Resolution, choice string) string {
+	switch {
+	case choice != "":
+		return choice
+	case tr.Pinned != "" && tr.Pinned == res.Release.ID:
+		return "the owner's release override"
+	case !core.IsAutoVersionSelector(req.Prefer) && res.MatchesVersion(req.Prefer):
+		return "the version you picked"
+	case res.AutoSelectionReason == core.AutoConnectionEstimate:
+		return "the connection estimate favored this release"
+	case res.AutoSelectionReason == core.AutoSourceDelivery:
+		return "source delivery favored this release"
+	case res.ValidationFallback || tr.Unverified:
+		return "the preferred releases could not be verified in time"
+	}
+	if tr.Limits != nil && !tr.Limits.AllowHDR && !tr.Limits.AllowDolbyVision {
+		return "the active quality profile uses SDR"
+	}
+	if !req.Client.HDR10 && !req.Client.DolbyVision {
+		return "the device declared no HDR or Dolby Vision support"
+	}
+	var hdrEligible, hdrFailed bool
+	for _, c := range tr.Candidates {
+		if c.ReleaseID == res.Release.ID && c.rangeFit > 0 {
+			return "this release matched the device's HDR support and the active quality profile"
+		}
+		if c.rangeFit > 0 {
+			hdrEligible = true
+			hdrFailed = hdrFailed || c.Rejected
+		}
+	}
+	switch {
+	case hdrFailed:
+		return "a higher-range candidate failed validation"
+	case hdrEligible:
+		return "the active quality and delivery preferences ranked this source higher"
+	default:
+		return "Auto found no eligible HDR or Dolby Vision source"
+	}
+}

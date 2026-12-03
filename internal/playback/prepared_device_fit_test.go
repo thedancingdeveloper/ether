@@ -96,3 +96,60 @@ func TestRememberedSourceWithLowerBitrateCapDoesNotSearchAgain(t *testing.T) {
 		t.Fatalf("remembered release = %v, resolves = %d, err = %v", ps, h.resolver.callCount(), err)
 	}
 }
+
+type preparedVelaResolver struct {
+	*fakeResolver
+	recheck func(*core.Resolution) *core.Resolution
+}
+
+func (r preparedVelaResolver) RecheckPreparedAuto(_ context.Context, _ core.ResolveRequest, primary *core.Resolution) (*core.Resolution, error) {
+	return r.recheck(primary), nil
+}
+
+func TestVelaReplayRechecksRememberedSourceAndRecordsSelection(t *testing.T) {
+	const runtime = 136 * time.Minute
+	sdr := mkv("sdr", 5<<30, runtime)
+	dv := mkv("dv", 4<<30, runtime)
+	dv.DV = true
+	h := newHarness(t, []*fakeRelease{sdr, dv}, []string{sdr.ID, dv.ID})
+	profile := core.QualityProfile{MaxHeight: 1080, AllowHDR: true, AllowDolbyVision: true}
+	h.m.deps.SelectProfile = func(core.ClientCaps, *core.User, string) core.QualityProfile { return profile }
+	for i, name := range []string{"The.Signal.1999.1080p.WEB-DL.H264-GRP", "The.Signal.1999.1080p.WEB-DL.DV.HEVC-GRP"} {
+		r := &h.resolver.candidates[i]
+		r.Name, r.Info = name, releaseparse.Parse(name)
+	}
+	caps := defaultCaps("vela-replay")
+	caps.Protocol, caps.Product = "vela", "Vela"
+	caps.VideoCodecs = []string{"h264", "hevc"}
+	first, err := h.m.PrepareSurface(t.Context(), owner, movieKey, caps, "", false)
+	if err != nil || first.Resolution.Release.ID != sdr.ID {
+		t.Fatalf("initial play = %v, %v", first, err)
+	}
+	h.m.waitResumeSaves()
+	rechecks := 0
+	h.m.deps.Resolver = preparedVelaResolver{h.resolver, func(primary *core.Resolution) *core.Resolution {
+		rechecks++
+		if primary.Release.ID != sdr.ID {
+			t.Fatalf("prepared source = %s, want %s", primary.Release.ID, sdr.ID)
+		}
+		return &core.Resolution{
+			Title: movieKey, Release: h.resolver.candidates[1], NZB: []byte("nzb-dv"),
+			SelectionDetail: "this release matched the device's HDR support and the active quality profile",
+		}
+	}}
+	events := make(chan TimelineEvent, 32)
+	h.m.deps.Timeline = func(ev TimelineEvent) { events <- ev }
+	caps.DolbyVision = true
+	second, err := h.m.PrepareSurface(t.Context(), owner, movieKey, caps, "", false)
+	if err != nil || second.Resolution.Release.ID != dv.ID || rechecks != 1 {
+		t.Fatalf("replay = %v, error = %v, rechecks = %d", second, err, rechecks)
+	}
+	for len(events) > 0 {
+		ev := <-events
+		if ev.SessionID == second.ID && ev.Kind == "source_selection" && ev.Message == "Selected Dolby Vision source" &&
+			ev.Detail == second.Resolution.SelectionDetail {
+			return
+		}
+	}
+	t.Fatal("replay timeline did not include the Dolby Vision selection reason")
+}

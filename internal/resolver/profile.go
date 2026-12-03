@@ -474,7 +474,7 @@ func applyClientRules(q config.Quality, caps core.ClientCaps, user *core.User, t
 			}
 			eff.lifted = targetHeight
 		}
-		if caps.MaxHeight >= 2160 && prof.AllowHDR && !caps.ExplicitNoHDR {
+		if caps.MaxHeight >= 2160 && prof.AllowHDR && !caps.ExplicitNoHDR && caps.Protocol != "vela" {
 			eff.hdrLifted = !caps.HDR10
 			caps.HDR10 = true
 		}

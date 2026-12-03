@@ -238,3 +238,57 @@ func TestAutoDevicePlaybackPrefersCompatibleAudio(t *testing.T) {
 		})
 	}
 }
+
+func TestVelaAutoRechecksRememberedSDRAgainstNewEpisodeReleases(t *testing.T) {
+	for _, tc := range []struct {
+		name, want, prefer                       string
+		dv, hdr, ownerSDR, brokenDV, staleSearch bool
+	}{
+		{name: "Dolby Vision posted after the cached SDR search", want: "dv", dv: true, hdr: true, staleSearch: true},
+		{name: "HDR10 without Dolby Vision", want: "hdr", hdr: true},
+		{name: "explicit SDR", want: "sdr", prefer: "sdr", dv: true, hdr: true},
+		{name: "owner SDR profile", want: "sdr", dv: true, hdr: true, ownerSDR: true},
+		{name: "unhealthy Dolby Vision falls through to HDR10", want: "hdr", dv: true, hdr: true, brokenDV: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testCfg()
+			cfg.Quality.Default, cfg.Quality.DefaultAway, cfg.Quality.Rules = "test", "", nil
+			cfg.Quality.Profiles = []core.QualityProfile{{Name: "test", MaxHeight: 2160, AllowHDR: !tc.ownerSDR, AllowDolbyVision: !tc.ownerSDR}}
+			cfg.Resolver.PreferDirectVersions = "off"
+			cfg.Resolver.OptimisticStart = false
+			title := &core.Title{Key: core.EpisodeKey(95396, 1, 1), Type: core.TypeEpisode, Title: "Good News About Hell", ShowTitle: "Severance", Season: 1, Episode: 1}
+			sdr := withParsed(rel("sdr", "Severance.S01E01.2160p.WEB-DL.HEVC-GRP", 12000))
+			hdr := rel("hdr", "Severance.S01E01.2160p.WEB-DL.HDR10.HEVC-GRP", 10000)
+			dv := rel("dv", "Severance.S01E01.2160p.WEB-DL.DV.HEVC-GRP", 9000)
+			ix := &fakeIndexer{releases: []core.Release{hdr, dv}}
+			health := fakeHealth{}
+			if tc.brokenDV {
+				health.unhealthy = map[string]bool{"dv": true}
+			}
+			s := New(ix, health, nil, cfg, Options{})
+			t.Cleanup(func() { _ = s.Close() })
+			if tc.staleSearch {
+				search := searchRequestFor(title)
+				s.storeSearchCache(search, []core.Release{sdr})
+				key := searchCacheKey(search)
+				s.mu.Lock()
+				entry := s.searchCache[key]
+				entry.refreshed = s.now().Add(-freshReleaseCooloff)
+				s.searchCache[key] = entry
+				s.mu.Unlock()
+				s.setAvailability(t.Context(), int64(title.Key), true, s.searchTTL())
+			}
+			caps := core.ClientCaps{Protocol: "vela", Platform: "Android TV", MaxHeight: 2160, HDR10: tc.hdr, DolbyVision: tc.dv,
+				VideoCodecs: []string{"hevc"}, Containers: []string{"mkv"}, DVProfilesExplicit: true, DVProfiles: []int{5}, DVProfileVariants: []string{"5"}}
+			req := core.ResolveRequest{Title: title, Client: caps, Prefer: tc.prefer}
+			ctx := core.WithIndexerPurpose(t.Context(), core.IndexerPurposePlayback)
+			result, err := s.RecheckPreparedAuto(ctx, req, &core.Resolution{Release: sdr, NZB: []byte("nzb:sdr")})
+			if err != nil || result.Release.ID != tc.want {
+				t.Fatalf("rechecked = %+v, %v; want %s", result, err, tc.want)
+			}
+			if ix.searches.Load() == 0 || result.SelectionDetail == "" {
+				t.Fatalf("searches = %d, selection detail = %q", ix.searches.Load(), result.SelectionDetail)
+			}
+		})
+	}
+}
