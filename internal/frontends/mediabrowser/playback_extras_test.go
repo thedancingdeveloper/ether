@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/conform/openapi/spectest"
 	"github.com/braedonsaunders/ether/internal/core"
@@ -177,7 +178,7 @@ func TestLocalTrailersAndFeaturesFollowAuthorizedExtras(t *testing.T) {
 }
 
 // splitAVExtras mimics yt-dlp's separate video+audio URLs: Open cannot return a
-// single public progressive URL, but Resolve prepares a local muxed MP4.
+// single public progressive URL, and Resolve would wait for the cache fill.
 type splitAVExtras struct {
 	extraCatalog
 	resolves int
@@ -199,12 +200,13 @@ func (c *splitAVExtras) Clip(key core.RatingKey) (frontend.ExtraClip, bool) {
 	}, true
 }
 
-func (c *splitAVExtras) Resolve(context.Context, frontend.ExtraClip) (frontend.ResolvedExtra, error) {
+func (c *splitAVExtras) Resolve(ctx context.Context, _ frontend.ExtraClip) (frontend.ResolvedExtra, error) {
 	c.resolves++
-	return frontend.ResolvedExtra{LocalPath: "/tmp/trailer-cache.mp4", Container: "mp4"}, nil
+	<-ctx.Done()
+	return frontend.ResolvedExtra{}, ctx.Err()
 }
 
-func TestExtraPlaybackInfoUsesCachedMuxForSplitAudioVideo(t *testing.T) {
+func TestExtraPlaybackInfoReturnsStreamWithoutPreparingSplitAudioVideo(t *testing.T) {
 	viewer := &frontend.Viewer{ID: 1}
 	identity := frontendtest.Identity{ResolveFunc: func(context.Context, string) (*frontend.Viewer, error) { return viewer, nil }}
 	experience := frontendtest.Experience{ItemFunc: func(_ context.Context, req frontend.ItemRequest) (frontend.ItemDetail, error) {
@@ -227,48 +229,24 @@ func TestExtraPlaybackInfoUsesCachedMuxForSplitAudioVideo(t *testing.T) {
 			t.Fatal(err)
 		}
 		path := "/Items/" + ids.RatingKeyGUID(core.ExtraKey(4)) + "/PlaybackInfo"
-		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"IsPlayback":true}`))
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"IsPlayback":true}`)).WithContext(ctx)
 		r.Header.Set("X-Emby-Token", "valid")
 		w := httptest.NewRecorder()
 		inst.Handler().ServeHTTP(w, r)
+		cancel()
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s PlaybackInfo = %d %s", tc.name, w.Code, w.Body.String())
 		}
-		if streams.resolves != 1 {
-			t.Fatalf("%s Resolve calls = %d, want 1", tc.name, streams.resolves)
+		if streams.opens != 0 || streams.resolves != 0 {
+			t.Fatalf("%s opened %d and resolved %d extras during PlaybackInfo", tc.name, streams.opens, streams.resolves)
 		}
-		if streams.opens != 0 {
-			t.Fatalf("%s Open should not run after Resolve succeeds; opens=%d", tc.name, streams.opens)
-		}
-		if !strings.Contains(w.Body.String(), `"Container":"mp4"`) || !strings.Contains(w.Body.String(), `"SupportsDirectPlay":true`) {
+		path = "/Videos/" + ids.RatingKeyGUID(core.ExtraKey(4)) + "/stream?Static=true"
+		if !strings.Contains(w.Body.String(), `"DirectStreamUrl":"`+path+`"`) ||
+			!strings.Contains(w.Body.String(), `"Container":"mp4"`) ||
+			!strings.Contains(w.Body.String(), `"SupportsDirectPlay":true`) {
 			t.Fatalf("%s body %s", tc.name, w.Body.String())
 		}
-	}
-}
-
-func TestExtraPlaybackInfoFallsBackToOpenWhenResolveUnavailable(t *testing.T) {
-	viewer := &frontend.Viewer{ID: 1}
-	identity := frontendtest.Identity{ResolveFunc: func(context.Context, string) (*frontend.Viewer, error) { return viewer, nil }}
-	experience := frontendtest.Experience{ItemFunc: func(_ context.Context, req frontend.ItemRequest) (frontend.ItemDetail, error) {
-		if req.Key != core.MovieKey(9) {
-			return frontend.ItemDetail{}, frontend.ErrNotFound
-		}
-		return frontend.ItemDetail{Title: frontend.Title{Key: req.Key}}, nil
-	}}
-	streams := &extraCatalog{url: "https://cdn.example/trailer.mp4"}
-	inst, err := (Jellyfin{MachineID: "test"}).Mount(context.Background(), frontend.Host{
-		Identity: identity, Experience: experience, ExtraStreams: streams,
-		Sessions: frontendtest.Sessions{}, Capabilities: frontendtest.Capabilities{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := httptest.NewRequest(http.MethodPost, "/Items/"+ids.RatingKeyGUID(core.ExtraKey(4))+"/PlaybackInfo", strings.NewReader(`{"IsPlayback":true}`))
-	r.Header.Set("X-Emby-Token", "valid")
-	w := httptest.NewRecorder()
-	inst.Handler().ServeHTTP(w, r)
-	if w.Code != http.StatusOK || streams.opens != 1 {
-		t.Fatalf("PlaybackInfo = %d opens=%d %s", w.Code, streams.opens, w.Body.String())
 	}
 }
 
