@@ -59,3 +59,35 @@ describe("Newznab indexer request timeout field", () => {
     expect(reloaded.value).toBe("");
   });
 });
+
+describe("Newznab request timeout from the sources file", () => {
+  it("shows a file-supplied timeout read-only in the drawer", async () => {
+    renderApp(
+      "/sources/indexers",
+      { bootstrap: { sourcesFile: { indexers: ["mounted"] } } },
+      (server) => {
+        server.state.config.indexers = [
+          {
+            id: "mounted",
+            name: "Mounted indexer",
+            url: "https://indexer.example.com",
+            apiKey: "secret",
+            dailyLimit: 0,
+            dailyGrabs: 0,
+            priority: 1,
+            enabled: true,
+            movieCategories: null,
+            tvCategories: null,
+            protocol: "usenet",
+            timeoutSeconds: 75,
+          },
+        ];
+      },
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "View Mounted indexer" }, WAIT));
+    const input = (await screen.findByLabelText("Request timeout (seconds)")) as HTMLInputElement;
+    expect(input.value).toBe("75");
+    expect(input).toBeDisabled();
+  });
+});

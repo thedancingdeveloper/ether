@@ -530,8 +530,8 @@ func (v *validator) checkIndexers(cfg config.Config) {
 		if ix.DailyGrabs < 0 {
 			v.add(f+".dailyGrabs", "must be >= 0")
 		}
-		if ix.TimeoutSeconds < 0 || ix.TimeoutSeconds > config.MaxIndexerTimeoutSeconds {
-			v.add(f+".timeoutSeconds", "must be between 0 and %d", config.MaxIndexerTimeoutSeconds)
+		if problem := config.IndexerTimeoutProblem(ix.TimeoutSeconds); problem != "" {
+			v.add(f+".timeoutSeconds", "%s", problem)
 		}
 		if ix.Protocol != "" {
 			v.oneOf(f+".protocol", ix.Protocol, "usenet", "torrent")
