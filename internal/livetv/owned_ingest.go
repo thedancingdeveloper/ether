@@ -54,6 +54,8 @@ type hlsIngest struct {
 	// live marks an origin that cuts segments in real time (a local
 	// relay): its short first playlist is not a short backlog.
 	live bool
+	// ownTarget keeps a relay's client target independent of its private muxer.
+	ownTarget bool
 	// split may cut a segment into several (a relay's overlong copy cut).
 	split func(*ownedSegment) []*ownedSegment
 	// accept may veto a segment (the relay drops keyframe-starved
@@ -179,7 +181,9 @@ func (in *hlsIngest) step(ctx context.Context) (progress bool, err error) {
 			// Everything a fresh local producer lists is new media (its
 			// backlog primes the reserve).
 			from = 0
-			in.tl.expectStart(0, m.target)
+			if !in.ownTarget {
+				in.tl.expectStart(0, m.target)
+			}
 		} else {
 			in.tl.expectStart(min(in.startSegs, len(segs)-from), m.target)
 		}

@@ -1364,9 +1364,7 @@ func waitOwnedRelayStart(parent, deadlineCtx context.Context, lease *ownedLease)
 // awaitOwnedStart holds the tune until a Direct session's owned timeline has
 // its first playlist. An Apple player hangs a live item for good when the
 // first playlist response takes a target duration, so the wait for the
-// first segments belongs to the tune, never to that response. Silo's
-// passthrough start keeps its sub-second budget (700 ms); relay sessions
-// wait for their startup depth so the first playlist request returns ready.
+// first playable segments belongs to the tune.
 func (s *Service) awaitOwnedStart(ctx context.Context, ss *session) error {
 	ss.mu.Lock()
 	lease := ss.owned
@@ -1385,19 +1383,11 @@ func (s *Service) awaitOwnedStart(ctx context.Context, ss *session) error {
 	if lease.relay != nil {
 		err = waitOwnedRelayStart(parentCtx, ctx, lease)
 	} else {
-		wait := ctx
-		if ss.caps.BestEffortLiveStart {
-			var cancel context.CancelFunc
-			wait, cancel = context.WithTimeout(ctx, 700*time.Millisecond)
-			defer cancel()
-		}
-		err = lease.tl.waitStarted(wait)
+		err = lease.tl.waitStarted(ctx)
 		if errors.Is(err, errNeedsRelay) {
 			if lease, err = s.passthroughToRelay(ctx, ss); err == nil {
 				err = waitOwnedRelayStart(parentCtx, ctx, lease)
 			}
-		} else if err != nil && wait.Err() != nil && ctx.Err() == nil {
-			return nil // The playlist request waits for the rest
 		}
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -1426,20 +1416,7 @@ func (s *Service) serveOwnedPlaylist(w http.ResponseWriter, r *http.Request, ss 
 	lease.tl.mu.Unlock()
 	ctx, cancel := context.WithTimeout(r.Context(), target/2)
 	defer cancel()
-	var err error
-	if lease.relay != nil {
-		err = waitOwnedRelayStart(r.Context(), ctx, lease)
-	} else {
-		err = lease.tl.waitStarted(ctx)
-		if errors.Is(err, errNeedsRelay) {
-			rctx, rcancel := context.WithTimeout(r.Context(), iptvStartFloor)
-			defer rcancel()
-			lease, err = s.passthroughToRelay(rctx, ss)
-			if err == nil {
-				err = waitOwnedRelayStart(r.Context(), rctx, lease)
-			}
-		}
-	}
+	err := lease.tl.waitStarted(ctx)
 	if err != nil {
 		if r.Context().Err() == nil {
 			s.sessionLog(ss).Warn("owned live playlist unavailable", Diagnose("playlist", err).LogAttrs()...)

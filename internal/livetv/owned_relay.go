@@ -201,6 +201,7 @@ func (s *Service) newRelayProducer(ss *session, info core.MediaInfo, caps core.C
 	tl.stalled = func() bool { return p.starving.Load() || p.inputStalled.Load() }
 	p.ingest = newHLSIngest(tl, nil, log, 0, 2)
 	p.ingest.live = true
+	p.ingest.ownTarget = keyframeRelayOpening(info, dec)
 	p.ingest.accept = p.accept
 	p.ingest.split = p.split
 	return p
