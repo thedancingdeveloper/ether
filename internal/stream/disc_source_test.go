@@ -230,6 +230,54 @@ func TestOrdinaryBluRayFolderUsesMainPlaylist(t *testing.T) {
 	if authored != wantDuration {
 		t.Fatalf("ordinary Blu-ray duration = %v, want %v", authored, wantDuration)
 	}
+	image, err := src.(*source).OpenDisc(t.Context(), t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer image.Close()
+	for _, tc := range []struct {
+		playlist int
+		same     bool
+	}{{800, true}, {1, false}} {
+		selected, err := image.Select(t.Context(), discapi.PlaybackTarget{Playlist: &tc.playlist})
+		if err != nil {
+			t.Fatal(err)
+		}
+		same := src.(*source).SameDiscPlayback(selected)
+		_ = selected.Close()
+		if same != tc.same {
+			t.Fatalf("playlist %05d equivalence = %v", tc.playlist, same)
+		}
+	}
+	// The menu engine already parsed this MPLS. Selecting with its items
+	// must plan the same bytes without opening the navigation member again.
+	bound := image.(*discImage)
+	layout := *bound.d
+	folder := *layout.folder
+	open := folder.open
+	folder.open = func(ctx context.Context, name string) (*plan, error) {
+		if strings.HasSuffix(name, ".MPLS") {
+			t.Errorf("authored selection reopened %s", name)
+		}
+		return open(ctx, name)
+	}
+	layout.folder = &folder
+	bound.d = &layout
+	playlist := 800
+	selected, err := image.Select(t.Context(), discapi.PlaybackTarget{
+		Playlist: &playlist,
+		BluRayPlayItems: []discapi.BluRayPlayItem{
+			{Clip: "00001", OutTime: 90000},
+			{Clip: "00002", InTime: 45000, OutTime: 180000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer selected.Close()
+	if !src.(*source).SameDiscPlayback(selected) {
+		t.Fatal("parsed play items selected a different byte stream")
+	}
 }
 
 func TestDiscNavigationDoesNotFetchDVDTitleVOB(t *testing.T) {

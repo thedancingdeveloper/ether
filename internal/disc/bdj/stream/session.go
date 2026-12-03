@@ -677,7 +677,11 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 	epoch := s.playlistEpoch
 	pl := s.handoffPl
 	pos := s.handoffPos
+	var items []disc.BluRayPlayItem
 	if doHandoff {
+		if s.playlistInfo != nil && s.playlistInfo.Number == pl {
+			items = s.playlistInfo.PlayItems
+		}
 		if s.seekPosition != nil {
 			pos = *s.seekPosition
 		}
@@ -693,8 +697,9 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 	if doHandoff && s.disc.Playback != nil {
 		plNum := pl
 		plan, err := s.disc.Playback(ctx, disc.PlaybackTarget{
-			Playlist:     &plNum,
-			StartSeconds: pos,
+			Playlist:        &plNum,
+			BluRayPlayItems: items,
+			StartSeconds:    pos,
 		})
 		if s.log != nil {
 			s.log.InfoContext(ctx, "BD-J title handoff", "playlist", pl, "start_seconds", pos, "play_session", plan["sessionId"], "err", err)

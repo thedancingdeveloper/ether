@@ -1294,7 +1294,17 @@ func (m *Manager) probeGeneration(ctx context.Context, s *session, res *core.Res
 		facts = cached[0]
 		copy := facts.info
 		info = &copy
-	} else {
+	}
+	if info == nil && s.ident.discNavigation && s.isKind() {
+		if discInfo, ok := core.DiscProbe(ctx, src); ok && discInfo.Size == src.Size() {
+			if clean, valid := persistedProbeFacts(discInfo); valid {
+				facts = &probeCache{info: clean, points: indexPointsOf(discInfo.Keyframes), needsAugment: true}
+				info = &facts.info
+				prober = "retained-disc"
+			}
+		}
+	}
+	if info == nil {
 		info, prober, perr = m.probeMedia(pctx, g, src)
 	}
 	cancel()

@@ -174,8 +174,14 @@ func TestDiscSessionHTTP(t *testing.T) {
 			return nil
 		},
 	}
+	editions := &versionsEditionsFake{}
 	inst, err := f.Mount(ctx, frontend.Host{
-		Identity: discTestIdentity{}, Experience: frontendtest.Experience{},
+		Identity: discTestIdentity{}, Experience: frontendtest.Experience{
+			ItemFunc: func(context.Context, frontend.ItemRequest) (frontend.ItemDetail, error) {
+				return frontend.ItemDetail{Title: frontend.Title{Key: item, Type: frontend.TypeMovie}}, nil
+			},
+		},
+		Editions: editions, VersionHandles: &versionsHandlesFake{item: item},
 		Sessions: player, Capabilities: frontendtest.Capabilities{},
 	})
 	if err != nil {
@@ -256,6 +262,12 @@ func TestDiscSessionHTTP(t *testing.T) {
 	w = request("POST", root+"/input", "viewer", `{"idempotencyKey":"play","revision":2,"action":"activate","button":"2"}`)
 	if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil || w.Code != 200 || s.Revision != 3 || s.State.Mode != disc.Play || s.State.Plan["positionSeconds"] != float64(5) || s.State.Plan["sessionId"] != "playback" {
 		t.Fatalf("play: %d %s (%v)", w.Code, w.Body, err)
+	}
+	editions.mu.Lock()
+	requests := editions.slotRequests
+	editions.mu.Unlock()
+	if requests != 0 {
+		t.Fatalf("disc title handoff queried %d version menus before publishing the plan", requests)
 	}
 	select {
 	case w := <-poll:

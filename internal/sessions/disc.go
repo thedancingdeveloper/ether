@@ -138,6 +138,8 @@ func (b *Broker) openDiscColdExcluding(ctx, lifetime context.Context, req fronte
 	var media core.DiscMedia
 	var format disc.DiscFormat
 	var discReleaseID string
+	var preparedSource core.MediaSource
+	var preparedInfo core.MediaInfo
 	var attempt *discOpenAttempt
 	var operationCtx context.Context
 	authorizeBDJ := func() error {
@@ -176,6 +178,7 @@ func (b *Broker) openDiscColdExcluding(ctx, lifetime context.Context, req fronte
 			return fmt.Errorf("disc format %s does not match selected %s offer: %w", format, attempt.expected, disc.ErrUnsupported)
 		}
 		discReleaseID = ps.SourceReleaseID()
+		preparedSource, preparedInfo = ps.Source, core.CloneMediaInfo(ps.Info)
 		media = b.discCache.Wrap(media, discReleaseID)
 		b.rememberDiscTitle(req.Viewer.ID, req.Item, ps.Source, discReleaseID)
 		if format == disc.BDJ && b.bdjImagesMissing(operationCtx, media, discReleaseID) {
@@ -293,6 +296,12 @@ func (b *Broker) openDiscColdExcluding(ctx, lifetime context.Context, req fronte
 					})
 				}
 			}
+			planCtx = core.WithDiscProbe(planCtx, func(src core.MediaSource) (core.MediaInfo, bool) {
+				if same, ok := preparedSource.(interface{ SameDiscPlayback(core.MediaSource) bool }); ok && same.SameDiscPlayback(src) {
+					return preparedInfo, true
+				}
+				return core.MediaInfo{}, false
+			})
 			identity := "disc:" + rand.Text()
 			selection := core.KindInput{
 				SourceID: identity, Exact: true, DeferSupersession: true,

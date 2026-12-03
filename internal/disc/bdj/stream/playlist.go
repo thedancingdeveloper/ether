@@ -25,6 +25,7 @@ type PlaylistInfo struct {
 	Number          int
 	Version         string
 	ClipNames       []string
+	PlayItems       []disc.BluRayPlayItem
 	DurationSeconds float64
 	RepeatedLoop    bool // all play items repeat the same clip and time range
 }
@@ -77,17 +78,20 @@ func ProbePlaylist(ctx context.Context, src disc.Source, playlistNum int) (*Play
 		return nil, fmt.Errorf("bdj/stream: parse playlist %05d: %w", playlistNum, err)
 	}
 	clips := make([]string, 0, len(pl.PlayItems))
+	items := make([]disc.BluRayPlayItem, 0, len(pl.PlayItems))
 	repeatedLoop := len(pl.PlayItems) > 1
 	for _, item := range pl.PlayItems {
 		if item.ClipName != "" {
 			clips = append(clips, item.ClipName)
 		}
+		items = append(items, disc.BluRayPlayItem{Clip: item.ClipName, InTime: item.InTime, OutTime: item.OutTime})
 		repeatedLoop = repeatedLoop && item == pl.PlayItems[0]
 	}
 	return &PlaylistInfo{
 		Number:          playlistNum,
 		Version:         pl.Version,
 		ClipNames:       clips,
+		PlayItems:       items,
 		DurationSeconds: float64(pl.DurationTicks()) / mplsClockHz,
 		RepeatedLoop:    repeatedLoop,
 	}, nil

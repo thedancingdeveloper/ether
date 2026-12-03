@@ -153,7 +153,8 @@ type playbackRequest struct {
 	Context *playContextRequest `json:"context,omitempty"`
 	// Queued: the next item of the device's play queue, opened ahead of
 	// time for gapless audio (features.queuedPlayback).
-	Queued bool `json:"queued,omitempty"`
+	Queued       bool `json:"queued,omitempty"`
+	discAuthored bool
 }
 
 func (i *instance) playback(w http.ResponseWriter, r *http.Request) {
@@ -328,6 +329,7 @@ func (i *instance) playback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, scope string, item frontend.RatingKey, b playbackRequest, clientCaps frontend.ClientCaps, plan frontend.PlayPlan, options frontend.DecideOptions, subtitleSet bool, pos time.Duration, mvTarget *frontend.MultiviewTarget) {
+	started := time.Now()
 	if plan.Estimated {
 		problem(w, 502, "source", "source_unresolved")
 		return
@@ -356,6 +358,7 @@ func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *fro
 		}
 		return
 	}
+	openedAt := time.Now()
 	if b.ChannelID != "" && s.Media != nil && !s.Media.Estimated {
 		plan.Media = *s.Media
 	}
@@ -372,6 +375,7 @@ func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *fro
 		i.failFor(w, v, e, r)
 		return
 	}
+	streamReady := time.Now()
 	kind := "direct"
 	if plan.Decision.Kind == frontend.DecisionRemux {
 		kind = "remux"
@@ -416,7 +420,7 @@ func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *fro
 	}
 	_, trackChanges := i.host.Sessions.(frontend.StreamDecisionReader)
 	canBurn := !audioOnly && trackChanges && plan.Transcoding && !plan.VideoTranscodingOff && plan.HLS && (b.Client.HLS || b.Client.MSE)
-	if !b.Queued && item != 0 {
+	if !b.Queued && !b.discAuthored && item != 0 {
 		frontend.AddStartupSubtitle(r.Context(), i.host.Sessions, i.access(r, v), s.ID, &plan)
 	}
 	selectedSubIndex := plan.SubtitleStream()
@@ -424,6 +428,7 @@ func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *fro
 		selectedSubIndex = options.SubtitleStream
 	}
 	audio, subs, selectedAudio, selectedSub := i.playbackTracks(r.Context(), i.access(r, v), s.ID, plan.Media, plan.Decision, selectedSubIndex, original, b.Client.SubtitleFormats, canBurn)
+	tracksReady := time.Now()
 	p := object{"sessionId": s.ID, "revision": uint64(1), "sourceGeneration": uint64(1), "seekGeneration": uint64(1), "state": "ready", "positionSeconds": pos.Seconds(), "durationSeconds": plan.Media.Duration.Seconds(), "paths": []object{path}, "selectedPathId": "primary", "audioTracks": audio, "subtitleTracks": subs, "selectedSubtitleTrackId": selectedSub, "chapters": chapters(plan.Media), "fallback": object{"state": "unsupported"}}
 	if audioOnly {
 		p["media"] = "audio"
@@ -509,18 +514,31 @@ func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *fro
 	i.offerAdaptive(r.Context(), i.access(r, v), ps, format == frontend.StreamDirect, plan.HLS)
 	i.addQualityPaths(r.Context(), i.access(r, v), s.ID, ps)
 	i.refreshOutput(r.Context(), s.ID, ps)
+	outputReady := time.Now()
 	ps.updateServerHandoff()
 	if b.ChannelID != "" {
 		alignUnobservedLivePosition(ps)
 	}
 	if b.TitleID != "" {
-		ps.versionsCold = i.attachPlaybackVersions(r.Context(), v, dev, item, clientCaps, ps.active, p)
+		if b.discAuthored {
+			// The authored selection already pins the release. Populate the
+			// optional version menu on a subsequent session snapshot.
+			ps.versionsCold = i.versionsAvailable()
+		} else {
+			ps.versionsCold = i.attachPlaybackVersions(r.Context(), v, dev, item, clientCaps, ps.active, p)
+		}
 	}
 	i.refreshInitialTrickplay(r.Context(), i.access(r, v), s.ID, ps)
 	ps.updatePlaybackReleaseName()
 	i.registerPlaySession(ps)
 	send(w, 200, p)
+	projectedAt := time.Now()
 	i.watchSession(v, dev, s.ID, scope, ps)
+	if b.discAuthored {
+		slog.InfoContext(r.Context(), "Vela authored playback plan projected", "session", s.ID,
+			"open", openedAt.Sub(started), "stream", streamReady.Sub(openedAt), "tracks", tracksReady.Sub(streamReady),
+			"output", outputReady.Sub(tracksReady), "finalize", projectedAt.Sub(outputReady), "watch", time.Since(projectedAt))
+	}
 }
 
 func (i *instance) registerPlaySession(ps *playSession) {

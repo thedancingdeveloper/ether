@@ -22,6 +22,20 @@ type DiscMediaSource interface {
 // an authored segment, whose runtime does not describe the catalogue title.
 type discNavigationKey struct{}
 type discPrewarmKey struct{}
+type discProbeKey struct{}
+
+// WithDiscProbe supplies facts for a verified authored selection from its
+// already prepared source. The callback must reject different bytes or timelines.
+func WithDiscProbe(ctx context.Context, probe func(MediaSource) (MediaInfo, bool)) context.Context {
+	return context.WithValue(ctx, discProbeKey{}, probe)
+}
+
+func DiscProbe(ctx context.Context, source MediaSource) (MediaInfo, bool) {
+	if probe, ok := ctx.Value(discProbeKey{}).(func(MediaSource) (MediaInfo, bool)); ok {
+		return probe(source)
+	}
+	return MediaInfo{}, false
+}
 
 func WithDiscNavigation(ctx context.Context) context.Context {
 	return context.WithValue(ctx, discNavigationKey{}, true)

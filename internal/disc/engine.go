@@ -76,10 +76,18 @@ type PlaybackTarget struct {
 	Menu bool
 	// AudioOnly requests only the menu background audio stream (paired with a
 	// still background image when moving menu video cannot be admitted).
-	AudioOnly    bool
-	DVD          *DVDTarget
-	Playlist     *int
-	StartSeconds float64
+	AudioOnly bool
+	DVD       *DVDTarget
+	Playlist  *int
+	// BluRayPlayItems comes from Ether's parsed MPLS for Playlist, when the
+	// menu engine already read it. It is never supplied by a client.
+	BluRayPlayItems []BluRayPlayItem
+	StartSeconds    float64
+}
+
+type BluRayPlayItem struct {
+	Clip            string
+	InTime, OutTime uint32 // 45 kHz
 }
 
 type DVDTarget struct {

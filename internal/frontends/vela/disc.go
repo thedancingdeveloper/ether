@@ -289,7 +289,7 @@ func (i *instance) bindDiscPlayback(r *http.Request, viewer *frontend.Viewer, sc
 			return nil, err
 		}
 		out := httptest.NewRecorder()
-		i.finishPlayback(out, r.WithContext(ctx), viewer, scope, item, playbackRequest{TitleID: titleID, Client: c}, caps, plan, start.Options, false, pos, nil)
+		i.finishPlayback(out, r.WithContext(ctx), viewer, scope, item, playbackRequest{TitleID: titleID, Client: c, discAuthored: !menu}, caps, plan, start.Options, false, pos, nil)
 		if out.Code != 200 {
 			err := discPlaybackError(out)
 			if menu && !target.AudioOnly && isMenuBackgroundUnavailable(err) {

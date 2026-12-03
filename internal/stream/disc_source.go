@@ -38,6 +38,33 @@ func (s *source) DiscMenus() iso.Menus {
 	return d.an.Menus
 }
 
+// SameDiscPlayback verifies that another source is a view of the same retained
+// release, with the same byte ranges and timestamp adjustments.
+func (s *source) SameDiscPlayback(other core.MediaSource) bool {
+	o, ok := other.(*source)
+	if !ok || s.e != o.e || s.rel != o.rel || s.Size() != o.Size() {
+		return false
+	}
+	a, b := s.plan, o.plan
+	return a.encrypted == b.encrypted && slices.Equal(a.vols, b.vols) &&
+		slices.Equal(a.layout().ext, b.layout().ext) && sameDiscTimeline(a.spans, b.spans) &&
+		slices.Equal(a.sub, b.sub)
+}
+
+func sameDiscTimeline(a, b []clipSpan) bool {
+	if slices.Equal(a, b) {
+		return true
+	}
+	for _, spans := range [][]clipSpan{a, b} {
+		for _, span := range spans {
+			if span.delta != 0 {
+				return false
+			}
+		}
+	}
+	return true // Both are byte-identical to the unadjusted clip stream.
+}
+
 // InspectDisc verifies cached disc layout facts before playback tries to
 // interpret the default feature as the full catalogue title.
 func (s *source) InspectDisc(ctx context.Context) iso.Menus {
@@ -278,7 +305,11 @@ func (d *discImage) Select(ctx context.Context, target discapi.PlaybackTarget) (
 	case target.DVD != nil && target.Playlist == nil && d.d.an.Menus.Format == "dvd":
 		name, files, err = d.dvdFiles(ctx, target.DVD)
 	case target.Playlist != nil && target.DVD == nil && d.d.an.Menus.Format == "bluray":
-		name, files, err = d.playlistFiles(ctx, *target.Playlist)
+		if len(target.BluRayPlayItems) > 0 {
+			name, files, err = d.playItemFiles(ctx, *target.Playlist, target.BluRayPlayItems)
+		} else {
+			name, files, err = d.playlistFiles(ctx, *target.Playlist)
+		}
 	default:
 		return nil, discapi.ErrInvalid
 	}
@@ -406,19 +437,27 @@ func (d *discImage) playlistFiles(ctx context.Context, n int) (string, []discSel
 	if err != nil {
 		return "", nil, err
 	}
-	files := make([]discSelectionFile, 0, len(pl.PlayItems))
+	items := make([]discapi.BluRayPlayItem, 0, len(pl.PlayItems))
 	for _, item := range pl.PlayItems {
-		if path.Base(item.ClipName) != item.ClipName || item.OutTime <= item.InTime {
+		items = append(items, discapi.BluRayPlayItem{Clip: item.ClipName, InTime: item.InTime, OutTime: item.OutTime})
+	}
+	return d.playItemFiles(ctx, n, items)
+}
+
+func (d *discImage) playItemFiles(ctx context.Context, n int, items []discapi.BluRayPlayItem) (string, []discSelectionFile, error) {
+	if n < 0 || n > 99999 || len(items) == 0 {
+		return "", nil, discapi.ErrInvalid
+	}
+	files := make([]discSelectionFile, 0, len(items))
+	for _, item := range items {
+		if path.Base(item.Clip) != item.Clip || item.OutTime <= item.InTime {
 			return "", nil, discapi.ErrInvalid
 		}
-		f, clip, err := d.member(ctx, "BDMV/STREAM/"+strings.ToUpper(item.ClipName)+".M2TS")
+		f, clip, err := d.member(ctx, "BDMV/STREAM/"+strings.ToUpper(item.Clip)+".M2TS")
 		if err != nil {
 			return "", nil, err
 		}
 		files = append(files, discSelectionFile{plan: clip, isoFile: isoFile{File: f, inTicks: int64(item.InTime), durationTicks: int64(item.OutTime - item.InTime), timed: true}})
 	}
-	if len(files) == 0 {
-		return "", nil, discapi.ErrInvalid
-	}
-	return "playlist-" + base + ".m2ts", files, nil
+	return fmt.Sprintf("playlist-%05d.m2ts", n), files, nil
 }
