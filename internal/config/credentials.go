@@ -138,10 +138,9 @@ func isSecretMap(parent, k string) bool {
 }
 
 // secretChild covers secrets whose key is only sensitive in context, such as
-// the database and per-host outbound proxy URLs that can embed credentials.
+// the database connection URL (which can embed credentials).
 func secretChild(parent, k string) bool {
-	return (strings.EqualFold(parent, "database") && strings.EqualFold(k, "url")) ||
-		(parent == "rules" && k == "proxy")
+	return strings.EqualFold(parent, "database") && strings.EqualFold(k, "url")
 }
 
 // secretIn reports whether member k of object m is a credential. Beyond
@@ -153,6 +152,12 @@ func secretChild(parent, k string) bool {
 func secretIn(m map[string]any, parent, k string) bool {
 	if secretField(k) || secretChild(parent, k) {
 		return true
+	}
+	// A proxy address is sensitive when it carries userinfo. Keep opening
+	// addresses already sealed, and leave the direct keyword in diagnostics.
+	if parent == "rules" && k == "proxy" {
+		text, _ := m[k].(string)
+		return strings.Contains(text, "@") || strings.HasPrefix(text, sealedMarker)
 	}
 	if strings.EqualFold(k, "url") {
 		if kind, ok := m["kind"].(string); ok && strings.EqualFold(kind, "stremio") {
