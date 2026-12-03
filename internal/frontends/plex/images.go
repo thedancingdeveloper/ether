@@ -207,6 +207,17 @@ func (s *Server) serveItemImage(w http.ResponseWriter, r *http.Request, key fron
 		}
 	}
 	catalog := &refreshingArtworkCatalog{Catalog: s.catalog(), key: key, element: element}
+	// A plugin item's owner artwork is behind the same check as the rest of
+	// its artwork: the library published to Plex, allowed for this viewer and
+	// within their rating limit. OwnerArtwork alone judges it like a Movies
+	// title, so a viewer could fetch it from a library hidden from them.
+	if key.IsPluginKey() {
+		pr := FromContext(r.Context())
+		if t, err := s.kindItem(r.Context(), pr, key); err != nil || t == nil || !s.canSeePluginTitle(pr.User, t) {
+			writeHTTPError(w, http.StatusNotFound)
+			return
+		}
+	}
 	if reader, ok := s.getHost().Artwork.(frontend.OwnerArtworkReader); ok {
 		kind := ""
 		switch element {
