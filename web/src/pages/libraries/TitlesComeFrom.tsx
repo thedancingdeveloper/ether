@@ -1,3 +1,6 @@
+import { LibraryListSourceFields, libraryListSourceID } from "./LibraryListSource";
+import { isSourceComplete } from "../../lib/rules";
+import type { Source } from "../../lib/contract";
 import { sourceName, sourceLabel, tvdbSourceError } from "./CatalogueSources";
 import {
   Badge,
@@ -28,8 +31,12 @@ export function TitlesComeFrom({
   onChange: (sources: string[]) => void;
   children?: ReactNode;
 }) {
-  const registry = useAsync((signal) => librariesApi.catalogueSources(signal), []);
+  const registry = useAsync(
+    (signal) => librariesApi.catalogueSources(signal),
+    [JSON.stringify(sources)],
+  );
   const [draft, setDraft] = useState<string[] | null>(null);
+  const [edited, setEdited] = useState<Record<string, Source>>({});
   const busy = false;
   const [syncing, setSyncing] = useState(false);
   const ids = sources;
@@ -42,9 +49,12 @@ export function TitlesComeFrom({
   const plugin = ids.length === 1 ? attached[0] : undefined;
   const arr = ids.some((id) => id.startsWith("arr:"));
   const arrSource = arr ? attached[0] : undefined;
-  const arrPending = arrSource?.health === "unknown";
+  const refreshable = arrSource || attached.some((source) => source.parameters);
+  const arrPending = attached.some(
+    (source) => (source.group === "arr" || source.parameters) && source.health === "unknown",
+  );
   useInterval(() => void registry.reload(), arrPending ? 3000 : null);
-  const syncArr = async () => {
+  const sync = async () => {
     setSyncing(true);
     try {
       await librariesApi.sync(library.id);
@@ -69,7 +79,8 @@ export function TitlesComeFrom({
   const mediaType = String(library.mediaType ?? "movie");
   const save = () => {
     if (draft) {
-      onChange(draft);
+      onChange(draft.map((id) => (edited[id] ? libraryListSourceID(mediaType, edited[id]) : id)));
+      setEdited({});
       setDraft(null);
     }
   };
@@ -103,18 +114,20 @@ export function TitlesComeFrom({
                   </Badge>
                 );
               })}
-              {arrSource ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={syncing}
-                  onClick={() => void syncArr()}
-                >
+              {refreshable ? (
+                <Button size="sm" variant="outline" disabled={syncing} onClick={() => void sync()}>
                   {syncing ? t("Syncing…") : t("Sync now")}
                 </Button>
               ) : null}
               {!arr && library.source !== "builtin" && library.source !== "plugin" ? (
-                <Button size="sm" variant="outline" onClick={() => setDraft([...ids])}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setEdited({});
+                    setDraft([...ids]);
+                  }}
+                >
                   {t("Change")}
                 </Button>
               ) : null}
@@ -166,7 +179,14 @@ export function TitlesComeFrom({
               <Button variant="ghost" onClick={() => setDraft(null)}>
                 {t("Cancel")}
               </Button>
-              <Button disabled={busy || !draft.length} onClick={() => void save()}>
+              <Button
+                disabled={
+                  busy ||
+                  !draft.length ||
+                  draft.some((id) => edited[id] && !isSourceComplete(edited[id]))
+                }
+                onClick={() => void save()}
+              >
                 {t("Apply")}
               </Button>
             </div>
@@ -181,6 +201,7 @@ export function TitlesComeFrom({
                 (source) =>
                   source.group !== "plugin" &&
                   source.group !== "arr" &&
+                  !source.parameters &&
                   source.mediaTypes.includes(mediaType),
               )
               .map((source) => (
@@ -213,6 +234,25 @@ export function TitlesComeFrom({
                   </span>
                 </label>
               ))}
+            {attached.map((source) =>
+              source.parameters && draft.includes(source.id) ? (
+                <div key={source.id} className="space-y-2">
+                  <LibraryListSourceFields
+                    choice={source}
+                    source={edited[source.id] ?? source.parameters}
+                    type={mediaType === "show" ? "show" : "movie"}
+                    onChange={(next) => setEdited({ ...edited, [source.id]: next })}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setDraft(draft.filter((id) => id !== source.id))}
+                  >
+                    {t("Remove")}
+                  </Button>
+                </div>
+              ) : null,
+            )}
             {registry.data
               ? draft
                   .filter((id) => !registry.data?.some((source) => source.id === id))

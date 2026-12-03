@@ -2,6 +2,8 @@ package core
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -26,6 +28,20 @@ func IsArrCatalogueSource(id string) bool { return strings.HasPrefix(id, ArrCata
 // Radarr or Sonarr connection.
 func (l Library) ArrBacked() bool {
 	return len(l.Sources) == 1 && IsArrCatalogueSource(l.Sources[0])
+}
+
+// ListCatalogueSourcePrefix identifies a configured collection kind used
+// as the title source for a library.
+const ListCatalogueSourcePrefix = "list:"
+
+// CatalogueSourceStorageKey keeps configured sources' variable-length
+// definitions out of indexed membership keys.
+func CatalogueSourceStorageKey(id string) string {
+	if !strings.HasPrefix(id, ListCatalogueSourcePrefix) {
+		return id
+	}
+	digest := sha256.Sum256([]byte(id))
+	return ListCatalogueSourcePrefix + hex.EncodeToString(digest[:])
 }
 
 // LibrarySource says where a library's items come from.

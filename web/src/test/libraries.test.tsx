@@ -140,7 +140,6 @@ describe("Libraries workspace", () => {
     expect(await screen.findByText("Where do titles come from?")).toBeInTheDocument();
     const movies = await screen.findByRole("checkbox", {
       name: "TMDB Movies",
-      description: "Included with Ether",
     });
     fireEvent.click(movies);
     expect(movies).toBeChecked();
@@ -164,6 +163,34 @@ describe("Libraries workspace", () => {
     expect(
       await screen.findByRole("heading", { name: "Weekend films", level: 1 }, { timeout: 15000 }),
     ).toBeInTheDocument();
+  });
+
+  it("creates a Trakt library through the shared inline source editor", async () => {
+    const { fake } = renderApp("/libraries");
+    fireEvent.click(await screen.findByRole("button", { name: "New library" }, { timeout: 15000 }));
+    const drawer = await screen.findByRole("dialog", { name: "New library" });
+    expect(
+      await within(drawer).findByRole("checkbox", { name: "Manual titles" }),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByRole("checkbox", { name: "Radarr — Home server" }),
+    ).toBeInTheDocument();
+    fireEvent.click(within(drawer).getByRole("button", { name: "Trakt list", exact: true }));
+    const url = "https://trakt.tv/users/demo/lists/weekend";
+    fireEvent.change(await screen.findByRole("textbox", { name: "Trakt list URL" }), {
+      target: { value: url },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Library name" }), {
+      target: { value: "Weekend picks" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create library" }));
+    await settleUi(() => {
+      expect(calls(fake, "POST", "/libraries").at(-1)?.body).toMatchObject({
+        name: "Weekend picks",
+        mediaType: "movie",
+        sources: [`list:movie:${JSON.stringify({ kind: "traktList", url })}`],
+      });
+    });
   });
 
   it("creates a library from a collection through the From a collection step", async () => {

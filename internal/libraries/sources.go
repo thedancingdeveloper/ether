@@ -73,7 +73,7 @@ func (s *Service) SourceMember(ctx context.Context, lib core.Library, key core.R
 	}
 	for _, id := range lib.Sources {
 		var n int
-		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM libraries_catalogue_members WHERE source_id=? AND key=?`, id, int64(key)).Scan(&n); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM libraries_catalogue_members WHERE source_id=? AND key=?`, core.CatalogueSourceStorageKey(id), int64(key)).Scan(&n); err != nil {
 			return false, err
 		}
 		if n > 0 {

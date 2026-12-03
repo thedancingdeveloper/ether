@@ -507,11 +507,11 @@ func (c *librariesConsole) handler() http.Handler {
 		}
 		options := []libraries.CreateOption{libraries.WithMetadataSource(source)}
 		arr := slices.ContainsFunc(body.Sources, core.IsArrCatalogueSource)
-		if arr {
-			if body.CollectionID > 0 {
-				libError(w, 400, "Choose one library source")
-				return
-			}
+		if arr && body.CollectionID > 0 {
+			libError(w, 400, "Choose one library source")
+			return
+		}
+		if len(body.Sources) > 0 && body.CollectionID == 0 {
 			candidate := core.Library{MediaType: media, Source: core.LibraryCatalog}
 			if err := c.app.validateCatalogueSources(r.Context(), candidate, body.Sources); err != nil {
 				libError(w, 400, err.Error())
@@ -530,18 +530,6 @@ func (c *librariesConsole) handler() http.Handler {
 			libError(w, libErrStatus(err), "Could not create the library")
 			return
 		}
-		if !arr && len(body.Sources) > 0 && lib.Source != core.LibraryCollection {
-			if err = c.app.validateCatalogueSources(r.Context(), lib, body.Sources); err != nil {
-				_ = c.app.libraries.Delete(r.Context(), lib.ID)
-				libError(w, 400, err.Error())
-				return
-			}
-			if err = c.app.libraries.SetSources(r.Context(), lib.ID, body.Sources); err != nil {
-				libError(w, 500, "Could not save sources")
-				return
-			}
-			lib, _ = c.app.libraries.Get(r.Context(), lib.ID)
-		}
 		if body.CardShape != nil {
 			if err = c.app.libraries.SetCardShape(r.Context(), lib.ID, *body.CardShape); err != nil {
 				_ = c.app.libraries.Delete(r.Context(), lib.ID)
@@ -558,8 +546,8 @@ func (c *librariesConsole) handler() http.Handler {
 			}
 			lib, _ = c.app.libraries.Get(r.Context(), lib.ID)
 		}
-		if arr {
-			c.app.wakeArrSync()
+		if slices.ContainsFunc(lib.Sources, scheduledCatalogueSource) {
+			c.app.wakeCatalogueSync()
 		}
 		c.app.publishLibrarySections()
 		libJSON(w, http.StatusCreated, c.decorate(r.Context(), lib))
@@ -620,6 +608,9 @@ func (c *librariesConsole) handler() http.Handler {
 			if err := svc.SetSources(ctx, lib.ID, *body.Sources); err != nil {
 				libError(w, 500, "Could not save sources")
 				return
+			}
+			if slices.ContainsFunc(*body.Sources, scheduledCatalogueSource) {
+				c.app.wakeCatalogueSync()
 			}
 		}
 		if body.Name != nil {
@@ -1367,13 +1358,26 @@ func (c *librariesConsole) handleSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(lib.Sources) > 0 && c.app.catalog != nil {
+			var immediate []string
 			for _, id := range lib.Sources {
+				if scheduledCatalogueSource(id) {
+					if err := c.app.queueCatalogueSync(r.Context(), id); err != nil {
+						libError(w, 500, "Could not schedule a refresh")
+						return
+					}
+					continue
+				}
+				immediate = append(immediate, id)
 				if _, err := c.app.db.ExecContext(r.Context(), `UPDATE libraries_catalogue_state SET refreshed=0 WHERE source_id=?`, id); err != nil {
 					libError(w, 500, "Could not refresh source")
 					return
 				}
 			}
-			if err := c.app.catalog.BrowseSourceLibrary(withForceCatalogueSync(r.Context()), lib.Sources); err != nil {
+			if len(immediate) == 0 {
+				libJSON(w, http.StatusAccepted, map[string]bool{"running": true})
+				return
+			}
+			if err := c.app.catalog.BrowseSourceLibrary(withForceCatalogueSync(r.Context()), immediate); err != nil {
 				libError(w, 502, err.Error())
 				return
 			}

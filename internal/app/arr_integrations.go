@@ -1,12 +1,10 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/braedonsaunders/ether/internal/admin"
 	"github.com/braedonsaunders/ether/internal/collections"
@@ -149,26 +147,10 @@ func (c *librariesConsole) saveArrIntegration(w http.ResponseWriter, r *http.Req
 	case r.Method == http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		if err := a.queueArrSync(r.Context(), core.ArrCatalogueSourcePrefix+id); err != nil {
+		if err := a.queueCatalogueSync(r.Context(), core.ArrCatalogueSourcePrefix+id); err != nil {
 			a.log.Warn("could not schedule Arr connection refresh", "err", err)
 		}
 		libJSON(w, http.StatusOK, maskedArr(a.cfg.Read(), saved))
-	}
-}
-
-// Mark the connection due. Membership stays readable while the scheduler works.
-func (a *App) queueArrSync(ctx context.Context, id string) error {
-	_, err := a.db.ExecContext(ctx, `UPDATE libraries_catalogue_state SET refreshed=0,last_error='' WHERE source_id=?`, id)
-	if err == nil {
-		a.wakeArrSync()
-	}
-	return err
-}
-
-func (a *App) wakeArrSync() {
-	select {
-	case a.arrWake <- struct{}{}:
-	default:
 	}
 }
 
@@ -177,55 +159,9 @@ func (a *App) requestArrSync(w http.ResponseWriter, r *http.Request, id string) 
 		libError(w, http.StatusConflict, "This connection no longer exists")
 		return
 	}
-	if err := a.queueArrSync(r.Context(), id); err != nil {
+	if err := a.queueCatalogueSync(r.Context(), id); err != nil {
 		libError(w, http.StatusInternalServerError, "Could not schedule a refresh")
 		return
 	}
 	libJSON(w, http.StatusAccepted, map[string]bool{"running": true})
-}
-
-func (a *App) runArrSync(ctx context.Context) {
-	if a.catalog == nil || a.collections == nil {
-		return
-	}
-	tick := time.NewTicker(time.Minute)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		a.refreshDueArrSources(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		case <-a.arrWake:
-		}
-	}
-}
-
-func (a *App) refreshDueArrSources(ctx context.Context) {
-	if len(a.cfg.Read().ArrIntegrations) == 0 {
-		return
-	}
-	libs, err := a.libraries.ListCurrent(ctx)
-	if err != nil {
-		return
-	}
-	seen := map[string]bool{}
-	var due []string
-	for _, lib := range libs {
-		for _, id := range lib.Sources {
-			if !core.IsArrCatalogueSource(id) || seen[id] {
-				continue
-			}
-			seen[id] = true
-			if _, ok := a.arrConnection(id); !ok {
-				continue
-			}
-			var refreshed int64
-			_ = a.db.QueryRowContext(ctx, `SELECT refreshed FROM libraries_catalogue_state WHERE source_id=?`, id).Scan(&refreshed)
-			if time.Since(time.Unix(refreshed, 0)) >= time.Hour {
-				due = append(due, id)
-			}
-		}
-	}
-	_ = a.catalog.BrowseSourceLibrary(withForceCatalogueSync(ctx), due)
 }

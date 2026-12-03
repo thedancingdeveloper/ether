@@ -141,10 +141,10 @@ func TestArrLibrarySync(t *testing.T) {
 			t.Fatalf("unexpected membership: %v", rows.Err())
 		}
 	}
-	a.refreshDueArrSources(ctx)
+	a.refreshDueCatalogueSources(ctx)
 	checkMembers(radarr, core.MovieKey(101))
 	checkMembers(sonarr, core.ShowKey(201), core.ShowKey(202), core.ShowKey(203))
-	a.refreshDueArrSources(ctx)
+	a.refreshDueCatalogueSources(ctx)
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("fresh sources should use one request each, got %d", got)
 	}
@@ -154,11 +154,11 @@ func TestArrLibrarySync(t *testing.T) {
 	if calls.Load() != 2 {
 		t.Fatal("manual sync waited for remote I/O")
 	}
-	a.refreshDueArrSources(ctx)
+	a.refreshDueCatalogueSources(ctx)
 	checkMembers(radarr, core.MovieKey(102))
 	phase.Store(2)
 	call(libAPI, "POST", path, nil, 202)
-	a.refreshDueArrSources(ctx)
+	a.refreshDueCatalogueSources(ctx)
 	checkMembers(radarr, core.MovieKey(102))
 	w := call(libAPI, "GET", "/catalogue-sources", nil, 200)
 	if !strings.Contains(w.Body.String(), "Radarr didn't accept that API key") || calls.Load() != 4 {

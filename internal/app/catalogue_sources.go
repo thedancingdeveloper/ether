@@ -6,19 +6,22 @@ import (
 	"strings"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/extend"
 	"github.com/braedonsaunders/ether/internal/tvdb"
 )
 
 type catalogueSource struct {
-	IntegrationID string   `json:"integrationId,omitempty"`
-	ID            string   `json:"id"`
-	Logo          string   `json:"logo,omitempty"`
-	LastError     string   `json:"lastError,omitempty"`
-	Name          string   `json:"name"`
-	Owner         string   `json:"owner"`
-	Group         string   `json:"group"`
-	MediaTypes    []string `json:"mediaTypes"`
-	ItemCount     *int     `json:"itemCount,omitempty"`
+	Descriptor    *extend.Descriptor     `json:"descriptor,omitempty"`
+	Parameters    *core.CollectionSource `json:"parameters,omitempty"`
+	IntegrationID string                 `json:"integrationId,omitempty"`
+	ID            string                 `json:"id"`
+	Logo          string                 `json:"logo,omitempty"`
+	LastError     string                 `json:"lastError,omitempty"`
+	Name          string                 `json:"name"`
+	Owner         string                 `json:"owner"`
+	Group         string                 `json:"group"`
+	MediaTypes    []string               `json:"mediaTypes"`
+	ItemCount     *int                   `json:"itemCount,omitempty"`
 	// Listed is how many items the last sync read from the list and
 	// Limit the most it could read; Listed reaching Limit means the list
 	// was cut off at the plugin's "Titles per list" limit.
@@ -68,6 +71,7 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 			return
 		}
 	}
+	out = append(out, libraryCatalogueSources(libs, r.URL.Query().Get("picker") == "true")...)
 	if c.app.pluginsRT != nil && c.app.pluginsRT.mgr != nil {
 		includeDisabled := r.URL.Query().Get("includeDisabled") == "true"
 		recs, err := c.app.pluginsRT.mgr.List(r.Context())
@@ -133,7 +137,7 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 		if materializedCatalogueSource(out[i].ID) {
 			var count int
 			var refreshed int64
-			if err := c.app.db.QueryRowContext(r.Context(), `SELECT item_count,refreshed,last_error,listed,item_limit FROM libraries_catalogue_state WHERE source_id=?`, out[i].ID).Scan(&count, &refreshed, &out[i].LastError, &out[i].Listed, &out[i].Limit); err == nil {
+			if err := c.app.db.QueryRowContext(r.Context(), `SELECT item_count,refreshed,last_error,listed,item_limit FROM libraries_catalogue_state WHERE source_id=?`, core.CatalogueSourceStorageKey(out[i].ID)).Scan(&count, &refreshed, &out[i].LastError, &out[i].Listed, &out[i].Limit); err == nil {
 				if refreshed > 0 {
 					out[i].ItemCount = &count
 					out[i].Health = "ok"
@@ -169,6 +173,18 @@ func (c *librariesConsole) handleCatalogueSourceSync(w http.ResponseWriter, r *h
 	id := r.PathValue("source")
 	if core.IsArrCatalogueSource(id) {
 		c.app.requestArrSync(w, r, id)
+		return
+	}
+	if strings.HasPrefix(id, core.ListCatalogueSourcePrefix) {
+		if _, _, err := decodeLibrarySource(id); err != nil {
+			libError(w, 400, err.Error())
+			return
+		}
+		if err := c.app.queueCatalogueSync(r.Context(), id); err != nil {
+			libError(w, 500, "Could not schedule a refresh")
+			return
+		}
+		libJSON(w, http.StatusAccepted, map[string]bool{"running": true})
 		return
 	}
 	if !materializedCatalogueSource(id) {

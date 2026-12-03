@@ -1,3 +1,4 @@
+import collectionSourceDescriptors from "./extend/descriptors/collections.json";
 import type { TraktProgress, TraktStatus } from "../pages/viewers/sections/ViewerTrakt";
 import {
   recommendationPerformance,
@@ -2495,7 +2496,41 @@ export function createFakeServer(opts: FakeOptions = {}) {
   const booksIcon = `data:image/svg+xml,${encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#6d28d9"/><path d="M14 17h9a9 9 0 0 1 9 9v23a9 9 0 0 0-9-9h-9zm36 0h-9a9 9 0 0 0-9 9v23a9 9 0 0 1 9-9h9z" fill="none" stroke="#f5f3ff" stroke-width="3.5" stroke-linejoin="round"/></svg>',
   )}`;
-  const mockArr: { id: string; kind: string; name: string; url: string; apiKey: string }[] = [];
+  const mockArr = [
+    {
+      id: "demo-radarr",
+      kind: "radarr",
+      name: "Home server",
+      url: "http://radarr.example:7878",
+      apiKey: "••••",
+    },
+    {
+      id: "demo-sonarr",
+      kind: "sonarr",
+      name: "Home server",
+      url: "http://sonarr.example:8989",
+      apiKey: "••••",
+    },
+  ];
+  const mockListSources = collectionSourceDescriptors
+    .filter((descriptor) => descriptor.id !== "catalog" && descriptor.id !== "friendsWatchlist")
+    .map((descriptor) => ({
+      id: descriptor.id,
+      name: descriptor.label.source,
+      owner: "",
+      group: "list",
+      pluginId: undefined,
+      descriptor,
+      mediaTypes:
+        descriptor.id === "tmdbNetwork"
+          ? ["show"]
+          : ["letterboxdList", "stevenlu"].includes(descriptor.id)
+            ? ["movie"]
+            : ["movie", "show"],
+      enabled: true,
+      health: "unknown",
+      libraries: [],
+    }));
   const mockLibs: Record<string, unknown>[] = [
     {
       id: 1,
@@ -3113,6 +3148,17 @@ export function createFakeServer(opts: FakeOptions = {}) {
     if (seg[1] === "catalogue-sources")
       return json({
         sources: [
+          ...[
+            ...new Set(mockLibs.flatMap((lib) => (lib.sources as string[] | undefined) ?? [])),
+          ].flatMap((id) => {
+            if (!id.startsWith("list:")) return [];
+            const [, mediaType] = id.split(":", 2);
+            const parameters: Source = JSON.parse(id.slice(id.indexOf(":", 5) + 1));
+            const entry = mockListSources.find((source) => source.id === parameters.kind);
+            return entry
+              ? [{ ...entry, id, mediaTypes: [mediaType ?? "movie"], parameters, health: "ok" }]
+              : [];
+          }),
           ...mockArr.map((row) => {
             const show = row.kind === "sonarr";
             const owner = show ? "Sonarr" : "Radarr";
@@ -3158,6 +3204,31 @@ export function createFakeServer(opts: FakeOptions = {}) {
             health: "unknown",
             libraries: [],
           },
+          {
+            id: "manual",
+            name: "Manual titles",
+            owner: "Built in",
+            group: "builtin",
+            mediaTypes: ["movie"],
+            health: "ok",
+            enabled: true,
+            libraries: [],
+          },
+          ...(url.searchParams.get("picker") === "true"
+            ? [
+                {
+                  id: "collection",
+                  group: "collection",
+                  name: "From a collection",
+                  owner: "",
+                  mediaTypes: [],
+                  enabled: true,
+                  health: "ok",
+                  libraries: [],
+                },
+                ...mockListSources,
+              ]
+            : []),
           {
             id: "plugin:demo:book",
             name: "Books",
@@ -3252,6 +3323,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
                 (enabled === false && url.searchParams.get("includeDisabled") === "true")
               );
             }
+            if (url.searchParams.get("picker") === "true") return true;
             if (source.id === "tvdb")
               return metadataSources().some((entry) => entry.id === "tvdb" && entry.configured);
             if (source.id.startsWith("tmdb-"))
@@ -3260,7 +3332,11 @@ export function createFakeServer(opts: FakeOptions = {}) {
           })
           .map((source) => ({
             ...source,
-            enabled: source.pluginId ? extendMock.pluginEnabled(source.pluginId) === true : true,
+            enabled: source.pluginId
+              ? extendMock.pluginEnabled(source.pluginId) === true
+              : source.id === "tvdb"
+                ? metadataSources().some((entry) => entry.id === "tvdb" && entry.configured)
+                : true,
             libraries: mockLibs
               .filter(
                 (lib) =>

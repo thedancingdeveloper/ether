@@ -925,7 +925,7 @@ func (c *Catalog) browseWhereTier(f core.Filter, membershipOnly bool, tier brows
 		marks := make([]string, len(f.CatalogueSources))
 		for i, id := range f.CatalogueSources {
 			marks[i] = "?"
-			args = append(args, id)
+			args = append(args, core.CatalogueSourceStorageKey(id))
 		}
 		clause := "t.key IN (SELECT lcm.key FROM libraries_catalogue_members lcm WHERE lcm.source_id IN (" + strings.Join(marks, ",") + "))"
 		if slices.Contains(f.CatalogueSources, string(core.MetadataManual)) {
