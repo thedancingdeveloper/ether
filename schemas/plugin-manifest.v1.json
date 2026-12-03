@@ -795,6 +795,9 @@
                         "label": {
                           "type": "string"
                         },
+                        "launchable": {
+                          "type": "boolean"
+                        },
                         "media": {
                           "enum": [
                             "video",
@@ -811,9 +814,36 @@
                         "parent": {
                           "type": "string"
                         },
-                        "launchable": { "type": "boolean" },
                         "playable": {
                           "type": "boolean"
+                        },
+                        "presentation": {
+                          "properties": {
+                            "cardShape": {
+                              "type": "string"
+                            },
+                            "detailFacts": {
+                              "items": {
+                                "properties": {
+                                  "field": {
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "viewerActions": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
                         },
                         "role": {
                           "type": "string"
@@ -1968,8 +1998,8 @@
                   ]
                 },
                 "fileCoverage": {
-                  "type": "boolean",
-                  "description": "Opt a hosted stream_source with folders read permission in to POST /ether/source/file-coverage. Ether sends {root, paths} with up to 32 slash-relative paths, including directories. Return {covered} with the exact requested paths already matched by the plugin. Ether keeps entries visible if the callback fails."
+                  "description": "Opt a hosted stream_source with folders read permission in to POST /ether/source/file-coverage. Ether sends {root, paths} with up to 32 slash-relative paths, including directories. Return {covered} with the exact requested paths already matched by the plugin. Ether keeps entries visible if the callback fails.",
+                  "type": "boolean"
                 },
                 "limits": true,
                 "search": {
@@ -2004,8 +2034,8 @@
                   "type": "object"
                 },
                 "season": {
-                  "type": "boolean",
-                  "description": "Set when the plugin can answer a whole season in one lookup: asked for the stream route of a season's first episode with the season hint and no episode hint, it returns every release of that season, single episodes and packs. The console's Pin a release for every episode then asks it once per season and fills every episode row from that answer instead of asking per episode. Play still asks per episode. Leave it unset when a season lookup returns only packs."
+                  "description": "Set when the plugin can answer a whole season in one lookup: asked for the stream route of a season's first episode with the season hint and no episode hint, it returns every release of that season, single episodes and packs. The console's Pin a release for every episode then asks it once per season and fills every episode row from that answer instead of asking per episode. Play still asks per episode. Leave it unset when a season lookup returns only packs.",
+                  "type": "boolean"
                 }
               },
               "required": [
