@@ -24,11 +24,10 @@ func (c *Catalog) CalendarTrendingKeys(ctx context.Context) []core.RatingKey {
 	return keys
 }
 
-// CalendarWindow reads dated mirror entries, bounded by date indexes. The
-// movie branch uses the first known home release from the shared release gate.
-func (c *Catalog) CalendarWindow(ctx context.Context, from, until time.Time, limit int) ([]ScheduleEntry, error) {
-	var entries []ScheduleEntry
-	for _, query := range []string{
+// CalendarWindow reads dated mirror entries, bounded by date indexes. Movies
+// use the first known home release, with an optional theatrical fallback.
+func (c *Catalog) CalendarWindow(ctx context.Context, from, until time.Time, limit int, movieFallback bool) ([]ScheduleEntry, error) {
+	queries := []string{
 		`SELECT ` + prefixedCols("t") + ` FROM catalog_titles t
 		  WHERE t.type='episode' AND t.release_known=1 AND t.adult=0 AND t.season>0
 		  AND t.released_ts>=? AND t.released_ts<? ORDER BY t.released_ts,t.key LIMIT ?`,
@@ -42,7 +41,16 @@ func (c *Catalog) CalendarWindow(ctx context.Context, from, until time.Time, lim
 		  JOIN catalog_titles t ON t.key=h.key WHERE h.checked=1
 		  AND h.earliest_ts>0 AND h.earliest_ts>=? AND h.earliest_ts<? AND t.type='movie' AND t.adult=0
 		  ORDER BY h.earliest_ts,h.key LIMIT ?`,
-	} {
+	}
+	if movieFallback {
+		queries = append(queries, `SELECT `+prefixedCols("t")+` FROM catalog_titles t
+		  WHERE t.type='movie' AND t.release_known=1 AND t.adult=0
+		  AND t.released_ts>=? AND t.released_ts<?
+		  AND NOT EXISTS (SELECT 1 FROM catalog_home_release h WHERE h.key=t.key AND h.checked=1 AND h.earliest_ts>0 LIMIT 1 OFFSET 0)
+		  ORDER BY t.released_ts,t.key LIMIT ?`)
+	}
+	var entries []ScheduleEntry
+	for _, query := range queries {
 		titles, err := c.scheduleRows(ctx, query, from.Unix(), until.Unix(), limit)
 		if err != nil {
 			return nil, err
@@ -51,7 +59,7 @@ func (c *Catalog) CalendarWindow(ctx context.Context, from, until time.Time, lim
 		if err != nil {
 			return nil, err
 		}
-		if len(batch) > 0 && batch[0].Title.Type == core.TypeMovie {
+		if len(batch) > 0 && batch[0].Title.Type == core.TypeMovie && !batch[0].Title.HomeReleased.IsZero() {
 			if err := c.calendarHomeReleases(ctx, batch); err != nil {
 				return nil, err
 			}
@@ -79,10 +87,9 @@ func (c *Catalog) calendarHomeReleases(ctx context.Context, movies []ScheduleEnt
 		byKey := make(map[core.RatingKey]int, len(batch))
 		args := make([]any, 0, len(batch))
 		for n := range batch {
-			t := &batch[n].Title
-			t.Released = t.HomeReleased
-			byKey[t.Key] = n
-			args = append(args, int64(t.Key))
+			key := batch[n].Title.Key
+			byKey[key] = n
+			args = append(args, int64(key))
 		}
 		rows, err := c.db.QueryContext(ctx, `SELECT h.key, MIN(d.kind)
 			FROM catalog_home_release h JOIN catalog_home_release_dates d

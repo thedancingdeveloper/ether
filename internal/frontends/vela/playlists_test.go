@@ -982,7 +982,7 @@ func TestViewerFeatureOffersPreserveSavedItems(t *testing.T) {
 	check(http.MethodGet, mirrorPath, "", http.StatusOK)
 	check(http.MethodGet, "/playlists/"+ids.RatingKeyGUID(normal.Key), "", http.StatusOK)
 
-	for _, key := range []string{"offerPlaylists", "offerFavorites"} {
+	for _, key := range []string{"offerPlaylists", "offerFavorites", "offerCalendar"} {
 		if !(CapabilitiesChanged(nil, frontend.Settings{key: false})) || CapabilitiesChanged(nil, frontend.Settings{key: true}) {
 			t.Fatalf("effective %s changes should advance capabilities", key)
 		}

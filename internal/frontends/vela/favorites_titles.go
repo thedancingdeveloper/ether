@@ -16,10 +16,8 @@ func offersFavorites(settings map[string]any) bool {
 	return !set || enabled
 }
 
-// favoritesFeature tells Vela whether heart (Favorite) actions are offered.
-// It is separate from favoritesList, which advertises the liked-titles list
-// endpoint; clients treat an absent flag as on.
-func favoritesFeature(offered bool) map[string]any {
+// ownerOfferFeature advertises a default-on viewer feature.
+func ownerOfferFeature(offered bool) map[string]any {
 	if offered {
 		return map[string]any{"available": true}
 	}

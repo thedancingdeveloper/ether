@@ -479,6 +479,27 @@ func (s *Service) rowsCompute(user *core.User, seeds, dislikes []core.Title, vet
 	}
 }
 
+// CachedHomePickKeys reads the viewer's existing Home suggestions without
+// starting generation, resolving titles or falling back to another viewer.
+func (s *Service) CachedHomePickKeys(viewerID int64) map[core.RatingKey]bool {
+	if viewerID <= 0 || !s.Enabled() {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.cache[rowsKey(viewerID)]
+	if entry == nil || !entry.has() {
+		return nil
+	}
+	keys := make(map[core.RatingKey]bool)
+	for _, hub := range entry.hubs {
+		for _, title := range hub.Items {
+			keys[title.Key] = true
+		}
+	}
+	return keys
+}
+
 // ThemedRows never blocks: it returns the user's cached rows (fresh or
 // stale) and kicks off a background refresh when they are missing, expired,
 // or were computed from different seeds more than MinRefresh ago. This is

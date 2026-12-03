@@ -815,6 +815,13 @@ describe("Apps connection hub", () => {
         livePreview: "off",
       }),
     );
+
+    const calendar = screen.getByRole("switch", { name: "Offer Calendar" });
+    expect(calendar).toBeChecked();
+    fireEvent.click(calendar);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(savedSettings?.offerCalendar).toBe(false));
+    expect(screen.getByRole("switch", { name: "Offer Calendar" })).not.toBeChecked();
     vi.restoreAllMocks();
   });
 

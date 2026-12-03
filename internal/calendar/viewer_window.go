@@ -13,9 +13,12 @@ import (
 
 // ViewerWindow serves a dated client calendar from the same mirror and
 // watch-state sources as the owner's calendar, under the current viewer policy.
-func (s *Service) ViewerWindow(ctx context.Context, q frontend.ReleaseCalendarQuery, allowed func([]core.Title) (map[core.RatingKey]bool, error), followed func([]core.RatingKey) (map[core.RatingKey]bool, error), userData func([]core.RatingKey) (map[core.RatingKey]core.WatchStatus, error)) ([]frontend.ReleaseEvent, error) {
+func (s *Service) ViewerWindow(ctx context.Context, q frontend.ReleaseCalendarQuery, picks map[core.RatingKey]bool, allowed func([]core.Title) (map[core.RatingKey]bool, error), followed func([]core.RatingKey) (map[core.RatingKey]bool, error), userData func([]core.RatingKey) (map[core.RatingKey]core.WatchStatus, error)) ([]frontend.ReleaseEvent, error) {
+	if q.Personal && q.Filter == "picks" && len(picks) == 0 {
+		return nil, nil
+	}
 	mirror, ok := s.o.Catalog.(interface {
-		CalendarWindow(context.Context, time.Time, time.Time, int) ([]catalog.ScheduleEntry, error)
+		CalendarWindow(context.Context, time.Time, time.Time, int, bool) ([]catalog.ScheduleEntry, error)
 		CalendarTrendingKeys(context.Context) []core.RatingKey
 	})
 	if !ok {
@@ -34,7 +37,7 @@ func (s *Service) ViewerWindow(ctx context.Context, q frontend.ReleaseCalendarQu
 	if localEnd.After(end) {
 		end = localEnd
 	}
-	entries, err := mirror.CalendarWindow(ctx, start, end, maxEntries)
+	entries, err := mirror.CalendarWindow(ctx, start, end, maxEntries, q.Personal)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +65,7 @@ func (s *Service) ViewerWindow(ctx context.Context, q frontend.ReleaseCalendarQu
 		return nil, err
 	}
 	var activity map[core.RatingKey]bool
-	if q.Filter == "following" {
+	if q.Personal || q.Filter == "following" {
 		activity, err = followed(roots)
 		if err != nil {
 			return nil, err
@@ -74,13 +77,23 @@ func (s *Service) ViewerWindow(ctx context.Context, q frontend.ReleaseCalendarQu
 			trending[key] = true
 		}
 	}
+	now := s.o.Now()
+	today := now.In(location).Format(time.DateOnly)
+	firstDate, lastDate := q.Start.Format(time.DateOnly), q.End.Format(time.DateOnly)
 	out := make([]frontend.ReleaseEvent, 0)
 	for _, e := range entries {
 		t := e.Title
 		root := calendarRoot(t)
 		st := watch[root]
-		if !visible[t.Key] || t.Released.IsZero() {
+		if !visible[t.Key] || t.Released.IsZero() && t.HomeReleased.IsZero() {
 			continue
+		}
+		reason := ""
+		if q.Personal {
+			reason = personalReason(t, st, activity[root], picks[root], q.ExcludeFavorites)
+			if reason == "" || q.Filter == "mine" && reason == "pick" || q.Filter == "picks" && reason != "pick" {
+				continue
+			}
 		}
 		switch q.Filter {
 		case "following":
@@ -104,14 +117,20 @@ func (s *Service) ViewerWindow(ctx context.Context, q frontend.ReleaseCalendarQu
 		// timestamp in the mirror carries an instant, with UTC as its
 		// source zone when the provider supplied no separate zone.
 		air := t.Released.UTC()
+		if t.Type == core.TypeMovie && !t.HomeReleased.IsZero() {
+			air = t.HomeReleased.UTC()
+		}
 		date, localDate := air.Format(time.DateOnly), air.Format(time.DateOnly)
 		event := frontend.ReleaseEvent{Key: t.Key, Type: string(t.Type), Title: t.Title, Date: date,
 			Poster: t.PosterPath, Watched: watch[t.Key].ViewCount > 0, Badges: []string{}}
-		if t.Type == core.TypeEpisode && (air.Hour() != 0 || air.Minute() != 0 || air.Second() != 0) {
+		if (t.Type == core.TypeEpisode || q.Personal) && !air.Equal(air.Truncate(24*time.Hour)) {
 			event.AirAt, event.AirTime, event.AirTimezone = air, air.Format("15:04"), "UTC"
 			localDate = air.In(location).Format(time.DateOnly)
 		}
-		if localDate < q.Start.Format(time.DateOnly) || localDate > q.End.Format(time.DateOnly) {
+		if localDate < firstDate || localDate > lastDate {
+			continue
+		}
+		if q.Personal && localDate < today && (reason == "pick" || t.Type != core.TypeMovie) {
 			continue
 		}
 		if t.ShowKey != 0 {
@@ -134,6 +153,14 @@ func (s *Service) ViewerWindow(ctx context.Context, q frontend.ReleaseCalendarQu
 		} else if e.ReleaseKind != "" {
 			event.Badges = append(event.Badges, e.ReleaseKind)
 		}
+		if q.Personal {
+			event.Reason, event.Card = reason, t
+			aired := !air.After(now)
+			if event.AirAt.IsZero() {
+				aired = localDate <= today
+			}
+			event.Available = aired && e.Playable && t.Type != core.TypeSeason
+		}
 		out = append(out, event)
 	}
 	slices.SortStableFunc(out, func(a, b frontend.ReleaseEvent) int {
@@ -152,6 +179,27 @@ func (s *Service) ViewerWindow(ctx context.Context, q frontend.ReleaseCalendarQu
 		return strings.Compare(a.Key.String(), b.Key.String())
 	})
 	return out, nil
+}
+
+// A saved show is an explicit follow, while an episode play (including a
+// completed one) means the viewer is watching the series.
+func personalReason(t core.Title, st core.WatchStatus, watching, picked, excludeFavorites bool) string {
+	favorite := st.IsFavorite && !excludeFavorites
+	show := t.Type == core.TypeEpisode || t.Type == core.TypeSeason
+	switch {
+	case show && (watching || st.ViewCount > 0 || st.ViewOffset > 0):
+		return "watching"
+	case show && favorite:
+		return "following"
+	case st.InWatchlist:
+		return "watchlist"
+	case t.Type == core.TypeMovie && favorite:
+		return "favorite"
+	case picked && (t.Type == core.TypeMovie || show && t.Season == 1 && (t.Type == core.TypeSeason || t.Episode == 1)):
+		return "pick"
+	default:
+		return ""
+	}
 }
 
 func calendarRoot(t core.Title) core.RatingKey {

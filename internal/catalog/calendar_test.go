@@ -308,12 +308,12 @@ func TestClientCalendarWindowUsesHomeReleasesAndSeasonPlaceholders(t *testing.T)
 	if _, err := db.ExecContext(ctx, `INSERT INTO catalog_home_release_dates(key,country,kind,released_ts) VALUES(?,'US',4,?)`, film, day(14).Unix()); err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.CalendarWindow(ctx, day(11), day(16), 20)
+	got, err := c.CalendarWindow(ctx, day(11), day(16), 20, false)
 	if err != nil || len(got) != 3 {
 		t.Fatalf("date window: %+v, %v", got, err)
 	}
 	if got[0].Title.Key != episode || got[0].ShowPoster != "/poster.jpg" || got[1].Title.Key != second ||
-		got[2].Title.Key != film || !got[2].Title.Released.Equal(day(14)) || got[2].ReleaseKind != "digital" {
+		got[2].Title.Key != film || !got[2].Title.HomeReleased.Equal(day(14)) || got[2].ReleaseKind != "digital" {
 		t.Fatalf("wrong calendar projection: %+v", got)
 	}
 }

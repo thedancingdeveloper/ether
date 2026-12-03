@@ -79,6 +79,7 @@ type Settings = {
   homeRowCount?: number;
   offerPlaylists?: boolean;
   offerFavorites?: boolean;
+  offerCalendar?: boolean;
 };
 
 const VELA_MAX_APP_NAME_CHARS = 40;
@@ -977,6 +978,19 @@ function ProtocolSettings({
                     checked={draft.offerFavorites !== false}
                     onChange={(e) =>
                       setDraft({ ...draft, offerFavorites: e.currentTarget.checked })
+                    }
+                  />
+                }
+              />
+              <SettingsRow
+                title={t("Offer Calendar")}
+                description={t("Show the Calendar tab in Vela.")}
+                control={
+                  <Switch
+                    aria-label={t("Offer Calendar")}
+                    checked={draft.offerCalendar !== false}
+                    onChange={(e) =>
+                      setDraft({ ...draft, offerCalendar: e.currentTarget.checked })
                     }
                   />
                 }

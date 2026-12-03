@@ -53,7 +53,7 @@ func (a *App) buildCalendar() {
 	})
 }
 
-func (a *App) siloReleaseCalendar(exp frontend.Experience) frontend.ReleaseCalendar {
+func (a *App) viewerReleaseCalendar(exp frontend.Experience) frontend.ReleaseCalendar {
 	visibility, ok := exp.(interface {
 		ScheduledVisibility(context.Context, *core.Viewer, string, []core.Title) (map[core.RatingKey]bool, error)
 	})
@@ -64,7 +64,14 @@ func (a *App) siloReleaseCalendar(exp frontend.Experience) frontend.ReleaseCalen
 		if a.calendar == nil {
 			return nil, core.ErrNotAvailable
 		}
-		return a.calendar.ViewerWindow(ctx, q, func(titles []core.Title) (map[core.RatingKey]bool, error) {
+		var picks map[core.RatingKey]bool
+		if q.Personal {
+			ctx = core.WithCatalogViewer(ctx, viewer)
+			if q.Filter != "mine" {
+				picks = a.llm.CachedHomePickKeys(viewer.ID)
+			}
+		}
+		return a.calendar.ViewerWindow(ctx, q, picks, func(titles []core.Title) (map[core.RatingKey]bool, error) {
 			return visibility.ScheduledVisibility(ctx, viewer, q.LibraryID, titles)
 		}, func(keys []core.RatingKey) (map[core.RatingKey]bool, error) {
 			return a.state.CalendarFollowed(ctx, viewer.ID, keys)

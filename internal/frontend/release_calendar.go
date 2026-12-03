@@ -10,6 +10,11 @@ type ReleaseCalendarQuery struct {
 	Location   *time.Location
 	Filter     string
 	LibraryID  string
+
+	// Personal maps the dated window to a viewer's own interests and cached
+	// Home picks. Filter is all, mine or picks in this mode.
+	Personal         bool
+	ExcludeFavorites bool
 }
 
 type ReleaseEvent struct {
@@ -23,6 +28,9 @@ type ReleaseEvent struct {
 	AirTimezone     string
 	Poster          string
 	Watched         bool
+	Available       bool
+	Reason          string
+	Card            Title
 	Badges          []string
 }
 
