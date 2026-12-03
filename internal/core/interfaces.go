@@ -705,6 +705,7 @@ type SearchRequest struct {
 	ReleaseAliases        []EpisodeNumber
 	ReleasePackTargets    []EpisodeNumber
 	ReleaseNumberingKnown bool
+	DisableSeasonSplits   bool     `json:"-"` // the owner selected release numbering
 	ReleaseAliasesOnly    bool     // canonical discovery already ran; query additional forms only
 	EpisodeTitle          string   // optional title used to distinguish same-numbered episodes
 	SpecialTitles         []string `json:"SpecialTitles,omitempty"` // locally stored sibling special titles

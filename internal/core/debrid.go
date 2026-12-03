@@ -37,6 +37,9 @@ type ReleaseTarget struct {
 	// Aliases lists verified alternate season/episode numbers for the same
 	// canonical episode so open-time file checks accept alias-numbered files.
 	Aliases []EpisodeNumber `json:"aliases,omitempty"`
+	// SeasonSplit marks Season/Episode as proven to be the canonical episode
+	// under the number of a season TMDB does not divide off (additive).
+	SeasonSplit bool `json:"seasonSplit,omitempty"`
 	// MovieTitles and MovieYear constrain file selection inside movie collections.
 	MovieTitles []string `json:"movieTitles,omitempty"`
 	MovieYear   int      `json:"movieYear,omitempty"`

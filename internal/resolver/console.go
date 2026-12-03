@@ -360,7 +360,7 @@ func (s *Service) SearchReleases(ctx context.Context, t *core.Title, opts Search
 	sreq := s.searchRequest(ctx, t)
 	start := time.Now()
 	fresh := opts.Fresh || s.searchNeedsRefresh(ctx, t, sreq)
-	results, cached, err := s.searchWithNumbering(ctx, &sreq, fresh)
+	results, cached, err := s.searchWithNumbering(withSeasonSplit(ctx, wantedAudio(profile, nil, s.catalogLanguage()), t), &sreq, fresh)
 	if err != nil {
 		return nil, err
 	}
