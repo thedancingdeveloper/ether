@@ -96,7 +96,7 @@ jobs:
         # Uses the runner's shellcheck for run: scripts.
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
       - name: zizmor (workflow security)
-        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           version: 1.32.0
           advanced-security: false
