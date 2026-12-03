@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,79 @@ import (
 type testResource struct{ *bytes.Reader }
 
 func (testResource) Close() error { return nil }
+
+func TestIssueReusesMatchingTicket(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	s := &Service{Now: func() time.Time { return now }}
+	plan := Plan{Script: "entry.mjs", Descriptor: json.RawMessage(`{"a":1,"b":2}`)}
+	issue := func(p Plan) launchResponse {
+		t.Helper()
+		return issueTestLaunch(t, s, 1, "item", p)
+	}
+	first := issue(plan)
+	now = now.Add(lifetime - minReuseLifetime)
+	plan.Descriptor = json.RawMessage(`{"b":2,"a":1}`)
+	if repeat := issue(plan); repeat.PlayerURL != first.PlayerURL || !repeat.ExpiresAt.Equal(first.ExpiresAt) || !bytes.Equal(repeat.Payload, first.Payload) {
+		t.Fatalf("repeat launch changed the ticket: %+v", repeat)
+	}
+	changed := plan
+	changed.Script = "updated.mjs"
+	if issue(changed).PlayerURL == first.PlayerURL {
+		t.Fatal("changed plan reused the ticket")
+	}
+	now = now.Add(time.Second)
+	if issue(plan).PlayerURL == first.PlayerURL {
+		t.Fatal("launch reused a ticket with less than the minimum lifetime")
+	}
+}
+
+func TestIssueEvictsOldestViewerTicket(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	s := &Service{
+		Now:   func() time.Time { return now },
+		Check: func(context.Context, int64, string) (Access, error) { return Access{}, nil },
+	}
+	plan := Plan{Script: "entry.mjs", Descriptor: json.RawMessage(`{}`)}
+	otherViewer := issueTestLaunch(t, s, 2, "oldest", plan)
+	oldest := issueTestLaunch(t, s, 1, "oldest", plan)
+	for i := range maxTicketsPerViewer - 1 {
+		issueTestLaunch(t, s, 1, strconv.Itoa(i), plan)
+	}
+	if repeat := issueTestLaunch(t, s, 1, "oldest", plan); repeat.PlayerURL != oldest.PlayerURL {
+		t.Fatal("viewer at capacity could not reuse an existing ticket")
+	}
+	newest := issueTestLaunch(t, s, 1, "newest", plan)
+	if got := len(s.tickets); got != maxTicketsPerViewer+1 {
+		t.Fatalf("got %d live tickets, want %d", got, maxTicketsPerViewer+1)
+	}
+	for _, tc := range []struct {
+		response launchResponse
+		status   int
+	}{
+		{oldest, http.StatusNotFound},
+		{newest, http.StatusOK},
+		{otherViewer, http.StatusOK},
+	} {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tc.response.PlayerURL, nil))
+		if w.Code != tc.status {
+			t.Errorf("GET %s returned %d, want %d", tc.response.PlayerURL, w.Code, tc.status)
+		}
+	}
+}
+
+func issueTestLaunch(t *testing.T, s *Service, viewer int64, item string, plan Plan) launchResponse {
+	t.Helper()
+	body, err := s.Issue(viewer, item, item, plan, "https://ether.example", "https://ether.example", "https://vela.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response launchResponse
+	if err := json.Unmarshal(body, &response); err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
 
 func TestScopedPlayerAndStorage(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,8 @@ import (
 
 const Prefix = "/vela/v0/launch/"
 const lifetime = 30 * time.Minute
+const minReuseLifetime = 5 * time.Minute
+const maxTicketsPerViewer = 16
 const accessTTL = 30 * time.Second
 
 type Resource struct {
@@ -87,6 +90,7 @@ type Service struct {
 	Now         func() time.Time
 	mu          sync.Mutex
 	tickets     map[string]*ticketEntry
+	ticketSeq   uint64
 	writes      sync.Mutex
 }
 
@@ -102,11 +106,15 @@ type ticket struct {
 }
 
 type ticketEntry struct {
-	grant   ticket
-	mu      sync.Mutex
-	until   time.Time
-	access  Access
-	allowed bool
+	grant      ticket
+	planDigest [sha256.Size]byte
+	titleID    string
+	response   json.RawMessage
+	sequence   uint64
+	mu         sync.Mutex
+	until      time.Time
+	access     Access
+	allowed    bool
 }
 
 func (s *Service) authorize(ctx context.Context, token string) (ticket, Access, bool) {
@@ -178,8 +186,48 @@ func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, ori
 	if err := decoder.Decode(&descriptor); err != nil || descriptor == nil || decoder.Decode(new(any)) != io.EOF {
 		return nil, errors.New("invalid launch descriptor")
 	}
+	// Normalize the payload before hashing so object key order cannot prevent reuse.
+	var err error
+	plan.Descriptor, err = json.Marshal(descriptor)
+	if err != nil {
+		return nil, err
+	}
+	encodedPlan, err := json.Marshal(plan)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(encodedPlan)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	var oldestToken string
+	var oldest *ticketEntry
+	viewerTickets := 0
+	for key, entry := range s.tickets {
+		grant := entry.grant
+		if !now.Before(grant.expiry) {
+			delete(s.tickets, key)
+			continue
+		}
+		if grant.viewer != viewer {
+			continue
+		}
+		if grant.item == item && grant.parent == parent && grant.origin == origin && grant.base == base &&
+			entry.titleID == titleID && entry.planDigest == digest && grant.expiry.Sub(now) >= minReuseLifetime {
+			return bytes.Clone(entry.response), nil
+		}
+		viewerTickets++
+		if oldest == nil || entry.sequence < oldest.sequence {
+			oldestToken, oldest = key, entry
+		}
+	}
+	if viewerTickets < maxTicketsPerViewer && len(s.tickets) >= 1024 {
+		return nil, errors.New("launch capacity exceeded")
+	}
+
 	token := hex.EncodeToString(randomBytes())
-	expires := s.now().Add(lifetime).UTC()
+	expires := now.Add(lifetime).UTC()
 	descriptor["expiresAt"] = expires.Format(time.RFC3339)
 	ticketURL := base + Prefix + token + "/"
 	resolved, err := json.Marshal(expand(descriptor, ticketURL))
@@ -197,20 +245,17 @@ func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, ori
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.tickets == nil {
 		s.tickets = make(map[string]*ticketEntry)
 	}
-	for key, entry := range s.tickets {
-		if !s.now().Before(entry.grant.expiry) {
-			delete(s.tickets, key)
-		}
+	if viewerTickets >= maxTicketsPerViewer {
+		delete(s.tickets, oldestToken)
 	}
-	if len(s.tickets) >= 1024 {
-		return nil, errors.New("launch capacity exceeded")
+	s.ticketSeq++
+	s.tickets[token] = &ticketEntry{
+		grant:      ticket{base, viewer, item, plan, resolved, expires, origin, parent},
+		planDigest: digest, titleID: titleID, response: bytes.Clone(body), sequence: s.ticketSeq,
 	}
-	s.tickets[token] = &ticketEntry{grant: ticket{base, viewer, item, plan, resolved, expires, origin, parent}}
 	return body, nil
 }
 
