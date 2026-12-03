@@ -594,6 +594,10 @@ func (s *Server) handlePhotoTranscode(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, http.StatusBadRequest)
 		return
 	}
+	if m := signedLiveLogoMatch(u); m != nil {
+		s.serveSignedLiveLogo(w, r, m[1], m[2])
+		return
+	}
 	// Android can reuse a nested URL from a different server address.
 	// Resolve the route under the outer viewer without dialing that address.
 	httpURL := u.Scheme == "http" || u.Scheme == "https"
@@ -621,13 +625,6 @@ func (s *Server) handlePhotoTranscode(w http.ResponseWriter, r *http.Request) {
 	// viewer; never dial that hostname or use credentials from the nested URL.
 	androidLocal := plexAndroidClient(FromContext(r.Context())) && (u.Scheme == "http" || u.Scheme == "https") &&
 		(metadataImageRe.MatchString(u.Path) || discoveryImageRe.MatchString(u.Path) || personImageRe.MatchString(u.Path) || playlistImageRe.MatchString(u.Path) || liveChannelLogoRe.MatchString(u.Path))
-	// A signed guide logo needs no host check: the signature names the
-	// channel and nothing is dialled. A client may wrap the public address
-	// Plex's cloud was given.
-	if m := signedLogoRe.FindStringSubmatch(u.Path); m != nil && (u.Scheme == "" || u.Scheme == "http" || u.Scheme == "https") {
-		s.serveSignedLiveLogo(w, r, m[1], m[2])
-		return
-	}
 	if !u.IsAbs() || s.isSelfHost(r, u.Scheme, u.Host) || androidLocal {
 		path := u.Path
 		if m := liveChannelLogoRe.FindStringSubmatch(path); m != nil {
@@ -710,6 +707,9 @@ func (s *Server) handlePhotoTranscode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.allowedImageHost(u.Host) {
+		if s.servePublishedLiveLogo(w, r, raw) {
+			return
+		}
 		writeHTTPError(w, http.StatusForbidden)
 		return
 	}
@@ -719,6 +719,15 @@ func (s *Server) handlePhotoTranscode(w http.ResponseWriter, r *http.Request) {
 var liveChannelLogoRe = regexp.MustCompile(`^/livetv/channels/([^/]+)/logo\.(?:svg|png)$`)
 
 var signedLogoRe = regexp.MustCompile(`^/livetv/logos/([^/]+)/([A-Za-z0-9_-]+)\.png$`)
+
+// The signature authorizes the local channel lookup. The nested host is
+// never contacted, so a cached logo URL survives a change of server address.
+func signedLiveLogoMatch(u *url.URL) []string {
+	if u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https" {
+		return nil
+	}
+	return signedLogoRe.FindStringSubmatch(u.Path)
+}
 
 // isSelfHost reports whether host refers to this server.
 func (s *Server) isSelfHost(r *http.Request, scheme, host string) bool {

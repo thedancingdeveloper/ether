@@ -49,6 +49,55 @@ func TestPlexWebGuideLogoUsesServerOriginAndViewer(t *testing.T) {
 	}
 }
 
+func TestPhotoTranscodeAcceptsPublishedLiveLogos(t *testing.T) {
+	f, service, channel := liveFixture(t)
+	const sourceLogo = "https://cdn.example.org/channel.png"
+	const guideLogo = "https://guide.example.org/channel.png"
+	_, err := service.ImportSource(context.Background(), livetv.Source{
+		Name: "IPTV",
+		Playlist: "#EXTM3U\n#EXTINF:-1 tvg-id=\"source\" tvg-logo=\"" + sourceLogo + "\",Source\nhttps://stream.example.test/source\n" +
+			"#EXTINF:-1 tvg-id=\"guide\",Guide\nhttps://stream.example.test/guide\n",
+		Guide: `<tv><channel id="guide"><display-name>Guide</display-name><icon src="` + guideLogo + `"/></channel></tv>`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var data bytes.Buffer
+	if err := png.Encode(&data, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	fetch := &logoFetcher{data: data.Bytes(), contentType: "image/png"}
+	f.srv.channelLogos = fetch
+	signed := f.srv.cloudGuideLogo(context.Background(), livetv.ToFrontendChannel(channel), "https://previous-address.example.org")
+	for _, tc := range []struct {
+		target string
+		token  string
+		status int
+	}{
+		{sourceLogo, ownerToken, http.StatusOK},
+		{guideLogo, ownerToken, http.StatusOK},
+		{sourceLogo + "?other=1", ownerToken, http.StatusForbidden},
+		{sourceLogo, "", http.StatusUnauthorized},
+		{signed, "", http.StatusOK},
+		{strings.TrimSuffix(signed, ".png") + "x.png", "", http.StatusNotFound},
+	} {
+		target := "/photo/:/transcode?width=4&format=png&url=" + url.QueryEscape(tc.target)
+		rec := f.get(t, target, "X-Plex-Token", tc.token, "X-Plex-Client-Identifier", "")
+		if rec.Code != tc.status {
+			t.Fatalf("%s: got %d, want %d", tc.target, rec.Code, tc.status)
+		}
+		if tc.status == http.StatusOK {
+			if _, err := png.Decode(rec.Body); err != nil {
+				t.Fatalf("%s: %v", tc.target, err)
+			}
+		}
+	}
+	if len(fetch.urls) != 2 || fetch.urls[0] != sourceLogo || fetch.urls[1] != guideLogo {
+		t.Fatalf("unexpected upstream logo fetches: %v", fetch.urls)
+	}
+}
+
 // Plex for Android (Mobile and TV) shares the Bedrock Live TV guide and
 // fetches channel logos through Plex's cloud image service. Even when the
 // client connects directly over a LAN address at home, both the lineup thumb

@@ -286,6 +286,12 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 			return
 		}
 		pr := FromContext(r.Context())
+		if pr.Token == "" && r.URL.Path == "/photo/:/transcode" {
+			if u, err := url.Parse(photoQueryValue(r.URL.Query(), "url")); err == nil && signedLiveLogoMatch(u) != nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
 		if pr.Token != "" && s.getHost().Identity != nil {
 			u, receipt, err := s.acceptToken(r.Context(), pr.Token)
 			switch {

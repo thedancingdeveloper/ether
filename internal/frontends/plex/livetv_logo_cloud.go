@@ -18,13 +18,9 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontends/plex/model"
 )
 
-// Plex's Bedrock guide (Apple TV, iOS/iPadOS, and Android) draws guide channel
-// logos only from URLs that Plex's cloud image service can fetch: it never
-// loads them from the server itself, so a logo on a LAN address never appears
-// (#391, proven on Apple TV and reproduced on Plex for Android Mobile 2026.23.0:
-// logos rendered remotely over WAN, drew blank on LAN, and the server saw no
-// image request at all). Whatever is published there leaves the network, so it
-// must never carry a viewer's token.
+// Plex's Bedrock guide can fetch channel logos through Plex's cloud image
+// service (#391). Clients can also wrap the published URL in the server's
+// photo transcoder. The URL can leave the network, so it carries no viewer token.
 
 // signedLogoPrefix serves a channel's logo without a Plex token, to a URL
 // signed by this server.
@@ -156,6 +152,61 @@ func publicLogoURL(raw string) bool {
 		}
 	}
 	return true
+}
+
+// servePublishedLiveLogo accepts a URL only if the server could have
+// advertised that exact logo for a channel visible to the authenticated
+// viewer. The channel's regular logo pipeline still guards the source fetch.
+func (s *Server) servePublishedLiveLogo(w http.ResponseWriter, r *http.Request, raw string) bool {
+	pr := FromContext(r.Context())
+	if pr.User == nil || !publicLogoURL(raw) || !s.liveTVEnabled() {
+		return false
+	}
+	live := s.svc().liveTV
+	if !live.VisibleTo(r.Context(), pr.User) {
+		return false
+	}
+	if p, ok := s.policy().(frontend.PlaybackAccessPolicy); ok && !p.CanPlay(pr.User, pr.Remote, s.now()) {
+		return false
+	}
+	channels, err := live.AllowedChannels(r.Context(), pr.User)
+	if err != nil {
+		return false
+	}
+	var missing []frontend.LiveTVChannel
+	repoFile := s.getHost().RepoFileURL
+	for _, c := range channels {
+		if raw == c.Logo {
+			s.writeChannelLogo(w, r, c, true, "private, max-age=300")
+			return true
+		}
+		if c.Logo != "" {
+			continue
+		}
+		if path, _, ok := frontend.ShowcaseLogo(c); ok && repoFile != nil {
+			if published := repoFile(path); published != "" {
+				if raw == published {
+					s.writeChannelLogo(w, r, c, true, "private, max-age=300")
+					return true
+				}
+				continue
+			}
+		}
+		if c.GuideID != "" {
+			missing = append(missing, c)
+		}
+	}
+	if len(missing) == 0 {
+		return false
+	}
+	logos := live.GuideChannelLogos(r.Context(), missing)
+	for _, c := range missing {
+		if logos[c.ID] == raw {
+			s.writeChannelLogo(w, r, c, true, "private, max-age=300")
+			return true
+		}
+	}
+	return false
 }
 
 // liveLogoSignature authorizes signedLogoPrefix for one channel. The key is
