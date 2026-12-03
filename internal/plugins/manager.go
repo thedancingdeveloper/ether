@@ -881,11 +881,12 @@ func (m *Manager) callOnce(ctx context.Context, pluginID string, req Request) (R
 			deadline = max(time.Until(dl), time.Millisecond)
 		}
 	}
-	// Tell the guest an honest deadline: a caller context (for example the
-	// resolver chain's total cap) that expires before the slice deadline wins.
-	if cd, ok := ctx.Deadline(); ok {
-		if left := cd.Sub(start).Truncate(time.Millisecond); left > 0 && left < deadline {
-			deadline = left
+	// Kind resolvers and Play cache hints may have a smaller caller budget
+	// than their route's normal slice. Keep scheduled route grants intact.
+	boundToCaller := isPendingResolverRoute(req.Path) || wasm.OptionalCallPath(req.Path)
+	if cd, ok := ctx.Deadline(); ok && boundToCaller && !req.CacheHintSearch {
+		if left := cd.Sub(start); left > 0 {
+			deadline = min(deadline, left)
 		}
 	}
 	req.Deadline = deadline
@@ -893,12 +894,8 @@ func (m *Manager) callOnce(ctx context.Context, pluginID string, req Request) (R
 	vctx, releaseViewer := m.bindAdapterViewer(ctx, pluginID, &req, deadline)
 	defer releaseViewer()
 	advertised := start.Add(deadline)
-	if req.CacheHintSearch && wasm.OptionalCallPath(req.Path) {
-		// The 1 ms floor above can reach past the caller's own deadline:
-		// never advertise later than it.
-		if dl, ok := ctx.Deadline(); ok && dl.Before(advertised) {
-			advertised = dl
-		}
+	if dl, ok := ctx.Deadline(); ok && boundToCaller && dl.Before(advertised) {
+		advertised = dl
 	}
 	req.Headers["X-Ether-Deadline"] = advertised.UTC().Format(DeadlineLayout(req))
 	if req.Locale != "" {

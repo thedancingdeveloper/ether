@@ -4517,6 +4517,22 @@ class PlayableSource(TypedDict, total=False):
     parts: List[Dict[str, Any]]
 
 
+class KindResolveClient(TypedDict, total=False):
+    """Source constraints. host_refused is the host-refused subset of exclude."""
+
+    accept: List[str]
+    exclude: List[str]
+    host_refused: List[str]
+
+
+class KindResolveRequest(TypedDict, total=False):
+    libraryKey: str
+    item: Dict[str, Any]
+    partIndex: int
+    source: str
+    client: KindResolveClient
+
+
 class KindResolveResponse(TypedDict, total=False):
     """Ordered sources with optional pending preparation if cache policy blocks them all."""
 
@@ -4546,7 +4562,7 @@ class CatalogProvider:
 class KindResolver:
     """Turn a playable item into ordered playable sources."""
 
-    def resolve(self, ctx: PluginContext, req: Dict[str, Any]) -> KindResolveResponse:
+    def resolve(self, ctx: PluginContext, req: KindResolveRequest) -> KindResolveResponse:
         raise NotImplementedError
 
 

@@ -468,6 +468,7 @@ func (r *KindResolver) openSingleSource(ctx context.Context, rec pluginitems.Kin
 	ksDeps := r.kindstreamDeps(ctx, rec, lib, item, partIdx, nil)
 	bs, err := kindstream.Open(ctx, targetSrc, ksDeps)
 	if err != nil {
+		r.noteRefused(item, partIdx, targetSrc, err)
 		failures := []kindstream.SourceFailure{{Source: targetSrc, Err: err}}
 		if pendingErr := r.tryPendingFallback(ctx, pendingFallback, failures, 1); pendingErr != nil {
 			return nil, pendingErr
@@ -1217,10 +1218,8 @@ func (r *KindResolver) OpenKindExcluding(ctx context.Context, viewer *core.Viewe
 	if lv.Playable && item.Playable {
 		// Honor the viewer's remembered version choice on Auto open without
 		// overwriting the shared default winner in plugin_resolutions.
-		// A source the host refused earlier must not be re-served by the
-		// remembered choice: take the normal path, which excludes it.
 		if len(exclude) == 0 && viewer != nil && r.resolver != nil {
-			if partIdx, single := singlePartIndex(item); single && len(r.refused.get(refusedKey(rec.PluginID, item.ID, partIdx), r.refusedNow())) == 0 {
+			if partIdx, single := singlePartIndex(item); single {
 				title := r.projectedTitle(ctx, item, rec, lib)
 				_, hasTitle := r.resolver.ViewerChoiceFor(viewer.ID, item.Key)
 				hasShow := false
@@ -1228,9 +1227,16 @@ func (r *KindResolver) OpenKindExcluding(ctx context.Context, viewer *core.Viewe
 					_, hasShow = r.resolver.ViewerChoiceFor(viewer.ID, title.ShowKey)
 				}
 				if hasTitle || hasShow {
-					result, cerr := r.resolveCandidates(ctx, rec, lib, item, partIdx, accept)
-					if cerr != nil || result.pendingFallback != nil {
-						ctx = context.WithValue(ctx, kindOpenResultKey{flightKeyForItem(item.Ref, partIdx)}, kindOpenOutcome{result: result, err: cerr})
+					refused := r.refused.get(refusedKey(item.Ref, partIdx), r.refusedNow())
+					var result kindResolveResult
+					var cerr error
+					if len(refused) > 0 {
+						result, cerr = r.resolveSourcesFlight(withHostRefused(ctx, refused), rec, lib, item, partIdx, "", accept, refused)
+					} else {
+						result, cerr = r.resolveCandidates(ctx, rec, lib, item, partIdx, accept)
+					}
+					if len(refused) > 0 || cerr != nil || result.pendingFallback != nil {
+						ctx = context.WithValue(ctx, kindOpenResultKey{flightKeyForItem(item.Ref, partIdx)}, kindOpenOutcome{result: result, err: cerr, exclude: refused})
 					}
 					if cerr == nil && len(result.sources) > 0 {
 						sources := result.sources
@@ -1238,7 +1244,7 @@ func (r *KindResolver) OpenKindExcluding(ctx context.Context, viewer *core.Viewe
 						live := make([]core.PlayableSource, 0, len(sources))
 						rels := make([]core.Release, 0, len(sources))
 						for _, src := range sources {
-							if src.ExpiresAt > 0 && nowUnix >= src.ExpiresAt {
+							if sourceExcluded(src, item.Title, refused) || (src.ExpiresAt > 0 && nowUnix >= src.ExpiresAt) {
 								continue
 							}
 							live = append(live, src)
@@ -1485,13 +1491,16 @@ func (r *KindResolver) tryOpenPartFromParentRelease(ctx context.Context, rec plu
 		return nil, !vaultedOnly, core.ErrNotAvailable
 	}
 	idx := partIndex
+	if sourceExcluded(partSrc, parent.Title, r.refused.get(refusedKey(parent.Ref, &idx), r.refusedNow())) {
+		return nil, false, nil
+	}
 	openCtx := ctx
 	if vaultedOnly {
 		openCtx = newznab.WithVaultedPluginNZB(ctx)
 	}
 	media, err := r.openSingleSource(openCtx, rec, lib, parent, &idx, partSrc, !vaultedOnly, nil, nil)
 	if err != nil {
-		if vaultedOnly && ctx.Err() == nil && errors.Is(err, core.ErrSourceUnavailable) {
+		if ctx.Err() == nil && (errors.Is(err, kindstream.ErrPluginAnswer) || (vaultedOnly && errors.Is(err, core.ErrSourceUnavailable))) {
 			return nil, false, nil
 		}
 		return nil, true, err
@@ -2975,6 +2984,7 @@ func (r *KindResolver) kindstreamDeps(ctx context.Context, rec pluginitems.KindR
 			return r.probeOpenByteSource(pctx, rec.PluginID, src, defaultMIME, bs)
 		},
 		OnSourceFailed: func(attempt, total int, src core.PlayableSource, took time.Duration, err error) {
+			r.noteRefused(item, partIdx, src, err)
 			if skipped != nil {
 				skipped.attempts = append(skipped.attempts, kindstream.SourceFailure{Source: src, Err: err})
 				if errors.Is(err, kindstream.ErrPluginAnswer) {
@@ -3047,7 +3057,7 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 		return nil, core.PlayableSource{}, core.ErrNotAvailable
 	}
 	openStarted := time.Now()
-	refusedKeyForItem := refusedKey(rec.PluginID, item.ID, partIdx)
+	refusedKeyForItem := refusedKey(item.Ref, partIdx)
 	remembered := r.refused.get(refusedKeyForItem, r.refusedNow())
 	// On a user's own failover ("play another version") the remembered ids still
 	// join exclude, but are not flagged as host-refused: the plugin must keep
@@ -3141,6 +3151,7 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 				}
 				return bs, cachedSrc, nil
 			}
+			r.noteRefused(item, partIdx, cachedSrc, oerr)
 			if ctx.Err() != nil {
 				return nil, core.PlayableSource{}, ctx.Err()
 			}
@@ -3189,7 +3200,14 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 	// On a normal (non-failover) open, reuse warm cached candidates first so
 	// listing versions and then pressing Play only calls /resolve once.
 	var result kindResolveResult
-	if len(exclude) > 0 {
+	remembered = r.refused.get(refusedKeyForItem, r.refusedNow())
+	exclude = mergeExclude(exclude, remembered)
+	if !userFailover {
+		hostRefused = remembered
+	}
+	if outcome, ok := ctx.Value(kindOpenResultKey{fk}).(kindOpenOutcome); ok && slices.Equal(outcome.exclude, exclude) {
+		result, err = outcome.result, outcome.err
+	} else if len(exclude) > 0 {
 		result, err = r.resolveSourcesFlight(withHostRefused(ctx, hostRefused), rec, lib, item, partIdx, "", accept, exclude)
 	} else {
 		result, err = r.resolveCandidates(ctx, rec, lib, item, partIdx, accept)
@@ -3238,24 +3256,26 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 			err = qerr
 		}
 		if refusedIDs := refusedAttemptIDs(skipped.attempts, item.Title); len(refusedIDs) > 0 {
-			r.refused.note(refusedKeyForItem, refusedIDs, r.refusedNow())
 			// A user failover already asked for a different version: no re-ask.
 			if !userFailover && !errors.Is(err, core.ErrPreparing) && !errors.Is(err, core.ErrBudgetExhausted) {
 				rExclude := mergeExclude(exclude, refusedIDs)
 				rcands, took, rerr := r.reaskAfterRefusal(ctx, rec, lib, item, partIdx, accept, rExclude, mergeExclude(remembered, refusedIDs), openStarted)
 				if len(rcands) > 0 {
 					skipped.resetAttempts()
+					skipped.anyPluginAnswer = false
+					skipped.failures = nil
 					rbs, rwin, roerr := kindstream.OpenSources(ctx, rcands, ksDeps)
 					outcome := "opened"
 					if roerr != nil {
 						outcome = "failed: " + roerr.Error()
-						r.refused.note(refusedKeyForItem, refusedAttemptIDs(skipped.attempts, item.Title), r.refusedNow())
 					}
 					r.logReask(rec, lib, item, len(refusedIDs), len(rcands), took, outcome)
 					if roerr == nil {
+						r.deleteCandidates(fk)
 						candidates = rcands
 						return saveAndReturn(rbs, rwin)
 					}
+					skipped.anyPluginAnswer = true
 				} else if took > 0 {
 					outcome := "no new candidates"
 					if rerr != nil {
@@ -3318,17 +3338,13 @@ func (r *KindResolver) reaskAfterRefusal(ctx context.Context, rec pluginitems.Ki
 	if ctx.Err() != nil {
 		return nil, 0, nil
 	}
+	start := time.Now()
 	deadline, hasDeadline := ctx.Deadline()
-	wait := refusedReaskWait(deadline, hasDeadline, time.Since(openStarted))
+	wait := refusedReaskWait(deadline.Sub(start), hasDeadline, start.Sub(openStarted))
 	if wait <= 0 {
 		return nil, 0, nil
 	}
-	start := time.Now()
-	// The plugin call itself ends at wait (the flight budget, and so the
-	// deadline the guest is told). The caller's own timeout is longer, so the
-	// flight finishes first: a play waiter that left early would keep the
-	// flight and hand its timeout to the next press of the item.
-	rctx, cancel := context.WithTimeout(ctx, wait+kindPreparingDeadlineMargin+500*time.Millisecond)
+	rctx, cancel := context.WithDeadline(ctx, start.Add(wait))
 	defer cancel()
 	rctx = context.WithValue(rctx, resolveCallCapKey{}, wait)
 	rctx = withHostRefused(rctx, hostRefused)
@@ -3745,14 +3761,15 @@ func (r *KindResolver) cachedCandidatesFor(ctx context.Context, item core.KindIt
 type kindOpenResultKey struct{ resolveFlightKey }
 
 type kindOpenOutcome struct {
-	result kindResolveResult
-	err    error
+	exclude []string
+	result  kindResolveResult
+	err     error
 }
 
 // resolveCandidates returns the cached candidate list when fresh (or an active
 // negative cache error), calling the plugin's /resolve only on a cache miss.
 func (r *KindResolver) resolveCandidates(ctx context.Context, rec pluginitems.KindRecord, lib core.Library, item core.KindItem, partIdx *int, accept []string) (kindResolveResult, error) {
-	if outcome, ok := ctx.Value(kindOpenResultKey{flightKeyForItem(item.Ref, partIdx)}).(kindOpenOutcome); ok {
+	if outcome, ok := ctx.Value(kindOpenResultKey{flightKeyForItem(item.Ref, partIdx)}).(kindOpenOutcome); ok && len(outcome.exclude) == 0 {
 		return outcome.result, outcome.err
 	}
 	if sources, ok, err := r.cachedCandidatesFor(ctx, item, partIdx); ok {
@@ -3804,8 +3821,7 @@ func (r *KindResolver) filterAndOrderCandidates(sources []core.PlayableSource, d
 		if src.ExpiresAt > 0 && nowUnix >= src.ExpiresAt {
 			continue
 		}
-		id := playableSourceRelease(src, defaultTitle).ID
-		if slices.Contains(exclude, id) || (src.ID != "" && slices.Contains(exclude, src.ID)) {
+		if sourceExcluded(src, defaultTitle, exclude) {
 			continue
 		}
 		if r.isSourceBackingOff(src) {
@@ -3888,11 +3904,13 @@ func (r *KindResolver) callPluginResolve(ctx context.Context, rec pluginitems.Ki
 		// budget: the unit is still resolving, not unavailable.
 		return kindResolveResult{}, &core.PreparingError{RetryAfter: time.Second}
 	}
-	resp, err := r.mgr.Call(ctx, rec.PluginID, plugins.Request{
-		Method: "POST",
-		Path:   "/ether/v1/kinds/" + rec.KindKey + "/resolve",
-		Body:   body,
-	})
+	req := plugins.Request{Method: "POST", Path: "/ether/v1/kinds/" + rec.KindKey + "/resolve", Body: body}
+	call := r.mgr.Call
+	if cap, _ := ctx.Value(resolveCallCapKey{}).(time.Duration); cap > 0 {
+		searchState.beginSlice()
+		call = r.mgr.CallSingleSlice
+	}
+	resp, err := call(ctx, rec.PluginID, req)
 	releaseUnit()
 	if err != nil {
 		if errors.Is(err, core.ErrJobsBusy) {

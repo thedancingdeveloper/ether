@@ -88,12 +88,13 @@ func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems
 		if play {
 			budget = kindResolveFlightBudget
 		}
-		if c, ok := ctx.Value(resolveCallCapKey{}).(time.Duration); ok && c > 0 {
-			// The guest is told this deadline (manager.Call shrinks the
-			// slice to the caller's), so a plugin knows to answer fast.
-			budget = min(budget, c)
+		deadline := now.Add(budget)
+		if callCap > 0 {
+			if capped, ok := ctx.Deadline(); ok {
+				deadline = capped
+			}
 		}
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
+		rctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 		var queryLog *core.SearchLog
 		if r.recordsKindTrace(ctx) {
 			rctx, queryLog = core.WithSearchLog(rctx)
@@ -129,7 +130,7 @@ func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems
 			for {
 				fl.result, fl.err = r.callPluginResolve(rctx, rec, lib, item, partIdx, source, accept, exclude)
 				var decision *kindDecisionError
-				if !play || !errors.Is(fl.err, core.ErrPreparing) || errors.Is(fl.err, core.ErrDownloadQueued) ||
+				if callCap > 0 || !play || !errors.Is(fl.err, core.ErrPreparing) || errors.Is(fl.err, core.ErrDownloadQueued) ||
 					errors.As(fl.err, &decision) {
 					break
 				}
@@ -150,7 +151,7 @@ func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems
 			}
 			// A mixed reply includes a request-bound fallback. Resolve again on
 			// the next play so a completed job can supply its prepared source.
-			if fl.result.pendingFallback == nil && (source == "" || play) && fl.err == nil && len(fl.result.sources) > 0 && rctx.Err() == nil {
+			if callCap == 0 && len(hostRefused) == 0 && fl.result.pendingFallback == nil && (source == "" || play) && fl.err == nil && len(fl.result.sources) > 0 && rctx.Err() == nil {
 				r.storeCandidates(fk, fl.result.sources)
 				if source == "" && len(exclude) == 0 && r.items != nil {
 					_ = r.items.SavePartCandidates(rctx, item.Ref, partIdx, fl.result.sources)
@@ -161,7 +162,7 @@ func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems
 	r.flightMu.Unlock()
 
 	var wait <-chan time.Time
-	if play && !plugins.FrontendPreparationHold(ctx) {
+	if play && callCap == 0 && !plugins.FrontendPreparationHold(ctx) {
 		budget := r.preparingWait
 		if isKindTrack(rec, lib, item) {
 			budget = min(max(budget, kindTrackPreparingWait), kindResolveFlightBudget)
@@ -186,7 +187,7 @@ func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems
 		}
 		return r.takeResolveResult(key, fl)
 	case <-ctx.Done():
-		if play {
+		if play && callCap == 0 {
 			r.keepResolveForRetry(key, fl)
 		}
 		return kindResolveResult{}, fl.search.resolveEndError(ctx.Err())

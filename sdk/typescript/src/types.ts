@@ -1467,6 +1467,15 @@ export interface PlayableSource {
   parts?: KindItemPart[];
 }
 
+export interface KindResolveClient extends Record<string, unknown> {
+  /** Accepted source formats, when supplied by the client. */
+  accept?: string[];
+  /** Source and release IDs to exclude from this answer. */
+  exclude?: string[];
+  /** Subset of exclude that Ether refused when opening the copy. */
+  host_refused?: string[];
+}
+
 export interface KindResolveRequest {
   kind: string;
   libraryKey: string;
@@ -1474,7 +1483,7 @@ export interface KindResolveRequest {
   partIndex?: number;
   /** Optional PlayableSource.id chosen by a frontend adapter stream ticket (#661). */
   source?: string;
-  client?: Record<string, unknown>;
+  client?: KindResolveClient;
 }
 
 /** Options for minting a scoped frontend adapter stream URL (#576, #661, #772). */

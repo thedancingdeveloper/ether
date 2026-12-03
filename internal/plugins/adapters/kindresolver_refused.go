@@ -1,11 +1,13 @@
 package adapters
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/kindstream"
 )
 
@@ -15,6 +17,8 @@ const (
 	refusedTTL = 10 * time.Minute
 	// refusedMaxIDs bounds the remembered ids per item (newest kept).
 	refusedMaxIDs = 8
+	// Refusal memory must also bound the bytes retained from plugin replies.
+	refusedMaxIDBytes = 4096
 	// refusedMaxKeys bounds the remembered items.
 	refusedMaxKeys = 4096
 
@@ -49,12 +53,12 @@ type refusedSources struct {
 	m  map[string]refusedEntry
 }
 
-func refusedKey(pluginID, itemID string, partIdx *int) string {
+func refusedKey(ref core.ItemRef, partIdx *int) string {
 	part := -1
 	if partIdx != nil {
 		part = *partIdx
 	}
-	return pluginID + "\x00" + itemID + "\x00" + strconv.Itoa(part)
+	return string(ref) + "\x00" + strconv.Itoa(part)
 }
 
 // note adds ids to the entry for key (de-duplicated, newest kept, at most
@@ -73,7 +77,7 @@ func (s *refusedSources) note(key string, ids []string, now time.Time) {
 		merged = slices.Clone(e.ids)
 	}
 	for _, id := range ids {
-		if id == "" {
+		if id == "" || len(id) > refusedMaxIDBytes {
 			continue
 		}
 		// Move an id that is noted again to the newest position.
@@ -143,6 +147,9 @@ func (r *KindResolver) refusedNow() time.Time {
 // mergeExclude returns a new slice holding base followed by the ids in extra
 // that base does not already hold. Neither input is modified.
 func mergeExclude(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
 	out := make([]string, 0, len(base)+len(extra))
 	out = append(out, base...)
 	for _, id := range extra {
@@ -170,16 +177,26 @@ func refusedAttemptIDs(attempts []kindstream.SourceFailure, defaultTitle string)
 // refusedReaskWait returns how long a same-press re-ask may wait for the
 // plugin, or 0 when the press has too little time left. started is when the
 // open began.
-func refusedReaskWait(deadline time.Time, hasDeadline bool, elapsed time.Duration) time.Duration {
+func refusedReaskWait(remaining time.Duration, hasDeadline bool, elapsed time.Duration) time.Duration {
 	if !hasDeadline {
 		if elapsed < refusedReaskMaxElapsed {
 			return refusedReaskMaxWait
 		}
 		return 0
 	}
-	wait := min(refusedReaskMaxWait, time.Until(deadline)-refusedReaskMinLeft)
+	wait := min(refusedReaskMaxWait, remaining-refusedReaskMinLeft)
 	if wait < refusedReaskMinWait {
 		return 0
 	}
 	return wait
+}
+
+func (r *KindResolver) noteRefused(item core.KindItem, partIdx *int, src core.PlayableSource, err error) {
+	if errors.Is(err, kindstream.ErrPluginAnswer) {
+		r.refused.note(refusedKey(item.Ref, partIdx), []string{playableSourceRelease(src, item.Title).ID, src.ID}, r.refusedNow())
+	}
+}
+
+func sourceExcluded(src core.PlayableSource, title string, exclude []string) bool {
+	return len(exclude) > 0 && ((src.ID != "" && slices.Contains(exclude, src.ID)) || slices.Contains(exclude, playableSourceRelease(src, title).ID))
 }

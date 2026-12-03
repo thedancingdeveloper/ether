@@ -9,7 +9,7 @@ import (
 
 func TestRefusedSourcesMemory(t *testing.T) {
 	t0 := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	key := refusedKey("p", "item", nil)
+	key := refusedKey("pk:p:kind:item", nil)
 
 	var s refusedSources
 	if got := s.get(key, t0); got != nil {
@@ -32,12 +32,12 @@ func TestRefusedSourcesMemory(t *testing.T) {
 
 	// A nil part index and part 0 are different keys.
 	zero := 0
-	if refusedKey("p", "item", nil) == refusedKey("p", "item", &zero) {
+	if refusedKey("pk:p:kind:item", nil) == refusedKey("pk:p:kind:item", &zero) {
 		t.Fatal("nil part and part 0 share a key")
 	}
 
 	// At most refusedMaxIDs ids, newest kept.
-	key2 := refusedKey("p", "many", nil)
+	key2 := refusedKey("pk:p:kind:many", nil)
 	for i := 0; i < 12; i++ {
 		s.note(key2, []string{fmt.Sprintf("id%d", i)}, t0)
 	}
@@ -105,20 +105,20 @@ func TestMergeExcludeDoesNotMutate(t *testing.T) {
 }
 
 func TestRefusedReaskWait(t *testing.T) {
-	if got := refusedReaskWait(time.Time{}, false, time.Second); got != refusedReaskMaxWait {
+	if got := refusedReaskWait(0, false, time.Second); got != refusedReaskMaxWait {
 		t.Fatalf("no deadline, early = %v", got)
 	}
-	if got := refusedReaskWait(time.Time{}, false, refusedReaskMaxElapsed); got != 0 {
+	if got := refusedReaskWait(0, false, refusedReaskMaxElapsed); got != 0 {
 		t.Fatalf("no deadline, late = %v", got)
 	}
-	if got := refusedReaskWait(time.Now().Add(2*time.Second), true, 0); got != 0 {
+	if got := refusedReaskWait(2*time.Second, true, 0); got != 0 {
 		t.Fatalf("2 s left = %v, want no re-ask", got)
 	}
-	if got := refusedReaskWait(time.Now().Add(30*time.Second), true, 0); got != refusedReaskMaxWait {
+	if got := refusedReaskWait(30*time.Second, true, 0); got != refusedReaskMaxWait {
 		t.Fatalf("30 s left = %v, want the cap", got)
 	}
-	got := refusedReaskWait(time.Now().Add(refusedReaskMinLeft+1500*time.Millisecond), true, 0)
-	if got < time.Second || got > 1500*time.Millisecond {
-		t.Fatalf("5.5 s left = %v, want about 1.5 s", got)
+	got := refusedReaskWait(refusedReaskMinLeft+1500*time.Millisecond, true, 0)
+	if got != 1500*time.Millisecond {
+		t.Fatalf("5.5 s left = %v, want 1.5 s", got)
 	}
 }

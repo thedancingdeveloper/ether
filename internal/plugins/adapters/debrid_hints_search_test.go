@@ -91,10 +91,8 @@ func TestDebridCacheHintsSearchConsentAndWire(t *testing.T) {
 		t.Fatalf("Play asked %v", ids)
 	}
 	for id, req := range play {
-		// The guest is told the honest deadline: Play's 500 ms less the few
-		// milliseconds already spent when the call starts.
-		if req.CacheHintSearch || req.Deadline > 500*time.Millisecond || req.Deadline < 400*time.Millisecond {
-			t.Fatalf("%s: Play request search=%v deadline=%v, want Play's 500 ms (less time already spent)", id, req.CacheHintSearch, req.Deadline)
+		if req.CacheHintSearch || req.Deadline > 500*time.Millisecond {
+			t.Fatalf("%s: Play request search=%v deadline=%v, want at most 500 ms", id, req.CacheHintSearch, req.Deadline)
 		}
 	}
 

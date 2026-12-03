@@ -675,6 +675,25 @@ type KindResolveRequest struct {
 	Client     map[string]any `json:"client,omitempty"`
 }
 
+// HostRefused returns the optional subset of client.exclude that Ether refused
+// while opening a copy. An older host or explicit viewer failover omits it.
+func (r KindResolveRequest) HostRefused() []string {
+	switch ids := r.Client["host_refused"].(type) {
+	case []string:
+		return ids
+	case []any:
+		out := make([]string, 0, len(ids))
+		for _, value := range ids {
+			if id, ok := value.(string); ok {
+				out = append(out, id)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
 // StreamURLOptions scopes a frontend adapter stream ticket to a specific
 // zero-based item part and/or resolver PlayableSource.ID (#576, #661) and
 // optionally asks Ether to return an absolute URL using the client-visible

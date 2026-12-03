@@ -205,6 +205,29 @@ query the client sent:
 | `/ether/v1/setup/{step}/test` | The setup wizard | `{step, fields}` → `{ok, detail, fields?}`. Secrets arrive via `SecretGet`, never in this body. |
 | `/ether/v1/frontend/{key}/…` | Your frontend adapter's traffic | Any method, and the original query string (repeated keys flatten to the first value for remote plugins; hosted plugins receive every value of a repeated key, such as Subsonic's `id=1&id=2`, as an array). Ether authenticated the viewer first; you get `X-Ether-Viewer` headers, `X-Ether-Origin` (`scheme://host[:port][/prefix]` derived from the request using Ether's trusted proxy policy, with any client-supplied `X-Ether-Origin` stripped), and a request-scoped `X-Ether-Viewer-Token` for `kinds.visible`, `kinds.browse`, and remote `frontend.streamURL` callbacks — never a credential. Outside declared upload routes, bodies are capped at 1 MiB (larger gets 413). The exact request bytes always arrive base64-encoded in `bodyBase64` with the client's `contentType`; `body` additionally holds the parsed JSON value when the bytes are valid JSON, and is absent for non-JSON bodies (multipart, form-encoded, binary). The TypeScript SDK's `frontendBodyBytes(req)` returns the exact bytes. |
 
+### Resolver source exclusions
+
+`client.exclude` is an optional list of source IDs and release IDs to leave out
+of a `/resolve` answer. Use stable `PlayableSource.id` values so Ether can
+identify the same copy across calls. A typical request can carry
+`{"client":{"exclude":["copy-a"],"host_refused":["copy-a"]}}`.
+
+`client.host_refused` is the optional subset of `exclude` that Ether refused
+while opening bytes, for example when an archive lacked the requested track.
+Ether remembers these IDs per plugin, kind, item and part for up to 10 minutes
+after the last refusal. The hint carries copy IDs and is shared across viewers
+who can access that item. It carries no viewer choices or raw URL release IDs.
+Explicit “play another version” requests can include remembered IDs in
+`exclude` and omit `host_refused`. Older hosts may omit both fields.
+
+After an unsuccessful open that encountered a refusal, Ether may make one
+short `/resolve` call during the same press. Use `X-Ether-Deadline` or
+`ether.runtime.limits()` to stay within its budget of at most three seconds.
+Return an already-known alternative outside `exclude`, or `{sources:[]}` if
+none is ready. The hint is optional. The SDK exposes it as
+`req.client?.host_refused` in TypeScript, `req.HostRefused()` in Go, and
+`req.get("client", {}).get("host_refused", [])` in Python.
+
 Clients are **always served from Ether's store** — browse, search
 and detail never call you live, so nothing scales with your catalogue
 size. You are called at sync time and at play time.

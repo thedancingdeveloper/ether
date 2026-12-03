@@ -651,6 +651,14 @@ Never claim offline conformance proves playback on a real client. New host
 services belong in the generated reference source list and this service map;
 regenerate the reference instead of duplicating contracts in prose.
 
+## Resolver source exclusions
+
+Use stable `PlayableSource.id` values and omit IDs in `client.exclude` from
+`/resolve` results. Optional `client.host_refused` identifies the subset
+Ether refused while opening bytes. A same-press retry has at most three seconds,
+so offer an already-known alternative or return `{sources:[]}`. See
+[resolver source exclusions](../docs/plugin-kinds.md#resolver-source-exclusions).
+
 ## Slow resolution and remote verification
 
 Kind `/resolve` and `/match` handlers may return `{pending:true,retryInMs:1000}`.

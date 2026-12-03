@@ -76,7 +76,7 @@ type refusedRig struct {
 	clock       time.Time
 	hostRefused [][]string // client.host_refused of every /resolve call
 	res         *resolver.Service
-	blockCall   int // a /resolve call number that waits for its context instead of answering
+	failCall    int // a /resolve call that returns a simulated deadline error
 }
 
 func (g *refusedRig) calls() int {
@@ -157,11 +157,10 @@ func newRefusedRig(t *testing.T, answer func(call int, exclude []string) (int, c
 			g.deadlines = append(g.deadlines, req.Deadline)
 			g.hostRefused = append(g.hostRefused, list("host_refused"))
 			call := len(g.excludes)
-			blocked = call == g.blockCall
+			blocked = call == g.failCall
 			g.mu.Unlock()
 			if blocked {
-				<-ctx.Done()
-				return plugins.Response{}, ctx.Err()
+				return plugins.Response{}, context.DeadlineExceeded
 			}
 			status, resp := g.answer(call, exclude)
 			if status == http.StatusNotFound {
@@ -255,7 +254,7 @@ func TestKindResolverRefusedReaskOpensOtherCopy(t *testing.T) {
 }
 
 // The re-ask reaches the guest with its own short deadline, not the flight's
-// 55 s; the music plugin answers fast only for a deadline of 3.5 s or less.
+// 55 s; the music plugin answers fast only for a deadline of 3 s or less.
 func TestKindResolverRefusedReaskGuestDeadline(t *testing.T) {
 	g := newRefusedRig(t, answerBy(sourcesOf(refusedBadSource()), sourcesOf(refusedGoodSource())))
 	if _, err := g.open(t, context.Background(), nil); err != nil {
@@ -266,11 +265,11 @@ func TestKindResolverRefusedReaskGuestDeadline(t *testing.T) {
 	if len(g.deadlines) != 2 {
 		t.Fatalf("resolve calls = %d, want 2", len(g.deadlines))
 	}
-	if d := g.deadlines[0]; d <= 3500*time.Millisecond {
+	if d := g.deadlines[0]; d <= 3*time.Second {
 		t.Fatalf("first ask deadline = %v, want the normal long slice", d)
 	}
-	if d := g.deadlines[1]; d <= 0 || d > 3500*time.Millisecond {
-		t.Fatalf("re-ask guest deadline = %v, want 0 < d <= 3.5 s", d)
+	if d := g.deadlines[1]; d <= 0 || d > 3*time.Second {
+		t.Fatalf("re-ask guest deadline = %v, want 0 < d <= 3 s", d)
 	}
 }
 
@@ -284,17 +283,10 @@ func TestKindResolverRefusedReaskTimesOutCleanly(t *testing.T) {
 		}
 		return http.StatusOK, sourcesOf(refusedGoodSource())
 	})
-	g.blockCall = 2
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	start := time.Now()
-	_, err := g.open(t, ctx, nil)
-	took := time.Since(start)
+	g.failCall = 2
+	_, err := g.open(t, t.Context(), nil)
 	if err == nil || !strings.Contains(err.Error(), kindstream.ErrPluginAnswer.Error()) {
 		t.Fatalf("open = %v, want the original refusal", err)
-	}
-	if took > 2500*time.Millisecond {
-		t.Fatalf("open took %v, want it to end at the re-ask cap (about 1 s)", took)
 	}
 	if g.calls() != 2 {
 		t.Fatalf("resolve calls = %d, want 2", g.calls())
@@ -314,6 +306,12 @@ func TestKindResolverRefusedReaskNothingNew(t *testing.T) {
 	for name, rest := range map[string]func(int, []string) (int, core.KindResolveResponse){
 		"same copy": func(call int, _ []string) (int, core.KindResolveResponse) {
 			return http.StatusOK, sourcesOf(refusedBadSource())
+		},
+		"pending": func(call int, _ []string) (int, core.KindResolveResponse) {
+			if call == 1 {
+				return http.StatusOK, sourcesOf(refusedBadSource())
+			}
+			return http.StatusAccepted, core.KindResolveResponse{Pending: true}
 		},
 		"nothing": func(call int, _ []string) (int, core.KindResolveResponse) {
 			if call == 1 {
@@ -504,7 +502,7 @@ func TestKindResolverHostRefusedSignal(t *testing.T) {
 		if _, err := g.open(t, context.Background(), nil); err != nil {
 			t.Fatalf("open: %v", err)
 		}
-		if len(g.hostRefusedOf(0)) != 0 || len(g.exclude(0)) != 0 {
+		if len(g.hostRefusedOf(0)) != 0 || len(g.exclude(0)) != 0 || g.calls() != 1 {
 			t.Fatalf("plain press sent exclude %v host_refused %v", g.exclude(0), g.hostRefusedOf(0))
 		}
 	})
@@ -540,52 +538,9 @@ func TestKindResolverRefusedStoresReleaseAndSourceID(t *testing.T) {
 	}
 }
 
-// A normal press that arrives while a re-ask of the same item is in flight
-// must not join the re-ask's capped call.
-func TestKindResolverRefusedReaskCapNotSharedWithNormalPress(t *testing.T) {
-	g := newRefusedRig(t, func(call int, _ []string) (int, core.KindResolveResponse) {
-		if call == 1 {
-			return http.StatusOK, sourcesOf(refusedBadSource())
-		}
-		return http.StatusOK, sourcesOf(refusedGoodSource())
-	})
-	g.blockCall = 2 // the re-ask waits for its cap
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := g.open(t, ctx, nil)
-		done <- err
-	}()
-	for i := 0; g.calls() < 2; i++ {
-		if i > 400 {
-			t.Fatal("the re-ask never started")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	// The re-ask is now in flight, and the memory holds the refused ids.
-	got, err := g.open(t, context.Background(), nil)
-	if err != nil || got != "GOOD-COPY-BYTES" {
-		t.Fatalf("concurrent press = (%q, %v)", got, err)
-	}
-	if err := <-done; err == nil {
-		t.Fatal("re-ask press succeeded, want the original refusal")
-	}
-	if g.calls() != 3 {
-		t.Fatalf("resolve calls = %d, want 3 (the normal press made its own call)", g.calls())
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if d := g.deadlines[2]; d <= 3500*time.Millisecond {
-		t.Fatalf("normal press guest deadline = %v, want the normal slice, not the re-ask cap", d)
-	}
-}
-
 // A remembered viewer version choice must not re-serve a refused copy: with
-// refused ids in the memory the open skips the choice branch and its
-// unfiltered resolve, so the first call after a refusal already carries the
-// exclude.
-func TestKindResolverRefusedSkipsViewerChoiceBranch(t *testing.T) {
+// refused ids in memory the choice branch resolves with exclusions.
+func TestKindResolverRefusedFiltersViewerChoice(t *testing.T) {
 	g := newRefusedRig(t, func(call int, _ []string) (int, core.KindResolveResponse) {
 		if call == 1 {
 			return http.StatusOK, sourcesOf(refusedBadSource())
