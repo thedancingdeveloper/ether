@@ -246,6 +246,11 @@ func (k *kindMediaSource) SetPlaybackDuration(d time.Duration) {
 		ps.SetPlaybackDuration(d)
 	}
 }
+func (k *kindMediaSource) SetPlaybackRate(bytesPerSecond int64) {
+	if ps, ok := k.inner.(core.PlaybackRateSetter); ok {
+		ps.SetPlaybackRate(bytesPerSecond)
+	}
+}
 func (k *kindMediaSource) SetDamageHandler(handler func(int64, int64) bool) {
 	if dr, ok := k.inner.(core.DamageReporter); ok {
 		dr.SetDamageHandler(handler)

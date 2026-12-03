@@ -12,7 +12,7 @@ import (
 // the disk segment cache ahead of its reader, so a provider that stalls for
 // tens of seconds does not stall the viewer. The in-memory read-ahead
 // (source.go) covers seconds; this covers Engine.playAhead of media time,
-// sized from the bitrate playback reports through SetPlaybackDuration.
+// sized from the media demand playback reports after probing.
 //
 // It runs one loop per playing source at core.PriorityPrefetch, the lane the
 // connection pool caps at a share of each provider's connections and never
@@ -91,8 +91,16 @@ func (s *source) SetPlaybackDuration(d time.Duration) {
 	if d <= 0 || s.plan.size <= 0 {
 		return
 	}
-	s.playRate.Store(max(int64(float64(s.plan.size)/d.Seconds()), 1))
-	s.kickPlayAhead()
+	s.SetPlaybackRate(max(int64(float64(s.plan.size)/d.Seconds()), 1))
+}
+
+func (s *source) SetPlaybackRate(bytesPerSecond int64) {
+	for current := s.playRate.Load(); bytesPerSecond > current; current = s.playRate.Load() {
+		if s.playRate.CompareAndSwap(current, bytesPerSecond) {
+			s.kickPlayAhead()
+			return
+		}
+	}
 }
 
 // kickPlayAhead wakes (starting once) the playback read-ahead loop.

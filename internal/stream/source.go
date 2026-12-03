@@ -257,6 +257,7 @@ func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64,
 	if rem := size - off; int64(len(want)) > rem {
 		want = want[:rem]
 	}
+	ahead = ahead && !core.IsPlaybackProbe(parent)
 	if ahead {
 		s.readAhead(off, int64(len(want)))
 	}

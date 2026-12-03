@@ -295,6 +295,12 @@ func (m *Manager) observeTimelineStall(s *session, now time.Time) {
 	if hls, hasHLS := m.deps.HLSLookup(s.id); hasHLS && hls != nil && encoderBound(s, hls) {
 		return
 	}
+	s.mu.Lock()
+	if s.cur == g {
+		copy(g.stallTimes[:], g.stallTimes[1:])
+		g.stallTimes[len(g.stallTimes)-1] = now
+	}
+	s.mu.Unlock()
 	if s.caps.Protocol == "vela" {
 		if observer, ok := m.deps.Resolver.(core.ClientDeliveryEstimator); ok {
 			observer.ObserveClientStall(s.ident.userID, s.caps)
@@ -384,7 +390,8 @@ func (m *Manager) checkSpeed(s *session, now time.Time) {
 		return
 	}
 	hls, hasHLS := m.deps.HLSLookup(s.id)
-	if hasHLS && hls != nil && m.checkEncoderSpeed(s, g, hls, time.Now()) {
+	hasHLS = hasHLS && hls != nil
+	if hasHLS && m.checkEncoderSpeed(s, g, hls, time.Now()) {
 		return // encoder-bound output is not evidence against the provider
 	}
 	var recovery core.RecoveryBuffer
@@ -395,6 +402,29 @@ func (m *Manager) checkSpeed(s *session, now time.Time) {
 	}
 	m.noteTimelineStall(s, now)
 	m.observeTimelineStall(s, now)
+	// Timeline stalls are independent evidence. Pulled segments can have a
+	// fast cache-hit read rate and still arrive too late to play.
+	s.mu.Lock()
+	firstStall := g.stallTimes[0]
+	repeated := s.cur == g && downs < m.opts.MaxDownFailovers &&
+		s.stallDownAttempts < m.opts.MaxDownFailovers && s.replaceableLocked(true) &&
+		!firstStall.IsZero() && now.Sub(firstStall) <= 2*time.Minute &&
+		(recovery.SeekAt.IsZero() || firstStall.After(recovery.SeekAt))
+	viewerPosition := s.viewerPosition
+	s.mu.Unlock()
+	if repeated && (hasHLS || decision == core.DecisionDirectPlay) {
+		stillNeeded := func() bool {
+			s.mu.Lock()
+			active := !s.closed && s.viewerState != "paused" && s.viewerState != "stopped"
+			s.mu.Unlock()
+			return active && (!tracksSeeks || seekSource.RecoveryBuffer().SeekAt == recovery.SeekAt)
+		}
+		m.startDownFailover(s, g, viewerPosition, failoverOpts{
+			reason: "repeated playback stalls", down: true, repeatedStalls: true,
+			followPlayer: true, preserveBuffer: true, strictDirect: !hasHLS, stillNeeded: stillNeeded,
+		})
+		return
+	}
 	if downs+misses >= m.opts.MaxDownFailovers {
 		return
 	}
@@ -584,8 +614,8 @@ func (m *Manager) noteFailedDownFailover(s *session, tried []string) {
 		return
 	}
 	for _, id := range tried {
-		if id != "" && !slices.Contains(s.tried, id) {
-			s.tried = append(s.tried, id)
+		if id != "" && !slices.Contains(s.downTried, id) {
+			s.downTried = append(s.downTried, id)
 		}
 	}
 	s.downMisses++
@@ -594,6 +624,13 @@ func (m *Manager) noteFailedDownFailover(s *session, tried []string) {
 
 // backgroundDownFailover runs a speed-triggered failover off the monitor.
 func (m *Manager) backgroundDownFailover(s *session, g *generation, at time.Duration, sourceBps float64, stillNeeded func() bool) {
+	m.startDownFailover(s, g, at, failoverOpts{
+		reason: "source slower than playback", down: true, sourceBps: sourceBps,
+		followPlayer: true, preserveBuffer: true, stillNeeded: stillNeeded,
+	})
+}
+
+func (m *Manager) startDownFailover(s *session, g *generation, at time.Duration, opts failoverOpts) {
 	if !g.backgroundFailover.CompareAndSwap(false, true) {
 		return
 	}
@@ -605,6 +642,12 @@ func (m *Manager) backgroundDownFailover(s *session, g *generation, at time.Dura
 	}
 	m.wg.Add(1)
 	m.mu.Unlock()
+	if opts.repeatedStalls {
+		s.mu.Lock()
+		g.stallTimes = [3]time.Time{}
+		s.stallDownAttempts++
+		s.mu.Unlock()
+	}
 	go func() {
 		defer m.wg.Done()
 		defer g.backgroundFailover.Store(false)
@@ -615,11 +658,7 @@ func (m *Manager) backgroundDownFailover(s *session, g *generation, at time.Dura
 			stop := context.AfterFunc(s.stopCtx, cancel)
 			defer stop()
 		}
-		if _, err := m.failoverWith(ctx, s, g, at, failoverOpts{
-			reason:       "source slower than playback",
-			followPlayer: true, preserveBuffer: true,
-			down: true, sourceBps: sourceBps, stillNeeded: stillNeeded,
-		}); err != nil && ctx.Err() == nil && !errors.Is(err, errRequireRemux) {
+		if _, err := m.failoverWith(ctx, s, g, at, opts); err != nil && ctx.Err() == nil && !errors.Is(err, errRequireRemux) {
 			m.log.Error("down-failover failed", "session", s.id, "err", err)
 		}
 	}()

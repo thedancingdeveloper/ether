@@ -918,7 +918,7 @@ func (m *Manager) prewarm(requestCtx context.Context, user *core.User, key core.
 						}
 					}
 				} else if playProbe {
-					res, err = m.nextResolutionTracking(ctx, session, &tried, audioRejected, alternates, false)
+					res, err = m.nextResolutionTracking(ctx, session, &tried, audioRejected, alternates, searchAllAlternates)
 				} else {
 					res, err = m.nextWarmResolution(ctx, session, &tried, audioRejected, alternates)
 				}

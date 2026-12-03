@@ -261,7 +261,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				if s.caps.PreferredSourceHeight >= 720 {
 					limit = min(4, len(better))
 				}
-				next, searchErr := m.nextResolutionTracking(tryCtx, s, &attempted, nil, better[:limit], true)
+				next, searchErr := m.nextResolutionTracking(tryCtx, s, &attempted, nil, better[:limit], searchKnownAlternates)
 				cancel()
 				if searchErr == nil && next != nil {
 					preparedFallback, preparedFacts, preparedResume = res, cached, fromResume
@@ -453,7 +453,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			if continuing {
 				resolveCtx = core.WithValidationPass(ctx, continuation, morePasses == maxMoreCandidatePasses)
 			}
-			res, err = m.nextResolutionTracking(resolveCtx, s, &tried, audioRejected, alternates, false)
+			res, err = m.nextResolutionTracking(resolveCtx, s, &tried, audioRejected, alternates, searchAllAlternates)
 			continuing, continuation = false, nil
 			if err == nil && len(tried) == 0 && s.prefer != "" && !s.exact && !isSlot && !res.MatchesVersion(s.prefer) {
 				// The picked version fell back to normal ranking. Play the
@@ -801,13 +801,22 @@ func releasesFailed(n int, lastErr error, allUncached bool) error {
 // nextResolution returns the next release to try: an untried alternate when
 // NZBs can be fetched directly, else a fresh Resolve excluding tried ones.
 func (m *Manager) nextResolution(ctx context.Context, s *session, tried []string, alternates []core.Release) (*core.Resolution, error) {
-	return m.nextResolutionTracking(ctx, s, &tried, nil, alternates, false)
+	return m.nextResolutionTracking(ctx, s, &tried, nil, alternates, searchAllAlternates)
 }
+
+type alternateSearch uint8
+
+const (
+	searchAllAlternates alternateSearch = iota
+	searchKnownAlternates
+	searchStallRecovery
+)
 
 // nextResolutionTracking returns the next release to try and appends any
 // alternates whose FetchNZB fails into *tried so subsequent Resolve calls
 // exclude them instead of retrying dead links.
-func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried *[]string, audioRejected []core.Release, alternates []core.Release, knownOnly bool) (*core.Resolution, error) {
+func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried *[]string, audioRejected []core.Release, alternates []core.Release, mode alternateSearch) (*core.Resolution, error) {
+	knownOnly := mode == searchKnownAlternates
 	ctx = releasehealth.WithLookupBudget(core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback))
 	exclude := append(slices.Clone(*tried), s.caps.BroadcastExclude...)
 	isSlot := core.IsExplicitVersionSlotSelector(s.prefer)
@@ -935,7 +944,7 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 	}
 	search := core.PlaybackAudioSearch(ctx)
 	remaining := search.Remaining()
-	res, err := m.deps.Resolver.Resolve(ctx, core.ResolveRequest{
+	req := core.ResolveRequest{
 		Title:           s.title,
 		Client:          s.caps,
 		User:            &u,
@@ -947,7 +956,21 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 		// accepting the resolver's ordinary-video fallback would only fail the
 		// exact-release fence as a misleading ErrSourceChanged.
 		PreferredOnly: s.exact,
-	})
+	}
+	if mode == searchStallRecovery {
+		req.Prefer, req.PreferredOnly = "", false
+		if g := s.current(); g != nil {
+			if video := g.infoSnapshot().Video(); video != nil {
+				switch {
+				case video.Height > 1080:
+					req.RecoveryMaxHeight = 1080
+				case video.Height > 720:
+					req.RecoveryMaxHeight = 720
+				}
+			}
+		}
+	}
+	res, err := m.deps.Resolver.Resolve(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -1293,6 +1316,7 @@ func (m *Manager) probeGeneration(ctx context.Context, s *session, res *core.Res
 	if ps, ok := src.(core.PlaybackDurationSetter); ok && mi.Duration > 0 {
 		ps.SetPlaybackDuration(mi.Duration)
 	}
+	setPlaybackRate(src, mi, points)
 	g.mu.Lock()
 	g.needIndex = needIndex
 	g.needTrailer = prober == "native" || (facts != nil && facts.needsAugment)
@@ -1604,6 +1628,7 @@ func (m *Manager) startIndexFill(g *generation) {
 			return
 		}
 		g.setIndex(points)
+		setPlaybackRate(g.src, g.infoSnapshot(), points)
 		s := g.sess
 		// Seeking uses the index at once; persisting it for later resumes
 		// can take seconds (or wait out a database outage).
@@ -1699,6 +1724,7 @@ type failoverOpts struct {
 	preserveBuffer bool
 	reason         string
 	down           bool
+	repeatedStalls bool
 	sourceBps      float64 // measured sustainable source throughput for a speed-triggered downshift
 	stopOnFailure  bool
 	strictDirect   bool // a different release needs a new direct-play decision
@@ -1769,7 +1795,7 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 		sourceErr = cur.sourceFailure()
 	}
 	unreadable := !fo.encoder && permanentSourceFailure(sourceErr)
-	replaceable := s.replaceableLocked(unreadable)
+	replaceable := s.replaceableLocked(unreadable || fo.repeatedStalls)
 	direct := fo.strictDirect || (s.decision == core.DecisionDirectPlay && !spliceable(s.container, s.name))
 	s.mu.Unlock()
 	if closed {
@@ -1862,17 +1888,27 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 	if !fo.encoder {
 		s.tried = slices.Clone(tried)
 	}
+	if fo.down && !fo.repeatedStalls {
+		tried = append(tried, s.downTried...)
+	}
 	alternates := s.alternates
 	s.mu.Unlock()
 
 	oldInfo := cur.infoSnapshot()
-	if direct {
-		// Identical-size reposts can continue the client's byte stream;
-		// try them before opening candidates in rank order.
-		alternates = orderExactSizeFirst(alternates, cur.res.Release)
-	} else if fo.down {
-		alternates = orderLowerBitrateFirst(alternates, cur.res.Release)
+	current := cur.res.Release
+	current.Size = cur.src.Size()
+	orderAlternates := func(alts []core.Release) []core.Release {
+		if fo.down {
+			return orderLowerBitrateFirst(alts, current)
+		}
+		if direct {
+			// Identical-size reposts are worth checking before other
+			// candidates when repairing a byte-range representation.
+			return orderExactSizeFirst(alts, current)
+		}
+		return alts
 	}
+	alternates = orderAlternates(alternates)
 	fallback := func(size int64) core.MediaInfo {
 		info := oldInfo
 		info.Size = size
@@ -1910,7 +1946,7 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 		lastErr     error
 	)
 	var prepared *core.Resolution
-	if !fo.encoder {
+	if !fo.encoder && !fo.repeatedStalls {
 		prepared = cur.takeDamageResolution(tried)
 	}
 	copyCandidate := func(next *generation) bool {
@@ -1928,12 +1964,12 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 		if err := admitDown(next); err != nil {
 			return err
 		}
-		if fo.down && !direct && maxSourceBps <= 0 && !copyCandidate(next) {
+		if fo.down && !fo.repeatedStalls && !direct && maxSourceBps <= 0 && !copyCandidate(next) {
 			return fmt.Errorf("replacement needs video encoding without a measured source budget: %w", core.ErrNotAvailable)
 		}
 		return nil
 	}
-	if fo.down {
+	if fo.down && !fo.repeatedStalls {
 		g = m.joinSpeedAlternate(ctx, cur, tried)
 		if g != nil {
 			err := acceptDown(g)
@@ -1980,6 +2016,10 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 		}
 		tried = append(tried, failed...)
 	}
+	search := searchAllAlternates
+	if fo.repeatedStalls {
+		search = searchStallRecovery
+	}
 	const maxFailoverMorePasses = 8
 	const maxHLSSwapAttempts = 3
 	var newInfo core.MediaInfo
@@ -2017,7 +2057,7 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 				res = prepared
 				prepared = nil
 				if res == nil {
-					res, err = m.nextResolutionTracking(attemptCtx, s, &tried, nil, alternates, false)
+					res, err = m.nextResolutionTracking(attemptCtx, s, &tried, nil, alternates, search)
 				}
 				if err != nil {
 					if errors.Is(err, core.ErrMoreCandidates) && attemptCtx.Err() == nil && morePasses < maxFailoverMorePasses {
@@ -2097,11 +2137,7 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 			if len(res.Alternates) > 0 {
 				alternates = res.Alternates
 			}
-			if direct {
-				alternates = orderExactSizeFirst(alternates, cur.res.Release)
-			} else if fo.down {
-				alternates = orderLowerBitrateFirst(alternates, cur.res.Release)
-			}
+			alternates = orderAlternates(alternates)
 		}
 		if copySearchCancel != nil {
 			copySearchCancel()
@@ -2174,7 +2210,7 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 				})
 				m.emitEvent("error", s, lastErr)
 			}
-			if fo.down {
+			if fo.down && !fo.repeatedStalls {
 				m.noteFailedDownFailover(s, tried)
 			}
 			return nil, fmt.Errorf("playback: failover: %w", lastErr)
@@ -2288,7 +2324,7 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 		m.dropGeneration(g)
 		m.unpinLive(failedID)
 		tried = append(tried, failedID)
-		if fo.down {
+		if fo.down && !fo.repeatedStalls {
 			m.noteFailedDownFailover(s, tried)
 		} else if fo.encoder {
 			m.noteTriedReleases(s, []string{failedID})

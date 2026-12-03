@@ -739,6 +739,9 @@ type Indexer interface {
 }
 
 type ResolveRequest struct {
+	// RecoveryMaxHeight constrains fresh source discovery after repeated
+	// playback stalls, including when the original quality floor was higher.
+	RecoveryMaxHeight int
 	// ClientDeliveryBudgetKbps is an advisory last-mile budget based on recent device stalls and measurements.
 	ClientDeliveryBudgetKbps int
 	// PreferVideoCodec softly preserves the representation family during background replacement.

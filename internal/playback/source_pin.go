@@ -85,9 +85,10 @@ func (m *Manager) BindSource(id string, binding core.SourceBinding) {
 // replaceableLocked reports whether a failing exact or pinned session may
 // move to another release. A pin holds the client's track and revision
 // promises, so only an unpinned Auto start fails over freely and an
-// unpinned remembered start only when its release is proven unreadable.
+// unpinned remembered start when the caller has evidence that delivery is
+// unusable (permanent unreadability or repeated stalls).
 // Caller holds s.mu.
-func (s *session) replaceableLocked(unreadable bool) bool {
+func (s *session) replaceableLocked(allowRemembered bool) bool {
 	if s.sourcePins > 0 || s.originalRevision != "" {
 		return false
 	}
@@ -98,7 +99,7 @@ func (s *session) replaceableLocked(unreadable bool) bool {
 	case core.SourceBindingAuto:
 		return true
 	case core.SourceBindingRemembered:
-		return unreadable
+		return allowRemembered
 	}
 	return false
 }

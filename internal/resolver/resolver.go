@@ -961,6 +961,13 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 	inLib := s.membershipFor(ctx, req.Title)
 	dec := decideProfile(q, req.Client, req.User, titleTarget(req.Title, inLib))
 	req.Client = dec.caps
+	if h := req.RecoveryMaxHeight; h > 0 {
+		if dec.profile.MaxHeight == 0 || dec.profile.MaxHeight > h {
+			dec.profile.MaxHeight = h
+			dec.profile.CeilingSource = "playback stall recovery"
+		}
+		dec.profile.MinHeight = min(dec.profile.MinHeight, dec.profile.MaxHeight)
+	}
 	profile := dec.profile
 	req = s.withClientDeliveryBudget(req)
 	// Continuation payloads belong to one playback retry chain.

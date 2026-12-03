@@ -738,7 +738,7 @@ type remoteFile struct {
 	ttfbNext     uint64
 	runCount     int          // scheduled runs, including admission waits; guarded by bmu
 	playback     atomic.Int64 // live source handles that have served foreground reads
-	bitrateFloor atomic.Int64 // average media bytes/s, supplied by playback after probing
+	bitrateFloor atomic.Int64 // peak media bytes/s, supplied by playback after probing
 
 	conns       chan struct{} // all requests
 	raSlots     chan struct{} // ordinary read-ahead and prefetch reserve an urgent connection
@@ -2743,11 +2743,22 @@ type httpSource struct {
 // It adds no work until a foreground reader asks for read-ahead.
 func (s *httpSource) SetPlaybackDuration(d time.Duration) {
 	if d > 0 {
-		s.f.bitrateFloor.Store(max(1, int64(float64(s.f.size)/d.Seconds())))
+		s.SetPlaybackRate(int64(float64(s.f.size) / d.Seconds()))
+	}
+}
+
+// Multiple handles can be reading this file. A duration-only hint must not
+// overwrite the peak already observed by another handle.
+func (s *httpSource) SetPlaybackRate(bytesPerSecond int64) {
+	for current := s.f.bitrateFloor.Load(); bytesPerSecond > current; current = s.f.bitrateFloor.Load() {
+		if s.f.bitrateFloor.CompareAndSwap(current, bytesPerSecond) {
+			return
+		}
 	}
 }
 
 var _ core.PlaybackDurationSetter = (*httpSource)(nil)
+var _ core.PlaybackRateSetter = (*httpSource)(nil)
 
 func (s *httpSource) MediaCapWaitKnown() bool { p, _ := s.f.payload(); return !p.IsDirect() }
 
@@ -2824,6 +2835,9 @@ func (s *httpSource) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func (s *httpSource) ReadAtContext(ctx context.Context, p []byte, off int64) (int, error) {
+	if core.IsPlaybackProbe(ctx) {
+		return s.ReadMetadataAtContext(ctx, p, off)
+	}
 	if isAnalysisRead(ctx) {
 		return s.ReadAtAnalysisContext(ctx, p, off)
 	}
@@ -2833,7 +2847,7 @@ func (s *httpSource) ReadAtContext(ctx context.Context, p []byte, off int64) (in
 type concurrentRangeKey struct{}
 
 func (s *httpSource) ReadAtConcurrentContext(ctx context.Context, p []byte, off int64) (int, error) {
-	return s.read(context.WithValue(ctx, concurrentRangeKey{}, true), p, off, fetchUrgent, true)
+	return s.ReadAtContext(context.WithValue(ctx, concurrentRangeKey{}, true), p, off)
 }
 
 // ReadAtPrefetchContext reads at background priority without read-ahead.
@@ -2896,7 +2910,7 @@ func (s *httpSource) read(ctx context.Context, p []byte, off int64, mode fetchMo
 		liveRun = ctx
 	}
 	n := 0
-	if live && callerUrgent(ctx) {
+	if live && callerUrgent(ctx) && !core.IsPlaybackProbe(ctx) && !core.IsSpeculative(ctx) {
 		s.beginConsumption(f.e.now())
 		defer func() {
 			s.recordConsumption(n, off, meterEpoch)
@@ -2935,9 +2949,6 @@ func (s *httpSource) read(ctx context.Context, p []byte, off int64, mode fetchMo
 		var oldRuns *seekRuns
 		seekEnded := false
 		if seek {
-			// Keep the last consumption estimate while restarting its sample
-			// interval: the new position has no useful measurement yet.
-			s.sustain.rateAt, s.sustain.rateBytes, s.sustain.measured = f.e.now(), 0, false
 			oldRuns, _ = s.raCtx.Value(seekRunsKey{}).(*seekRuns)
 			s.sustain.playhead = off
 			s.raCancel()
@@ -3058,8 +3069,11 @@ func (s *httpSource) readAhead(caller context.Context, from int64) {
 	window, parallel := sustainPolicy(rate, float64(f.bitrateFloor.Load()), tput, s.aheadBudget(), fixed, capRuns, measured)
 	lastIdx := min(f.nblocks-1, from+window/f.e.block)
 	run := min(maxRun, freshRunBlocks)
-	if rate > 0 {
+	if measured {
 		run = maxRun
+		if parallel == 1 && capRuns > 1 && s.readAheadDialUrgent(epoch) {
+			parallel = 2
+		}
 	}
 	for idx := from + 1; idx <= lastIdx; {
 		f.bmu.Lock()

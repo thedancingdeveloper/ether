@@ -638,6 +638,8 @@ var readProducers = make(chan struct{}, maxReadProducers)
 // first bytes go out once one block has arrived rather than two or three.
 const firstReadAlign = 512 << 10
 
+type encoderRangeKey struct{}
+
 // copyFrom copies up to length bytes of g's source starting at off into w,
 // reading ahead of the writer in ChunkSize pieces. It returns the bytes
 // written, the read error that stopped it (nil when length was copied) and
@@ -717,6 +719,8 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 			g.prewarmReads.Observe(off)
 		}
 	}
+	encoderRange, _ := ctx.Value(encoderRangeKey{}).(bool)
+	meter := !background && !core.IsPlaybackProbe(ctx)
 	ctx = core.WithReadOrigin(ctx, "playback.loopback", "client Range")
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -769,7 +773,7 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 			var err error
 			readAt := time.Now()
 			var readFinished func()
-			if !background && g.sess.current() == g {
+			if meter && g.sess.current() == g {
 				readFinished = g.reads.begin(m.now())
 			}
 			if background {
@@ -806,10 +810,11 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 			if readFinished != nil {
 				readFinished()
 			}
-			if n > 0 && g.sess.isRegistered() && g.sess.current() == g && !background {
+			if n > 0 && meter && g.sess.isRegistered() && g.sess.current() == g {
 				now := m.now()
-				warmup := g.sess.noteReadPos(pos, n, now, m.opts.SpeedGrace)
-				if !warmup {
+				// An encoder can open several overlapping HTTP ranges in
+				// one playback epoch. Seek evidence comes from the muxer.
+				if encoderRange || !g.sess.noteReadPos(pos, n, now, m.opts.SpeedGrace) {
 					g.sess.noteFetch(n, time.Since(readAt), now)
 				}
 				if rep, ok := g.src.(core.SourceDeliveryReporter); ok {
@@ -916,7 +921,7 @@ func (m *Manager) serveLoopback(w http.ResponseWriter, r *http.Request) {
 		contentType: contentTypeForInfo(g.infoSnapshot(), g.src.Name(), sourceMIME(g.src)),
 	}
 	background := r.URL.Query().Get("background") == "1"
-	readCtx := r.Context()
+	readCtx := context.WithValue(r.Context(), encoderRangeKey{}, true)
 	if r.URL.Query().Get("probe") == "1" {
 		readCtx = core.WithPlaybackProbe(readCtx)
 	}

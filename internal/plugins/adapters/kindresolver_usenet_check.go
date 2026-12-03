@@ -504,6 +504,11 @@ func (s *usenetObservedSource) BufferedAhead() int64 {
 	return 0
 }
 
+func (s *usenetObservedSource) SetPlaybackRate(bytesPerSecond int64) {
+	if ps, ok := s.MediaSource.(core.PlaybackRateSetter); ok {
+		ps.SetPlaybackRate(bytesPerSecond)
+	}
+}
 func (s *usenetObservedSource) SetPlaybackDuration(d time.Duration) {
 	if ps, ok := s.MediaSource.(core.PlaybackDurationSetter); ok {
 		ps.SetPlaybackDuration(d)

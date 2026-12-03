@@ -40,6 +40,7 @@ type generation struct {
 	indexedHeader        []byte
 	observation          core.PlaybackSourceObservation
 	reads                pendingSourceReads
+	stallTimes           [3]time.Time // guarded by sess.mu
 	standby              standbyState
 	recovery             recoveryState
 	damage               damageState
@@ -207,7 +208,11 @@ func (s *session) resetTriedForNewPlayLocked() {
 	if s.preference != "" && slices.Contains(s.tried, s.preference) {
 		s.preferenceFailed = true
 	}
-	s.tried = nil
+	s.tried, s.downTried = nil, nil
+	s.downMisses, s.stallDownAttempts = 0, 0
+	if s.cur != nil {
+		s.cur.stallTimes = [3]time.Time{}
+	}
 	if s.preferenceFailed && s.preference != "" {
 		s.tried = []string{s.preference}
 	}
@@ -317,7 +322,9 @@ type session struct {
 	// downMisses counts speed-driven down-failovers that found no
 	// lower-bitrate release. They count toward MaxDownFailovers so a
 	// source that stays too slow cannot retry forever.
-	downMisses int
+	downMisses        int
+	downTried         []string // misses under a measured throughput budget
+	stallDownAttempts int      // bounded separately so telemetry can recover from speed-only misses
 	// stallContinues counts times a stall-triggered failover continued
 	// this release because every alternate failed fast — the shape of a
 	// stalled CDN edge rather than an unhealthy release (bounded by

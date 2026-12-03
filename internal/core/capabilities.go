@@ -165,6 +165,10 @@ type PlaybackAccessPolicy interface {
 // of the viewer by time (minutes of media) rather than by bytes.
 type PlaybackDurationSetter interface{ SetPlaybackDuration(time.Duration) }
 
+// PlaybackRateSetter accepts the peak source bytes per second estimated from
+// media facts. Sources can use it to size playback read-ahead.
+type PlaybackRateSetter interface{ SetPlaybackRate(bytesPerSecond int64) }
+
 // PlaybackPosition exposes the optional RequestedPosition capability.
 type PlaybackPosition interface{ RequestedPosition() time.Duration }
 
