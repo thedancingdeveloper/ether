@@ -184,6 +184,15 @@ func (s *Service) newRelayProducer(ss *session, info core.MediaInfo, caps core.C
 	// playlist waits for them, even when one long copy GOP already covers
 	// the startup media. A real-time producer keeps the bounds above.
 	tl.startAheadSegs = 3
+	if keyframeRelayOpening(info, dec) {
+		tl.startMinMedia, tl.startMedia = 0, 0
+		tl.startSegs, tl.startAheadSegs = 1, 0
+	}
+	if browserRelayStartup(caps) {
+		tl.requireStartSegments = true
+		tl.startSegs, tl.startAheadSegs = 3, 0
+		tl.startMinMedia, tl.startMedia = 0, 0
+	}
 	p := &relayProducer{s: s, tl: tl, log: log, caps: caps, info: info, dec: dec, cut: cut}
 	p.bind(ss)
 	// The timeline reads only these flags under its lock; input health is
@@ -195,6 +204,15 @@ func (s *Service) newRelayProducer(ss *session, info core.MediaInfo, caps core.C
 	p.ingest.accept = p.accept
 	p.ingest.split = p.split
 	return p
+}
+
+func keyframeRelayOpening(info core.MediaInfo, dec core.Decision) bool {
+	return info.Container == "mpegts" && dec.VideoCopy
+}
+
+func browserRelayStartup(caps core.ClientCaps) bool {
+	return strings.EqualFold(caps.Product, "Plex Web") ||
+		(caps.Protocol == "vela" && strings.EqualFold(caps.Platform, "web"))
 }
 
 // runRelay starts publishing; the lease's release stops the producer.
@@ -271,6 +289,7 @@ func (p *relayProducer) launch(ctx context.Context, info core.MediaInfo, dec cor
 	hls, cancel, err := p.s.startOwnedHLS(ctx, ss, core.HLSRequest{
 		SessionID: id, InputURL: input, LiveInput: true, LiveFromBacklog: backlog,
 		LiveEndOnEOF: hlsInput, Info: info, Decision: dec, SegmentDuration: cut, MultiviewGroup: ss.caps.MultiviewGroup,
+		LiveKeyframeOpening: id == "livetv-"+ss.info.ID && keyframeRelayOpening(info, dec),
 	})
 	return id, hls, cancel, err
 }

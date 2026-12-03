@@ -570,6 +570,7 @@ func (s *Session) startRunWithDemandLocked(ctx context.Context, seg int, bigProb
 		KeepSourceRecord:     s.keepSourceRecord,
 		RTXTimeline:          s.rtxTimeline,
 		AudioGainDB:          s.audioMatch.gain,
+		LiveKeyframeOpening:  s.liveKeyframeOpening && s.runSeq == 1,
 		LiveInput:            s.liveInput,
 		LiveFromBacklog:      s.liveFromBacklog,
 		LoopInput:            s.loopInput,

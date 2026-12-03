@@ -39,15 +39,16 @@ type runSpec struct {
 	NormalizeNegativeDTS bool
 	// KeepSourceRecord drops the in-band parameter set rebuild after the
 	// filter failed to start on this session's source record.
-	KeepSourceRecord  bool
-	TextSubtitlePaths map[int]string
-	SubtitleDir       string // session directory holding normalized external subtitles
-	SoftSubtitlePath  string
-	SoftSubtitleIndex int
-	LoopInput         bool
-	LiveInput         bool
-	LiveFromBacklog   bool // live HLS input: start at its first listed segment
-	CopyTimestamps    bool
+	KeepSourceRecord    bool
+	TextSubtitlePaths   map[int]string
+	SubtitleDir         string // session directory holding normalized external subtitles
+	SoftSubtitlePath    string
+	SoftSubtitleIndex   int
+	LoopInput           bool
+	LiveKeyframeOpening bool
+	LiveInput           bool
+	LiveFromBacklog     bool // live HLS input: start at its first listed segment
+	CopyTimestamps      bool
 	// RTXTimeline preserves the native session's clock and rendition-local
 	// initialization paths when ordinary FFmpeg takes over.
 	RTXTimeline       bool
@@ -1334,10 +1335,16 @@ func hlsMuxArgs(s runSpec) []string {
 		"-max_muxing_queue_size", "4096",
 		"-f", "hls",
 		"-hls_time", secs(segDur),
-		"-hls_list_size", "0",
-		"-hls_playlist_type", "event",
 		"-hls_flags", "temp_file",
 		"-start_number", strconv.Itoa(start),
+	}
+	if s.LiveKeyframeOpening && s.Decision.VideoCopy && start == 0 && segDur >= time.Second {
+		// The private muxer uses an initial time only with a finite list.
+		// Keep enough entries for the collector to see a connect burst.
+		// FFmpeg still cuts exclusively at video keyframes.
+		args = append(args, "-hls_list_size", "12", "-hls_init_time", "0.25")
+	} else {
+		args = append(args, "-hls_list_size", "0", "-hls_playlist_type", "event")
 	}
 	if container == ContainerFMP4 {
 		// frag_discont: every fragment's decode time is the media time

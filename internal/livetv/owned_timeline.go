@@ -46,14 +46,15 @@ type ownedTimeline struct {
 	// gets the in-flight allowance before slate.
 	producing func() bool
 
-	mu          sync.Mutex
-	target      time.Duration // fixed at the first publication
-	windowSpan  time.Duration
-	dvrWindow   time.Duration
-	dvr         *transcode.LiveDVRStore
-	startBehind time.Duration
-	targetFloor time.Duration
-	startSegs   int // segments the first playlist waits for
+	mu                   sync.Mutex
+	target               time.Duration // fixed at the first publication
+	windowSpan           time.Duration
+	dvrWindow            time.Duration
+	dvr                  *transcode.LiveDVRStore
+	startBehind          time.Duration
+	targetFloor          time.Duration
+	startSegs            int  // segments the first playlist waits for
+	requireStartSegments bool // browsers reject a live playlist with fewer segments
 	// startMedia, when set, also starts the first playlist once that much
 	// media is in hand (a real-time producer's long first segment).
 	startMedia time.Duration
@@ -463,7 +464,7 @@ func (t *ownedTimeline) tickLocked(now time.Time) {
 		if enough && ahead && len(t.pending) < t.startAheadSegs {
 			enough = false
 		}
-		if !enough && now.Sub(t.firstAt) < t.startWaitLocked() {
+		if !enough && (t.requireStartSegments || now.Sub(t.firstAt) < t.startWaitLocked()) {
 			return
 		}
 		t.target = projTarget

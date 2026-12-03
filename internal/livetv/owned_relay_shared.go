@@ -16,6 +16,7 @@ type relayOutputKey struct {
 	height, bitrate   int
 	copyOnly, hdr, dv bool
 	cut               time.Duration
+	browserStartup    bool
 	viewer            int64 // personal channels are private to a viewer
 }
 
@@ -36,7 +37,7 @@ func (s *Service) acquireOwnedRelay(ctx context.Context, ss *session, info core.
 	encoded, _ := json.Marshal(decision)
 	ss.mu.Lock()
 	key := relayOutputKey{
-		channel: ss.info.Channel.ID, decision: string(encoded), cut: cut,
+		channel: ss.info.Channel.ID, decision: string(encoded), cut: cut, browserStartup: browserRelayStartup(caps),
 		video: strings.Join(caps.VideoCodecs, ","), audio: strings.Join(caps.AudioCodecs, ","),
 		height: caps.MaxHeight, bitrate: caps.MaxBitrateKbps,
 		copyOnly: caps.NoVideoTranscode, hdr: caps.HDR10, dv: caps.DolbyVision,

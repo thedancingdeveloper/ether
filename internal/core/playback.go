@@ -114,6 +114,8 @@ type HLSRequest struct {
 	// LiveInput permits playlist demuxers for owner-configured live sources.
 	// Ordinary resolved media must leave this false, even if duration is unknown.
 	LiveInput bool
+	// LiveKeyframeOpening opts an owned MPEG-TS relay into short initial copy cuts.
+	LiveKeyframeOpening bool `json:"-"`
 	// ArchiveInput reads a finite provider range from a sequential HTTP
 	// response. ArchiveTrim discards the provider's rounded leading time.
 	ArchiveInput     bool               `json:"-"`
