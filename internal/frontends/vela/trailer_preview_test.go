@@ -1,6 +1,7 @@
 package vela
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -98,10 +99,14 @@ func TestTrailerPreviewIsolation(t *testing.T) {
 	if w := call(inst.trailerPreview, title, "another", request); w.Code != 400 || broker.calls != 0 {
 		t.Fatal("client device mismatch accepted", w.Code)
 	}
-	if w := call(inst.trailerPreview, title, "device", request); w.Code != 200 || broker.calls != 1 {
+	if w := call(inst.trailerPreview, title, "device", request); w.Code != 200 || broker.calls != 1 || bytes.Contains(w.Body.Bytes(), []byte(`"activePicture"`)) {
 		t.Fatal("preview issuance failed", w.Code, w.Body.String())
 	}
+	broker.result.Grant.ActivePicture = &frontend.ActivePicture{Y: 0.125, Width: 1, Height: 0.75}
 	post := call(inst.trailerPreview, title, "device", request)
+	if !bytes.Contains(post.Body.Bytes(), []byte(`"activePicture":{"x":0,"y":0.125,"width":1,"height":0.75}`)) {
+		t.Fatal("preview crop missing or malformed", post.Body.String())
+	}
 	for n := 0; n < 2; n++ {
 		if w := poll("device"); w.Code != 200 || w.Body.String() != post.Body.String() || broker.calls != 2 {
 			t.Fatal("poll changed state or started preparation", w.Code, w.Body.String())

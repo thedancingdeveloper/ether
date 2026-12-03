@@ -308,7 +308,15 @@ func (a *App) cachedTrailerSource(ctx context.Context, clip extras.Extra) (sessi
 	if err != nil {
 		return sessions.PreviewSource{}, err
 	}
-	return sessions.PreviewSource{MIMEType: cached.MIMEType, SourceGeneration: cached.SourceGeneration, Open: func() (*os.File, error) { return a.extras.OpenCachedTrailer(cached) }}, nil
+	src := sessions.PreviewSource{MIMEType: cached.MIMEType, SourceGeneration: cached.SourceGeneration, Open: func() (*os.File, error) { return a.extras.OpenCachedTrailer(cached) }}
+	var ffmpeg, ffprobe string
+	if a.transcoder != nil {
+		ffmpeg, ffprobe = a.transcoder.FFmpegPath(), a.transcoder.FFprobePath()
+	}
+	src.ActivePicture = func() *frontend.ActivePicture {
+		return a.extras.TrailerActivePicture(cached, ffmpeg, ffprobe)
+	}
+	return src, nil
 }
 
 // admissionSessionTitle separates current publication from retained playback.

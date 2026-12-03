@@ -5,9 +5,17 @@ import (
 	"sync"
 )
 
-// Calibration shares CPU and GPU resources across every manager on the node.
-// Encoder reservations take priority over it regardless of format or device.
+// Background analysis shares resources across all managers on the node.
+// Viewer encoder reservations preempt it regardless of format or device.
 var vaapiCalibration calibrationGate
+
+// WaitForIdleAnalysis reserves the node's shared analysis slot. The returned
+// context is canceled when a viewer reserves an encoder. Call finish after
+// all analysis subprocesses have exited. It reports whether work was preempted
+// or canceled (false). A canceled caller gets no reservation.
+func WaitForIdleAnalysis(ctx context.Context) (run context.Context, finish func() bool) {
+	return vaapiCalibration.waitIdle(ctx)
+}
 
 type calibrationGate struct {
 	mu      sync.Mutex

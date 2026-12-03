@@ -261,9 +261,7 @@ func (s *Service) cacheExtra(ctx context.Context, e Extra, resolverTimeout time.
 		for len(files) > 0 && (used > cap || len(files) > 512) {
 			oldest := files[0]
 			files = files[1:]
-			s.cacheMu.Lock()
-			err := os.Remove(filepath.Join(s.cacheDir, oldest.Name()))
-			s.cacheMu.Unlock()
+			err := s.evictTrailer(filepath.Join(s.cacheDir, oldest.Name()))
 			if err != nil {
 				return CachedTrailer{}, err
 			}
@@ -417,9 +415,7 @@ func (s *Service) evictForReserve(files *[]os.FileInfo, used *int64, cap, reserv
 	for len(*files) > 0 && (*used > cap-reserve || len(*files) >= 512 && reserve > 0) {
 		oldest := (*files)[0]
 		*files = (*files)[1:]
-		s.cacheMu.Lock()
-		err := os.Remove(filepath.Join(s.cacheDir, oldest.Name()))
-		s.cacheMu.Unlock()
+		err := s.evictTrailer(filepath.Join(s.cacheDir, oldest.Name()))
 		if err != nil {
 			return err
 		}

@@ -142,6 +142,8 @@ type Service struct {
 	cacheFlightsMu   sync.Mutex
 	cacheFlightsWG   sync.WaitGroup
 	cacheFlights     map[string]*trailerFill
+	trailerPictures  map[string]*trailerPicture
+	pictureJobs      int
 	downloadTrailers bool
 	videos           VideoProvider
 	discover         DiscoverProvider
