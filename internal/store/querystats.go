@@ -69,14 +69,50 @@ func storeLog() *slog.Logger {
 	return slog.Default().With("component", "store")
 }
 
+// debugGate, when set, decides whether per-statement debug timing runs. The
+// default logger can't answer that: its console buffer always enables Debug,
+// so slog.Default().Enabled(Debug) is true at the normal Info level.
+var debugGate atomic.Pointer[func(context.Context) bool]
+
+// SetDebugGate installs the check for whether debug output is wanted by a
+// real sink (the configured console or file level). Pass nil to restore the
+// default-logger check.
+func SetDebugGate(gate func(context.Context) bool) {
+	if gate == nil {
+		debugGate.Store(nil)
+		return
+	}
+	debugGate.Store(&gate)
+}
+
+// DebugTimingEnabled reports whether the store times statements for debug logs.
+func DebugTimingEnabled(ctx context.Context) bool { return storeDebugEnabled(ctx) }
+
 func storeDebugEnabled(ctx context.Context) bool {
+	if g := debugGate.Load(); g != nil {
+		return (*g)(ctx)
+	}
 	return slog.Default().Enabled(ctx, slog.LevelDebug)
+}
+
+// sqlVerbs is the set of statement verbs sql_op may report. Anything else is
+// "OTHER", so a malformed or hostile statement can't put its own text in a log.
+var sqlVerbs = map[string]bool{
+	"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true, "WITH": true,
+	"BEGIN": true, "COMMIT": true, "ROLLBACK": true, "SAVEPOINT": true, "RELEASE": true,
+	"CREATE": true, "ALTER": true, "DROP": true, "TRUNCATE": true, "REINDEX": true,
+	"VACUUM": true, "ANALYZE": true, "EXPLAIN": true, "PRAGMA": true, "COPY": true,
+	"SET": true, "SHOW": true, "REPLACE": true, "VALUES": true,
 }
 
 func sqlFingerprint(query string) (verb, hash string) {
 	fields := strings.Fields(query)
+	verb = "OTHER"
 	if len(fields) > 0 {
-		verb = strings.ToUpper(fields[0])
+		first := strings.ToUpper(strings.TrimLeft(fields[0], "("))
+		if sqlVerbs[first] {
+			verb = first
+		}
 	}
 	normalized := strings.Join(fields, " ")
 	sum := sha256.Sum256([]byte(normalized))

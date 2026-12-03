@@ -390,6 +390,12 @@ func (a *App) fixtureClock() func() time.Time {
 	return parityClock()
 }
 
+// newLogStack builds the app logger: base's sink, the in-memory buffer and the
+// per-play sink, all behind one redaction layer.
+func newLogStack(base *slog.Logger, logs *admin.LogBuffer, playLogs *stats.SessionLogSink) *slog.Logger {
+	return slog.New(logredact.Handler(playLogs.Wrap(admin.TeeHandler(logredact.Unwrap(base.Handler()), logs))))
+}
+
 // New builds every component. Nothing listens until Run.
 func New(ctx context.Context, opts Options) (_ *App, err error) {
 	if opts.DataDir == "" {
@@ -408,8 +414,11 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	}
 	// The in-memory buffer behind Logs and the per-play session sink get the same scrubbing as the file.
 	// Unwrap any outer redaction handler on base so we scrub once before teeing.
-	a.log = slog.New(logredact.Handler(a.playLogs.Wrap(admin.TeeHandler(logredact.Unwrap(base.Handler()), a.logs))))
+	a.log = newLogStack(base, a.logs, a.playLogs)
 	slog.SetDefault(a.log)
+	// The log buffer always enables Debug, so the default logger can't tell
+	// the store whether anyone wants debug output; the configured sink can.
+	store.SetDebugGate(func(ctx context.Context) bool { return base.Handler().Enabled(ctx, slog.LevelDebug) })
 	if opts.front != nil {
 		a.proxyAuth = opts.front.proxyAuth
 	} else {

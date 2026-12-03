@@ -246,11 +246,13 @@ func Handler(next slog.Handler) slog.Handler {
 }
 
 // Unwrap returns the underlying handler if h was wrapped by Handler, or h
-// unchanged otherwise.
+// unchanged otherwise. A handler inside a credential-named group keeps its
+// redaction layer: stripping it would drop the group's masking state, so
+// Unwrap returns it as is.
 func Unwrap(h slog.Handler) slog.Handler {
 	for {
 		u, ok := h.(*handler)
-		if !ok {
+		if !ok || u.secretGroup {
 			return h
 		}
 		h = u.next

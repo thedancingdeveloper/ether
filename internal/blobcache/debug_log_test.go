@@ -15,7 +15,7 @@ func TestBlobcacheDebugLogHashesKeysAndIsRaceFreeWithNamespace(t *testing.T) {
 		buf bytes.Buffer
 	)
 	logger := slog.New(slog.NewTextHandler(&lockedWriter{mu: &mu, buf: &buf}, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	cache, err := Open(t.TempDir(), Options{Logger: logger, Shared: true})
+	cache, err := Open(t.TempDir(), Options{Logger: logger, Unified: true, Shared: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestBlobcacheDebugLogHashesKeysAndIsRaceFreeWithNamespace(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for range 20 {
-			if _, err := ns.Put(context.Background(), secretKey, strings.NewReader("payload")); err != nil {
+			if _, err := ns.Put(context.Background(), secretKey, strings.NewReader("payload"), int64(len("payload"))); err != nil {
 				t.Errorf("Put: %v", err)
 				return
 			}
@@ -44,9 +44,15 @@ func TestBlobcacheDebugLogHashesKeysAndIsRaceFreeWithNamespace(t *testing.T) {
 	}()
 	wg.Wait()
 
+	if !cache.options.Unified {
+		t.Fatal("test must exercise the unified put path")
+	}
 	mu.Lock()
 	out := buf.String()
 	mu.Unlock()
+	if !strings.Contains(out, "unified=true") {
+		t.Fatalf("expected unified put debug output, got %q", out)
+	}
 	if !strings.Contains(out, "key_hash=") {
 		t.Fatalf("expected key_hash in debug output, got %q", out)
 	}

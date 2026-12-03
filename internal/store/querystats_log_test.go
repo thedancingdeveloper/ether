@@ -47,3 +47,35 @@ func TestSlowQueryLoggingGatedAndFingerprinted(t *testing.T) {
 		}
 	})
 }
+
+func TestSQLFingerprintVerbAllowlist(t *testing.T) {
+	cases := map[string]string{
+		"select 1":                      "SELECT",
+		"  (SELECT 1) UNION (SELECT 2)": "SELECT",
+		"WITH x AS (SELECT 1) SELECT 1": "WITH",
+		"alice@example.com":             "OTHER",
+		"secret_token=abc":              "OTHER",
+		"":                              "OTHER",
+	}
+	for q, want := range cases {
+		if got, _ := sqlFingerprint(q); got != want {
+			t.Errorf("sqlFingerprint(%q) verb = %q, want %q", q, got, want)
+		}
+	}
+}
+
+func TestDebugGateOverridesDefaultLogger(t *testing.T) {
+	prev := slog.Default()
+	defer slog.SetDefault(prev)
+	defer SetDebugGate(nil)
+	// Default logger enables Debug (as the console buffer does) ...
+	slog.SetDefault(slog.New(slog.NewTextHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	if !DebugTimingEnabled(context.Background()) {
+		t.Fatal("without a gate the default logger decides")
+	}
+	// ... but the installed gate says no sink wants it.
+	SetDebugGate(func(context.Context) bool { return false })
+	if DebugTimingEnabled(context.Background()) {
+		t.Fatal("gate must override the default logger")
+	}
+}
