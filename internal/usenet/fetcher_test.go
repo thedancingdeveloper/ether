@@ -1354,3 +1354,24 @@ func TestStatManyRetriesDropBeforeFirstReplySequentially(t *testing.T) {
 		t.Fatalf("single drop changed the provider's pipeline limit to %d", got)
 	}
 }
+
+func TestStatManyOmitsUnknownIDsWhenSequentialRetryFails(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	addSeg(t, s, "unchecked@x", []byte("unchecked"))
+	var attempts atomic.Int32
+	s.SetFault(func(cmd, arg string) nntptest.Fault {
+		if cmd == "STAT" && arg == "unchecked@x" {
+			attempts.Add(1)
+			return nntptest.Fault{Drop: true}
+		}
+		return nntptest.Fault{}
+	})
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 1)}, Options{MinIdle: -1, FailThreshold: 1, Retries: -1})
+	got, err := f.StatMany(context.Background(), []string{"<unchecked@x>", "unchecked@x", "also-unchecked@x"})
+	if err == nil || len(got) != 0 {
+		t.Fatalf("failed retry returned definitive results: (%v, %v)", got, err)
+	}
+	if n := attempts.Load(); n != 2 {
+		t.Fatalf("unchecked article queried %d times, want one pipeline attempt and one sequential retry", n)
+	}
+}

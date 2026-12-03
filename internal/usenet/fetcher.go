@@ -883,7 +883,8 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 // StatMany checks a set of articles while pipelining commands over several
 // connections to the first available provider. Missing articles are retried
 // through the normal provider chain, preserving block-account backfill.
-// Results are keyed by the message-ids exactly as given.
+// Results are keyed by the message-ids exactly as given. If an error leaves
+// any articles undecided, those IDs are absent from the result.
 func (f *Fetcher) StatMany(ctx context.Context, messageIDs []string) (map[string]bool, error) {
 	result := make(map[string]bool, len(messageIDs))
 	if len(messageIDs) == 0 {
@@ -901,7 +902,9 @@ func (f *Fetcher) StatMany(ctx context.Context, messageIDs []string) (map[string
 		if nerr != nil {
 			return nil, nerr
 		}
-		result[id] = seen[normalized]
+		if present, checked := seen[normalized]; checked {
+			result[id] = present
+		}
 	}
 	return result, err
 }
