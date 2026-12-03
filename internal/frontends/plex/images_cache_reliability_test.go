@@ -1,10 +1,15 @@
 package plex
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
 )
@@ -111,5 +116,70 @@ func TestWithArtworkStampOnlyForIssuedStamp(t *testing.T) {
 	}
 	if ctx := f.srv.withArtworkStamp(context.Background(), title.Key, "art", issuedStamp); ctx.Value(stampedArtworkKey{}) != nil && issuedStamp != imageStamp(&title) {
 		t.Error("a thumb stamp was accepted for another element")
+	}
+}
+
+// immutableImages is an image store that serves one PNG for every URL and
+// reports every URL as immutable.
+type immutableImages struct{ png []byte }
+
+func (c immutableImages) Get(context.Context, string, time.Time) (*frontend.ArtworkRemoteImage, error) {
+	return &frontend.ArtworkRemoteImage{Data: c.png, ContentType: "image/png"}, nil
+}
+func (immutableImages) RasterFormat(_ context.Context, data []byte, ct, _ string, _ time.Time) ([]byte, string, error) {
+	return data, ct, nil
+}
+func (immutableImages) IsNotFound(error) bool      { return false }
+func (immutableImages) IsImmutableURL(string) bool { return true }
+
+// ownerArtworkMissingFile has an owner-artwork version but no image file.
+type ownerArtworkMissingFile struct {
+	frontend.Artwork
+	version string
+}
+
+func (a ownerArtworkMissingFile) OwnerArtworkVersion(*frontend.Title, string) string {
+	return a.version
+}
+func (ownerArtworkMissingFile) OwnerArtwork(context.Context, frontend.ArtworkRequest, string) ([]byte, string, error) {
+	return nil, "", frontend.ErrNotFound
+}
+
+func stampedThumbCacheControl(t *testing.T, f *fixture) string {
+	t.Helper()
+	title := fightClub
+	issued := f.srv.thumbURL(&title)
+	rec := f.get(t, issued)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d", issued, rec.Code)
+	}
+	return rec.Header().Get("Cache-Control")
+}
+
+func TestStampedArtworkFreshnessAndOwnerFallback(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 12))); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name    string
+		version string // owner-artwork version; "" means the title has none
+		want    string
+	}{
+		{"provider artwork under its own stamp", "", stampedArtworkCacheControl},
+		{"owner version but its file is missing", "owner-v1", "private, no-cache"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			defer f.srv.Close()
+			f.srv.setImages(immutableImages{png: buf.Bytes()})
+			f.srv.mutateHost(func(h *frontend.Host) {
+				h.Artwork = ownerArtworkMissingFile{version: tc.version}
+			})
+			if got := stampedThumbCacheControl(t, f); got != tc.want {
+				t.Fatalf("Cache-Control = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
