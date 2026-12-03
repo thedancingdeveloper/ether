@@ -2,9 +2,9 @@ package plex
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/braedonsaunders/ether/internal/core"
@@ -147,8 +147,19 @@ func TestLANSignInPlaybackAppearsAsViewer(t *testing.T) {
 		t.Fatalf("timeline returned %d: %s", rec.Code, rec.Body)
 	}
 	rec := f.getWarm(t, "/status/sessions", jsonAccept...)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"title": "friend"`) && !strings.Contains(rec.Body.String(), `"title":"friend"`) {
-		t.Fatalf("session list did not show the chosen viewer: %d %s", rec.Code, rec.Body)
+	var sessions struct {
+		MediaContainer struct {
+			Metadata []struct {
+				User struct{ Title string }
+			}
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sessions); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("session list returned %d: %s (%v)", rec.Code, rec.Body, err)
+	}
+	items := sessions.MediaContainer.Metadata
+	if len(items) != 1 || items[0].User.Title != friendUser.Title {
+		t.Fatalf("session list did not show the chosen viewer: %s", rec.Body)
 	}
 	entry, ok := f.srv.transcodes.get("lan-play")
 	if !ok || !entry.localOnly || entry.streamToken != "" || f.srv.readCaps.token("lan-play") != "" {

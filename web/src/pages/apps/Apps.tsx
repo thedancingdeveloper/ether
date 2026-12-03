@@ -1,14 +1,7 @@
 import { JellyfinWebClient } from "./JellyfinWebClient";
 import { VelaDistribution } from "./VelaDistribution";
 import { VelaSkins } from "./VelaSkins";
-import {
-  Button,
-  Input,
-  SettingsSection,
-  SearchSelect,
-  Switch,
-  confirmDialog,
-} from "@braedonsaunders/appkit-ui";
+import { Button, Input, SettingsSection, SearchSelect, Switch } from "@braedonsaunders/appkit-ui";
 import { AlertTriangle, FileUp, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";

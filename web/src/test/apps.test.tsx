@@ -21,6 +21,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     ...actual,
     apiFetch: (...args: unknown[]) => apiFetch(...args),
     apiBlob: (...args: unknown[]) => apiBlob(...args),
+    api: { ...actual.api, viewers: async () => (await apiFetch("/viewers")).viewers },
   };
 });
 vi.mock("../app-context", async (importOriginal) => ({

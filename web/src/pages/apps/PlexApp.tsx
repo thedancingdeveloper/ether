@@ -345,7 +345,7 @@ function PlexLANSignIn({ lock }: { lock?: string }) {
           viewersOnly
           disabled={Boolean(lock) || saving}
           value={draft.viewerId}
-          onChange={(viewerId) => setDraft({ viewerId })}
+          onChange={(viewerId) => setDraft({ ...draft, viewerId })}
         />
       ) : null}
       <SaveBar dirty={dirty} saving={saving} error={error} onSave={save} onDiscard={reset} />
