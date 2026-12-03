@@ -339,6 +339,7 @@ func newFrontendRuntime(a *App, cfg config.Config) (*frontendRuntime, error) {
 		if lazyErr != nil {
 			a.log.Error("lazy streams unavailable", "surface", id, "err", lazyErr)
 		}
+		clientLaunch := a.frontendClientLaunch(id, experience)
 		var imageGrants frontend.ImageGrants
 		var imageRevision func() uint64
 		if !frontendHostPolicy(id).ExternalIdentity {
@@ -346,6 +347,7 @@ func newFrontendRuntime(a *App, cfg config.Config) (*frontendRuntime, error) {
 				LibraryLiveThumbs: surfaceLibraryLive{app: a, surface: string(id)},
 				PluginImages:      pluginImages{app: a},
 			}
+			imageOptions.ClientResume, _ = clientLaunch.(frontend.ClientResumeArtwork)
 			if frontendHostPolicy(id).PublicContentTags {
 				imageOptions.Token = authhdr.MediaBrowserToken
 				imageOptions.PublicContentTags = true
@@ -403,7 +405,7 @@ func newFrontendRuntime(a *App, cfg config.Config) (*frontendRuntime, error) {
 		if id == "jellyfin" || id == "emby" {
 			viewerAdmin = a.viewerAdmin(local, grants)
 		}
-		return frontend.Host{ClientLaunch: a.frontendClientLaunch(id, experience), Support: a.support, ProfileRowPages: a.personalize, IDs: ids.Codecs{Allocator: compact}, DirectProxy: egress.ProxyFunc(egress.CapExtras), MetadataHTTP: metadataHTTP, Experience: experience, ReleaseCalendar: a.viewerReleaseCalendar(experience), EpisodeAlerts: a.frontendEpisodeAlerts, KindStreams: kindStreams, OfflineDownloads: sessions.NewOfflineDownloadSources(r.broker.Playback(), a.kindSourceFunc()), Loudness: a.frontendLoudness(), SkipMarkers: a.frontendSkipMarkers(), LastPlayedSource: surfaceLastPlayedSource{experience: experience, state: a.state}, VersionHandles: versionHandles, SourceOffers: sourceOffers, Editions: surfaceEditions{app: a, surface: string(id)}, TitleRefresh: a.appTitleRefresher(), TitleMatch: a, VirtualPaths: surfaceVirtualPaths{experience: experience, index: &pathIndex{}, stamp: func(v *core.Viewer) string {
+		return frontend.Host{ClientLaunch: clientLaunch, Support: a.support, ProfileRowPages: a.personalize, IDs: ids.Codecs{Allocator: compact}, DirectProxy: egress.ProxyFunc(egress.CapExtras), MetadataHTTP: metadataHTTP, Experience: experience, ReleaseCalendar: a.viewerReleaseCalendar(experience), EpisodeAlerts: a.frontendEpisodeAlerts, KindStreams: kindStreams, OfflineDownloads: sessions.NewOfflineDownloadSources(r.broker.Playback(), a.kindSourceFunc()), Loudness: a.frontendLoudness(), SkipMarkers: a.frontendSkipMarkers(), LastPlayedSource: surfaceLastPlayedSource{experience: experience, state: a.state}, VersionHandles: versionHandles, SourceOffers: sourceOffers, Editions: surfaceEditions{app: a, surface: string(id)}, TitleRefresh: a.appTitleRefresher(), TitleMatch: a, VirtualPaths: surfaceVirtualPaths{experience: experience, index: &pathIndex{}, stamp: func(v *core.Viewer) string {
 			if v == nil || a.catalog == nil || a.cfg == nil {
 				return ""
 			}

@@ -34,6 +34,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/plugins"
 	"github.com/braedonsaunders/ether/internal/plugins/adapters"
 	"github.com/braedonsaunders/ether/internal/plugins/catalogue"
+	"github.com/braedonsaunders/ether/internal/plugins/clientlaunch"
 	"github.com/braedonsaunders/ether/internal/plugins/frontendadapter"
 	"github.com/braedonsaunders/ether/internal/plugins/kit"
 	"github.com/braedonsaunders/ether/internal/plugins/remote"
@@ -55,6 +56,7 @@ type pluginRuntime struct {
 	catalogImports *adapters.CatalogImporter
 	pluginitems    *pluginitems.Service
 	blobcache      *blobcache.Cache
+	launchResume   *clientlaunch.ResumeStore
 	kindCatalog    *adapters.KindCatalog
 	kindResolver   *adapters.KindResolver
 	screens        *screens.Service
@@ -735,6 +737,7 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 		pluginHost:     host,
 		pluginitems:    itemsSvc,
 		blobcache:      blobs,
+		launchResume:   clientlaunch.NewResumeStore(filepath.Join(a.opts.DataDir, "client-resume"), blobs),
 		kindCatalog:    kindCatalog,
 		kindResolver:   kindResolver,
 		screens:        screensSvc,

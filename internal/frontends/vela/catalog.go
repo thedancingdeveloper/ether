@@ -322,6 +322,7 @@ func (i *instance) titlesWithUserData(r *http.Request, v *frontend.Viewer, token
 			}
 		}
 		item := titleWireForRegions(t, regions)
+		i.projectClientResume(r, v, token, t.Key, item)
 		i.projectDisc(item, v.ID, t.Key)
 		if l, ok := loud[t.Key]; ok {
 			if media, ok := item["media"].(object); ok {
@@ -586,6 +587,13 @@ func (i *instance) homeVisit(r *http.Request, v *frontend.Viewer, token string, 
 		}
 	}
 	rows := []frontend.Row{}
+	if placement == frontend.PlacementHome && r.PathValue("id") == clientResumeRow {
+		if row, ok := i.resumeRow(r, v); ok {
+			out, err := i.rowsToWire(r, v, token, []frontend.Row{row}, nil, nil, false, rowItemLimit(r))
+			return out, false, err
+		}
+		return nil, false, frontend.ErrNotFound
+	}
 	type rowLease struct {
 		id      string
 		expires time.Time
@@ -723,6 +731,18 @@ func (i *instance) homeVisit(r *http.Request, v *frontend.Viewer, token string, 
 		rows = slices.DeleteFunc(slices.Clone(rows), func(row frontend.Row) bool {
 			return hideRow(row.Kind, row.Purpose)
 		})
+	}
+	if placement == frontend.PlacementHome && r.PathValue("id") == "" {
+		if row, ok := i.resumeRow(r, v); ok {
+			insert := 0
+			for index := range rows {
+				if rows[index].Purpose == frontend.RowContinue {
+					insert = index + 1
+					break
+				}
+			}
+			rows = slices.Insert(rows, insert, row)
+		}
 	}
 	if r.PathValue("id") == "" && len(rows) > limit(r) {
 		outerMore = true

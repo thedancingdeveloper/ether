@@ -513,7 +513,10 @@ func (n *Namespace) clearEligible() (int64, error) {
 	var freed int64
 	var failures []error
 	n.mu.Lock()
-	for h := range n.blobs {
+	for h, entry := range n.blobs {
+		if entry.Retained {
+			continue
+		}
 		size, err := n.removeFileLocked(h)
 		freed += size
 		if err != nil {
@@ -630,7 +633,7 @@ func (c *Cache) fileCandidates() ([]segcache.FileCandidate, error) {
 		n.mu.Lock()
 		busy := n.busyReadersLocked()
 		for h, e := range n.blobs {
-			if busy[h] || e.Size == 0 {
+			if e.Retained || busy[h] || e.Size == 0 {
 				continue
 			}
 			candidates = append(candidates, segcache.FileCandidate{LastUsed: time.Unix(0, e.LastOpen), Evict: func() (int64, error) {
@@ -761,7 +764,7 @@ func (n *Namespace) AddAliases(ref Ref, keys []string, displayName ...string) er
 	return n.saveIndex()
 }
 
-func (n *Namespace) putUnified(ctx context.Context, key string, r io.Reader, size int64, expected, mime string) (Ref, error) {
+func (n *Namespace) putUnified(ctx context.Context, key string, r io.Reader, size int64, expected, mime string, retained bool) (Ref, error) {
 	var id [16]byte
 	rand.Read(id[:])
 	p, err := n.OpenPartial(ctx, fmt.Sprintf("put-%x", id))
@@ -793,7 +796,7 @@ func (n *Namespace) putUnified(ctx context.Context, key string, r io.Reader, siz
 	if expected != "" && !strings.EqualFold(strings.TrimSpace(expected), stat.SHA256) {
 		return "", errors.New("blobcache: sha256 mismatch")
 	}
-	result, err := p.commit(ctx, key, mime, &stat)
+	result, err := p.commit(ctx, key, mime, &stat, retained)
 	if err == nil && n.cache.debugOn(ctx) {
 		n.cache.logger.Debug("blobcache: put", "namespace_hash", blobKeyHash(n.key), "ref", result.Ref, "size", p.size, "key_hash", blobKeyHash(key), "unified", true)
 	}

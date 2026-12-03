@@ -64,16 +64,18 @@ type Plan struct {
 	Script      string              `json:"script"`
 	Resources   map[string]BlobSpec `json:"resources"`
 	Storage     []StorageSpec       `json:"storage"`
+	Resume      *ResumeSpec         `json:"resume,omitempty"`
 }
 
 type launchResponse struct {
-	Version     int                  `json:"version"`
-	TitleID     string               `json:"titleId"`
-	ExpiresAt   time.Time            `json:"expiresAt"`
-	PlayerURL   string               `json:"playerUrl"`
-	Companion   *companionDescriptor `json:"companion,omitempty"`
-	MenuActions []MenuAction         `json:"menuActions,omitempty"`
-	Payload     json.RawMessage      `json:"payload"`
+	Version         int                  `json:"version"`
+	TitleID         string               `json:"titleId"`
+	ExpiresAt       time.Time            `json:"expiresAt"`
+	PlayerURL       string               `json:"playerUrl"`
+	Companion       *companionDescriptor `json:"companion,omitempty"`
+	MenuActions     []MenuAction         `json:"menuActions,omitempty"`
+	Payload         json.RawMessage      `json:"payload"`
+	SupportsSuspend bool                 `json:"supportsSuspend,omitempty"`
 }
 
 // Access identifies the authorized source of a launch plan.
@@ -85,6 +87,7 @@ type Access struct {
 type Service struct {
 	controllers controllerRelay
 	Root        string
+	Resume      *ResumeStore
 	Check       func(context.Context, int64, string) (Access, error)
 	Open        func(context.Context, Access, Plan, string) (Resource, error)
 	Now         func() time.Time
@@ -172,9 +175,12 @@ func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, ori
 			return nil, errors.New("invalid launch module")
 		}
 	}
+	if plan.Resume != nil && !plan.Resume.valid() {
+		return nil, errors.New("invalid launch resume declaration")
+	}
 	names := make(map[string]bool)
 	for _, spec := range plan.Storage {
-		if !validName(spec.Path) || strings.Contains(spec.Path, "/") || spec.Path == "player" || spec.Path == "companion" ||
+		if !validName(spec.Path) || strings.Contains(spec.Path, "/") || spec.Path == "player" || spec.Path == "companion" || spec.Path == resumePath && plan.Resume != nil ||
 			names[spec.Path] || spec.Slots < 0 || spec.Slots > 10 || spec.MaxBytes < 1 || spec.MaxBytes > 32<<20 {
 			return nil, errors.New("invalid launch storage")
 		}
@@ -236,7 +242,7 @@ func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, ori
 	}
 	reply := launchResponse{
 		Version: 1, TitleID: titleID, ExpiresAt: expires, PlayerURL: ticketURL + "player/",
-		Payload: resolved, MenuActions: plan.MenuActions,
+		Payload: resolved, MenuActions: plan.MenuActions, SupportsSuspend: plan.Resume != nil && s.Resume != nil,
 	}
 	if plan.Companion != nil {
 		reply.Companion = plan.Companion.descriptor(ticketURL)
@@ -323,12 +329,16 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodOptions && r.Header.Get("Origin") == "null" {
 		h.Set("Access-Control-Allow-Headers", "Content-Type, Range, If-Match, If-None-Match, X-Ether-State-Compatibility")
-		h.Set("Access-Control-Allow-Methods", "GET, HEAD, PUT, DELETE, OPTIONS")
+		h.Set("Access-Control-Allow-Methods", "GET, HEAD, PUT, POST, DELETE, OPTIONS")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if resource == "controllers/socket" {
 		s.controllerHost(w, r, token, grant)
+		return
+	}
+	if grant.plan.Resume != nil && (resource == resumePath || strings.HasPrefix(resource, resumePath+"/")) {
+		s.serveResume(w, r, grant, access, resource)
 		return
 	}
 	for _, spec := range grant.plan.Storage {

@@ -29,7 +29,8 @@ var launchErrorCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 type surfaceClientLaunch struct {
 	*clientlaunch.Service
-	app *App
+	app        *App
+	experience frontend.Experience
 }
 
 func (a *App) frontendClientLaunch(protocol frontend.Protocol, exp frontend.Experience) frontend.ClientLaunch {
@@ -37,9 +38,10 @@ func (a *App) frontendClientLaunch(protocol frontend.Protocol, exp frontend.Expe
 		return nil
 	}
 	return &surfaceClientLaunch{
-		app: a,
+		app: a, experience: exp,
 		Service: &clientlaunch.Service{
-			Root: filepath.Join(a.opts.DataDir, "plugin-viewer-data"),
+			Root:   filepath.Join(a.opts.DataDir, "plugin-viewer-data"),
+			Resume: a.pluginsRT.launchResume,
 			Check: func(ctx context.Context, viewerID int64, item string) (clientlaunch.Access, error) {
 				ref, stored, libID, err := a.launchItem(ctx, viewerID, item)
 				if err != nil {
