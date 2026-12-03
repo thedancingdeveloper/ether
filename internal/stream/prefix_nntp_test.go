@@ -59,7 +59,6 @@ func TestPrefixConfirmIgnoresRejectedHedgeCRC(t *testing.T) {
 	fetcher := usenet.New([]config.UsenetProvider{p, s}, usenet.Options{MinIdle: -1, KeepAlive: -1})
 	t.Cleanup(func() { _ = fetcher.Close() })
 	e := newTestEngine(t, fetcher, nil, Options{ReadAheadMin: 1, ReadAheadMax: 1})
-	fetcher.EnableArticleProgress(true)
 	src := openSource(t, e, "hedge-crc", post.NZB).(*source)
 	if _, err := src.ReadMetadataAtContext(context.Background(), make([]byte, 4096), 0); err != nil {
 		t.Fatal(err)

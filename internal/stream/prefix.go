@@ -122,6 +122,7 @@ type prefixFetch struct {
 func (e *Engine) startPrefixFetch(ctx context.Context, rel *release, pf *postedFile, i int, fo fetchOpts) *prefixFetch {
 	f := &prefixFetch{prefix: newArticlePrefix(pf, i), done: make(chan struct{})}
 	fo.prefix = f.prefix
+	fo.progress = f.prefix.progress()
 	go func() {
 		defer close(f.done)
 		f.seg, f.err = e.segmentRaw(ctx, rel, pf, i, core.PriorityLive, fo)
@@ -200,13 +201,9 @@ func (f *prefixFetch) confirmRest(ctx context.Context) ([]byte, error) {
 }
 
 // UpdateArticlePrefix turns serving decoded article prefixes on or off for
-// reads that start from now on. The fetcher looks for progress reports only
-// while it is on.
+// reads that start from now on.
 func (e *Engine) UpdateArticlePrefix(on bool) {
 	e.prefixOn.Store(on)
-	if f, ok := e.fetcher.(interface{ EnableArticleProgress(bool) }); ok {
-		f.EnableArticleProgress(on)
-	}
 }
 
 // ReadAtProvisional implements core.ProvisionalReaderAt. With
@@ -254,6 +251,7 @@ func (s *source) ReadAtProvisional(parent context.Context, p []byte, off int64) 
 	if err != nil && parent.Err() != nil {
 		return 0, nil, err
 	}
+	var failure *prefixFailure
 	if got == 0 {
 		// The early fetch ended (or timed out) without handing anything
 		// out. Its failure is this read's fetch: the usual path below
@@ -264,7 +262,7 @@ func (s *source) ReadAtProvisional(parent context.Context, p []byte, off int64) 
 			err = fetch.err
 		}
 		if err != nil {
-			parent = context.WithValue(parent, prefixFailureKey{}, &prefixFailure{pf: pf, slot: i, err: err})
+			failure = &prefixFailure{pf: pf, slot: i, err: err}
 		}
 	}
 	// Nothing went out early (the checked article was ready first, the
@@ -272,11 +270,9 @@ func (s *source) ReadAtProvisional(parent context.Context, p []byte, off int64) 
 	// serves the read, with its retries and damage handling.
 	// Read-ahead starts past the article this read began in: its fetch
 	// is this read's.
-	n, err = s.readAtWithPriority(parent, p, off, true, headEnd, core.PriorityLive)
+	n, err = s.readAtWithPriority(parent, p, off, true, headEnd, core.PriorityLive, failure)
 	return n, nil, err
 }
-
-type prefixFailureKey struct{}
 
 // prefixFailure hands a failed early fetch of one slot to the ordinary
 // read that follows it, which takes it as its own fetch's result once.
@@ -285,16 +281,6 @@ type prefixFailure struct {
 	slot int
 	err  error
 	used atomic.Bool
-}
-
-// takePrefixFailure returns the failure of an early fetch of slot i that
-// ctx carries, once.
-func (e *Engine) takePrefixFailure(ctx context.Context, pf *postedFile, i int) error {
-	f, ok := ctx.Value(prefixFailureKey{}).(*prefixFailure)
-	if !ok || f.pf != pf || f.slot != i || !f.used.CompareAndSwap(false, true) {
-		return nil
-	}
-	return f.err
 }
 
 func (s *source) damaged() bool {
@@ -312,6 +298,9 @@ func (s *source) prefixSlot(ctx context.Context, p []byte, off int64) (pf *poste
 		s.plan.kind != kindPlain || len(s.plan.vols) != 1 || s.plan.shiftedOffsets ||
 		len(s.plan.spans) > 0 || len(s.plan.sub) > 0 || s.plan.encrypted != nil || s.fo.noRepair ||
 		core.DownloadRange(ctx) || core.IsBackgroundCheck(ctx) || s.damaged() {
+		return nil, 0, 0, 0, 0, false
+	}
+	if _, ok := s.e.fetcher.(core.ProgressiveArticleFetcher); !ok {
 		return nil, 0, 0, 0, 0, false
 	}
 	pcs := s.plan.layout().pieces(off, min(int64(len(p)), s.plan.size-off))

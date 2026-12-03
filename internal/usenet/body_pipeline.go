@@ -23,7 +23,7 @@ type bodyFlight struct {
 	done         chan struct{}
 	waiters      int
 	shared       bool
-	retrySolo    bool  // replay an unreceived tail without another predecessor
+	solo         bool  // a progressive BODY or a replay of an unreceived pipeline tail
 	staleRetried bool  // one free fresh dial after a dropped idle socket
 	started      bool  // BODY window flushed; guarded by bodyMu
 	liveWaiters  int   // urgent callers sharing a transmitted speculative flight
@@ -42,7 +42,7 @@ type bodyFlight struct {
 // wire is what the BODY moved off the socket, or the worst case for the
 // provider's largest article when that is unknown (an abandoned body, or a
 // waiter that left before the reply).
-func (p *pool) body(ctx context.Context, id string, groups []string, prio core.Priority) (part *yenc.Part, wire int64, err error) {
+func (p *pool) body(ctx context.Context, id string, groups []string, prio core.Priority, progress *core.ArticleProgress) (part *yenc.Part, wire int64, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
@@ -77,9 +77,7 @@ func (p *pool) body(ctx context.Context, id string, groups []string, prio core.P
 		}
 		fctx, cancel := context.WithCancel(base)
 		f = &bodyFlight{key: key, ctx: fctx, cancel: cancel, done: make(chan struct{}), waiters: 1}
-		if prio == core.PriorityLive && p.articleProgress != nil && p.articleProgress.Load() {
-			f.progress = core.ArticleProgressFrom(ctx)
-		}
+		f.progress, f.solo = progress, progress != nil
 		p.bodyFlights[key] = f
 		p.bodyQueue[prio] = append(p.bodyQueue[prio], f)
 		if p.bodyWorkers[prio] < p.targetLocked() {
@@ -213,7 +211,7 @@ func (p *pool) bodyWorker(prio core.Priority) {
 		}
 		batch := []*bodyFlight{f}
 		depth := p.o.BodyPipelineDepth
-		if prio == core.PriorityPrefetch || c.recoveryProbe != 0 || f.retrySolo || f.progress != nil {
+		if prio == core.PriorityPrefetch || c.recoveryProbe != 0 || f.solo {
 			depth = 1
 		}
 		// Never add speculative work to an occupied socket while more urgent work
@@ -242,7 +240,7 @@ func (p *pool) bodyWorker(prio core.Priority) {
 		spare := min(p.bodyWorkers[prio]-p.bodyClaimed[prio], p.sem.available(prio, burstUntil(f.ctx)))
 		extra := len(q) - spare
 		for i := 0; i < len(q) && len(batch) < depth && len(batch) <= extra; {
-			if !q[i].retrySolo && q[i].progress == nil && q[i].key.group == f.key.group && q[i].ctx.Err() == nil {
+			if !q[i].solo && q[i].key.group == f.key.group && q[i].ctx.Err() == nil {
 				batch = append(batch, q[i])
 				q = slices.Delete(q, i, i+1)
 			} else {
@@ -309,7 +307,7 @@ func (p *pool) runBodyBatch(c *Conn, batch []*bodyFlight, prio core.Priority) {
 	batchStart := time.Now()
 	opt := &yenc.DecodeOptions{MaxSize: p.o.MaxArticleSize}
 	var report func(yenc.Header, []byte)
-	if progress := batch[0].progress; len(batch) == 1 && progress != nil {
+	if progress := batch[0].progress; progress != nil {
 		report = func(h yenc.Header, decoded []byte) {
 			progress.Prefix(articlePart(&yenc.Part{Header: h}), decoded)
 		}
@@ -335,8 +333,8 @@ func (p *pool) runBodyBatch(c *Conn, batch []*bodyFlight, prio core.Priority) {
 			f.started = false
 			p.bodyMu.Unlock()
 		}
-		if errors.Is(err, errPipelineUnanswered) && !f.retrySolo && f.ctx.Err() == nil {
-			f.retrySolo = true
+		if errors.Is(err, errPipelineUnanswered) && !f.solo && f.ctx.Err() == nil {
+			f.solo = true
 			replay = append(replay, f)
 			lastReplayed = i == len(batch)-1
 			return

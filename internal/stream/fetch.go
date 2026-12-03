@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -78,14 +79,16 @@ type fetchOpts struct {
 	layoutProbe    bool // optional sibling discovery does not establish playback health
 	repairProgress func(*postedFile, int, core.RepairEvent) core.RepairWindow
 	burstUntil     time.Time
-	parallel       int            // independent bulk-reader window concurrency
-	repairValid    func() bool    // readahead cursor still needs this work
-	deferObserve   bool           // readFile observes assembled segments in file order
-	noRepair       bool           // dependency reads must never recursively enter repair
-	cacheID        string         // release ID for the disk cache; "" = don't use it
-	noHot          bool           // don't fill the hot buffer (background prefetch)
-	meter          *deliveryMeter // the source this fetch delivers for; nil = none
-	prefix         *articlePrefix // a live flight this fetch starts publishes its decoded prefix here
+	parallel       int                   // independent bulk-reader window concurrency
+	repairValid    func() bool           // readahead cursor still needs this work
+	deferObserve   bool                  // readFile observes assembled segments in file order
+	noRepair       bool                  // dependency reads must never recursively enter repair
+	cacheID        string                // release ID for the disk cache; "" = don't use it
+	noHot          bool                  // don't fill the hot buffer (background prefetch)
+	meter          *deliveryMeter        // the source this fetch delivers for; nil = none
+	prefix         *articlePrefix        // a live flight this fetch starts publishes its decoded prefix here
+	progress       *core.ArticleProgress // non-nil for the opt-in fetch, including CRC-only retry
+	prefixFailure  *prefixFailure        // the provisional read already tried the first slot
 	// drain keeps a slot charged through persistence if the waiter started
 	// the flight or is its last waiter. Other waiters may still use the data.
 	drain bool
@@ -98,9 +101,6 @@ func (e *Engine) segmentRaw(ctx context.Context, rel *release, pf *postedFile, i
 	if core.IsBackgroundCheck(ctx) {
 		prio = core.PriorityPrefetch
 		fo.burstUntil = time.Time{}
-	}
-	if err := e.takePrefixFailure(ctx, pf, i); err != nil {
-		return nil, err
 	}
 	if prio == core.PriorityLive {
 		if seg, handled, err := e.hedgeSpeculative(ctx, rel, pf, i, fo); handled {
@@ -478,17 +478,12 @@ func (e *Engine) run(ctx context.Context, fl *flight, key flightKey, rel *releas
 		}
 		fl.cancel()
 	}()
-	fetchCtx := ctx
-	if fo.prefix != nil && prio == core.PriorityLive {
-		fetchCtx = core.WithArticleProgress(ctx, fo.prefix.progress())
-	}
-	seg, fromCache, err := e.loadFlight(fetchCtx, fl, pf, i, id, key.seg, prio, fo)
-	published := fo.prefix != nil && fo.prefix.finish()
-	if err == nil && published && !seg.crcChecked {
+	seg, fromCache, err := e.loadFlight(ctx, fl, pf, i, id, key.seg, prio, fo)
+	if fo.prefix != nil && fo.prefix.finish() && err == nil && !seg.crcChecked {
 		// Retry without publishing a prefix. The same provider can return
 		// the same unchecked bytes, so the retry still needs a checked CRC
 		// before it can update the layout or reach the cache or waiters.
-		fo.prefix = nil
+		fo.progress = &core.ArticleProgress{}
 		seg, fromCache, err = e.loadFlight(ctx, fl, pf, i, id, key.seg, prio, fo)
 		if err == nil && !seg.crcChecked {
 			seg = nil
@@ -642,7 +637,9 @@ func (e *Engine) bodyPart(ctx context.Context, pf *postedFile, i int, id string,
 	ctx = core.WithArticlePartValidator(ctx, func(data []byte, part core.ArticlePart) error {
 		return pf.validateArticleIdentity(i, data, part)
 	})
-	if burst, ok := e.fetcher.(core.BurstArticleFetcher); ok && time.Now().Before(fo.burstUntil) {
+	if fo.progress != nil {
+		data, part, err = e.fetcher.(core.ProgressiveArticleFetcher).BodyPartProgress(ctx, id, pf.groups, prio, fo.progress)
+	} else if burst, ok := e.fetcher.(core.BurstArticleFetcher); ok && time.Now().Before(fo.burstUntil) {
 		data, part, err = burst.BodyPartBurst(ctx, id, pf.groups, prio, fo.burstUntil)
 	} else {
 		data, part, err = e.fetcher.BodyPart(ctx, id, pf.groups, prio)
@@ -962,6 +959,21 @@ func (e *Engine) readFile(ctx context.Context, rel *release, pf *postedFile, p [
 		err error
 	}
 	results := make(map[int]chan res, len(slots))
+	if f := fo.prefixFailure; f != nil && f.pf == pf {
+		if index := slices.Index(slots, f.slot); index >= 0 && f.used.CompareAndSwap(false, true) {
+			// Resolve the early fetch's error through ordinary repair once.
+			// Its slot already has a result, so no worker fetches it again.
+			var seg *segData
+			err := f.err
+			if !fo.noRepair && e.repairOptions().Enabled {
+				seg, err = e.repairFailedSegment(ctx, rel, pf, f.slot, prio, fo, err)
+			}
+			results[f.slot] = make(chan res, 1)
+			results[f.slot] <- res{seg, err}
+			slots = slices.Delete(slots, index, index+1)
+		}
+	}
+
 	if len(slots) > 1 {
 		parallel := e.readParallel()
 		if fo.parallel > 0 {

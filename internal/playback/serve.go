@@ -204,6 +204,15 @@ var (
 // moment; other containers require a new playback decision before the client
 // can read a replacement release.
 func (m *Manager) ServeRange(w http.ResponseWriter, r *http.Request, sessionID string) {
+	m.serveRange(w, r, sessionID, true)
+}
+
+// ServeRelayedRange serves bytes through a peer that cannot forward a late abort.
+func (m *Manager) ServeRelayedRange(w http.ResponseWriter, r *http.Request, sessionID string) {
+	m.serveRange(w, r, sessionID, false)
+}
+
+func (m *Manager) serveRange(w http.ResponseWriter, r *http.Request, sessionID string, allowPrefix bool) {
 	s := m.lookup(sessionID)
 	if s == nil {
 		http.Error(w, "unknown playback session", http.StatusNotFound)
@@ -282,15 +291,10 @@ func (m *Manager) ServeRange(w http.ResponseWriter, r *http.Request, sessionID s
 	if policy.FilterContentType != nil {
 		rep.contentType = policy.FilterContentType(rep.contentType)
 	}
-	rangeCtx := r.Context()
-	if !replaced && recovered == "" && !core.RelayedResponse(rangeCtx) && !strings.Contains(r.Header.Get("Range"), ",") {
-		// Only a single-range response from the session's own source may
-		// start with bytes that could still turn out to be another copy's:
-		// not one for a replaced generation or a recovered revision, not
-		// one another node relays (it could not pass an abort on), and not
-		// a multi-range one (two ranges may share an article). Strict
-		// ranges qualify: their checks answer before any body.
-		rangeCtx = m.withArticlePrefix(rangeCtx, rangeGen)
+	var grant *provisionalGrant
+	if allowPrefix && m.articlePrefix.Load() && !replaced && recovered == "" &&
+		r.Header.Get(core.DeliveryHopHeader) == "" && !strings.Contains(r.Header.Get("Range"), ",") {
+		grant = newProvisionalGrant(rangeGen)
 	}
 	rep.body = func(w io.Writer, start, length int64) error {
 		s.activeReads.Add(1)
@@ -339,7 +343,7 @@ func (m *Manager) ServeRange(w http.ResponseWriter, r *http.Request, sessionID s
 		if recovered != "" || original.Revision != "" {
 			pinned = rangeGen
 		}
-		err := m.streamClientRange(rangeCtx, w, s, start, length, pinned, recovered != "")
+		err := m.streamClientRange(r.Context(), w, s, start, length, pinned, recovered != "", grant)
 		if errors.Is(err, core.ErrOriginalLost) && original.Lost != nil {
 			original.Lost()
 		}
@@ -362,7 +366,7 @@ func (m *Manager) ServeRange(w http.ResponseWriter, r *http.Request, sessionID s
 	}
 	if err := serve(w, r, rep); err != nil && r.Context().Err() == nil {
 		m.log.Debug("direct play response ended early", "session", s.id, "err", err)
-		if errors.Is(err, errUnconfirmed) {
+		if grant != nil && errors.Is(err, errUnconfirmed) {
 			// Unchecked bytes went out and did not confirm: the client must
 			// see a broken response, not one that ends as if complete.
 			panic(http.ErrAbortHandler)
@@ -389,10 +393,10 @@ type directReadBudgetKey struct{}
 
 // streamClient writes [vstart, vstart+length) of the session's virtual file.
 func (m *Manager) streamClient(ctx context.Context, w io.Writer, s *session, vstart, length int64) error {
-	return m.streamClientRange(ctx, w, s, vstart, length, nil, false)
+	return m.streamClientRange(ctx, w, s, vstart, length, nil, false, nil)
 }
 
-func (m *Manager) streamClientRange(ctx context.Context, w io.Writer, s *session, vstart, length int64, pinned *generation, freshCoordinates bool) error {
+func (m *Manager) streamClientRange(ctx context.Context, w io.Writer, s *session, vstart, length int64, pinned *generation, freshCoordinates bool, grant *provisionalGrant) error {
 	if ctx.Value(directReadBudgetKey{}) == nil {
 		ctx = context.WithValue(ctx, directReadBudgetKey{}, 25*time.Second)
 	}
@@ -433,7 +437,7 @@ func (m *Manager) streamClientRange(ctx context.Context, w io.Writer, s *session
 		}
 	}
 	for vpos < vend {
-		n, rerr, werr := m.copyFrom(ctx, w, g, srcpos, vend-vpos, count, false)
+		n, rerr, werr := m.copyRange(ctx, w, g, srcpos, vend-vpos, count, false, grant)
 		vpos += n
 		srcpos += n
 		if werr != nil {
@@ -444,7 +448,7 @@ func (m *Manager) streamClientRange(ctx context.Context, w io.Writer, s *session
 		}
 		var at time.Duration
 		switch {
-		case errors.Is(rerr, errUnconfirmed):
+		case grant != nil && errors.Is(rerr, errUnconfirmed):
 			return rerr
 		case errors.Is(rerr, errRetired):
 			// Another reader failed over while we were between chunks.
@@ -658,37 +662,19 @@ const firstReadAlign = 512 << 10
 
 type encoderRangeKey struct{}
 
-type provisionalKey struct{}
-
-// errUnconfirmed ends a response whose early bytes did not confirm: they
-// have left, so no other read or source may continue after them.
+// errUnconfirmed prevents continuing a response whose unchecked bytes failed confirmation.
 var errUnconfirmed = errors.New("playback: bytes already sent were not confirmed")
 
-// provisionalGrant is one response's early read, for the generation the
-// response was decided on.
+// provisionalGrant permits one first read from the generation chosen for the response.
 type provisionalGrant struct {
 	atomic.Bool
 	gen *generation
 }
 
-// withProvisionalFirstRead lets one read of a direct-play response return
-// bytes the source has not checked yet (core.ProvisionalReaderAt): the
-// first read of the first range that asks, if it reads g. copyFrom holds
-// everything after them, and the end of the range, until the source
-// confirms them.
-func withProvisionalFirstRead(ctx context.Context, g *generation) context.Context {
+func newProvisionalGrant(g *generation) *provisionalGrant {
 	grant := &provisionalGrant{gen: g}
 	grant.Store(true)
-	return context.WithValue(ctx, provisionalKey{}, grant)
-}
-
-// withArticlePrefix grants a response its early read from g when the owner
-// turned on usenet.serveArticlePrefix; otherwise ctx is returned as it is.
-func (m *Manager) withArticlePrefix(ctx context.Context, g *generation) context.Context {
-	if !m.articlePrefix.Load() {
-		return ctx
-	}
-	return withProvisionalFirstRead(ctx, g)
+	return grant
 }
 
 // copyFrom copies up to length bytes of g's source starting at off into w,
@@ -697,6 +683,10 @@ func (m *Manager) withArticlePrefix(ctx context.Context, g *generation) context.
 // any write error. A read error is reported only after every byte before
 // the failure has been written.
 func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off, length int64, onWrite func(int), background bool) (written int64, rerr, werr error) {
+	return m.copyRange(ctx, w, g, off, length, onWrite, background, nil)
+}
+
+func (m *Manager) copyRange(ctx context.Context, w io.Writer, g *generation, off, length int64, onWrite func(int), background bool, grant *provisionalGrant) (written int64, rerr, werr error) {
 	if length <= 0 {
 		return 0, nil, nil
 	}
@@ -793,7 +783,6 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 		depth = min(max(depth, 1), 2)
 	}
 	ch := make(chan chunk, depth)
-	grant, _ := ctx.Value(provisionalKey{}).(*provisionalGrant)
 	go func() {
 		defer func() {
 			g.release()
@@ -802,59 +791,23 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 			}
 		}()
 		defer close(ch)
-		// confirm is pending for unchecked bytes already sent: nothing more
-		// goes out until it succeeds, and a failure ends the response. The
-		// rest of their article then comes from the copy they matched.
-		var confirm func(context.Context) ([]byte, error)
-		var rest []byte
-		defer func() {
-			if confirm != nil {
-				gone, cancel := context.WithCancel(ctx)
-				cancel()
-				_, _ = confirm(gone)
-			}
-		}()
-		readFailure := func(err error) error {
-			if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errDirectReadDeadline) && !recoverableSourceFailure(err) {
-				// An active reader cannot produce a usable source after an
-				// unclassified ReadAt failure either. Preserve the cause but
-				// treat it as a transient source failure, never a permanent
-				// release rejection or a reason to use estimated probe facts.
-				err = fmt.Errorf("%w: %w", core.ErrSourceUnavailable, err)
-			}
-			return err
-		}
-		// sent says whether the early bytes have gone to the writer: only
-		// then does a failed confirmation end the response; before, it is
-		// an ordinary failed read, classified as one.
-		confirmed := func(sent bool) bool {
-			if confirm == nil {
-				return true
-			}
-			more, err := confirm(ctx)
-			confirm = nil
-			if err == nil {
-				rest = more
-				return true
-			}
-			if !sent {
-				err = readFailure(err)
-			} else if ctx.Err() == nil {
-				err = fmt.Errorf("%w: %w", errUnconfirmed, err)
-			}
-			bp := pool.Get().(*[]byte)
-			select {
-			case ch <- chunk{bp, 0, err}:
-			case <-ctx.Done():
-				pool.Put(bp)
-			}
-			return false
-		}
 		pos, rem := off, length
 		first := !background
-		early := false
+		if grant != nil && first && grant.gen == g && grant.CompareAndSwap(true, false) {
+			if _, concurrent := g.src.(core.ConcurrentRangeReaderAt); !concurrent {
+				if src, ok := g.src.(core.ProvisionalReaderAt); ok {
+					n, proceed := m.copyArticlePrefix(ctx, g, src, ch, pool, pos, rem, meter, encoderRange)
+					if !proceed {
+						return
+					}
+					pos += n
+					rem -= n
+					first = false
+				}
+			}
+		}
 		for rem > 0 {
-			if ctx.Err() != nil || !confirmed(true) {
+			if ctx.Err() != nil {
 				return
 			}
 			bp := pool.Get().(*[]byte)
@@ -865,9 +818,6 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 				// and write that at once instead of waiting for a whole
 				// chunk. Later reads start aligned and use full chunks.
 				first = false
-				// Only from the generation the response was decided on:
-				// a compatible replacement gets ordinary reads.
-				early = grant != nil && grant.gen == g && grant.CompareAndSwap(true, false)
 				want = min(want, firstReadAlign-pos%firstReadAlign)
 			}
 			if rem < want {
@@ -880,18 +830,7 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 			if meter && g.sess.current() == g {
 				readFinished = g.reads.begin(m.now())
 			}
-			var provisional core.ProvisionalReaderAt
-			if early {
-				early = false
-				provisional, _ = g.src.(core.ProvisionalReaderAt)
-			}
-			if len(rest) > 0 {
-				// At most one article per response, released once used.
-				n = copy((*bp)[:want], rest)
-				if rest = rest[n:]; len(rest) == 0 {
-					rest = nil
-				}
-			} else if background {
+			if background {
 				if cr, ok := g.src.(core.AnalysisReaderAt); ok && analysis {
 					n, err = cr.ReadAtAnalysisContext(ctx, (*bp)[:want], pos)
 				} else if cr, ok := g.src.(core.PrefetchReaderAt); ok {
@@ -906,8 +845,6 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 				// direct-play Cues and mid-file seeks. The backend bounds stalls.
 				// Do not retire its remaining blocks with a per-chunk context.
 				n, err = cr.ReadAtConcurrentContext(ctx, (*bp)[:want], pos)
-			} else if provisional != nil {
-				n, confirm, err = provisional.ReadAtProvisional(ctx, (*bp)[:want], pos)
 			} else if cr, ok := g.src.(core.ContextReaderAt); ok {
 				readCtx := ctx
 				cancelRead := func() {}
@@ -947,12 +884,12 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 			if err == nil && n == 0 {
 				err = io.ErrNoProgress
 			}
-			err = readFailure(err)
-			if confirm != nil && err == nil && int64(n) >= rem && !confirmed(false) {
-				// These bytes would complete the range: unchecked, they
-				// must not be the end of it.
-				pool.Put(bp)
-				return
+			if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errDirectReadDeadline) && !recoverableSourceFailure(err) {
+				// An active reader cannot produce a usable source after an
+				// unclassified ReadAt failure either. Preserve the cause but
+				// treat it as a transient source failure, never a permanent
+				// release rejection or a reason to use estimated probe facts.
+				err = fmt.Errorf("%w: %w", core.ErrSourceUnavailable, err)
 			}
 			select {
 			case ch <- chunk{bp, n, err}:
@@ -966,7 +903,6 @@ func (m *Manager) copyFrom(ctx context.Context, w io.Writer, g *generation, off,
 			pos += int64(n)
 			rem -= int64(n)
 		}
-		confirmed(true)
 	}()
 	flushFirst := !background
 	for c := range ch {

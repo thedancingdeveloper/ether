@@ -249,16 +249,16 @@ func (s *source) ReadMetadataAtContext(ctx context.Context, p []byte, off int64)
 }
 
 func (s *source) readAt(parent context.Context, p []byte, off int64, ahead bool) (int, error) {
-	return s.readAtWithPriority(parent, p, off, ahead, 0, core.PriorityLive)
+	return s.readAtWithPriority(parent, p, off, ahead, 0, core.PriorityLive, nil)
 }
 
 func (s *source) readAtPriority(parent context.Context, p []byte, off int64, prio core.Priority) (int, error) {
-	return s.readAtWithPriority(parent, p, off, false, 0, prio)
+	return s.readAtWithPriority(parent, p, off, false, 0, prio, nil)
 }
 
 // With ahead, read-ahead follows the read, starting no earlier than
 // aheadPast (0: right after it).
-func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64, ahead bool, aheadPast int64, prio core.Priority) (int, error) {
+func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64, ahead bool, aheadPast int64, prio core.Priority, failure *prefixFailure) (int, error) {
 	if s.fo.noRepair {
 		parent = context.WithValue(parent, healthWorkKey{}, true)
 	}
@@ -289,7 +289,9 @@ func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64,
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
 	defer cancel()
-	n, err := s.read(ctx, want, off, prio)
+	fo := s.fo
+	fo.prefixFailure = failure
+	n, err := s.read(ctx, want, off, prio, fo)
 	if err != nil {
 		if errors.Is(err, context.Canceled) && s.ctx.Err() != nil {
 			err = ErrClosed
@@ -332,17 +334,17 @@ func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64,
 }
 
 // read fills p (within the video) at off.
-func (s *source) read(ctx context.Context, p []byte, off int64, prio core.Priority) (int, error) {
+func (s *source) read(ctx context.Context, p []byte, off int64, prio core.Priority, fo fetchOpts) (int, error) {
 	read := s.readWithDamageRecovery
 	if core.DownloadRange(ctx) {
 		// Shared sources can have playback damage concealment installed.
 		// A download must deliver the original bytes, including after a seek.
-		read = s.readRaw
+		read = s.readRawWithOpts
 	}
-	n, err := read(ctx, p, off, prio)
+	n, err := read(ctx, p, off, prio, fo)
 	if len(s.plan.spans) > 0 && n > 0 {
 		// A multi-clip Blu-ray feature gets one continuous timeline.
-		raw := func(dst []byte, from int64) (int, error) { return read(ctx, dst, from, prio) }
+		raw := func(dst []byte, from int64) (int, error) { return read(ctx, dst, from, prio, fo) }
 		if rerr := remux(s.plan.spans, p[:n], off, raw); rerr != nil {
 			return 0, rerr // p holds timestamps only partly rewritten
 		}

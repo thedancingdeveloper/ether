@@ -84,19 +84,19 @@ type copyResult struct {
 	rerr, werr error
 }
 
-func startProvisionalCopy(t *testing.T, src *provisionalSource, ctx context.Context, length int64, background bool) (*harness, *generation, *recordWriter, chan copyResult) {
+func startProvisionalCopy(t *testing.T, src *provisionalSource, ctx context.Context, length int64, background bool, grant *provisionalGrant) (*harness, *generation, *recordWriter, chan copyResult) {
 	t.Helper()
 	h := newHarness(t, []*fakeRelease{mkv("A", 1<<20, time.Minute)}, []string{"A"})
 	h.m.deps.Engine = &provisionalEngine{Engine: h.engine, source: src}
 	ps := h.prepare(owner, movieKey, "provisional")
 	g := h.m.lookup(ps.ID).current()
-	if grant, ok := ctx.Value(provisionalKey{}).(*provisionalGrant); ok && grant.gen == nil {
+	if grant != nil && grant.gen == nil {
 		grant.gen = g // granted for the generation the copy reads
 	}
 	w := &recordWriter{}
 	done := make(chan copyResult, 1)
 	go func() {
-		n, rerr, werr := h.m.copyFrom(ctx, w, g, 1000, length, func(int) {}, background)
+		n, rerr, werr := h.m.copyRange(ctx, w, g, 1000, length, func(int) {}, background, grant)
 		done <- copyResult{n, rerr, werr}
 	}()
 	return h, g, w, done
@@ -130,7 +130,7 @@ func wantSource(t *testing.T, g *generation, off int64, got []byte) {
 func TestCopyFromHoldsLaterBytesUntilProvisionalConfirm(t *testing.T) {
 	for _, length := range []int64{64 << 10, 100, 60} {
 		src := &provisionalSource{early: 100, release: make(chan struct{})}
-		_, g, w, done := startProvisionalCopy(t, src, withProvisionalFirstRead(context.Background(), nil), length, false)
+		_, g, w, done := startProvisionalCopy(t, src, context.Background(), length, false, newProvisionalGrant(nil))
 		early := 100
 		if length <= 100 {
 			early = 0
@@ -160,7 +160,7 @@ func TestCopyFromHoldsLaterBytesUntilProvisionalConfirm(t *testing.T) {
 func TestCopyFromAbortsWhenProvisionalConfirmFails(t *testing.T) {
 	src := &provisionalSource{early: 100, release: make(chan struct{}), fail: core.ErrArticleCorrupt}
 	close(src.release)
-	_, _, w, done := startProvisionalCopy(t, src, withProvisionalFirstRead(context.Background(), nil), 64<<10, false)
+	_, _, w, done := startProvisionalCopy(t, src, context.Background(), 64<<10, false, newProvisionalGrant(nil))
 	r := <-done
 	if !errors.Is(r.rerr, core.ErrArticleCorrupt) || r.n != 100 || len(w.bytes()) != 100 {
 		t.Fatalf("%+v, %d bytes written", r, len(w.bytes()))
@@ -181,7 +181,7 @@ func TestDirectRangeEndsOnFailedConfirmation(t *testing.T) {
 	s := h.m.lookup(ps.ID)
 	g := s.current()
 	w := &recordWriter{}
-	err := h.m.streamClientRange(withProvisionalFirstRead(context.Background(), s.current()), w, s, 1000, 64<<10, nil, false)
+	err := h.m.streamClientRange(context.Background(), w, s, 1000, 64<<10, nil, false, newProvisionalGrant(s.current()))
 	if !errors.Is(err, errUnconfirmed) || len(w.bytes()) != 100 || s.current() != g || src.calls.Load() != 1 {
 		t.Fatalf("err %v, %d bytes written, switched %v, %d early reads", err, len(w.bytes()), s.current() != g, src.calls.Load())
 	}
@@ -192,12 +192,13 @@ func TestDirectRangeEndsOnFailedConfirmation(t *testing.T) {
 func TestCopyFromProvisionalOncePerResponse(t *testing.T) {
 	src := &provisionalSource{early: 100, release: make(chan struct{})}
 	close(src.release)
-	ctx := withProvisionalFirstRead(context.Background(), nil)
-	h, g, _, done := startProvisionalCopy(t, src, ctx, 4096, false)
+	ctx := context.Background()
+	grant := newProvisionalGrant(nil)
+	h, g, _, done := startProvisionalCopy(t, src, ctx, 4096, false, grant)
 	if r := <-done; r.rerr != nil || r.werr != nil {
 		t.Fatalf("%+v", r)
 	}
-	if n, rerr, werr := h.m.copyFrom(ctx, &recordWriter{}, g, 8192, 4096, func(int) {}, false); n != 4096 || rerr != nil || werr != nil {
+	if n, rerr, werr := h.m.copyRange(ctx, &recordWriter{}, g, 8192, 4096, func(int) {}, false, grant); n != 4096 || rerr != nil || werr != nil {
 		t.Fatalf("second range %d %v %v", n, rerr, werr)
 	}
 	if c := src.calls.Load(); c != 1 {

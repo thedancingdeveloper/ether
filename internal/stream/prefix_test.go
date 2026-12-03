@@ -39,7 +39,11 @@ func newPrefixFetcher(gated string) *prefixFetcher {
 }
 
 func (f *prefixFetcher) BodyPart(ctx context.Context, id string, groups []string, prio core.Priority) ([]byte, core.ArticlePart, error) {
-	if f.onProgress != nil && core.ArticleProgressFrom(ctx) != nil {
+	return f.BodyPartProgress(ctx, id, groups, prio, nil)
+}
+
+func (f *prefixFetcher) BodyPartProgress(ctx context.Context, id string, groups []string, prio core.Priority, progress *core.ArticleProgress) ([]byte, core.ArticlePart, error) {
+	if f.onProgress != nil && progress != nil && progress.Prefix != nil {
 		f.mu.Lock()
 		f.onProgress(prio)
 		f.mu.Unlock()
@@ -55,7 +59,7 @@ func (f *prefixFetcher) BodyPart(ctx context.Context, id string, groups []string
 	if f.early {
 		return nil, core.ArticlePart{}, f.fail
 	}
-	if progress := core.ArticleProgressFrom(ctx); progress != nil {
+	if progress != nil && progress.Prefix != nil {
 		buf := make([]byte, len(a.data))
 		half := copy(buf, a.data[:len(a.data)/2])
 		part := a.part

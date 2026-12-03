@@ -38,7 +38,7 @@ func serveProvisionalSetup(t *testing.T, src *provisionalSource, rangeHeader str
 
 // serveProvisionalRequest is serveProvisional with an If-Range header and a
 // setup that may change the session and returns a request context change.
-func serveProvisionalRequest(t *testing.T, src *provisionalSource, rangeHeader, ifRange string, setup func(*session) func(context.Context) context.Context) (rec *httptest.ResponseRecorder, aborted any) {
+func serveProvisionalRequest(t *testing.T, src *provisionalSource, rangeHeader, ifRange string, setup func(*session) func(context.Context) context.Context, controls ...func(*Manager, *http.Request, http.ResponseWriter, string)) (rec *httptest.ResponseRecorder, aborted any) {
 	t.Helper()
 	h := newHarness(t, []*fakeRelease{mkv("A", 1<<20, time.Minute)}, []string{"A"})
 	cfg := h.m.config()
@@ -58,7 +58,11 @@ func serveProvisionalRequest(t *testing.T, src *provisionalSource, rangeHeader, 
 	rec = httptest.NewRecorder()
 	func() {
 		defer func() { aborted = recover() }()
-		h.m.ServeRange(rec, r, ps.ID)
+		if len(controls) != 0 {
+			controls[0](h.m, r, rec, ps.ID)
+		} else {
+			h.m.ServeRange(rec, r, ps.ID)
+		}
 	}()
 	return rec, aborted
 }
@@ -192,7 +196,7 @@ func TestCopyFromServesHeadArticleFromConfirmedCopy(t *testing.T) {
 	ps := h.prepare(owner, movieKey, "provisional")
 	g := h.m.lookup(ps.ID).current()
 	w := &recordWriter{}
-	n, rerr, werr := h.m.copyFrom(withProvisionalFirstRead(context.Background(), g), w, g, off, length, func(int) {}, false)
+	n, rerr, werr := h.m.copyRange(context.Background(), w, g, off, length, func(int) {}, false, newProvisionalGrant(g))
 	if n != length || rerr != nil || werr != nil {
 		t.Fatalf("copy %d %v %v", n, rerr, werr)
 	}
@@ -228,15 +232,39 @@ func TestServeRangeMultiRangeGetsNoEarlyRead(t *testing.T) {
 
 // A response another node relays to its client never gets the early read:
 // the relay could not pass an abort on.
-func TestServeRangeRelayedResponseGetsNoEarlyRead(t *testing.T) {
-	src := &provisionalSource{early: 100, release: make(chan struct{})}
-	close(src.release)
-	rec, aborted := serveProvisionalCtx(t, src, "bytes=1000-9999", core.WithRelayedResponse)
-	if aborted != nil || rec.Code != http.StatusPartialContent || rec.Body.Len() != 9000 {
-		t.Fatalf("%d, %d bytes, panic %v", rec.Code, rec.Body.Len(), aborted)
-	}
-	if n := src.calls.Load(); n != 0 {
-		t.Fatalf("%d early reads for a relayed response", n)
+func TestServeRangeUsesCheckedBytesForRelaysAndWhenDisabled(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		serve func(*Manager, *http.Request, http.ResponseWriter, string)
+	}{
+		{"forwarded delivery", func(m *Manager, req *http.Request, w http.ResponseWriter, id string) {
+			req.Header.Set(core.DeliveryHopHeader, "1")
+			m.ServeRange(w, req, id)
+		}},
+		{"prepared bytes", func(m *Manager, req *http.Request, w http.ResponseWriter, id string) {
+			m.ServeRelayedRange(w, req, id)
+		}},
+		{"setting off", func(m *Manager, req *http.Request, w http.ResponseWriter, id string) {
+			cfg := m.config()
+			cfg.Usenet.ServeArticlePrefix = false
+			m.SetConfig(cfg)
+			m.ServeRange(w, req, id)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &provisionalSource{early: 100, release: make(chan struct{}), fail: core.ErrArticleCorrupt}
+			close(src.release)
+			rec, aborted := serveProvisionalRequest(t, src, "bytes=1000-9999", "", func(*session) func(context.Context) context.Context {
+				return nil
+			}, tc.serve)
+			if aborted != nil || rec.Code != http.StatusPartialContent || rec.Body.Len() != 9000 || src.calls.Load() != 0 {
+				t.Fatalf("%d, %d bytes, panic %v, %d provisional reads", rec.Code, rec.Body.Len(), aborted, src.calls.Load())
+			}
+			want := make([]byte, 9000)
+			if _, err := src.MediaSource.ReadAt(want, 1000); err != nil || !bytes.Equal(rec.Body.Bytes(), want) {
+				t.Fatalf("range differs from checked source bytes: %v", err)
+			}
+		})
 	}
 }
 
@@ -260,7 +288,7 @@ func shortRangeFailsOver(t *testing.T, fail error) {
 	s := h.m.lookup(ps.ID)
 	g := s.current()
 	w := &recordWriter{}
-	err := h.m.streamClientRange(withProvisionalFirstRead(context.Background(), s.current()), w, s, 1000, 50, nil, false)
+	err := h.m.streamClientRange(context.Background(), w, s, 1000, 50, nil, false, newProvisionalGrant(s.current()))
 	// The failover is the ordinary one: this harness's other release
 	// needs a new playback decision, so the range then ends for it.
 	if errors.Is(err, errUnconfirmed) || len(w.bytes()) != 0 || s.current() == g || src.calls.Load() != 1 {
@@ -280,7 +308,7 @@ func TestCopyFromGrantStaysWithItsGeneration(t *testing.T) {
 	g := h.m.lookup(ps.ID).current()
 	decided := &generation{res: g.res} // the generation before a swap
 	w := &recordWriter{}
-	n, rerr, werr := h.m.copyFrom(withProvisionalFirstRead(context.Background(), decided), w, g, 1000, 64<<10, func(int) {}, false)
+	n, rerr, werr := h.m.copyRange(context.Background(), w, g, 1000, 64<<10, func(int) {}, false, newProvisionalGrant(decided))
 	if n != 64<<10 || rerr != nil || werr != nil {
 		t.Fatalf("copy %d %v %v", n, rerr, werr)
 	}

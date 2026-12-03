@@ -3,24 +3,31 @@ package clusterplayback
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
-
-	"github.com/braedonsaunders/ether/internal/core"
 )
 
-// Every response this node serves to another node (prepared bytes,
-// delivery and Plex delivery hops) reaches its client through that node,
-// so playback sees it marked as relayed and sends only checked bytes.
-func TestPeerRequestsAreRelayedResponses(t *testing.T) {
+func TestPeerMuxKeepsOriginalRequest(t *testing.T) {
 	r := &Runtime{mux: http.NewServeMux()}
-	seen := map[string]bool{}
-	for _, path := range []string{PreparedBytesPath, DeliveryPath, PlexDeliveryPath} {
-		r.mux.HandleFunc(path, func(w http.ResponseWriter, q *http.Request) {
-			seen[path] = core.RelayedResponse(q.Context())
-		})
-		r.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", path, nil))
-		if !seen[path] {
-			t.Errorf("%s: the request reached its handler without the relayed mark", path)
+	q := httptest.NewRequest("GET", DeliveryPath, nil)
+	r.mux.HandleFunc(DeliveryPath, func(_ http.ResponseWriter, got *http.Request) {
+		if got != q {
+			t.Fatal("peer mux wrapped its request")
 		}
+	})
+	r.Handler().ServeHTTP(httptest.NewRecorder(), q)
+}
+
+func TestRestoredDeliveryRetainsHopHeader(t *testing.T) {
+	q := httptest.NewRequest("GET", DeliveryPath, nil)
+	q.Header.Set(deliveryOrigin, `{"RemoteAddr":"192.0.2.1:1234","Host":"ether.test","Scheme":"http"}`)
+	q.Header.Set(deliveryHop, "1")
+	u := &url.URL{Path: "/media"}
+	restored, err := restoreOrigin(q, u, u.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Header.Get(deliveryHop) != "1" {
+		t.Fatal("restored delivery lost the marker that suppresses provisional reads")
 	}
 }

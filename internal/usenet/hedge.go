@@ -210,10 +210,10 @@ type hedgeResult struct {
 // bodyLive is BodyPart's live path: the ordinary provider chain, raced by at
 // most one hedge once the fetch looks stalled. Healthy fetches pay one timer
 // and goroutine; nothing waits on the hedge machinery.
-func (f *Fetcher) bodyLive(ctx context.Context, id string, groups []string) (*yenc.Part, error) {
+func (f *Fetcher) bodyLive(ctx context.Context, id string, groups []string, progress *core.ArticleProgress) (*yenc.Part, error) {
 	h := f.live
 	if h.policy.off {
-		return f.bodyChain(ctx, id, groups, core.PriorityLive, nil)
+		return f.bodyChain(ctx, id, groups, core.PriorityLive, nil, progress)
 	}
 	lf := h.begin(core.StreamKey(ctx))
 	ok := false
@@ -225,7 +225,7 @@ func (f *Fetcher) bodyLive(ctx context.Context, id string, groups []string) (*ye
 	defer pcancel()
 	primary := make(chan hedgeResult, 1)
 	go func() {
-		part, err := f.bodyChain(pctx, id, groups, core.PriorityLive, &serving)
+		part, err := f.bodyChain(pctx, id, groups, core.PriorityLive, &serving, progress)
 		if err == nil && !race.claim() {
 			race.wasted(int64(len(part.Data)))
 			return

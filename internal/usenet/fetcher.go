@@ -195,10 +195,6 @@ type Fetcher struct {
 
 	bodyLogSeq atomic.Uint64
 
-	// articleProgress lets a live flight report its decoded prefix
-	// (core.ArticleProgress); off, flights never look for one.
-	articleProgress atomic.Bool
-
 	mu      sync.RWMutex
 	pools   []*pool // every enabled provider, in config order
 	sockets socketBudget
@@ -347,7 +343,6 @@ func (f *Fetcher) replacePoolsLocked(providers []config.UsenetProvider) []*pool 
 		if p == nil {
 			key := cmp.Or(cfg.ID, cfg.Host) + "#" + strconv.FormatUint(f.gen.Add(1), 10)
 			p = newPool(key, cfg, &f.o, f.log, f.minIdle, &f.sockets)
-			p.articleProgress = &f.articleProgress
 			created = append(created, p)
 			p.dialGen = f.dialGen
 			p.setShare(shareFor(f.share, p.size))
@@ -488,21 +483,36 @@ func (f *Fetcher) Body(ctx context.Context, messageID string, groups []string, p
 // answer said 430. Providers locked out after an authentication failure
 // cannot answer and are not counted; providers in connection backoff are.
 func (f *Fetcher) BodyPart(ctx context.Context, messageID string, groups []string, prio core.Priority) ([]byte, core.ArticlePart, error) {
-	var ap core.ArticlePart
-	id, err := normalizeMessageID(messageID)
+	part, err := f.fetchPart(ctx, messageID, groups, prio, nil)
 	if err != nil {
-		return nil, ap, err
-	}
-	var part *yenc.Part
-	if clampPriority(prio) == core.PriorityLive && !core.IsBackgroundCheck(ctx) {
-		part, err = f.bodyLive(ctx, id, groups)
-	} else {
-		part, err = f.bodyChain(ctx, id, groups, prio, nil)
-	}
-	if err != nil {
-		return nil, ap, err
+		return nil, core.ArticlePart{}, err
 	}
 	return part.Data, articlePart(part), nil
+}
+
+// BodyPartProgress implements core.ProgressiveArticleFetcher.
+func (f *Fetcher) BodyPartProgress(ctx context.Context, messageID string, groups []string, prio core.Priority, progress *core.ArticleProgress) ([]byte, core.ArticlePart, error) {
+	if progress != nil && progress.Prefix == nil {
+		progress = nil
+	}
+	part, err := f.fetchPart(ctx, messageID, groups, prio, progress)
+	if err != nil {
+		return nil, core.ArticlePart{}, err
+	}
+	ap := articlePart(part)
+	ap.CRCChecked = checkedArticleCRC(part)
+	return part.Data, ap, nil
+}
+
+func (f *Fetcher) fetchPart(ctx context.Context, messageID string, groups []string, prio core.Priority, progress *core.ArticleProgress) (*yenc.Part, error) {
+	id, err := normalizeMessageID(messageID)
+	if err != nil {
+		return nil, err
+	}
+	if clampPriority(prio) == core.PriorityLive && !core.IsBackgroundCheck(ctx) {
+		return f.bodyLive(ctx, id, groups, progress)
+	}
+	return f.bodyChain(ctx, id, groups, prio, nil, nil)
 }
 
 func articlePart(part *yenc.Part) core.ArticlePart {
@@ -511,11 +521,13 @@ func articlePart(part *yenc.Part) core.ArticlePart {
 	if ap.Part == 0 {
 		ap.Part, ap.Total = 1, max(h.Total, 1)
 	}
-	// A decoded part is returned only after the CRCs that apply to it
-	// matched (yenc.VerifyChecksum); say whether there was one.
-	t := part.Trailer
-	ap.CRCChecked = t.HasPartCRC || t.HasCRC && (!h.Multipart || h.Begin == 1 && h.End == h.Size)
 	return ap
+}
+
+// The decoder already verified any CRC that applies. Check whether it had one.
+func checkedArticleCRC(part *yenc.Part) bool {
+	h, t := part.Header, part.Trailer
+	return t.HasPartCRC || t.HasCRC && (!h.Multipart || h.Begin == 1 && h.End == h.Size)
 }
 
 var errArticleSlotMismatch = errors.New("article does not match requested slot")
@@ -531,7 +543,7 @@ func validateArticleSlot(ctx context.Context, part *yenc.Part) error {
 
 // bodyChain fetches one article through the ordinary coalesced provider
 // chain. serving, when set, tracks the provider currently being asked.
-func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, prio core.Priority, serving *atomic.Pointer[pool]) (*yenc.Part, error) {
+func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, prio core.Priority, serving *atomic.Pointer[pool], progress *core.ArticleProgress) (*yenc.Part, error) {
 	var part *yenc.Part
 	rprio := routePriority(ctx, prio)
 	req := routeReq{prio: rprio}
@@ -563,7 +575,7 @@ func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, pri
 		}
 		start := time.Now()
 		var wire int64
-		part, wire, e = p.body(ctx, id, groups, prio)
+		part, wire, e = p.body(ctx, id, groups, prio, progress)
 		settle(wire)
 		if e == nil {
 			e = validateArticleSlot(ctx, part)
@@ -1630,10 +1642,6 @@ func drainBodyBounded(c *Conn, reader *BodyReader, maxBytes int64) error {
 
 // OwnsArticleRetries signals that Fetcher enforces its own per-provider budget.
 func (*Fetcher) OwnsArticleRetries() {}
-
-// EnableArticleProgress lets live flights started from now on report their
-// decoded prefix to a core.ArticleProgress in their context. Off by default.
-func (f *Fetcher) EnableArticleProgress(on bool) { f.articleProgress.Store(on) }
 
 func evidencePoolHosts(pools []*pool) []string {
 	hosts := make([]string, 0, len(pools))

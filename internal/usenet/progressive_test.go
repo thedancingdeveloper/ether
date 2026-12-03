@@ -20,17 +20,17 @@ type prefixCall struct {
 	at   time.Time
 }
 
-func recordPrefixes() (context.Context, func() []prefixCall) {
+func recordPrefixes() (*core.ArticleProgress, func() []prefixCall) {
 	var mu sync.Mutex
 	var calls []prefixCall
-	ctx := core.WithArticleProgress(context.Background(), &core.ArticleProgress{
+	progress := &core.ArticleProgress{
 		Prefix: func(part core.ArticlePart, data []byte) {
 			mu.Lock()
 			calls = append(calls, prefixCall{part, bytes.Clone(data), time.Now()})
 			mu.Unlock()
 		},
-	})
-	return ctx, func() []prefixCall {
+	}
+	return progress, func() []prefixCall {
 		mu.Lock()
 		defer mu.Unlock()
 		return calls
@@ -54,9 +54,8 @@ func TestLiveBodyReportsDecodedPrefixBeforeCompletion(t *testing.T) {
 	s := nntptest.Start(t, nntptest.Options{BytesPerSecond: 1 << 20})
 	addPart(t, s, "big@test", data, 2, 4, int64(len(data))+1, 4*int64(len(data)))
 	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 2)}, Options{})
-	f.EnableArticleProgress(true)
-	ctx, calls := recordPrefixes()
-	got, part, err := f.BodyPart(ctx, "big@test", nil, core.PriorityLive)
+	progress, calls := recordPrefixes()
+	got, part, err := f.BodyPartProgress(context.Background(), "big@test", nil, core.PriorityLive, progress)
 	done := time.Now()
 	if err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("body: %v", err)
@@ -82,10 +81,9 @@ func TestSpeculativeBodyNeverReportsPrefix(t *testing.T) {
 	s := nntptest.Start(t, nntptest.Options{})
 	addPart(t, s, "ra@test", data, 1, 2, 1, 2*int64(len(data)))
 	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 2)}, Options{})
-	f.EnableArticleProgress(true)
 	for _, prio := range []core.Priority{core.PriorityReadahead, core.PriorityPrefetch} {
-		ctx, calls := recordPrefixes()
-		if _, _, err := f.BodyPart(ctx, "ra@test", nil, prio); err != nil {
+		progress, calls := recordPrefixes()
+		if _, _, err := f.BodyPartProgress(context.Background(), "ra@test", nil, prio, progress); err != nil {
 			t.Fatal(err)
 		}
 		if n := len(calls()); n != 0 {
@@ -122,6 +120,7 @@ func TestProgressiveFlightIsNeverPipelined(t *testing.T) {
 			fctx, cancel := context.WithCancel(context.Background())
 			fl := &bodyFlight{key: key, ctx: fctx, cancel: cancel, done: make(chan struct{}), waiters: 1}
 			if i == progressive {
+				fl.solo = true
 				fl.progress = &core.ArticleProgress{Prefix: func(core.ArticlePart, []byte) {}}
 			}
 			p.bodyFlights[key] = fl
@@ -170,17 +169,15 @@ func TestLiveBodyPartCarriesCheckedCRC(t *testing.T) {
 	s.AddArticle("nocrc@test", append(enc[:i:i], enc[i+len(" pcrc32=")+8:]...))
 	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 2)}, Options{})
 	for _, prio := range []core.Priority{core.PriorityLive, core.PriorityReadahead} {
-		ctx, _ := recordPrefixes()
-		if got, part, err := f.BodyPart(ctx, "crc@test", nil, prio); err != nil || !bytes.Equal(got, data) || !part.CRCChecked {
+		if got, part, err := f.BodyPartProgress(context.Background(), "crc@test", nil, prio, nil); err != nil || !bytes.Equal(got, data) || !part.CRCChecked {
 			t.Fatalf("priority %d: body %v, CRC checked %v", prio, err, part.CRCChecked)
 		}
-		if got, part, err := f.BodyPart(ctx, "nocrc@test", nil, prio); err != nil || !bytes.Equal(got, data) || part.CRCChecked {
+		if got, part, err := f.BodyPartProgress(context.Background(), "nocrc@test", nil, prio, nil); err != nil || !bytes.Equal(got, data) || part.CRCChecked {
 			t.Fatalf("priority %d without pcrc32: body %v, CRC checked %v", prio, err, part.CRCChecked)
 		}
 	}
-	f.EnableArticleProgress(true)
-	ctx, calls := recordPrefixes()
-	if part, _, err := f.pools[0].body(ctx, "nocrc@test", nil, core.PriorityLive); part != nil || !errors.Is(err, ErrCorrupt) {
+	progress, calls := recordPrefixes()
+	if part, _, err := f.pools[0].body(context.Background(), "nocrc@test", nil, core.PriorityLive, progress); part != nil || !errors.Is(err, ErrCorrupt) {
 		t.Fatalf("progressive BODY without pcrc32: returned part %v, error %v", part != nil, err)
 	}
 	if len(calls()) == 0 {
@@ -266,26 +263,21 @@ func TestProgressCallbackStaysWithItsBatch(t *testing.T) {
 	}
 }
 
-// A fetcher never told to serve prefixes does not look for a progress
-// report on its flights: a live fetch carrying one is an ordinary fetch.
+// Ordinary body fetches keep the existing metadata contract. Only the
+// explicit progressive entry point reports bytes and CRC provenance.
 func TestArticleProgressOffByDefault(t *testing.T) {
 	data := make([]byte, 256<<10)
 	s := nntptest.Start(t, nntptest.Options{})
 	addPart(t, s, "off@test", data, 1, 2, 1, 2*int64(len(data)))
 	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 2)}, Options{})
-	ctx, calls := recordPrefixes()
-	if _, _, err := f.BodyPart(ctx, "off@test", nil, core.PriorityLive); err != nil {
-		t.Fatal(err)
+	if got, part, err := f.BodyPart(context.Background(), "off@test", nil, core.PriorityLive); err != nil || part.CRCChecked || !bytes.Equal(got, data) {
+		t.Fatalf("ordinary BODY: %d bytes, CRC provenance %v, error %v", len(got), part.CRCChecked, err)
 	}
-	if n := len(calls()); n != 0 {
-		t.Fatalf("%d prefix reports with progress never enabled", n)
-	}
-	f.EnableArticleProgress(true)
-	ctx, calls = recordPrefixes()
-	if _, _, err := f.BodyPart(ctx, "off@test", nil, core.PriorityLive); err != nil {
-		t.Fatal(err)
+	progress, calls := recordPrefixes()
+	if got, part, err := f.BodyPartProgress(context.Background(), "off@test", nil, core.PriorityLive, progress); err != nil || !part.CRCChecked || !bytes.Equal(got, data) {
+		t.Fatalf("progressive BODY: %d bytes, CRC provenance %v, error %v", len(got), part.CRCChecked, err)
 	}
 	if len(calls()) == 0 {
-		t.Fatal("no prefix reports once enabled")
+		t.Fatal("no prefix reports for a progressive fetch")
 	}
 }

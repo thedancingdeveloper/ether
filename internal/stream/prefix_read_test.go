@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -252,29 +251,6 @@ func TestReadAtProvisionalDisconnectReleasesHeadFetch(t *testing.T) {
 	case <-f.cancelled:
 	case <-time.After(3 * time.Second):
 		t.Fatal("head article's fetch kept running after the client left")
-	}
-}
-
-// progressFetcher records what the engine tells its fetcher about prefix
-// reports.
-type progressFetcher struct {
-	*fakeFetcher
-	enabled []bool
-}
-
-func (f *progressFetcher) EnableArticleProgress(on bool) { f.enabled = append(f.enabled, on) }
-
-// The fetcher looks for progress reports only while the setting is on, so
-// with it off live fetches cost what they did before.
-func TestArticlePrefixSettingReachesFetcher(t *testing.T) {
-	f := &progressFetcher{fakeFetcher: newFakeFetcher()}
-	e := newTestEngine(t, f, nil, Options{})
-	e.UpdateArticlePrefix(true)
-	e.UpdateArticlePrefix(false)
-	on := &progressFetcher{fakeFetcher: newFakeFetcher()}
-	newTestEngine(t, on, nil, Options{ArticlePrefix: true})
-	if !slices.Equal(f.enabled, []bool{false, true, false}) || !slices.Equal(on.enabled, []bool{true}) {
-		t.Fatalf("fetcher told %v and %v", f.enabled, on.enabled)
 	}
 }
 

@@ -856,7 +856,7 @@ type ArticlePart struct {
 	Total    int    `json:"total"`
 	Begin    int64  `json:"begin"`
 	End      int64  `json:"end"`
-	// CRCChecked is set on a decoded article whose trailer carried a CRC
+	// CRCChecked is set by a progressive fetch when the trailer carried a CRC
 	// that applies to the part (pcrc32, or crc32 of a whole-file part) and
 	// matched. It belongs to this copy alone and is never serialized.
 	CRCChecked bool `json:"-"`
@@ -888,15 +888,11 @@ type ArticleProgress struct {
 	Prefix func(ArticlePart, []byte)
 }
 
-type articleProgressKey struct{}
-
-func WithArticleProgress(ctx context.Context, progress *ArticleProgress) context.Context {
-	return context.WithValue(ctx, articleProgressKey{}, progress)
-}
-
-func ArticleProgressFrom(ctx context.Context) *ArticleProgress {
-	progress, _ := ctx.Value(articleProgressKey{}).(*ArticleProgress)
-	return progress
+// ProgressiveArticleFetcher is the opt-in path for a read that can consume an
+// article prefix. A nil progress value or callback requests CRC provenance
+// without any reports.
+type ProgressiveArticleFetcher interface {
+	BodyPartProgress(context.Context, string, []string, Priority, *ArticleProgress) ([]byte, ArticlePart, error)
 }
 
 // ---------------------------------------------------------------------------

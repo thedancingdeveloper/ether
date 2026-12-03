@@ -114,25 +114,10 @@ func (c *Conn) bodyPipelineStarted(ctx context.Context, ids []string, opt *yenc.
 		}
 		var part *yenc.Part
 		var derr error
-		reported := false
-		// Check the BODY echo before letting any data from this reply
-		// reach the progress callback. Ordinary reads keep their existing
-		// validation and interoperability with servers that omit the echo.
-		if progress != nil && len(ids) == 1 {
-			_, msgID, _ := strings.Cut(msg, "<")
-			echo, _, closed := strings.Cut(msgID, ">")
-			if !closed || echo != normalized[i][1:len(normalized[i])-1] {
-				progress = nil
-			}
-		}
-		if progress != nil && len(ids) == 1 && opt != nil {
-			// The portable decoder, so the prefix arrives line by line.
-			part, derr = yenc.DecodeLines(yenc.ProgressLines(br, opt.MaxSize, func(h yenc.Header, data []byte) {
-				reported = true
-				progress(h, data)
-			}), opt)
-		} else {
+		if progress == nil {
 			part, derr = decodeBody(br, opt)
+		} else {
+			part, derr = decodeProgressiveBody(br, opt, msg, normalized[i], progress)
 		}
 		cerr := br.Close()
 		if br.ioErr != nil {
@@ -143,16 +128,35 @@ func (c *Conn) bodyPipelineStarted(ctx context.Context, ids []string, opt *yenc.
 			fail(i, cerr)
 			return
 		}
-		if derr == nil && reported && !articlePart(part).CRCChecked {
-			derr = errors.New("reported article prefix has no checked CRC")
-		}
 		if derr != nil {
-			if reported {
-				part = nil
-			}
 			deliver(i, part, fmt.Errorf("%w: %s: %w", ErrCorrupt, ids[i], derr))
 		} else {
 			deliver(i, part, nil)
 		}
 	}
+}
+
+// Only a matching BODY echo may publish a prefix. A provider that cannot
+// identify the reply still takes the ordinary checked decoder path.
+func decodeProgressiveBody(br *BodyReader, opt *yenc.DecodeOptions, msg, id string, progress func(yenc.Header, []byte)) (*yenc.Part, error) {
+	_, msgID, _ := strings.Cut(msg, "<")
+	echo, _, closed := strings.Cut(msgID, ">")
+	if opt == nil || !closed || echo != id[1:len(id)-1] {
+		return decodeBody(br, opt)
+	}
+	reported := false
+	part, err := yenc.DecodeLines(yenc.ProgressLines(br, opt.MaxSize, func(h yenc.Header, data []byte) {
+		reported = true
+		progress(h, data)
+	}), opt)
+	if !reported {
+		return part, err
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !checkedArticleCRC(part) {
+		return nil, errors.New("reported article prefix has no checked CRC")
+	}
+	return part, nil
 }
