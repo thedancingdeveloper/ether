@@ -138,7 +138,18 @@ describe("Libraries workspace", () => {
     const { fake } = renderApp("/libraries");
     fireEvent.click(await screen.findByRole("button", { name: "New library" }, { timeout: 15000 }));
     expect(await screen.findByText("Where do titles come from?")).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("checkbox", { name: /TMDB Movies/ }));
+    const movies = await screen.findByRole("checkbox", {
+      name: "TMDB Movies",
+      description: "Included with Ether",
+    });
+    fireEvent.click(movies);
+    expect(movies).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "TMDB TV shows",
+        description: "Can't mix movies and TV shows.",
+      }),
+    ).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     fireEvent.click(screen.getByRole("button", { name: /Add rules/ }));
     fireEvent.change(await screen.findByLabelText("Library name"), {
@@ -158,7 +169,12 @@ describe("Libraries workspace", () => {
   it("creates a library from a collection through the From a collection step", async () => {
     const { fake } = renderApp("/libraries");
     fireEvent.click(await screen.findByRole("button", { name: "New library" }, { timeout: 15000 }));
-    fireEvent.click(await screen.findByRole("button", { name: /From a collection/ }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "From a collection",
+        description: "Choose a collection",
+      }),
+    );
     await new Promise((r) => setTimeout(r, 300));
 
     expect(await screen.findByText("New library from a collection")).toBeInTheDocument();
@@ -191,7 +207,12 @@ describe("Libraries workspace", () => {
       return undefined;
     });
     fireEvent.click(await screen.findByRole("button", { name: "New library" }, { timeout: 15000 }));
-    fireEvent.click(await screen.findByRole("button", { name: "Add catalogue source" }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Add catalogue source",
+        description: "Connect a Stremio add-on or plugin.",
+      }),
+    );
     const install = await within(await screen.findByRole("dialog")).findByRole("link", {
       name: /Plugin/,
     });

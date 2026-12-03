@@ -3,8 +3,8 @@ import { compileQuery, readQuery } from "./browser/catalogQuery";
 import { isRuleComplete } from "../../lib/rules";
 import { sourceName, sourceLabel } from "./CatalogueSources";
 import { Button, Checkbox, toast } from "@braedonsaunders/appkit-ui";
-import { ArrowLeft, Check, Layers, Plus, ListFilter, LibraryBig } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Check, ChevronRight, Layers, Plus, ListFilter, LibraryBig } from "lucide-react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Drawer } from "../../components/Drawer";
 import { ErrorPanel, LoadingRows } from "../../components/feedback";
@@ -18,6 +18,69 @@ import { AddCatalogueSource, SourceIcon, sourceOwner } from "./CatalogueSources"
 import { useStreamEvent } from "../../lib/stream";
 import { LibraryMetadataSource } from "./LibraryMetadataSource";
 import { SetupWizard } from "./SetupWizard";
+
+function LibrarySourceRow({
+  icon,
+  title,
+  description,
+  ...control
+}: {
+  icon: ReactNode;
+  title: string;
+  description: string;
+} & (
+  | { onClick: () => void }
+  | {
+      checkbox: Pick<
+        ComponentProps<typeof Checkbox>,
+        "checked" | "disabled" | "onChange" | "className"
+      >;
+    }
+)) {
+  const titleId = useId();
+  const descriptionId = useId();
+  const disabled = "checkbox" in control && control.checkbox.disabled;
+  const className = `flex w-full items-center gap-3 rounded-xl border border-border p-4 text-left focus-visible:ring-2 focus-visible:ring-ring/50 has-focus-visible:ring-2 has-focus-visible:ring-ring/50 ${
+    disabled ? "opacity-50" : "cursor-pointer hover:bg-surface-hover"
+  }`;
+  const content = (
+    <>
+      <span className="grid size-5 shrink-0 place-items-center" aria-hidden>
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span id={titleId} className="block font-medium">
+          {title}
+        </span>
+        <span id={descriptionId} className="block truncate text-sm text-fg-muted">
+          {description}
+        </span>
+      </span>
+      {"checkbox" in control ? (
+        <Checkbox
+          {...control.checkbox}
+          aria-labelledby={titleId}
+          aria-describedby={descriptionId}
+        />
+      ) : null}
+      <ChevronRight size={16} className="shrink-0 text-fg-muted" aria-hidden />
+    </>
+  );
+
+  return "checkbox" in control ? (
+    <label className={className}>{content}</label>
+  ) : (
+    <button
+      type="button"
+      className={`${className} focus-visible:outline-none`}
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      onClick={control.onClick}
+    >
+      {content}
+    </button>
+  );
+}
 
 /**
  * Create a library from the Libraries page: first choose where titles come
@@ -164,12 +227,14 @@ export function NewLibraryDrawer({
           ))}
         </div>
       ) : (
-        <div className="space-y-4">
-          <p className="font-medium">{t("Where do titles come from?")}</p>
-          <Button variant="outline" onClick={() => setStep("collection")}>
-            <Layers size={20} />
-            {t("From a collection")}
-          </Button>
+        <div className="space-y-2">
+          <p className="pb-2 font-medium">{t("Where do titles come from?")}</p>
+          <LibrarySourceRow
+            icon={<Layers size={18} />}
+            title={t("From a collection")}
+            description={t("Choose a collection")}
+            onClick={() => setStep("collection")}
+          />
           {registry.loading && !registry.data ? <LoadingRows rows={2} /> : null}
           {registry.error ? (
             <ErrorPanel error={registry.error} onRetry={() => void registry.reload()} />
@@ -182,7 +247,7 @@ export function NewLibraryDrawer({
             ),
           ].map((group) => (
             <div key={group} className="space-y-2">
-              <h3 className="text-sm text-fg-muted">
+              <h3 className="pt-2 text-sm text-fg-muted">
                 {group === "builtin"
                   ? t("Included with Ether")
                   : group === "plugin"
@@ -203,42 +268,39 @@ export function NewLibraryDrawer({
                       source.group === "plugin" ||
                       chosen[0]?.mediaTypes[0] !== source.mediaTypes[0]);
                   return (
-                    <label
+                    <LibrarySourceRow
                       key={source.id}
-                      className={`${card} ${incompatible ? "opacity-50" : "cursor-pointer"}`}
-                    >
-                      <SourceIcon source={source} />
-                      <Checkbox
-                        className={source.group === "plugin" ? "rounded-full" : ""}
-                        checked={selected.includes(source.id)}
-                        disabled={busy || incompatible}
-                        onChange={(event) =>
+                      icon={<SourceIcon source={source} />}
+                      title={sourceName(source)}
+                      description={
+                        incompatible
+                          ? source.group === "plugin" || chosen[0]?.group === "plugin"
+                            ? t("Plugin sources are used on their own.")
+                            : t("Can't mix movies and TV shows.")
+                          : sourceOwner(source)
+                      }
+                      checkbox={{
+                        className: source.group === "plugin" ? "rounded-full" : undefined,
+                        checked: selected.includes(source.id),
+                        disabled: busy || incompatible,
+                        onChange: (event) =>
                           setSelected(
                             event.target.checked
                               ? [...selected, source.id]
                               : selected.filter((id) => id !== source.id),
-                          )
-                        }
-                      />
-                      <span className="flex-1">
-                        <span className="block font-medium">{sourceName(source)}</span>
-                        <span className="block text-sm text-fg-muted">
-                          {incompatible
-                            ? source.group === "plugin" || chosen[0]?.group === "plugin"
-                              ? t("Plugin sources are used on their own.")
-                              : t("Can't mix movies and TV shows.")
-                            : sourceOwner(source)}
-                        </span>
-                      </span>
-                    </label>
+                          ),
+                      }}
+                    />
                   );
                 })}
             </div>
           ))}
-          <Button variant="secondary" onClick={() => setAdding(true)}>
-            <Plus size={14} />
-            {t("Add catalogue source")}
-          </Button>
+          <LibrarySourceRow
+            icon={<Plus size={18} />}
+            title={t("Add catalogue source")}
+            description={t("Connect a Stremio add-on or plugin.")}
+            onClick={() => setAdding(true)}
+          />
         </div>
       )}
     </Drawer>

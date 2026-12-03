@@ -10735,6 +10735,7 @@
   "m_1e52806eaf37be": "Largest range request",
   "m_1e53912d50dd72": "Lower third",
   "m_1e5494f815df32": "Remote checks scheduled",
+  "m_1e55f395730179": "Connect a Stremio add-on or plugin.",
   "m_1e56425bf954cb": "Health",
   "m_1e564fcc58571e": "When enabled, apps can load trailers directly from YouTube (youtube-nocookie.com), so the viewer’s device contacts YouTube. This helps when the server cannot reach YouTube, for example on some cloud hosts.",
   "m_1e578efe1574cd": "Kind",
