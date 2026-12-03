@@ -4,13 +4,11 @@ import (
 	"context"
 	"fmt"
 	"strings"
-
-	"github.com/braedonsaunders/ether/internal/store"
 )
 
 // SkipBrowse returns the keyset cursor that follows the first n rows of the
-// browse q describes, reading only item_ref and the sort column of each
-// skipped row: no item columns, no art. next is the cursor Browse would
+// browse q describes. The database walks the ordering keys and returns at
+// most two boundary rows. next is the cursor Browse would
 // return after a page of n rows ("" when fewer than n+1 rows match, with
 // skipped the number of rows found). ok is false, with no error, for the
 // cases it leaves to Browse: field-led and last-viewed sorts, a query the
@@ -69,6 +67,7 @@ func (s *Service) skipBrowse(ctx context.Context, q BrowseQuery, n, planLimit in
 	if q.ReleaseFrom != nil {
 		tally.totalExact = false
 	}
+	q.seek = true
 	plan, err := s.buildBrowsePlan(ctx, q, parentRef, level, col, kind, desc, defaultDesc, planLimit, tally)
 	if err != nil {
 		return "", 0, false, err
@@ -77,50 +76,53 @@ func (s *Service) skipBrowse(ctx context.Context, q BrowseQuery, n, planLimit in
 		return "", 0, false, nil
 	}
 
-	pageWhere := plan.baseWhere
-	pageArgs := append([]any(nil), plan.baseArgs...)
+	pageWhere, args := plan.fullWhereAndArgs()
+	pageArgs := append([]any(nil), args...)
 	if hasCursor {
 		where, args := browseKeysetWhere(col, kind, desc, parsed)
 		pageWhere += where
 		pageArgs = append(pageArgs, args...)
 	}
-	orderBy := browseOrderBy(col, desc)
-	isPG := store.DialectOf(s.db) == store.Postgres
-	// n+1 rows: the extra one only proves there is a page after the skipped rows.
-	querySQL, queryArgs := plan.pageSQLAndArgs(isPG, "i.item_ref, i."+col, pageWhere, pageArgs, orderBy, n+1)
-	rows, err := s.db.QueryContext(ctx, querySQL, queryArgs...)
+	querySQL := browseBoundarySQL(col, desc, pageWhere)
+	rows, err := s.db.QueryContext(ctx, querySQL, append(pageArgs, n-1)...)
 	if err != nil {
 		return "", 0, false, err
 	}
 	defer rows.Close()
 
-	var lastRef string
-	var lastVal browseSortValue
-	count := 0
-	for rows.Next() {
-		var ref string
-		var v browseSortValue
-		switch kind {
-		case "str":
-			err = rows.Scan(&ref, &v.Str)
-		case "int":
-			err = rows.Scan(&ref, &v.Int)
-		default:
-			err = rows.Scan(&ref, &v.Float)
-		}
-		if err != nil {
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
 			return "", 0, false, err
 		}
-		count++
-		if count <= n {
-			lastRef, lastVal = ref, v
+		// The offset was past the end. The caller needs the exact number
+		// of rows between its starting cursor and the end.
+		if !hasCursor && tally.totalExact {
+			return "", tally.total, true, nil
 		}
+		var total int
+		err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM plugin_items i WHERE "+pageWhere, pageArgs...).Scan(&total)
+		return "", total, err == nil, err
 	}
-	if err := rows.Err(); err != nil {
+	var ref string
+	var value browseSortValue
+	var dest any = &value.Float
+	switch kind {
+	case "str":
+		dest = &value.Str
+	case "int":
+		dest = &value.Int
+	}
+	if err := rows.Scan(&ref, dest); err != nil {
 		return "", 0, false, err
 	}
-	if count <= n {
-		return "", count, true, nil
+	if !rows.Next() {
+		err := rows.Err()
+		return "", n, err == nil, err
 	}
-	return encodeBrowseCursor(newBrowseCursor(col, desc, lastRef, lastVal)), n, true, nil
+	return encodeBrowseCursor(newBrowseCursor(col, desc, ref, value)), n, true, nil
+}
+
+func browseBoundarySQL(col string, desc bool, where string) string {
+	return "SELECT i.item_ref, i." + col + " FROM plugin_items i WHERE " + where +
+		" ORDER BY " + browseOrderBy(col, desc) + " LIMIT 2 OFFSET ?"
 }

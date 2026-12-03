@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,41 @@ func TestSkipBrowsePlanLimit(t *testing.T) {
 	ctx := context.Background()
 	s := skipPlanFixture(t)
 	dialect := store.DialectOf(s.db)
+	t.Run("cold title jump uses the ordered key index", func(t *testing.T) {
+		query := browseBoundarySQL("sort_title", false, "i.library_id = ? AND i.level = ?")
+		if !strings.Contains(query, "LIMIT 2 OFFSET ?") {
+			t.Fatalf("boundary query must return at most two keys: %s", query)
+		}
+		args := []any{int64(skipPlanLibrary), "work", 21599}
+		if dialect == store.SQLite {
+			plan := explainSQLitePlan(t, ctx, s.db, query, args...)
+			t.Log(plan)
+			if !strings.Contains(plan, "COVERING INDEX plugin_items_level_sort") || strings.Contains(plan, "TEMP B-TREE") {
+				t.Fatalf("expected a covering, ordered index walk: %s", plan)
+			}
+			return
+		}
+		explainRows, err := s.db.QueryContext(ctx, "EXPLAIN (ANALYZE, COSTS OFF) "+query, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer explainRows.Close()
+		var plan strings.Builder
+		for explainRows.Next() {
+			var line string
+			if err := explainRows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintln(&plan, line)
+		}
+		if err := explainRows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		t.Log(plan.String())
+		if !strings.Contains(plan.String(), "Index Only Scan using plugin_items_level_sort") || strings.Contains(plan.String(), "Sort") {
+			t.Fatalf("expected a covering, ordered index walk: %s", plan.String())
+		}
+	})
 	const n, browseMax, pageLimit = 5000, MaxBrowseLimit, 20
 
 	cases := []struct {

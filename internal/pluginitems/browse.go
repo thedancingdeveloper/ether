@@ -68,6 +68,7 @@ type BrowseQuery struct {
 	ReleaseFrom *int64
 	Cursor      string // opaque keyset cursor
 	Limit       int
+	seek        bool // keep the ordered item scan for an offset boundary
 }
 
 // BrowsePage is a keyset page of plugin items.
@@ -399,7 +400,15 @@ func (s *Service) buildBrowsePlan(
 	if seqSQL == "" && !q.Hidden {
 		seqSQL, seqArgs = q.Policy.PluginRatingCandidateSeqs(viewerID)
 	}
-	if seqSQL != "" {
+	if seqSQL != "" && q.seek {
+		if driver != nil {
+			filterWhere.WriteString(driver.existsSQL)
+			filterArgs = append(filterArgs, driver.existsArgs...)
+			driver = nil
+		}
+		filterWhere.WriteString(" AND EXISTS (SELECT 1 FROM (" + seqSQL + ") AS candidates WHERE candidates.seq = i.seq LIMIT 1 OFFSET 0)")
+		filterArgs = append(filterArgs, seqArgs...)
+	} else if seqSQL != "" {
 		if driver != nil {
 			filterWhere.WriteString(driver.existsSQL)
 			filterArgs = append(filterArgs, driver.existsArgs...)
@@ -414,7 +423,7 @@ func (s *Service) buildBrowsePlan(
 	// Base filter predicate.
 	var bw strings.Builder
 	baseArgs := []any{int64(q.LibraryID)}
-	if driveFromFields && parentRef == "" && !isPG && kind != "field" {
+	if driveFromFields && parentRef == "" && !isPG && kind != "field" && !q.seek {
 		bw.WriteString(`i.library_id + 0 = ?`)
 	} else {
 		bw.WriteString(`i.library_id = ?`)
