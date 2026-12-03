@@ -147,6 +147,9 @@ func (c *Conn) bodyPipelineStarted(ctx context.Context, ids []string, opt *yenc.
 			derr = errors.New("reported article prefix has no checked CRC")
 		}
 		if derr != nil {
+			if reported {
+				part = nil
+			}
 			deliver(i, part, fmt.Errorf("%w: %s: %w", ErrCorrupt, ids[i], derr))
 		} else {
 			deliver(i, part, nil)

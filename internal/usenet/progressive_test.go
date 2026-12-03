@@ -180,8 +180,8 @@ func TestLiveBodyPartCarriesCheckedCRC(t *testing.T) {
 	}
 	f.EnableArticleProgress(true)
 	ctx, calls := recordPrefixes()
-	if got, _, err := f.BodyPart(ctx, "nocrc@test", nil, core.PriorityLive); len(got) != 0 || !errors.Is(err, ErrCorrupt) {
-		t.Fatalf("progressive BODY without pcrc32: returned %d bytes, error %v", len(got), err)
+	if part, _, err := f.pools[0].body(ctx, "nocrc@test", nil, core.PriorityLive); part != nil || !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("progressive BODY without pcrc32: returned part %v, error %v", part != nil, err)
 	}
 	if len(calls()) == 0 {
 		t.Fatal("the CRC-less BODY never reported a prefix")
