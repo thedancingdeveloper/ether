@@ -388,6 +388,9 @@ func openSQLiteWithLog(ctx context.Context, path string, log *slog.Logger, files
 	if path != ":memory:" {
 		finishPreMigrate(path)
 		warnSchemaAhead(ctx, db, log, path+PreMigrateSuffix)
+		// Finish the transition from the old numbered snapshot format.
+		// Retiring the current recovery snapshot by age is scheduled upkeep.
+		removeOlderPreMigrate(path + PreMigrateSuffix)
 	}
 	// Seed missing statistics before requests can use new indexes.
 	// Routine refreshes of existing statistics wait for maintenance.
