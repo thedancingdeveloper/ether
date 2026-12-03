@@ -807,7 +807,7 @@ func (p *pool) warmLoop() {
 				p.mu.Unlock()
 				return
 			}
-			p.brk.connectOK()
+			p.brk.connectOK(probe)
 		}
 		c.recoveryProbe = 0 // proven; put must not release a later reservation
 		p.bgRedials.Add(1)
@@ -985,7 +985,7 @@ func (p *pool) withConn(ctx context.Context, prio core.Priority, fn func(*Conn) 
 		// Before put releases a connect probe. A completed command, including
 		// a 430, is what re-opens concurrent dials; the dial alone does not.
 		if err == nil || errors.Is(err, ErrNoSuchArticle) {
-			p.brk.connectOK()
+			p.brk.connectOK(0)
 			c.recoveryProbe = 0
 		}
 		p.put(c, prio)
@@ -1137,7 +1137,7 @@ func (p *pool) warm(ctx context.Context, n int) error {
 					ready <- acquired{err: cmdErr}
 					return
 				}
-				p.brk.connectOK()
+				p.brk.connectOK(c.recoveryProbe)
 				c.recoveryProbe = 0
 			}
 			ready <- acquired{c: c, err: err}
@@ -1168,7 +1168,7 @@ func (p *pool) failed(err error, reused bool, ctx context.Context) error {
 		// A 430 is a completed command: the connect path works. It must
 		// not clear a cooldown earned by failed BODY commands.
 		p.misses.Add(1)
-		p.brk.connectOK()
+		p.brk.connectOK(0)
 	case errors.Is(err, ErrInvalidMessageID), errors.Is(err, core.ErrBudgetExhausted):
 	default:
 		// EOF or a reset on a connection that had been idle means the

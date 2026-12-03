@@ -566,7 +566,7 @@ func TestBreakerProbeOwnership(t *testing.T) {
 	if old == 0 || err != nil {
 		t.Fatalf("first probe %v %v", old, err)
 	}
-	b.connectOK() // the first probe proved the path and cleared its reservation
+	b.connectOK(0) // the first probe proved the path and cleared its reservation
 	b.connFailure(io.EOF)
 	now = now.Add(time.Minute)
 	cur, err := b.admit()
@@ -631,7 +631,7 @@ func TestOlderSocketPutDoesNotReleaseNewerProbe(t *testing.T) {
 	if c1.recoveryProbe == 0 {
 		t.Fatal("expected a probe socket")
 	}
-	p.brk.connectOK() // probe 1 succeeded; its socket still carries the token
+	p.brk.connectOK(0) // probe 1 succeeded; its socket still carries the token
 	openConnectBackoff(p)
 	time.Sleep(30 * time.Millisecond)
 	id2, err := p.brk.admit()

@@ -187,8 +187,9 @@ func (b *breaker) connFailureProbe(id uint64, err error) time.Duration {
 
 // connectOK resets the connect ladder. A completed command (STAT, including
 // 430, or BODY) proves the path that a probe dial just opened. It does not
-// forgive command failures on sockets that were already up.
-func (b *breaker) connectOK() {
+// forgive command failures on sockets that were already up. A nonzero ID
+// may only complete its own reservation.
+func (b *breaker) connectOK(probeID uint64) {
 	var notify bool
 	var trans bool
 	var prevState, curState string
@@ -203,6 +204,9 @@ func (b *breaker) connectOK() {
 	}()
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if probeID != 0 && b.networkProbe != probeID {
+		return
+	}
 	var prevErr string
 	prevState, prevErr = b.reportedLocked()
 	b.connectFailures = 0
@@ -315,6 +319,9 @@ func (b *breaker) open(failures *int, until *time.Time, cause tripCause, err err
 	}()
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if probeID != 0 && b.networkProbe != probeID {
+		return 0
+	}
 	var prevErr string
 	prevState, prevErr = b.reportedLocked()
 	// Runs under the same lock hold, after the cooldown is recorded below.
