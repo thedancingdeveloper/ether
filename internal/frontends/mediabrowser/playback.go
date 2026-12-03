@@ -706,7 +706,9 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 				}
 			} else {
 				scopedURL := url
-				if prefix, ok := r.Context().Value(prefixKey{}).(string); ok {
+				if format != frontend.StreamDirect {
+					url = i.playbackURL(r, dev, url)
+				} else if prefix, ok := r.Context().Value(prefixKey{}).(string); ok {
 					url = prefix + url
 				}
 				if channel != "" {
@@ -775,7 +777,6 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 							}
 						}
 					}
-					prefix, hasPrefix := r.Context().Value(prefixKey{}).(string)
 					for _, slot := range slots {
 						dto := streams[slot.dtoIndex].(map[string]any)
 						// A track the HLS stream carries as a rendition is
@@ -800,10 +801,7 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 						if !strings.HasPrefix(subtitleURL, "/sessions/media/") || strings.ContainsAny(subtitleURL, "\r\n") {
 							continue
 						}
-						if hasPrefix {
-							subtitleURL = prefix + subtitleURL
-						}
-						dto["DeliveryUrl"] = subtitleURL
+						dto["DeliveryUrl"] = i.playbackURL(r, dev, subtitleURL)
 						dto["DeliveryMethod"] = "External"
 						dto["IsTextSubtitleStream"] = true
 						dto["SupportsExternalStream"] = true
@@ -892,6 +890,17 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, map[string]any{"MediaSources": sources, "PlaySessionId": playID})
 }
 
+// playbackURL shapes playback DTO URLs. Jellyfin Roku builds both video and
+// subtitle URLs by appending the supplied path to its configured server URL,
+// which already includes the frontend mount.
+func (i *instance) playbackURL(r *http.Request, dev frontend.Device, path string) string {
+	if i.protocol == "jellyfin" && isJellyfinRoku(dev) {
+		return path
+	}
+	prefix, _ := r.Context().Value(prefixKey{}).(string)
+	return prefix + path
+}
+
 func (i *instance) liveStreamsOpen(w http.ResponseWriter, r *http.Request) {
 	v, _, err := i.viewer(r)
 	if err != nil || v == nil {
@@ -974,9 +983,7 @@ func (i *instance) liveStreamsOpen(w http.ResponseWriter, r *http.Request) {
 		streamError(i.protocol, w, err, r.Header.Get("Accept-Language"))
 		return
 	}
-	if prefix, ok := r.Context().Value(prefixKey{}).(string); ok {
-		url = prefix + url
-	}
+	url = i.playbackURL(r, dev, url)
 	var media frontend.MediaInfo
 	if session.Media != nil {
 		media = *session.Media
@@ -1044,9 +1051,7 @@ func (i *instance) liveStreamsMediaInfo(w http.ResponseWriter, r *http.Request) 
 			streamError(i.protocol, w, err, r.Header.Get("Accept-Language"))
 			return
 		}
-		if prefix, ok := r.Context().Value(prefixKey{}).(string); ok {
-			url = prefix + url
-		}
+		url = i.playbackURL(r, access.Device, url)
 		id, err := ids.StringGUID(ids.Channel, session.Channel)
 		if err != nil {
 			http.NotFound(w, r)
