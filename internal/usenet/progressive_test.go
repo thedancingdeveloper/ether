@@ -120,8 +120,7 @@ func TestProgressiveFlightIsNeverPipelined(t *testing.T) {
 			fctx, cancel := context.WithCancel(context.Background())
 			fl := &bodyFlight{key: key, ctx: fctx, cancel: cancel, done: make(chan struct{}), waiters: 1}
 			if i == progressive {
-				fl.solo = true
-				fl.progress = &core.ArticleProgress{Prefix: func(core.ArticlePart, []byte) {}}
+				fl.reportProgress(&core.ArticleProgress{Prefix: func(core.ArticlePart, []byte) {}})
 			}
 			p.bodyFlights[key] = fl
 			p.bodyQueue[core.PriorityLive] = append(p.bodyQueue[core.PriorityLive], fl)
@@ -216,11 +215,11 @@ func TestProgressCallbackStaysWithItsBatch(t *testing.T) {
 	fctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	fl := &bodyFlight{key: bodyKey{id: "a@test", prio: core.PriorityLive}, ctx: fctx, cancel: cancel, done: make(chan struct{}), waiters: 1}
-	fl.progress = &core.ArticleProgress{Prefix: func(_ core.ArticlePart, data []byte) {
+	fl.reportProgress(&core.ArticleProgress{Prefix: func(_ core.ArticlePart, data []byte) {
 		mu.Lock()
 		heard = append(heard, bytes.Clone(data))
 		mu.Unlock()
-	}}
+	}})
 	go p.runBodyBatch(c, []*bodyFlight{fl}, core.PriorityLive)
 	// Hold bodyMu once the BODY is out: the batch then returns its socket
 	// but cannot finish (completeBody needs bodyMu).

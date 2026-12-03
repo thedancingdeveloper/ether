@@ -30,7 +30,16 @@ type bodyFlight struct {
 	wire         int64 // bytes the BODY moved (worst case for an abandoned body); worker-owned until done
 	part         *yenc.Part
 	err          error
-	progress     *core.ArticleProgress // hears a live flight's own solo BODY
+}
+
+type progressiveBodyContext struct {
+	context.Context
+	progress *core.ArticleProgress
+}
+
+func (f *bodyFlight) reportProgress(progress *core.ArticleProgress) {
+	f.ctx = &progressiveBodyContext{Context: f.ctx, progress: progress}
+	f.solo = true
 }
 
 // body coalesces requests at the same priority. Live requests may also join an
@@ -77,7 +86,9 @@ func (p *pool) body(ctx context.Context, id string, groups []string, prio core.P
 		}
 		fctx, cancel := context.WithCancel(base)
 		f = &bodyFlight{key: key, ctx: fctx, cancel: cancel, done: make(chan struct{}), waiters: 1}
-		f.progress, f.solo = progress, progress != nil
+		if progress != nil {
+			f.reportProgress(progress)
+		}
 		p.bodyFlights[key] = f
 		p.bodyQueue[prio] = append(p.bodyQueue[prio], f)
 		if p.bodyWorkers[prio] < p.targetLocked() {
@@ -307,9 +318,11 @@ func (p *pool) runBodyBatch(c *Conn, batch []*bodyFlight, prio core.Priority) {
 	batchStart := time.Now()
 	opt := &yenc.DecodeOptions{MaxSize: p.o.MaxArticleSize}
 	var report func(yenc.Header, []byte)
-	if progress := batch[0].progress; progress != nil {
-		report = func(h yenc.Header, decoded []byte) {
-			progress.Prefix(articlePart(&yenc.Part{Header: h}), decoded)
+	if f := batch[0]; f.solo {
+		if ctx, ok := f.ctx.(*progressiveBodyContext); ok {
+			report = func(h yenc.Header, decoded []byte) {
+				ctx.progress.Prefix(articlePart(&yenc.Part{Header: h}), decoded)
+			}
 		}
 	}
 	c.bodyPipelineStarted(ctx, ids, opt, report, func() {

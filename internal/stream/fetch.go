@@ -76,19 +76,21 @@ func (fl *flight) notifyStateLocked() {
 
 // fetchOpts says where a fetched segment may be stored.
 type fetchOpts struct {
-	layoutProbe    bool // optional sibling discovery does not establish playback health
 	repairProgress func(*postedFile, int, core.RepairEvent) core.RepairWindow
 	burstUntil     time.Time
 	parallel       int                   // independent bulk-reader window concurrency
 	repairValid    func() bool           // readahead cursor still needs this work
-	deferObserve   bool                  // readFile observes assembled segments in file order
-	noRepair       bool                  // dependency reads must never recursively enter repair
 	cacheID        string                // release ID for the disk cache; "" = don't use it
-	noHot          bool                  // don't fill the hot buffer (background prefetch)
 	meter          *deliveryMeter        // the source this fetch delivers for; nil = none
 	prefix         *articlePrefix        // a live flight this fetch starts publishes its decoded prefix here
 	progress       *core.ArticleProgress // non-nil for the opt-in fetch, including CRC-only retry
 	prefixFailure  *prefixFailure        // the provisional read already tried the first slot
+
+	// Keep the flags together so fetch options retain their ordinary size.
+	layoutProbe  bool // optional sibling discovery does not establish playback health
+	deferObserve bool // readFile observes assembled segments in file order
+	noRepair     bool // dependency reads must never recursively enter repair
+	noHot        bool // don't fill the hot buffer (background prefetch)
 	// drain keeps a slot charged through persistence if the waiter started
 	// the flight or is its last waiter. Other waiters may still use the data.
 	drain bool
