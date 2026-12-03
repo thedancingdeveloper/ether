@@ -640,7 +640,9 @@ func cache(w http.ResponseWriter, r *http.Request, v any) {
 }
 
 func cacheWithRevision(w http.ResponseWriter, r *http.Request, v any, revision string) {
+	done := frontend.MeasureSearch(r.Context(), "encode")
 	b, err := json.Marshal(v)
+	done()
 	if err != nil {
 		fail(w, err, r)
 		return

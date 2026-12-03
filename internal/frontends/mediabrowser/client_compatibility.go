@@ -252,6 +252,10 @@ func (i *instance) upcomingEpisodes(w http.ResponseWriter, r *http.Request) {
 	q := itemQuery(r)
 	q.Types = []frontend.MediaType{"episode"}
 	q.Recursive = true
+	q.SuppressExpand = true
+	q.PluginScanLimit = 500
+	q.ChildScanLimit = 500
+	r = r.WithContext(frontend.WithLocalResponse(r.Context()))
 	q.Sort, _ = kitsort.Order("PremiereDate")
 	q.Desc = false
 	now := time.Now().UTC().Truncate(24 * time.Hour)

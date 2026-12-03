@@ -30,8 +30,8 @@ func (a *App) buildCalendar() {
 		},
 		Watched:     a.state.GetMany,
 		Watchlisted: a.watchlist.Watchlisted,
-		LookAheads: func(ctx context.Context) ([]calendar.LookAhead, error) {
-			las, err := a.collections.LookAheads(ctx)
+		LookAheads: func(ctx context.Context, from, until time.Time, tasteLimit int) ([]calendar.LookAhead, error) {
+			las, err := a.collections.LookAheads(ctx, from, until, tasteLimit)
 			if err != nil {
 				return nil, err
 			}

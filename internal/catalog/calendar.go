@@ -126,7 +126,7 @@ func (c *Catalog) ScheduledPremieres(ctx context.Context, shows []core.RatingKey
 		}
 		args = append(args, from.Unix(), until.Unix())
 		got, err := c.scheduleRows(ctx, `SELECT `+titleCols+` FROM catalog_titles s WHERE s.type='season' AND s.season>0 AND s.adult=0 AND s.show_key IN (`+placeholders(len(batch))+`) AND s.released_ts>=? AND s.released_ts<?
-AND NOT EXISTS (SELECT 1 FROM catalog_titles e WHERE e.type='episode' AND e.show_key=s.show_key AND e.season=s.season)`, args...)
+AND NOT EXISTS (SELECT 1 FROM catalog_titles e WHERE e.type='episode' AND e.show_key=s.show_key AND e.season=s.season LIMIT 1 OFFSET 0)`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -163,7 +163,7 @@ func (c *Catalog) PopularScheduledMovies(ctx context.Context, from, until time.T
 	if !until.After(from) || limit <= 0 {
 		return nil, nil
 	}
-	items, err := c.scheduleRows(ctx, `SELECT `+titleCols+` FROM catalog_titles WHERE type='movie' AND adult=0 AND released_ts>=? AND released_ts<? AND popularity>0 ORDER BY popularity DESC, key LIMIT ?`, from.Unix(), until.Unix(), limit)
+	items, err := c.scheduleRows(ctx, `SELECT `+titleCols+` FROM catalog_titles WHERE type='movie' AND adult=0 AND release_known=1 AND released_ts>=? AND released_ts<? AND popularity>0 ORDER BY popularity DESC, key LIMIT ?`, from.Unix(), until.Unix(), limit)
 	if err != nil {
 		return nil, err
 	}
