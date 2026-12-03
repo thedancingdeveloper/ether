@@ -73,10 +73,16 @@ func (r *KindResolver) MaterializeLaunchRelease(ctx context.Context, library str
 }
 
 func selectedLaunchRelease(release clientlaunch.ReleaseSpec) core.PlayableSource {
+	infoHash := release.InfoHash
+	if release.TorrentRef != "" {
+		// Resolve indexer-owned metadata at the host. A bare hash alone
+		// cannot carry the originating torrent's private-tracker policy.
+		infoHash = ""
+	}
 	source := core.PlayableSource{
 		Pattern: kindstream.PatternRelease, MIME: "application/octet-stream", MaxBytes: release.MaxBytes,
 		Release: &core.ReleaseHint{
-			NZBRef: release.NZBRef, TorrentRef: release.TorrentRef, InfoHash: release.InfoHash,
+			NZBRef: release.NZBRef, TorrentRef: release.TorrentRef, InfoHash: infoHash,
 			File: release.File, FileCount: release.FileCount,
 		},
 	}

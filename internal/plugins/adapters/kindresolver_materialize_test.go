@@ -73,11 +73,11 @@ func TestMaterializeSelectedReleaseCacheAdmission(t *testing.T) {
 
 func TestMaterializedReleaseUsesExactArchiveSelection(t *testing.T) {
 	usenet := selectedLaunchRelease(clientlaunch.ReleaseSpec{NZBRef: "opaque", File: "outer.rar", Member: "directory/file.bin", MaxBytes: 1024})
-	torrent := selectedLaunchRelease(clientlaunch.ReleaseSpec{TorrentRef: "opaque", File: "outer.zip", Member: "directory/file.bin", MaxBytes: 1024})
+	torrent := selectedLaunchRelease(clientlaunch.ReleaseSpec{TorrentRef: "opaque", InfoHash: "abcd", File: "outer.zip", Member: "directory/file.bin", MaxBytes: 1024})
 	if usenet.Release.File != "outer.rar" || usenet.Release.FileHint != "directory/file.bin" || usenet.Container != nil {
 		t.Fatalf("incorrect Usenet selector: %+v", usenet)
 	}
-	if torrent.Release.File != "outer.zip" || torrent.Release.FileHint != "" || torrent.Container == nil || torrent.Container.Member != "directory/file.bin" {
+	if torrent.Release.TorrentRef != "opaque" || torrent.Release.InfoHash != "" || torrent.Release.File != "outer.zip" || torrent.Release.FileHint != "" || torrent.Container == nil || torrent.Container.Member != "directory/file.bin" {
 		t.Fatalf("incorrect torrent selector: %+v", torrent)
 	}
 }
