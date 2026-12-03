@@ -106,7 +106,7 @@ func TestPrismUpgradeFromDelivered9503(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertInstalledConfig(t, cfg.Get())
+	assertInstalledConfig(t, cfg.Read())
 
 	ctx := context.Background()
 	db, dialect, err := store.OpenWith(ctx, store.Options{DataDir: dir, SnapshotFiles: snaps})
@@ -117,7 +117,7 @@ func TestPrismUpgradeFromDelivered9503(t *testing.T) {
 	if dialect != store.SQLite {
 		t.Fatalf("dialect %s", dialect)
 	}
-	assertInstalledConfig(t, cfg.Get())
+	assertInstalledConfig(t, cfg.Read())
 	if cfg.Get().SetupComplete != true {
 		t.Fatal("upgrade cleared setupComplete")
 	}
@@ -441,7 +441,7 @@ func assertPlexProtocol(t *testing.T, db *sql.DB, cfg *config.Store, users *auth
 		Host: frontend.Host{
 			Sessions:   sessions.NewLocalRuntime(sessions.LocalRuntimeDeps{DB: db, Logger: discardLog()}),
 			Identity:   frontend.BindAuth(users),
-			HostConfig: cfg.Get,
+			HostConfig: cfg.Read,
 			Now:        func() time.Time { return upgradeClock },
 			Log:        discardLog(),
 		},

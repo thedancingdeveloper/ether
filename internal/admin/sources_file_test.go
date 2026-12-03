@@ -141,7 +141,7 @@ func TestConsoleIndexerTimeoutPersistsAcrossRestart(t *testing.T) {
 	h := admin.NewHandler(admin.Deps{Config: store, IsOwnerToken: storedOwner(store)})
 	put := func(seconds int) *httptest.ResponseRecorder {
 		t.Helper()
-		rows := store.Get().Indexers
+		rows := store.Clone().Indexers
 		rows[0].TimeoutSeconds = seconds
 		body, err := json.Marshal(rows)
 		if err != nil {

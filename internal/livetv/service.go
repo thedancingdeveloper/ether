@@ -331,7 +331,8 @@ func (s *Service) ReconcileEnabled() {
 		s.virtualGuide.entries = nil
 		s.virtualGuide.timeline = nil
 		s.virtualGuide.lastDemand = time.Time{}
-		s.virtualGuide.timelineDemand = time.Time{}
+		s.virtualGuide.channelDemand = nil
+		s.virtualGuide.timelineDemand = nil
 		s.virtualGuide.mu.Unlock()
 		s.running = false
 		return

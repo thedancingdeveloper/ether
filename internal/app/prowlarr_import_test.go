@@ -524,7 +524,7 @@ func TestProwlarrEnvironmentKeyIsLinkedWithoutSavingIt(t *testing.T) {
 		t.Fatalf("import returned %d", w.Code)
 	}
 
-	cfg := store.Get()
+	cfg := store.Read()
 	if len(cfg.Indexers) != 1 || cfg.Indexers[0].APIKey != "" {
 		t.Fatal("import copied the connection secret into an indexer setting")
 	}

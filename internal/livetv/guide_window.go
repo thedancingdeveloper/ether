@@ -346,7 +346,11 @@ func (s *Service) GuideWindowForChannels(ctx context.Context, u *core.User, from
 		virtualEntries = s.guideWindowVirtualEntries(virtualChannels, epoch)
 		// The existing demand-driven maintenance loop publishes the shared
 		// guide. Window reads never wait for it or build a multi-day schedule.
-		s.noteVirtualGuideDemand(false)
+		for _, c := range virtualChannels {
+			if c.Enabled {
+				s.noteVirtualGuideDemand(c.ID, false)
+			}
+		}
 		if rated {
 			currentPersonal, err = s.withExportPersonalGuide(ctx, u, virtualChannels, now, now.Add(time.Second))
 			if err != nil {

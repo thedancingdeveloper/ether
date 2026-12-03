@@ -142,7 +142,7 @@ func (a *App) syncAdapters(ctx context.Context) {
 	// a.frontends is nil while the runtime is still being constructed; the
 	// runtime's own start/reconcile mounts enabled adapters then.
 	if a.frontends != nil {
-		cfg := a.cfg.Get()
+		cfg := a.cfg.Read()
 		a.frontends.reconcile(cfg)
 		a.frontends.mu.Lock()
 		running := a.frontends.runCtx != nil && !a.frontends.closed
@@ -222,7 +222,7 @@ func (a *App) adapterStreamOrigin(ctx context.Context, pluginID string) string {
 	if a.cfg == nil {
 		return ""
 	}
-	cfg := a.cfg.Get()
+	cfg := a.cfg.Read()
 	if adapterKey, ok := plugins.AdapterKeyFromContext(ctx); ok && adapterKey != "" {
 		if origin, ok := frontendPublishedOrigin(cfg, string(frontendadapter.AdapterID(pluginID, adapterKey)), false); ok {
 			return origin

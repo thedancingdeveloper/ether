@@ -669,7 +669,7 @@ func (r *frontendRuntime) plexStatus(ctx context.Context) frontend.Status {
 	discoveryError := r.discoveryError
 	lan := r.lan
 	r.mu.Unlock()
-	cfg := r.app.cfg.Get()
+	cfg := r.app.cfg.Read()
 	st := frontend.Status{TargetVersion: plextv.PMSVersion(cfg), LAN: "unknown", WAN: "unknown", Conformance: "unknown", LiveStreamsKnown: true}
 	targets, machine := r.lanInputs()
 	currentLAN := !lan.checked.IsZero() && lan.fingerprint == lanFingerprint(targets, machine)
@@ -762,7 +762,7 @@ func (r *frontendRuntime) start(ctx context.Context, addr net.Addr) {
 	r.lan = lanCheck{}
 	r.lanGeneration++
 	r.mu.Unlock()
-	r.control.Reconcile(r.ctx, r.app.cfg.Get())
+	r.control.Reconcile(r.ctx, r.app.cfg.Read())
 	r.publishLibrarySections()
 	r.mu.Lock()
 	defer r.mu.Unlock()

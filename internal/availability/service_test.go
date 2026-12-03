@@ -475,3 +475,30 @@ func TestPruneSkipsWritesWhenIdle(t *testing.T) {
 		t.Fatalf("idle prune acquired write lock or wrote: lockWait=%s writes=%d", qs.LockWait(), qs.Writes())
 	}
 }
+
+func TestCycleSeedsDiscoveryOnlyAfterUse(t *testing.T) {
+	x := setup(t)
+	defer x.s.Close()
+	x.s.d.Search = func(context.Context, core.SearchRequest) ([]core.Release, error) {
+		return nil, nil
+	}
+	ctx := t.Context()
+	if err := x.s.cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if x.s.cacheSeeded || x.s.checksSeeded {
+		t.Fatal("idle cycle seeded discovery")
+	}
+	if x.f.calls != 1 {
+		t.Fatalf("scheduled feed polls = %d, want 1", x.f.calls)
+	}
+	if _, err := x.s.PagingFilter(WithDiscoveryMemo(ctx), core.Filter{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.s.cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if !x.s.cacheSeeded || !x.s.checksSeeded || x.s.discoveryDemand.Load() {
+		t.Fatal("viewer demand was not serviced and consumed")
+	}
+}

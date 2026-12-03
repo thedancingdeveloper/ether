@@ -36,7 +36,7 @@ var configSections = map[string]string{
 
 func (h *Handler) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"config": effectiveRedacted(h.deps.Config.Get()),
+		"config": effectiveRedacted(h.deps.Config.Read()),
 	})
 }
 
@@ -437,7 +437,7 @@ func (h *Handler) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	case len(errs) > 0:
 		writeValidationError(w, errs)
 	default:
-		writeJSON(w, http.StatusOK, map[string]any{"config": effectiveRedacted(h.deps.Config.Get())})
+		writeJSON(w, http.StatusOK, map[string]any{"config": effectiveRedacted(h.deps.Config.Read())})
 	}
 }
 
@@ -460,7 +460,7 @@ func (h *Handler) handleGetSection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown_section", "no such config section")
 		return
 	}
-	cfg := h.deps.Config.Get()
+	cfg := h.deps.Config.Read()
 	raw, err := json.Marshal(effectiveRedacted(cfg))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "could not encode config")
@@ -542,7 +542,7 @@ func (h *Handler) handlePutSection(w http.ResponseWriter, r *http.Request) {
 	case len(errs) > 0:
 		writeValidationError(w, errs)
 	default:
-		raw, _ := json.Marshal(effectiveRedacted(h.deps.Config.Get()))
+		raw, _ := json.Marshal(effectiveRedacted(h.deps.Config.Read()))
 		var out map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &out)
 		writeJSON(w, http.StatusOK, map[string]any{"section": field, "value": json.RawMessage(out[field])})
@@ -559,7 +559,7 @@ func (h *Handler) signOutPlex(w http.ResponseWriter) {
 		writeError(w, http.StatusInternalServerError, "save_failed", "could not save configuration")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"section": "plex", "value": effectiveRedacted(h.deps.Config.Get()).Plex})
+	writeJSON(w, http.StatusOK, map[string]any{"section": "plex", "value": effectiveRedacted(h.deps.Config.Read()).Plex})
 }
 
 type configSectionInputError struct{ error }

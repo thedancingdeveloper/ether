@@ -242,7 +242,7 @@ func (h *Handler) dashboardBody(r *http.Request) map[string]any {
 	for _, n := range names {
 		sections[n] = h.safeStatus(r, providers[n])
 	}
-	cfg := h.deps.Config.Get()
+	cfg := h.deps.Config.Read()
 	steps, complete := h.setupStatus(r)
 	plexEnabled := cfg.Frontends == nil || cfg.Frontends["plex"].Enabled
 	if !plexEnabled {

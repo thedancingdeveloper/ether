@@ -231,3 +231,44 @@ func TestColdVirtualGuideOnNowDegradesAndPrepares(t *testing.T) {
 		t.Fatalf("unbuilt personal snapshot err = %v, want positive RetryAfter", err)
 	}
 }
+
+// Tests can prebuild a fixture lineup without a viewer request.
+func (s *Service) refreshVirtualGuide(ctx context.Context) error {
+	return s.buildVirtualGuide(ctx, false)
+}
+func (s *Service) refreshTimelineGuide(ctx context.Context) error {
+	return s.buildTimelineGuide(ctx, false)
+}
+
+func TestGuideRefreshOnlyBuildsRequestedChannels(t *testing.T) {
+	now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	s := testService(t, Options{Now: func() time.Time { return now }})
+	ctx := t.Context()
+	requested := testChannel()
+	unused := testChannel()
+	unused.ID, unused.Number = "unused", "2"
+	for _, c := range []Channel{requested, unused} {
+		if _, err := s.SaveChannel(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.refreshDemandedVirtualGuide(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if builds := s.virtualGuide.builds.Load(); builds != 0 {
+		t.Fatalf("idle refresh built %d snapshots", builds)
+	}
+	s.noteVirtualGuideDemand(requested.ID, true)
+	if err := s.refreshDemandedVirtualGuide(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.refreshDemandedTimelineGuide(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.virtualGuide.mu.RLock()
+	defer s.virtualGuide.mu.RUnlock()
+	if len(s.virtualGuide.entries) != 1 || s.virtualGuide.entries[requested.ID] == nil ||
+		len(s.virtualGuide.timeline) != 1 || s.virtualGuide.timeline[requested.ID] == nil {
+		t.Fatal("refresh did not constrain both snapshots to the requested channel")
+	}
+}

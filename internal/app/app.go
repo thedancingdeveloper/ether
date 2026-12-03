@@ -532,14 +532,14 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	if err := a.keepListeningPort(); err != nil {
 		return nil, startFail(startup.FailConfig, err)
 	}
-	cfg := a.cfg.Get()
+	cfg := a.cfg.Read()
 	if opts.Spike {
 		_ = a.cfg.Update(func(c *config.Config) error {
 			c.Spike.Enabled = true
 			c.Spike.LocalFiles = appendUnique(c.Spike.LocalFiles, opts.SpikeFiles...)
 			return nil
 		})
-		cfg = a.cfg.Get()
+		cfg = a.cfg.Read()
 	}
 	dbCfg := cfg.Database.Effective(os.Getenv)
 	if a.deployment != nil {
@@ -670,13 +670,13 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 			a.Close()
 			return nil, err
 		}
-		cfg = a.cfg.Get()
+		cfg = a.cfg.Read()
 	}
 	if err := a.migrateAppOverrides(); err != nil {
 		a.Close()
 		return nil, fmt.Errorf("migrate app overrides: %w", err)
 	}
-	cfg = a.cfg.Get()
+	cfg = a.cfg.Read()
 	if err := a.libraries.MigrateConfigRules(ctx, cfg.Catalog.Exclusions, cfg.Catalog.VisibilityDefault); err != nil {
 		a.Close()
 		return nil, fmt.Errorf("libraries: migrate config rules: %w", err)
@@ -765,7 +765,7 @@ func (a *App) build(ctx context.Context, cfg config.Config) error {
 	a.qualitySync = resolver.NewQualitySyncer(resolver.QualitySyncDeps{
 		Guides:      a.guides,
 		Dictionarry: a.dictionarry,
-		Config:      a.cfg.Get,
+		Config:      a.cfg.Read,
 		Save:        a.saveValidated,
 		Logger:      a.log.With("component", "quality-sync"),
 	})
@@ -777,7 +777,7 @@ func (a *App) build(ctx context.Context, cfg config.Config) error {
 	if err := a.migrateQualityRules(ctx); err != nil {
 		return err
 	}
-	cfg = a.cfg.Get()
+	cfg = a.cfg.Read()
 	cfg.Cache = cfg.EffectiveCache()
 	a.applyOutbound(cfg)
 	// Identity precedes model construction: background builders receive a fully
@@ -898,7 +898,7 @@ func (a *App) Run(ctx context.Context) error {
 	defer cancel()
 	a.bindRestart(ctx, cancel)
 	servePprof(ctx, a.log.With("component", "pprof"))
-	cfg := a.cfg.Get()
+	cfg := a.cfg.Read()
 
 	// Leave the cluster last, after background work has stopped.
 	defer a.cluster.Close()
@@ -951,7 +951,7 @@ func (a *App) Run(ctx context.Context) error {
 	addr := front.ln.Addr()
 	a.frontends.start(ctx, addr)
 	defer a.frontends.stop()
-	cfg = a.cfg.Get() // the port may have moved off a busy default
+	cfg = a.cfg.Read() // the port may have moved off a busy default
 	front.setTLS(a.certs.TLSConfig)
 	front.setProxies(a.cfg.TrustedProxyCIDRs)
 	front.setRemote(a.cfg.AllowRemoteConsole)

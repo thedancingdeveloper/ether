@@ -728,7 +728,7 @@ func (h *Handler) handleConsoleListener(w http.ResponseWriter, r *http.Request) 
 	}
 	var cfg config.Config
 	if h.deps.Config != nil {
-		cfg = h.deps.Config.Get()
+		cfg = h.deps.Config.Read()
 	}
 	writeJSON(w, http.StatusOK, ConsoleListenerStatus{
 		ConfiguredPort: cfg.Server.ConsolePort,

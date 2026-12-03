@@ -37,7 +37,7 @@ func (a *App) runPublicRole(ctx context.Context) error {
 	if a.certs != nil {
 		background.start(func() { a.certs.RunSharedSync(ctx, plextv.DefaultCertSyncInterval) })
 	}
-	cfg := a.cfg.Get()
+	cfg := a.cfg.Read()
 	if cfg.Plex.SecureConnections == "required" && a.certs != nil {
 		info := a.certs.Info()
 		now := time.Now()

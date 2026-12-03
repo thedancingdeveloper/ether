@@ -287,6 +287,9 @@ func (s *Service) Prioritize(ctx context.Context, items []core.Title) []core.Tit
 	return out
 }
 func (s *Service) Hubs(ctx context.Context, limit int) []core.Hub {
+	// Coalesce discovery requests until the next leader cycle. Feed polling
+	// and queued watchlist checks keep their own schedules.
+	s.noteDiscoveryDemand()
 	input := s.discoverySnapshot()
 	if !input.availability.NewlyAvailable {
 		return nil

@@ -97,7 +97,7 @@ func (f *frontendControl) descriptor(id frontend.Protocol) (frontend.Descriptor,
 	return frontend.Descriptor{}, false
 }
 func (f *frontendControl) List(ctx context.Context) ([]admin.FrontendInfo, error) {
-	cfg := f.config.Get()
+	cfg := f.config.Read()
 	var counts map[frontend.Protocol]int
 	var known bool
 	if f.streamCounts != nil {

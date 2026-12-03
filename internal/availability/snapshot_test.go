@@ -72,7 +72,7 @@ func TestDiscoverySnapshotRecordedHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	copies := 0
-	x.s.cfg = func() config.Config { copies++; return settings.Get() }
+	x.s.cfg = func() config.Config { copies++; return settings.Read() }
 	items := recordedHome(t)
 	for _, filter := range []struct {
 		name string
@@ -114,7 +114,7 @@ func TestDiscoverySnapshotConcurrentUpdateAndInvalidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	var copies atomic.Int64
-	x.s.cfg = func() config.Config { copies.Add(1); return settings.Get() }
+	x.s.cfg = func() config.Config { copies.Add(1); return settings.Read() }
 	title := x.cat.titles[core.MovieKey(1)]
 	title.HomeReleased = x.now.Add(-time.Hour)
 	x.cat.titles[title.Key] = title
@@ -129,10 +129,10 @@ func TestDiscoverySnapshotConcurrentUpdateAndInvalidation(t *testing.T) {
 	<-v.entered
 	// Both mutation of a returned copy and a durable update are isolated from
 	// the in-flight snapshot. No provider or production account is involved.
-	detached := settings.Get()
+	detached := settings.Clone()
 	detached.Usenet.Providers[0].Enabled = false
 	if !settings.Get().Usenet.Providers[0].Enabled {
-		t.Fatal("Store.Get leaked mutation")
+		t.Fatal("Store.Clone leaked mutation")
 	}
 	if err := settings.Update(func(c *config.Config) error { c.Usenet.Providers[0].Enabled = false; return nil }); err != nil {
 		t.Fatal(err)
@@ -195,7 +195,7 @@ func BenchmarkDiscoveryRecordedHome(b *testing.B) {
 	items := recordedHome(b)
 	copies := 0
 	// Old recorded titles need no database, catalogue or validator work.
-	s := &Service{cfg: func() config.Config { copies++; return settings.Get() }, d: Deps{Feeds: &fakeFeeds{}}, now: func() time.Time { return time.Date(2026, 10, 31, 10, 0, 0, 0, time.UTC) }}
+	s := &Service{cfg: func() config.Config { copies++; return settings.Read() }, d: Deps{Feeds: &fakeFeeds{}}, now: func() time.Time { return time.Date(2026, 10, 31, 10, 0, 0, 0, time.UTC) }}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -218,7 +218,7 @@ func TestDiscoverySnapshotRecentOperations(t *testing.T) {
 		t.Fatal(err)
 	}
 	copies := 0
-	x.s.cfg = func() config.Config { copies++; return settings.Get() }
+	x.s.cfg = func() config.Config { copies++; return settings.Read() }
 	title := x.cat.titles[core.MovieKey(1)]
 	title.HomeReleased = x.now.Add(-time.Hour)
 	x.cat.titles[title.Key] = title

@@ -1083,7 +1083,7 @@ func (qs *appQualityRulesService) ExplainQuality(ctx context.Context, req builti
 }
 
 func (qs *appQualityRulesService) ValidateQuality(ctx context.Context, mutate func(*config.Quality) error) (config.Quality, error) {
-	next := qs.a.cfg.Get()
+	next := qs.a.cfg.Clone()
 	if err := mutate(&next.Quality); err != nil {
 		return config.Quality{}, err
 	}

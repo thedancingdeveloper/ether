@@ -96,7 +96,7 @@ func SetupStatus(cfg config.Config) (steps []SetupStep, complete bool) {
 // front ends are selected, a Plex-free household instead needs a local owner.
 // A local owner also satisfies the step when Plex stays on but is connected later.
 func (h *Handler) setupStatus(r *http.Request) ([]SetupStep, bool) {
-	cfg := h.deps.Config.Get()
+	cfg := h.deps.Config.Read()
 	steps, complete := SetupStatus(cfg)
 	local := h.deps.LocalOwnerConfigured != nil && h.deps.LocalOwnerConfigured(r.Context())
 	// Account setup is wired to the main listener frontend.
@@ -417,7 +417,7 @@ func (h *Handler) handleTestIndexer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_json", err.Error())
 		return
 	}
-	prev := h.deps.Config.Get()
+	prev := h.deps.Config.Read()
 	var perrs placeholderErrors
 	ix = perrs.unredactIndexer("indexer", ix, prev.IndexerSites.FlareSolverrURL, prev)
 	if len(perrs) > 0 {

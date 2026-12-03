@@ -86,7 +86,7 @@ func (a *App) extensionHandlers() map[string]http.Handler {
 	if a.sites != nil {
 		m["indexer-sites"] = a.sites.Handler(cardigann.HandlerDeps{
 			Indexers: func() []config.Indexer { return a.cfg.Get().Indexers },
-			Unredact: func(ix config.Indexer) config.Indexer { return admin.UnredactIndexer(ix, a.cfg.Get()) },
+			Unredact: func(ix config.Indexer) config.Indexer { return admin.UnredactIndexer(ix, a.cfg.Read()) },
 			OnChange: a.publishDashboard,
 		})
 	}
