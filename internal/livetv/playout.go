@@ -991,23 +991,8 @@ func (s *Service) getSession(ctx context.Context, id string, u *core.User) (*ses
 	return ss, nil
 }
 
-// getMediaSession renews the existing access timestamp when an authorized
-// client requests media, including playlist polls. Delivery is recorded separately.
-func (s *Service) getMediaSession(ctx context.Context, id string, u *core.User) (*session, error) {
-	ss, err := s.getSession(ctx, id, u)
-	if err != nil {
-		return nil, err
-	}
-	ss.mu.Lock()
-	defer ss.mu.Unlock()
-	if ss.closed {
-		return nil, core.ErrNotFound
-	}
-	ss.last = s.clockNow()
-	return ss, nil
-}
-
-// Media consumption renews the lease and records playback evidence.
+// Media consumption renews the lease and records playback evidence. Playlist
+// polls do neither: a repeatedly requested manifest must not hold a tune.
 func (s *Service) touchMedia(ss *session) {
 	ss.mu.Lock()
 	first := !ss.consumed
@@ -1195,7 +1180,7 @@ func writeStreamError(w http.ResponseWriter, err error) {
 // ServePlaylist writes the shared broadcast view or the owner's unchanged
 // IPTV passthrough/relay view when continuous output is disabled.
 func (s *Service) ServePlaylist(w http.ResponseWriter, r *http.Request, id string, u *core.User) {
-	ss, err := s.getMediaSession(r.Context(), id, u)
+	ss, err := s.getSession(r.Context(), id, u)
 	if err != nil {
 		writeStreamError(w, err)
 		return
@@ -1540,7 +1525,7 @@ func (s *Service) passthroughToRelay(ctx context.Context, ss *session) (*ownedLe
 // ServeRelaySegment serves segment n of the session's owned timeline (or of
 // its shared broadcast).
 func (s *Service) ServeRelaySegment(w http.ResponseWriter, r *http.Request, id string, n int, u *core.User) {
-	ss, err := s.getMediaSession(r.Context(), id, u)
+	ss, err := s.getSession(r.Context(), id, u)
 	if err != nil {
 		writeStreamError(w, err)
 		return
@@ -1624,8 +1609,8 @@ func (s *Service) sessionLivenessLocked(ss *session, now time.Time) core.Session
 		in.MediaBytes = max(int64(1), ss.bytesServed)
 	}
 	liveness := core.EvaluateSessionLiveness(in, now)
-	// Player observations and media polls renew the lease independently of delivery.
-	if !ss.closed && (now.Sub(ss.lastControl) <= in.IdleTimeout || now.Sub(ss.last) <= in.IdleTimeout) {
+	// Player observations renew the lease independently of media reads.
+	if !ss.closed && !ss.lastControl.IsZero() && now.Sub(ss.lastControl) <= in.IdleTimeout {
 		liveness.Expired = false
 	}
 	return liveness

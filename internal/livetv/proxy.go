@@ -138,7 +138,7 @@ func (s *Service) upstreamWithHeaders(ctx context.Context, raw string, r *http.R
 // ServeResource serves an init section or key of the session's owned
 // timeline. Provider URLs are never addressable through it.
 func (s *Service) ServeResource(w http.ResponseWriter, r *http.Request, id, key string, u *core.User) {
-	ss, err := s.getMediaSession(r.Context(), id, u)
+	ss, err := s.getSession(r.Context(), id, u)
 	if err != nil {
 		writeStreamError(w, err)
 		return

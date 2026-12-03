@@ -1,7 +1,6 @@
 package livetv
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"sync"
@@ -13,7 +12,7 @@ import (
 )
 
 func TestBroadcastAdmissionReclaimsAbandonedViewer(t *testing.T) {
-	for _, state := range []string{"abandoned", "active", "polled"} {
+	for _, state := range []string{"abandoned", "active", "paused"} {
 		t.Run(state, func(t *testing.T) {
 			now := time.Now()
 			s := &Service{
@@ -54,18 +53,14 @@ func TestBroadcastAdmissionReclaimsAbandonedViewer(t *testing.T) {
 				ready:     true,
 				last:      now,
 			}
-			// Bypass programme authorization in this fixture so the polled case
-			// can exercise the real media-request liveness update.
-			ss.ephemeral = true
 			s.sessions[ss.info.ID] = ss
 			now = now.Add(core.PlayingEvidenceWindowDirect)
 			switch state {
 			case "active":
 				ss.activeReads.Add(1)
-			case "polled":
-				if _, err := s.getMediaSession(context.Background(), ss.info.ID, &core.User{ID: 1}); err != nil {
-					t.Fatal(err)
-				}
+			case "paused":
+				// A paused player keeps reporting its state; manifest polls alone do not.
+				ss.lastControl = now
 			}
 			next, err := acquire("next")
 			if state == "abandoned" {

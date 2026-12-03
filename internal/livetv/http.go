@@ -10,7 +10,7 @@ import (
 // ServeHTTP writes Plex for Mac's protocol=http Matroska stream for a
 // live session, when the decision can convert the channel.
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request, id string, u *core.User) error {
-	ss, err := s.getMediaSession(r.Context(), id, u)
+	ss, err := s.getSession(r.Context(), id, u)
 	if err != nil {
 		writeStreamError(w, err)
 		return nil
