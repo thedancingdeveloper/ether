@@ -70,6 +70,18 @@ func (s *Service) SearchTypeAhead(ctx context.Context, v *core.Viewer, d core.De
 					return nil, err
 				}
 				work = core.WithSearchOfferWork(core.WithCatalogViewer(core.WithExplicitSearch(work), current))
+				if offer.Kind == "plugin" {
+					if s.d.PluginLibraries == nil || !current.AllowsLibrary(offer.Library) {
+						return nil, nil
+					}
+					lib, err := s.d.PluginLibraries.Library(work, offer.Library)
+					if err != nil || lib.Source != core.LibraryPlugin {
+						return nil, nil
+					}
+					if _, _, published := s.publishedLibrary(work, lib); !published {
+						return nil, nil
+					}
+				}
 				titles, err := offer.Find(work)
 				if err != nil {
 					return nil, err

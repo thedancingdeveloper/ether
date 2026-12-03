@@ -122,7 +122,6 @@ var (
 	_ experience.PluginPresentationLibraries = (*KindCatalog)(nil)
 	_ experience.PluginLevelFacetLibraries   = (*KindCatalog)(nil)
 	_ experience.PluginBatchBrowseLibraries  = (*KindCatalog)(nil)
-	_ experience.PluginOptInLibraries        = (*KindCatalog)(nil)
 )
 
 // AttachKindCatalog constructs a KindCatalog and registers its OnSync and
@@ -538,92 +537,6 @@ func (c *KindCatalog) BrowseMediaTypes(ctx context.Context, lib core.Library, q 
 		out = append(out, pluginitems.Project(core.KindItem{Level: key}, rec.Decl, lib.Present).Type)
 	}
 	return out, len(out) > 0
-}
-
-// OptInLibrary implements experience.PluginOptInLibraries: the library is
-// private in protocol's app. A kind whose manifest starts it unpublished
-// (presentation default:false) stays private until the owner turns that app
-// on for the library; lib.Present is the effective presentation with the
-// owner's switches applied. Once the owner publishes it, the viewers allowed
-// that library find it in search like any other library: allowed-library,
-// rating and title policy checks still apply per viewer, and a person is only
-// listed with a title the viewer can see.
-func (c *KindCatalog) OptInLibrary(ctx context.Context, lib core.Library, protocol core.Protocol) bool {
-	if c == nil || c.items == nil {
-		return false
-	}
-	if !isZeroPresent(lib.Present) {
-		return libraryOptIn(lib.Present, core.Presentations{}, protocol)
-	}
-	rec, err := c.items.GetKindByLibrary(ctx, lib.ID)
-	if err != nil {
-		return false
-	}
-	return libraryOptIn(lib.Present, rec.Decl.Present, protocol)
-}
-
-// libraryOptIn decides from the library's effective presentation, where an
-// app is present only while the library is published to it (the resolver
-// drops the manifest's default hints). The manifest's default:false is
-// consulted only for a library row with no effective presentation yet.
-func libraryOptIn(effective, manifest core.Presentations, protocol core.Protocol) bool {
-	if isZeroPresent(effective) {
-		return presentationOptIn(manifest, protocol)
-	}
-	return !presentedIn(effective, protocol)
-}
-
-func presentedIn(p core.Presentations, protocol core.Protocol) bool {
-	switch protocol {
-	case "vela":
-		return p.Vela != nil
-	case "plex", "dlna", "webdav", "m3u":
-		return p.Plex != nil
-	case "jellyfin", "emby":
-		return p.MediaBrowser != nil
-	case "stremio":
-		return p.Stremio != nil
-	case "xtream":
-		return p.Xtream != nil
-	case "silo":
-		return p.Silo != nil
-	}
-	return false
-}
-
-func isZeroPresent(p core.Presentations) bool {
-	return !p.AdapterOnly && p.Vela == nil && p.Plex == nil && p.MediaBrowser == nil && p.Stremio == nil && p.Xtream == nil && p.Silo == nil
-}
-
-func presentationOptIn(p core.Presentations, protocol core.Protocol) bool {
-	var d *bool
-	switch protocol {
-	case "vela":
-		if p.Vela != nil {
-			d = p.Vela.Default
-		}
-	case "plex", "dlna", "webdav", "m3u":
-		if p.Plex != nil {
-			d = p.Plex.Default
-		}
-	case "jellyfin", "emby":
-		if p.MediaBrowser != nil {
-			d = p.MediaBrowser.Default
-		}
-	case "stremio":
-		if p.Stremio != nil {
-			d = p.Stremio.Default
-		}
-	case "xtream":
-		if p.Xtream != nil {
-			d = p.Xtream.Default
-		}
-	case "silo":
-		if p.Silo != nil {
-			d = p.Silo.Default
-		}
-	}
-	return d != nil && !*d
 }
 
 // Count implements experience.PluginLibraries.
@@ -2077,7 +1990,7 @@ func (c *KindCatalog) Search(ctx context.Context, lib core.Library, query string
 	if rec.Decl.Browse.LiveSearch && c.mgr != nil && c.IsPluginLibraryActive(ctx, lib) {
 		if core.WantsSearchOffers(ctx) && !core.IsShortSearch(query) {
 			core.CollectSearchOffer(ctx, core.SearchOffer{
-				ID: "plugin:" + string(lib.Key), Kind: "plugin", Label: "More from " + lib.Name,
+				ID: "plugin:" + string(lib.Key), Kind: "plugin", Label: "More from " + lib.Name, Library: lib.ID,
 				Find: func(work context.Context) ([]core.Title, error) {
 					items := c.runLiveSearch(work, rec, query, frontend.TypeAheadMaxCards)
 					items = slices.DeleteFunc(slices.Clone(items), func(it core.KindItem) bool {

@@ -12,6 +12,7 @@ type searchOfferWorkKey struct{}
 // SearchOffer describes one optional source discovered by a local search.
 type SearchOffer struct {
 	ID, Kind, Label string
+	Library         LibraryID // owning library for a plugin offer
 	Find            func(context.Context) ([]Title, error)
 }
 

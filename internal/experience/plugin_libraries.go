@@ -1721,9 +1721,8 @@ func (s *Service) filterLibraryFacets(ctx context.Context, viewer *core.Viewer, 
 const pluginSearchConcurrency = 8
 
 // pluginSearchItems searches the viewer's published plugin libraries for an
-// unscoped search, every library at once. Libraries an app was opted into
-// (PluginOptInLibraries) and searches for a catalogue media class
-// (ItemQuery.CatalogueOnly) leave plugin items out; scoped library searches
+// unscoped search, every library at once. Searches for a catalogue media
+// class (ItemQuery.CatalogueOnly) leave plugin items out; scoped library searches
 // go through readPluginLibraryItems instead. Scores are placed on the
 // catalogue's scale by unscopedPluginScore; best is the highest score
 // before that, on the plugin's own scale.
@@ -1740,7 +1739,7 @@ func (s *Service) pluginSearchItems(ctx context.Context, v *core.User, query str
 	subQ.Filter.Query = ""
 	var targets []core.Library
 	for _, lib := range libs {
-		if lib.Source != core.LibraryPlugin || !v.AllowsLibrary(lib.ID) || s.optInLibrary(ctx, lib) {
+		if lib.Source != core.LibraryPlugin || !v.AllowsLibrary(lib.ID) {
 			continue
 		}
 		if _, _, ok := s.publishedLibrary(ctx, lib); !ok {
@@ -1818,22 +1817,6 @@ func (s *Service) pluginSearchItems(ctx context.Context, v *core.User, query str
 // loose catalogue matches.
 func unscopedPluginScore(score float64) float64 {
 	return min(score, 1) * 0.82
-}
-
-// PluginOptInLibraries is an optional PluginLibraries capability: OptInLibrary
-// reports a library that is private in protocol's app: its kind starts
-// unpublished there (the manifest marks the presentation default:false) and
-// the owner has not turned that app on for it. Search reaches it only when
-// scoped to it, never in an unscoped or media-class search. Once the owner
-// publishes it to the app, its allowed viewers find it in search like any
-// other library.
-type PluginOptInLibraries interface {
-	OptInLibrary(ctx context.Context, lib core.Library, protocol core.Protocol) bool
-}
-
-func (s *Service) optInLibrary(ctx context.Context, lib core.Library) bool {
-	o, ok := s.d.PluginLibraries.(PluginOptInLibraries)
-	return ok && o.OptInLibrary(ctx, lib, s.d.Protocol)
 }
 
 func (s *Service) builtinNative(mt core.MediaType) string {
