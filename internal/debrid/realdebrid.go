@@ -221,6 +221,12 @@ const (
 
 var errRDListBudget = errors.New("real-debrid: torrent list exceeded its read budget")
 
+// IsListLookupDeferred reports that a bounded list read could not establish
+// whether a torrent is held, so playback must defer any add on this account.
+func IsListLookupDeferred(err error) bool {
+	return errors.Is(err, errRDListBudget) || errors.Is(err, errListUnsettled)
+}
+
 // listAll reads the account's whole torrent list (newest first), one page
 // at a time, each page through the account's pacer like any other call.
 // Every page must report the same total in X-Total-Count. Each page after

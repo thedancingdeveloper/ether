@@ -2037,6 +2037,7 @@ func (s *Service) QueueDownload(ctx context.Context, rel core.Release) ([]byte, 
 	}
 	var errs []error
 	addDeferred := false
+	var lookupDeferred error
 	for _, e := range entries {
 		if err := e.blocked(s.now()); err != nil {
 			errs = append(errs, err)
@@ -2064,6 +2065,10 @@ func (s *Service) QueueDownload(ctx context.Context, rel core.Release) ([]byte, 
 		}
 		if errors.Is(err, core.ErrDebridAddPaced) {
 			addDeferred = true
+			continue
+		}
+		if IsListLookupDeferred(err) {
+			lookupDeferred = err
 			continue
 		}
 		if errors.Is(err, core.ErrDownloadLimit) {
@@ -2101,6 +2106,9 @@ func (s *Service) QueueDownload(ctx context.Context, rel core.Release) ([]byte, 
 		errs = append(errs, fmt.Errorf("%s: %w", displayName(e.config()), err))
 	}
 	s.forgetQueued(rel, hash)
+	if len(errs) == 0 && lookupDeferred != nil {
+		return nil, lookupDeferred
+	}
 	if len(errs) == 0 && addDeferred {
 		return nil, core.ErrDebridAddPaced
 	}

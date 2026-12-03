@@ -28,13 +28,14 @@ const uncachedKey = "owner-debrid-key"
 // and then inspected) and TorBox (/tb: a bulk instant check, and adds that
 // can be restricted to cached torrents).
 type uncachedDebrid struct {
-	mu       sync.Mutex
-	cached   map[string]bool   // hashes the service already holds
-	torrents map[string]string // torrent id -> hash
-	selected map[string]bool   // RD torrent id -> files selected
-	refuse   string            // "", "infringing", "slots": how RD answers an add
-	adds     []string          // hashes added to the account, in order
-	next     int
+	mu        sync.Mutex
+	cached    map[string]bool   // hashes the service already holds
+	torrents  map[string]string // torrent id -> hash
+	selected  map[string]bool   // RD torrent id -> files selected
+	refuse    string            // "", "infringing", "slots": how RD answers an add
+	adds      []string          // hashes added to the account, in order
+	next      int
+	listTotal int // override the reported size for the read-budget test
 }
 
 func newUncachedDebrid() *uncachedDebrid {
@@ -98,7 +99,8 @@ func (d *uncachedDebrid) handler() http.Handler {
 	mux.HandleFunc("GET /rd/torrents", auth(func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		var items []map[string]string
+		items := make([]map[string]string, 0, len(d.torrents))
+		w.Header().Set("X-Total-Count", fmt.Sprint(max(len(d.torrents), d.listTotal)))
 		for id, h := range d.torrents {
 			st := "downloading"
 			if d.cached[h] && d.selected[id] {
@@ -448,6 +450,19 @@ func TestRealDebridPacingPreservesUncachedPlaybackReason(t *testing.T) {
 				t.Fatalf("expected one cache probe and no queued download, got %d adds and %d on account", adds, remaining)
 			}
 		})
+	}
+}
+
+func TestRealDebridListOverBudgetDefersPlayback(t *testing.T) {
+	e := newUncachedEnv(t, config.DebridRealDebrid, false, false, time.Nanosecond)
+	e.remote.mu.Lock()
+	e.remote.listTotal = 16_001
+	e.remote.mu.Unlock()
+	if code, message := e.decide(t, "list-over-budget"); code != http.StatusServiceUnavailable || message != "Waiting for the download service…" {
+		t.Fatalf("got %v %q, want the download-service retry", code, message)
+	}
+	if adds := e.remote.added(); len(adds) != 0 {
+		t.Fatalf("added torrents after an incomplete list: %v", adds)
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/clusterbus"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debrid"
 	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/logredact"
@@ -1753,8 +1754,8 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	if preferred.resolution != nil {
 		return preferred.resolution, nil
 	}
-	// lead is the preferred release when it was tried: it heads the last
-	// resort when no health check verifies.
+	// Keep candidates tried before the main slate in playback order so their
+	// outcomes are still available when settling a failed resolve.
 	var lead []candidate
 	if preferred.attempted && preferredCand != nil {
 		lead = append(lead, *preferredCand)
@@ -1817,6 +1818,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			trace.Candidates[m.trace].Rejected = true
 			trace.Candidates[m.trace].Reason = "nzb fetch: " + err.Error()
 			trace.Candidates[m.trace].err = err
+			lead = append(lead, m)
 			if permanentGrabFailure(err) {
 				s.recordFailedValidation(ctx, m.rel, validation{err: err})
 			} else if !permanentFailure(err) {
@@ -1923,7 +1925,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			return nil, err
 		}
 	}
-	if optimisticErr != nil {
+	if optimisticErr != nil && !debrid.IsListLookupDeferred(optimisticErr) {
 		return nil, optimisticErr
 	}
 	if errors.Is(searchErr, core.ErrStreamLimit) {
@@ -1954,6 +1956,10 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			trace.Err = primaryErr.Error()
 			return nil, primaryErr
 		}
+	}
+	if optimisticErr != nil {
+		trace.Err = optimisticErr.Error()
+		return nil, fmt.Errorf("%w: %w", core.ErrDownloadWaiting, optimisticErr)
 	}
 	// An unchecked add says nothing about title availability.
 	for _, c := range all {
@@ -2556,7 +2562,7 @@ func onlyUncachedOrDead(cands []candidate, tr *Trace) bool {
 		switch {
 		case ct.err != nil && errors.Is(ct.err, core.ErrNotCached) && protocolOf(c.rel) == core.ProtocolTorrent:
 			sawUncached = true
-		case errors.Is(ct.err, core.ErrDebridAddPaced), ct.err == nil, permanentFailure(ct.err):
+		case errors.Is(ct.err, core.ErrDebridAddPaced), debrid.IsListLookupDeferred(ct.err), ct.err == nil, permanentFailure(ct.err):
 		default:
 			return false
 		}

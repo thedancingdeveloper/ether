@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debrid"
 )
 
 // downloadQueuer is an indexer that can send an uncached torrent release to
@@ -24,11 +25,10 @@ type usenetInventory interface {
 // download when the debrid service refuses the best ones.
 const maxQueueAttempts = 3
 
-// uncachedOutcome settles a resolve whose checked releases all failed and
-// at least one torrent failed only because no debrid account holds it.
-// Every other failure must be a Usenet release that is confirmed broken;
-// anything else (a timeout, a provider outage) is not this case and ok is
-// false.
+// uncachedOutcome settles a resolve with confirmed cache misses, deferred
+// torrent checks, or confirmed broken Usenet releases. Deferred checks
+// contribute no cache evidence. If a list lookup was deferred and there
+// are no confirmed misses, ask the player to retry.
 //
 // With cached-only on (or for a warm-up, which never starts downloads) the
 // answer is a *core.UncachedError. With it off, the best uncached release in
@@ -40,6 +40,7 @@ const maxQueueAttempts = 3
 func (s *Service) uncachedOutcome(ctx context.Context, ranked []candidate, results []core.Release, tr *Trace) (index int, payload []byte, err error, ok bool) {
 	var uncached []int
 	usenetTried := false
+	var lookupDeferred error
 	for i, c := range ranked {
 		ct := &tr.Candidates[c.trace]
 		if !ct.Attempted || !ct.Rejected {
@@ -52,13 +53,22 @@ func (s *Service) uncachedOutcome(ctx context.Context, ranked []candidate, resul
 			if protocolOf(c.rel) == core.ProtocolTorrent {
 				uncached = append(uncached, i)
 			}
+		case debrid.IsListLookupDeferred(ct.err):
+			lookupDeferred = ct.err
 		case protocolOf(c.rel) == core.ProtocolUsenet && (ct.err == nil || permanentFailure(ct.err)):
 			usenetTried = true // unhealthy or missing articles
 		default:
 			return -1, nil, nil, false
 		}
 	}
-	if len(uncached) == 0 || ctx.Err() != nil || core.PlaybackAudioSearch(ctx).Remaining() >= 0 {
+	if ctx.Err() != nil || core.PlaybackAudioSearch(ctx).Remaining() >= 0 {
+		return -1, nil, nil, false
+	}
+	if len(uncached) == 0 {
+		if lookupDeferred != nil {
+			tr.Err = lookupDeferred.Error()
+			return -1, nil, fmt.Errorf("%w: %w", core.ErrDownloadWaiting, lookupDeferred), true
+		}
 		return -1, nil, nil, false
 	}
 	usenet := ""
@@ -130,7 +140,7 @@ func (s *Service) uncachedOutcome(ctx context.Context, ranked []candidate, resul
 			return -1, nil, out, true
 		}
 		switch {
-		case errors.Is(qerr, core.ErrDebridAddPaced):
+		case errors.Is(qerr, core.ErrDebridAddPaced), debrid.IsListLookupDeferred(qerr):
 			addDeferred = true
 			if errors.Is(ct.err, core.ErrDownloadLimit) {
 				refused = append(refused, ct.err)
