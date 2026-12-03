@@ -13,6 +13,23 @@ import (
 	"github.com/braedonsaunders/ether/internal/plugins"
 )
 
+// resolveCallCapKey carries a duration that caps the plugin call a new flight
+// makes, in place of the usual flight budget. The cap is the deadline the
+// guest sees.
+type resolveCallCapKey struct{}
+
+// hostRefusedKey carries the ids in the exclude list that the host itself
+// refused earlier (ErrPluginAnswer), as opposed to ones a user failed over.
+// callPluginResolve sends them as client.host_refused.
+type hostRefusedKey struct{}
+
+func withHostRefused(ctx context.Context, ids []string) context.Context {
+	if len(ids) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, hostRefusedKey{}, ids)
+}
+
 func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems.KindRecord, lib core.Library, item core.KindItem, partIdx *int, source string, accept, exclude []string) (kindResolveResult, error) {
 	if item.Unavailable != nil {
 		return kindResolveResult{}, core.ErrNotAvailable
@@ -29,12 +46,19 @@ func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems
 	play := !key.background && r.preparingWait > 0 &&
 		(ctx.Value(preparingWaitKey{}) != nil || core.IndexerPurpose(ctx) == core.IndexerPurposePlayback)
 	// A real play must not join a single-slice detail or speculative call.
-	if play || len(accept) > 0 || len(exclude) > 0 {
+	// The re-ask's capped call and a host_refused hint make a different call
+	// from a plain one with the same exclude, so they key separately: a normal
+	// press must not join a flight capped to a few seconds.
+	hostRefused, _ := ctx.Value(hostRefusedKey{}).([]string)
+	callCap, _ := ctx.Value(resolveCallCapKey{}).(time.Duration)
+	if play || len(accept) > 0 || len(exclude) > 0 || len(hostRefused) > 0 || callCap > 0 {
 		variant, _ := json.Marshal(struct {
-			Play    bool
-			Accept  []string
-			Exclude []string
-		}{play, accept, exclude})
+			Play        bool
+			Accept      []string
+			Exclude     []string
+			HostRefused []string      `json:",omitempty"`
+			Cap         time.Duration `json:",omitempty"`
+		}{play, accept, exclude, hostRefused, callCap})
 		key.variant = string(variant)
 	}
 
@@ -63,6 +87,11 @@ func (r *KindResolver) resolveSourcesFlight(ctx context.Context, rec pluginitems
 		budget := plugins.ResolverTotal + 5*time.Second
 		if play {
 			budget = kindResolveFlightBudget
+		}
+		if c, ok := ctx.Value(resolveCallCapKey{}).(time.Duration); ok && c > 0 {
+			// The guest is told this deadline (manager.Call shrinks the
+			// slice to the caller's), so a plugin knows to answer fast.
+			budget = min(budget, c)
 		}
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
 		var queryLog *core.SearchLog

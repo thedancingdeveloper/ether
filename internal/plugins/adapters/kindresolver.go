@@ -236,6 +236,10 @@ type KindResolver struct {
 
 	progressMu      sync.Mutex
 	resolveProgress map[resolveFlightKey]*resolveProgressEntry
+
+	// refused remembers sources the host refused with ErrPluginAnswer so the
+	// next open of the item asks the plugin to leave them out.
+	refused refusedSources
 }
 
 var (
@@ -1213,8 +1217,10 @@ func (r *KindResolver) OpenKindExcluding(ctx context.Context, viewer *core.Viewe
 	if lv.Playable && item.Playable {
 		// Honor the viewer's remembered version choice on Auto open without
 		// overwriting the shared default winner in plugin_resolutions.
+		// A source the host refused earlier must not be re-served by the
+		// remembered choice: take the normal path, which excludes it.
 		if len(exclude) == 0 && viewer != nil && r.resolver != nil {
-			if partIdx, single := singlePartIndex(item); single {
+			if partIdx, single := singlePartIndex(item); single && len(r.refused.get(refusedKey(rec.PluginID, item.ID, partIdx), r.refusedNow())) == 0 {
 				title := r.projectedTitle(ctx, item, rec, lib)
 				_, hasTitle := r.resolver.ViewerChoiceFor(viewer.ID, item.Key)
 				hasShow := false
@@ -3031,11 +3037,35 @@ func flightKeyForItemSource(ref core.ItemRef, partIdx *int, source string) resol
 
 func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec pluginitems.KindRecord, lib core.Library, item core.KindItem, partIdx *int, accept, exclude []string) (_ kindstream.ByteSource, winner core.PlayableSource, err error) {
 	var candidates []core.PlayableSource
+	// Only the caller's own exclude marks the open as a failover in stats;
+	// ids the host remembers from an earlier refusal do not.
+	userFailover := len(exclude) > 0
 	defer func() {
-		r.recordKindDecision(ctx, rec.PluginID, item, winner, candidates, len(exclude) > 0, err)
+		r.recordKindDecision(ctx, rec.PluginID, item, winner, candidates, userFailover, err)
 	}()
 	if item.Unavailable != nil {
 		return nil, core.PlayableSource{}, core.ErrNotAvailable
+	}
+	openStarted := time.Now()
+	refusedKeyForItem := refusedKey(rec.PluginID, item.ID, partIdx)
+	remembered := r.refused.get(refusedKeyForItem, r.refusedNow())
+	// On a user's own failover ("play another version") the remembered ids still
+	// join exclude, but are not flagged as host-refused: the plugin must keep
+	// its normal failover search.
+	hostRefused := remembered
+	if userFailover {
+		hostRefused = nil
+	}
+	if len(remembered) > 0 {
+		exclude = mergeExclude(exclude, remembered)
+		if r.log != nil {
+			r.log.Info("kindresolver: excluding sources the host refused earlier",
+				"plugin", rec.PluginID,
+				"library", lib.Key,
+				"item", item.ID,
+				"count", len(remembered),
+			)
+		}
 	}
 	skipped := &skippedSources{}
 	ksDeps := r.kindstreamDeps(ctx, rec, lib, item, partIdx, skipped)
@@ -3160,7 +3190,7 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 	// listing versions and then pressing Play only calls /resolve once.
 	var result kindResolveResult
 	if len(exclude) > 0 {
-		result, err = r.resolveSourcesFlight(ctx, rec, lib, item, partIdx, "", accept, exclude)
+		result, err = r.resolveSourcesFlight(withHostRefused(ctx, hostRefused), rec, lib, item, partIdx, "", accept, exclude)
 	} else {
 		result, err = r.resolveCandidates(ctx, rec, lib, item, partIdx, accept)
 	}
@@ -3207,6 +3237,34 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 			}
 			err = qerr
 		}
+		if refusedIDs := refusedAttemptIDs(skipped.attempts, item.Title); len(refusedIDs) > 0 {
+			r.refused.note(refusedKeyForItem, refusedIDs, r.refusedNow())
+			// A user failover already asked for a different version: no re-ask.
+			if !userFailover && !errors.Is(err, core.ErrPreparing) && !errors.Is(err, core.ErrBudgetExhausted) {
+				rExclude := mergeExclude(exclude, refusedIDs)
+				rcands, took, rerr := r.reaskAfterRefusal(ctx, rec, lib, item, partIdx, accept, rExclude, mergeExclude(remembered, refusedIDs), openStarted)
+				if len(rcands) > 0 {
+					skipped.resetAttempts()
+					rbs, rwin, roerr := kindstream.OpenSources(ctx, rcands, ksDeps)
+					outcome := "opened"
+					if roerr != nil {
+						outcome = "failed: " + roerr.Error()
+						r.refused.note(refusedKeyForItem, refusedAttemptIDs(skipped.attempts, item.Title), r.refusedNow())
+					}
+					r.logReask(rec, lib, item, len(refusedIDs), len(rcands), took, outcome)
+					if roerr == nil {
+						candidates = rcands
+						return saveAndReturn(rbs, rwin)
+					}
+				} else if took > 0 {
+					outcome := "no new candidates"
+					if rerr != nil {
+						outcome = "failed: " + rerr.Error()
+					}
+					r.logReask(rec, lib, item, len(refusedIDs), 0, took, outcome)
+				}
+			}
+		}
 		if skipped.pluginAnswerFailed() {
 			r.deleteCandidates(fk)
 			if r.items != nil {
@@ -3246,6 +3304,55 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 		return nil, core.PlayableSource{}, err
 	}
 	return saveAndReturn(bs, winning)
+}
+
+// reaskAfterRefusal asks the plugin once more, with the refused ids excluded,
+// for other sources of an item whose answer the host just refused. It runs
+// under its own short timeout so a plugin that must search from scratch cannot
+// use up the rest of the press; the plugin call is cut off at the cap.
+// hostRefused is the part of exclude the host refused itself; the plugin gets it
+// as client.host_refused. It returns the filtered candidates, or none when
+// there is no time left, the plugin fails or it offers nothing new. A zero duration means no re-ask was
+// made.
+func (r *KindResolver) reaskAfterRefusal(ctx context.Context, rec pluginitems.KindRecord, lib core.Library, item core.KindItem, partIdx *int, accept, exclude, hostRefused []string, openStarted time.Time) ([]core.PlayableSource, time.Duration, error) {
+	if ctx.Err() != nil {
+		return nil, 0, nil
+	}
+	deadline, hasDeadline := ctx.Deadline()
+	wait := refusedReaskWait(deadline, hasDeadline, time.Since(openStarted))
+	if wait <= 0 {
+		return nil, 0, nil
+	}
+	start := time.Now()
+	// The plugin call itself ends at wait (the flight budget, and so the
+	// deadline the guest is told). The caller's own timeout is longer, so the
+	// flight finishes first: a play waiter that left early would keep the
+	// flight and hand its timeout to the next press of the item.
+	rctx, cancel := context.WithTimeout(ctx, wait+kindPreparingDeadlineMargin+500*time.Millisecond)
+	defer cancel()
+	rctx = context.WithValue(rctx, resolveCallCapKey{}, wait)
+	rctx = withHostRefused(rctx, hostRefused)
+	result, err := r.resolveSourcesFlight(rctx, rec, lib, item, partIdx, "", accept, exclude)
+	took := max(time.Since(start), time.Nanosecond)
+	if err != nil {
+		return nil, took, err
+	}
+	return r.filterAndOrderCandidates(result.sources, item.Title, exclude), took, nil
+}
+
+func (r *KindResolver) logReask(rec pluginitems.KindRecord, lib core.Library, item core.KindItem, refused, cands int, took time.Duration, outcome string) {
+	if r.log == nil {
+		return
+	}
+	r.log.Info("kindresolver: re-asked plugin after refused answer",
+		"plugin", rec.PluginID,
+		"library", lib.Key,
+		"item", item.ID,
+		"refused", refused,
+		"candidates", cands,
+		"took", took.Round(time.Millisecond),
+		"outcome", outcome,
+	)
 }
 
 func (r *KindResolver) debridCachedOnly() bool {
@@ -3718,6 +3825,13 @@ func parsePreparingReply(body []byte) error {
 	return core.PreparingFromPending(pending.RetryInMS)
 }
 
+// stripKindURLIDs drops the NZB-URL release ids the plugin must not see.
+func stripKindURLIDs(ids []string) []string {
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		return strings.HasPrefix(id, "kind:http://") || strings.HasPrefix(id, "kind:https://")
+	})
+}
+
 func (r *KindResolver) callPluginResolve(ctx context.Context, rec pluginitems.KindRecord, lib core.Library, item core.KindItem, partIdx *int, source string, accept, exclude []string) (_ kindResolveResult, err error) {
 	defer func() { err = logredact.SourceError(err) }()
 	pr, err := r.mgr.Get(ctx, rec.PluginID)
@@ -3725,15 +3839,19 @@ func (r *KindResolver) callPluginResolve(ctx context.Context, rec pluginitems.Ki
 		return kindResolveResult{}, core.ErrSourceUnavailable
 	}
 	var clientMap map[string]any
-	if len(accept) > 0 || len(exclude) > 0 {
-		clientMap = make(map[string]any, 2)
+	hostRefused, _ := ctx.Value(hostRefusedKey{}).([]string)
+	if len(accept) > 0 || len(exclude) > 0 || len(hostRefused) > 0 {
+		clientMap = make(map[string]any, 3)
 		if len(accept) > 0 {
 			clientMap["accept"] = accept
 		}
 		if len(exclude) > 0 {
-			clientMap["exclude"] = slices.DeleteFunc(slices.Clone(exclude), func(id string) bool {
-				return strings.HasPrefix(id, "kind:http://") || strings.HasPrefix(id, "kind:https://")
-			})
+			clientMap["exclude"] = stripKindURLIDs(exclude)
+		}
+		if refused := stripKindURLIDs(hostRefused); len(refused) > 0 {
+			// The subset of exclude the host refused itself, so the plugin
+			// can tell it from a user's failover.
+			clientMap["host_refused"] = refused
 		}
 	}
 	body, err := json.Marshal(core.KindResolveRequest{
