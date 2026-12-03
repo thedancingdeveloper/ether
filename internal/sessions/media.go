@@ -651,6 +651,11 @@ func (b *Broker) StartStream(ctx context.Context, a frontend.SessionAccess, id s
 		b.transcodeStop(id)
 		return "", err
 	}
+	if req.PrimeOpening && !req.PrepareOnly && proto == core.ProtocolHLS {
+		if opening, ok := hs.(interface{ PrimeOpening() }); ok {
+			go opening.PrimeOpening()
+		}
+	}
 	return mediaPath, nil
 }
 

@@ -369,7 +369,10 @@ func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *fro
 		problem(w, 422, "decoder", "unsupported_transport")
 		return
 	}
-	url, e := i.host.Sessions.StartStream(r.Context(), i.access(r, v), s.ID, frontend.StreamRequest{Format: format, Position: pos, LazyStart: true, Continuous: true, AdaptiveHLS: b.Client.Features.AdaptiveHLS})
+	url, e := i.host.Sessions.StartStream(r.Context(), i.access(r, v), s.ID, frontend.StreamRequest{
+		Format: format, Position: pos, LazyStart: true, PrimeOpening: b.discAuthored && format == frontend.StreamHLS,
+		Continuous: true, AdaptiveHLS: b.Client.Features.AdaptiveHLS,
+	})
 	if e != nil {
 		_ = i.host.Sessions.Stop(r.Context(), i.access(r, v), s.ID)
 		i.failFor(w, v, e, r)

@@ -161,7 +161,7 @@ func TestDiscSessionHTTP(t *testing.T) {
 			return frontend.Session{ID: "playback", Item: item}, nil
 		},
 		StartStreamFunc: func(_ context.Context, access frontend.SessionAccess, id string, req frontend.StreamRequest) (string, error) {
-			if id != "playback" || access.Viewer.ID != 1 || req.Position != 5*time.Second || req.Format != frontend.StreamHLS {
+			if id != "playback" || access.Viewer.ID != 1 || req.Position != 5*time.Second || req.Format != frontend.StreamHLS || !req.PrimeOpening {
 				t.Error("incorrect broker stream")
 			}
 			return "/sessions/media/playback/test/index.m3u8", nil

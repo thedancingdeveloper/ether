@@ -1270,6 +1270,9 @@ type StreamRequest struct {
 	MaxHeight *int
 	// LazyStart leaves the encoder idle until a rendition is requested.
 	LazyStart bool
+	// PrimeOpening starts a single-rendition HLS opening after admission,
+	// without waiting for a media request or blocking publication of the plan.
+	PrimeOpening bool
 	// Continuous uses one uniform segment clock, without adaptive discontinuities.
 	Continuous bool
 	// FullTimeline publishes an HLS playlist that spans the whole title from

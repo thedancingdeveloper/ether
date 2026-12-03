@@ -58,6 +58,29 @@ func startSession(t *testing.T, m *Manager, req core.HLSRequest) *Session {
 	return hs.(*Session)
 }
 
+func TestPrimeOpeningStartsAtAdmittedSegment(t *testing.T) {
+	fr := newFakeRunner()
+	m := newTestManager(t, fr, config.Transcode{})
+	req := transcodeRequest(t, "prime-opening")
+	req.LazyStart = true
+	req.StartOffset = 3 * time.Minute
+	s := startSession(t, m, req)
+	if got := fr.startCount(); got != 0 {
+		t.Fatalf("lazy setup started %d encoders", got)
+	}
+	s.PrimeOpening()
+	s.PrimeOpening()
+	if got := fr.startCount(); got != 1 {
+		t.Fatalf("opening prime started %d encoders, want one", got)
+	}
+	if got := strings.Join(fr.lastStart(), " "); !strings.Contains(got, "-ss 180.000") {
+		t.Fatalf("encoder did not start at the admitted offset: %s", got)
+	}
+	if r := get(t, s, 0); r.Code != http.StatusOK || fr.startCount() != 1 {
+		t.Fatalf("opening GET status = %d, encoder starts = %d", r.Code, fr.startCount())
+	}
+}
+
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	// Generous: real ffmpeg work on a busy, race-instrumented CI runner can

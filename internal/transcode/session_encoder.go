@@ -367,6 +367,25 @@ func (s *Session) traceOn() bool {
 	return s != nil && s.log != nil && s.m != nil && s.m.opts.tracePlayback
 }
 
+// PrimeOpening starts the admitted segment if the player has yet to demand
+// any rendition. A real seek or encoder retirement keeps its normal priority.
+func (s *Session) PrimeOpening() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.liveInput || s.cur != nil || s.runSeq != 0 || s.sdrFallback != "" {
+		return
+	}
+	if s.adaptiveHLS {
+		rungs, _ := s.adaptiveRungsLocked()
+		if len(rungs) != 1 || rungs[0].ID != s.rungs[0].id {
+			return
+		}
+	}
+	if err := s.startRunForLocked(s.startupSegment, false, "prime opening"); err != nil {
+		s.log.Debug("opening segment prime deferred to player", "segment", s.startupSegment, "err", err)
+	}
+}
+
 // startRunForLocked starts a run and, when playback tracing is on, records why.
 func (s *Session) startRunForLocked(seg int, bigProbe bool, reason string) error {
 	err := s.tryStartRunForLocked(seg, bigProbe, reason)
