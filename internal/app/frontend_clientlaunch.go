@@ -12,7 +12,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
 	"github.com/braedonsaunders/ether/internal/core"
@@ -21,6 +23,8 @@ import (
 	"github.com/braedonsaunders/ether/internal/plugins"
 	"github.com/braedonsaunders/ether/internal/plugins/clientlaunch"
 )
+
+var launchErrorCode = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 type surfaceClientLaunch struct {
 	*clientlaunch.Service
@@ -80,43 +84,76 @@ func (a *App) launchItem(ctx context.Context, viewer int64, itemRef string) (cor
 	return ref, item, lib, nil
 }
 
-func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewer, key frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, parent string) (json.RawMessage, int, string) {
+func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewer, key frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, parent string) (json.RawMessage, int, string, string) {
 	if !key.IsPluginKey() || s.app.pluginsRT == nil {
-		return nil, 409, "not_launchable"
+		return nil, 409, "not_launchable", ""
 	}
 	item, _, err := s.app.pluginsRT.pluginitems.GetByKey(ctx, key)
 	if err != nil {
-		return nil, 404, "not_found"
+		return nil, 404, "not_found", ""
 	}
 	ref, item, _, err := s.app.launchItem(ctx, viewer.ID, item.Ref.String())
 	if err != nil {
-		return nil, 409, "not_launchable"
+		return nil, 409, "not_launchable", ""
 	}
 	body, _ := json.Marshal(map[string]any{"item": item, "clientLaunch": true, "titleId": titleID})
 	// Reuse the resolver preparation lane for a first-use runtime download.
 	route := "/ether/v1/kinds/" + ref.Kind() + "/resolve"
 	resp, err := s.app.pluginsRT.mgr.Call(ctx, ref.Plugin(), plugins.Request{Method: http.MethodPost, Path: route, Body: body})
 	if resp.Status == 202 || resp.Status == 503 {
-		return nil, 503, "preparing"
+		return nil, 503, "preparing", ""
 	}
 	if err != nil || resp.Status != 200 {
-		var problem struct{ Error struct{ Code string } }
-		if json.Unmarshal(resp.Body, &problem) == nil && problem.Error.Code == "bios_missing" {
-			return nil, 409, "bios_missing"
+		if code, message := resolveLaunchProblem(resp); err == nil && code != "" {
+			return nil, http.StatusConflict, code, message
 		}
-		return nil, 409, "runtime_unavailable"
+		return nil, 409, "runtime_unavailable", ""
 	}
 	var reply struct {
 		Launch clientlaunch.Plan `json:"launch"`
 	}
 	if json.Unmarshal(resp.Body, &reply) != nil {
-		return nil, 409, "runtime_unavailable"
+		return nil, 409, "runtime_unavailable", ""
 	}
 	desc, err := s.Issue(viewer.ID, ref.String(), reply.Launch, origin.BaseURL(""), origin.Scheme+"://"+origin.Host, parent)
 	if err != nil {
-		return nil, 409, "runtime_unavailable"
+		return nil, 409, "runtime_unavailable", ""
 	}
-	return desc, 200, ""
+	return desc, 200, "", ""
+}
+
+// resolveLaunchProblem accepts only bounded, viewer-facing resolver errors.
+func resolveLaunchProblem(resp plugins.Response) (string, string) {
+	if resp.Status < 400 || resp.Status >= 500 || len(resp.Body) > 16<<10 {
+		return "", ""
+	}
+	var problem struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(resp.Body, &problem) != nil || !launchErrorCode.MatchString(problem.Error.Code) {
+		return "", ""
+	}
+	message := strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, problem.Error.Message)), " ")
+	const maxMessageRunes = 512
+	runes := []rune(message)
+	if len(runes) > maxMessageRunes {
+		message = string(runes[:maxMessageRunes])
+	}
+	if message == "" {
+		return "", ""
+	}
+	return problem.Error.Code, message
 }
 
 type readSeekBuffer struct{ *bytes.Reader }

@@ -58,12 +58,16 @@ func (i *instance) launchClient(w http.ResponseWriter, r *http.Request) {
 		problem(w, 409, "conflict", "not_launchable")
 		return
 	}
-	desc, status, code := i.host.ClientLaunch.Launch(r.Context(), viewer, k, ids.RatingKeyGUID(k), origin, body.ParentOrigin)
+	desc, status, code, message := i.host.ClientLaunch.Launch(r.Context(), viewer, k, ids.RatingKeyGUID(k), origin, body.ParentOrigin)
 	if status != 200 {
 		if status == http.StatusServiceUnavailable {
 			w.Header().Set("Retry-After", "3")
 		}
-		problem(w, status, "launch", code)
+		if message == "" {
+			problem(w, status, "launch", code)
+		} else {
+			problemMessage(w, status, "launch", code, message)
+		}
 		return
 	}
 	send(w, 200, desc)

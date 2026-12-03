@@ -326,7 +326,7 @@ Generated validators, transport error mapping, and runtime fault definitions bel
 
 ## Key/value storage
 
-Plugin-scoped string values survive instance restarts. Missing get returns null in JS; Go also returns a found flag. Use prefixes for list, and call usage() to inspect `{bytes, keys, quotaBytes, quotaKeys}` (values plus 256 bytes per key, capped at 50 MiB and 10,000 keys) before writing user state such as game saves alongside a catalogue index. Remote values are capped at 5 MiB, with the per-plugin quota also enforced. Never store secrets here.
+Plugin-scoped string values survive instance restarts. Missing get returns null in JS; Go also returns a found flag. Use prefixes for list, and call usage() to inspect `{bytes, keys, quotaBytes, quotaKeys}` (values plus 256 bytes per key, capped at 50 MiB and 10,000 keys) before writing viewer state such as bookmarks alongside a catalogue index. Remote values are capped at 5 MiB, with the per-plugin quota also enforced. Never store secrets here.
 
 ```ts
 const usage = ether.kv.usage();
@@ -623,7 +623,7 @@ This index includes every generated declaration, schema field table, runtime bin
 
 Hosted and remote clients can keep large data in the host's existing library
 blob cache, reading only the metadata or descriptor bytes the plugin itself must parse.
-Big media (streams, ROMs, disc images, firmware downloads) never goes through
+Big media (streams, archive downloads, disc images) never goes through
 `cache.read`, `archive.open`, or `archive.read` — Ether streams cached blobs and archive
 members directly to clients itself (for example via frontend `{ blob: { libraryKey, ref, memberIndex } }`
 descriptors in `internal/plugins/frontend_blob.go` and `frontend.streamURL`); these calls
@@ -634,7 +634,7 @@ const limits = await ctx.ether.runtime!.limits();
 const readBudget = limits.readBytes ?? 8 * 1024 * 1024; // clamp(memoryBytes / 4, 8 MiB, 512 MiB)
 const cached = await ctx.ether.http.fetchToCache!({
   url: "https://datasets.example/platform.zip",
-  libraryKey: "pk-community-example-library-games", // this plugin's own library
+  libraryKey: "pk-community-example-library-assets", // this plugin's own library
   name: "platform.zip",
 });
 const members = await ctx.ether.archive!.list(cached.blob);
@@ -967,7 +967,7 @@ the `catalog_provider` / `kind_resolver` capabilities (plus optional
 ```
 
 Rules that will bite if ignored: at least one level must be
-`playable`; facet fields must be `indexed` (except `people`, which is
+`playable` or `launchable`. Facet fields must be `indexed` (except `people`, which is
 always indexed); `enum` fields declare a closed `enum` list, while
 `strings` fields may declare an optional `values` vocabulary shown in the
 rules editor even before any item carries them; field keys may not reuse
@@ -1002,6 +1002,51 @@ uses the existing numeric field index for the ordered browse. Use
 filtered count. Field sorts are available to frontend adapters, the console,
 and Vela. Text search uses relevance order, and Plex clients continue to use
 their existing sort options.
+
+### Per-level presentation
+
+A level can declare how cards and detail pages present its items.
+
+```json
+{
+  "key": "album",
+  "label": "Album",
+  "container": true,
+  "presentation": {
+    "cardShape": "square",
+    "viewerActions": ["favorite", "playlist"],
+    "detailFacts": [
+      { "field": "year", "label": "Year" },
+      { "field": "labelName", "label": "Record label" }
+    ]
+  }
+}
+```
+
+- `cardShape` overrides the library card shape for items at this level.
+  Values are `poster`, `landscape`, and `square`. Landscape artwork uses
+  the item's `thumb` or `backdrop` when available and keeps a supplied
+  `poster` available separately. Omit the field to inherit the library
+  defaults.
+- `viewerActions` is an allowlist of `watched`, `favorite`, `watchlist`,
+  `rating`, `resume`, `playlist`, and `download`. Rating includes both thumbs.
+  Resume refers to removing an item from Continue, independently of playback.
+  An omitted list keeps the client's defaults. An empty list hides all of
+  these actions. Client capabilities and viewer permissions still apply.
+- `detailFacts` lists declared item fields, `year`, or `released` in display
+  order. Each label can be a literal or a `$t:` translation key. Ether omits
+  missing values and formats present values as strings. An omitted list keeps
+  the existing field-level `fact` behavior. An empty list hides those facts
+  at this level.
+
+Vela library responses expose `levels[]` with each level's `key`, `label`,
+effective `media`, optional `role`, effective `parent` when applicable,
+and optional `presentation`. Plugin titles carry `libraryId` (the owning
+library's string ID), `level` (the level key) and optional `presentation`.
+On a title, `presentation.detailFacts` contains ordered
+`{field,label,value}` entries. Plex, Jellyfin, and Emby keep their native
+layouts and controls. Existing thumb and backdrop slots can carry landscape
+art, including a landscape fallback when there is no poster.
 
 ### Library presentation, sub-tabs, sorts and facets in Vela
 
@@ -1046,6 +1091,7 @@ their existing sort options.
       ]
     }
     ```
+- The owner console names facet filters and custom sorts using the corresponding `fields[].label`. Use literal text or a `$t:<key>` reference in the plugin’s strings. The console uses its selected language, falls back to the plugin’s English, and humanizes the field key when no label resolves.
 - `browse.sorts` and `browse.facets`: surfaced directly on `GET /vela/v0/libraries` under `browse.sorts` and `browse.filters.facets` (with `"lastViewed"` always available for recently watched ordering). Facet values are paged at `GET /vela/v0/libraries/{id}/facets/{field}` (`int`, `date`, and `duration` fields are served as discrete buckets — years for `date`, duration ranges for `duration`, and distinct integers up to 50 or ranges above 50) and filtered with repeatable `facet.<field>=<bucketId>` on `GET /vela/v0/libraries/{id}/items` alongside in-library `query=`.
 - Recommended rows (`GET /vela/v0/libraries/{id}/rows`):
   - Accepts optional `?tab=<tabKey>` to query a specific `"recommended"` tab's shelves. An unknown `tab` id answers `404` (`not_found`), and a tab whose `kind` is not `"recommended"` answers `400` (`unsupported_library_query`).
@@ -1192,7 +1238,7 @@ results stay findable locally.
 
 ### On-demand facet, person, and container expansion (`browse.expand`)
 
-When a plugin seeds a starter catalogue (for example top games across studios,
+When a plugin seeds a starter catalogue (for example popular titles across publishers,
 or artists with 1–4 featured albums out of 80+) and wants to fetch the full
 back-catalogue of a developer, person, or container only when someone actually
 opens it, declare `browse.expand`:
@@ -1321,7 +1367,7 @@ Patterns:
   debrid/Usenet/torrent pipeline opens it. For torrents, set
   `release.fileIndex` (zero-based index in the provider's complete file list),
   `release.candidate.fileIndex`, or `release.file` (exact path or unique
-  basename) to open audio, books, comics, ROMs or other non-video files.
+  basename) to open audio, books, comics or other non-video files.
   A top-level `fileIndex` overrides the candidate's index. If both index and
   `file` are supplied they must identify the same file. Empty files,
   invalid indices and missing or ambiguous names fail without fallback.
@@ -1353,7 +1399,7 @@ Patterns:
   TorBox) ignore a `checkcached` miss, probe with a cached-only add, and
   read the named file directly from inside the server-side ZIP over HTTP
   range requests (stored or deflate members). If that member is itself an
-  archive (for example a ROM `.zip`) and the source also sets `container`,
+  archive (for example a `.zip`) and the source also sets `container`,
   Ether unwraps the inner member transparently and checks declared digests
   against the final bytes served.
 
@@ -1824,15 +1870,15 @@ zero-based `partIndex`:
 
 ```json
 {
-  "id": "ff7",
-  "level": "game",
-  "title": "Final Fantasy VII",
+  "id": "field-recordings",
+  "level": "item",
+  "title": "Field Recordings",
   "playable": true,
   "hints": {
     "parts": [
-      { "name": "Disc 1.chd", "mime": "application/octet-stream", "size": 524288000 },
-      { "name": "Disc 2.chd", "mime": "application/octet-stream", "size": 512000000 },
-      { "name": "Disc 3.chd", "mime": "application/octet-stream", "size": 498000000 }
+      { "name": "Part 1.bin", "mime": "application/octet-stream", "size": 524288000 },
+      { "name": "Part 2.bin", "mime": "application/octet-stream", "size": 512000000 },
+      { "name": "Part 3.bin", "mime": "application/octet-stream", "size": 498000000 }
     ]
   }
 }
@@ -2292,7 +2338,7 @@ the Studio template are hosted. In hosted JS, read settings with
 ### Granted local files (hosted runtime)
 
 A resolver can return a source such as
-`{"id":"local","pattern":"file","path":"/picked/library/Game.nds","mime":"application/octet-stream"}`.
+`{"id":"local","pattern":"file","path":"/picked/library/Asset.bin","mime":"application/octet-stream"}`.
 This requires `folders: read` and an owner-picked, non-revoked folder grant.
 Ether uses the same `validateLocalFile` and `openGrantedLocalFile` path as
 Stremio `ether.file`: it rejects `..`, resolves symlinks, checks containment at
@@ -2401,7 +2447,7 @@ reason does not grant playback to a nonplayable level.
 
 Hosted and remote clients can keep large data in the host's existing library
 blob cache, reading only the metadata or descriptor bytes the plugin itself must parse.
-Big media (video/audio streams, ROMs, disc images, firmware downloads) never goes through
+Big media (video/audio streams, archive downloads, disc images) never goes through
 `cache.read`, `archive.open`, or `archive.read` — Ether streams cached blobs and archive
 members directly to clients itself (for example via frontend `{ blob: { libraryKey, ref, memberIndex } }`
 descriptors in `internal/plugins/frontend_blob.go`, `frontend.streamURL`, and playable container sources):
@@ -2411,7 +2457,7 @@ const limits = await ctx.ether.runtime!.limits();
 const readBudget = limits.readBytes ?? 8 * 1024 * 1024; // clamp(memoryBytes / 4, 8 MiB, 512 MiB)
 const cached = await ctx.ether.http.fetchToCache!({
   url: "https://datasets.example/platform.zip",
-  libraryKey: "pk-community-example-library-games", // this plugin's own library
+  libraryKey: "pk-community-example-library-assets", // this plugin's own library
   name: "platform.zip",
 });
 const members = await ctx.ether.archive!.list(cached.blob);
@@ -2676,6 +2722,100 @@ optional `surface` identifies the app or writing plugin. Use `itemRef` for your
 own plugin's items. Catalogue events include available `tmdbId`, `tvdbId` and
 `imdbId` fields. For episodes these are the series IDs, paired with `season`
 and `episode`. Season zero represents specials.
+
+### Client runtime launches
+
+A hosted content plugin can declare `launchable: true` on a leaf instead of
+`playable: true`. The item participates in ordinary browse. Stream endpoints
+only accept the standard playable levels. Use `library.experience` and an
+explicit level role if a client needs to identify the runtime's UI.
+
+Vela starts a runtime through `POST /vela/v0/titles/{id}/launch`. After
+checking viewer access, Ether sends `POST /ether/v1/kinds/{kind}/resolve`
+with `{item, clientLaunch: true, titleId}`. The usual pending-resolver job
+contract applies. A resolver 4xx can include `{"error":{"code":"setup_required",
+"message":"Add the required file."}}`. Ether returns HTTP 409 with the supplied
+code if it matches `^[a-z][a-z0-9_]{0,63}$` and has a nonempty message. Clients
+display the message as plain text. Ether normalizes whitespace, removes control
+characters and limits the message to 512 Unicode characters. Other resolver
+failures use `runtime_unavailable`; preparation still uses `preparing`.
+
+A ready plugin returns `{launch: {descriptor, script,
+modules?, resources, storage?, controller?, padDir?}}`:
+
+- `descriptor` is a JSON object for the client. Ether replaces string values
+  beginning with `{launch}/` with ticket-scoped URLs and adds `expiresAt`.
+  The player document is available at `{launch}/player/`. It loads the
+  package-relative `script` as a module and exposes the descriptor as
+  `window.ETHER_LAUNCH` and provides a `#player` mount element. Additional ES module imports may be exposed as
+  `modules: {"relative.mjs":"package/path.mjs"}`.
+- `resources` maps relative paths to `{path?, ref?, text?, name?, mime?,
+  size?, mtime?, unzip?}`. Supply one of an owner-granted local file
+  (`path`), a cache reference in this item's library (`ref`), or bounded
+  inline JSON (`text`). `size` and Unix-second `mtime` pin a local file
+  to the scan result when size is nonzero. `unzip` requests extraction of
+  one regular ZIP member into the same library cache. Files support GET,
+  HEAD and byte ranges.
+- `storage` is an array of `{path, slots, maxBytes, compatibility?}`.
+  A zero slot count denotes a single binary object. Positive counts allow
+  GET of the collection and binary GET, HEAD, PUT and DELETE for each
+  numbered object. Ether scopes storage to the viewer and item, checks
+  HTTP write preconditions and enforces up to ten slots and 32 MiB per
+  object. Optional compatibility is checked against
+  `X-Ether-State-Compatibility` on writes and against the stored revision
+  on reads.
+- `controller` and `padDir` opt in to local controller pairing. The latter
+  names a package directory containing `index.html`, `pad.css` and
+  `pad.js`. The controller shape is `{players, buttons, analog, touchscreen}`.
+  The runtime hosts the relay through its ticket and distributes separate,
+  single-use phone pairing URLs.
+
+The player response uses a script-only CSP sandbox. Runtime requests use
+the ticket, with credential-free opaque-origin CORS. Ether rechecks
+viewer and item access on each ticket request.
+
+### Player bridge
+
+The player and its embedder exchange JSON strings using `window.postMessage`.
+Each message has `{protocol: "ether.clientLaunch", version: 1, type, nonce?,
+id?, payload?}`. Receivers accept only the message types for their direction.
+
+- In a frame, the player accepts commands only from `window.parent` at
+  `window.ETHER_PARENT_ORIGIN` and sends events to that exact origin. The
+  embedder checks that events come from its mounted frame. The sandbox gives
+  the player an opaque origin, so the embedder targets the specific frame window
+  with `"*"`.
+- In a top-level web view, both directions use the page's own window. Require
+  `event.source === window` and use the same envelope and direction checks.
+  The embedder owns any translation to native APIs.
+- The player repeats `hello` until `init` supplies a fresh 32-character
+  lowercase hexadecimal mount nonce. All subsequent messages are bound to
+  that nonce. The player may emit `startRequired` while it waits for a user
+  gesture and emits `ready` when startup completes.
+- Commands carry a string `id` for correlation. The player replies with
+  `ack` or `error` and the same ID after processing the command. Commands
+  include `init` (optional `{muted}`), `pause`, `resume`, `captureState`
+  and `loadState` (`{slot}`), `renew` (the replacement descriptor), and
+  `quit`. A player with persistent state flushes it before acknowledging
+  pause or quit. It also emits a `quit` event when it closes.
+- The embedder owns menu actions and application visibility. A menu can send
+  `pause` while retaining pairings. When the app is hidden, the embedder
+  stops its input sources and sends `pause` with `{background: true}`.
+  That pause releases held input and closes player-side controller pairings.
+- `reserveController` and `revokeController` take `{slot}`. The player
+  reports `controllerReserved` with `{slot, url}`, and `controllerJoined`
+  or `controllerLeft` with `{slot}`.
+- `controllerInput` is a nonce-bound command with no ID and no acknowledgement.
+  For slot 1, accepted payloads are
+  `{slot: 1, type: "standardButton", index, down}` with a W3C standard Gamepad
+  index from 0 through 16 and a boolean `down`,
+  `{slot: 1, type: "axis", axis, value}` where `axis` is `lx`, `ly`, `rx`
+  or `ry` and `value` is finite and between −1 and 1, or
+  `{slot: 1, type: "reset"}` to release held inputs. Slots 2–4 use the
+  declared controller layout. Send `joined` before input and `left` on
+  disconnect. For `button` and `axis` events, send a strictly increasing
+  integer `seq` within the join, and use the declared `button` label and
+  boolean `down` or the axis fields above.
 
 
 ## Source: internal/config/plugins.go#OfficialCatalogueURL
@@ -8508,11 +8648,13 @@ func (s KindLibraryShelf) EffectiveFilters() map[string][]string {
 
 | Field | Go type | Wire presence | Description |
 |---|---|---|---|
+| `presentation` | `*core.KindLevelPresentation` | may be omitted (see validation for conditions) |  |
 | `key` | `string` | emitted (validation may require a value) |  |
 | `label` | `string` | emitted (validation may require a value) |  |
 | `parent` | `string` | may be omitted (see validation for conditions) | optional earlier level key; defaults to the previous level |
 | `media` | `string` | may be omitted (see validation for conditions) | optional media class override: video\|music\|audiobook\|book\|podcast\|photo |
 | `role` | `string` | may be omitted (see validation for conditions) | free-text semantic role (e.g. artist, album, track, concert) |
+| `launchable` | `bool` | may be omitted (see validation for conditions) | ticket-scoped client runtime, without a standard media source |
 | `playable` | `bool` | may be omitted (see validation for conditions) | leaves the resolver can open; at least one level |
 | `container` | `bool` | may be omitted (see validation for conditions) | item is a container other leaves are extracted from |
 | `members` | `bool` | may be omitted (see validation for conditions) | Members: a list level (a playlist, a chart). Its items are roots of their own (no parent) and carry `members`, an ordered list of other items of the kind (by external id) that are their children. It is never playable and no level names it as parent; a browse of it (level=<key>, no parentId) may return the members and their parents in the same page so they are stored together. |
@@ -8523,13 +8665,15 @@ func (s KindLibraryShelf) EffectiveFilters() map[string][]string {
 ``````
 // KindLevel is one hierarchy level of a kind.
 type KindLevel struct {
-	Key       string `json:"key"`
-	Label     string `json:"label"`
-	Parent    string `json:"parent,omitempty"`    // optional earlier level key; defaults to the previous level
-	Media     string `json:"media,omitempty"`     // optional media class override: video|music|audiobook|book|podcast|photo
-	Role      string `json:"role,omitempty"`      // free-text semantic role (e.g. artist, album, track, concert)
-	Playable  bool   `json:"playable,omitempty"`  // leaves the resolver can open; at least one level
-	Container bool   `json:"container,omitempty"` // item is a container other leaves are extracted from
+	Presentation *core.KindLevelPresentation `json:"presentation,omitempty"`
+	Key          string                      `json:"key"`
+	Label        string                      `json:"label"`
+	Parent       string                      `json:"parent,omitempty"`     // optional earlier level key; defaults to the previous level
+	Media        string                      `json:"media,omitempty"`      // optional media class override: video|music|audiobook|book|podcast|photo
+	Role         string                      `json:"role,omitempty"`       // free-text semantic role (e.g. artist, album, track, concert)
+	Launchable   bool                        `json:"launchable,omitempty"` // ticket-scoped client runtime, without a standard media source
+	Playable     bool                        `json:"playable,omitempty"`   // leaves the resolver can open; at least one level
+	Container    bool                        `json:"container,omitempty"`  // item is a container other leaves are extracted from
 	// Members: a list level (a playlist, a chart). Its items are roots of
 	// their own (no parent) and carry `members`, an ordered list of other
 	// items of the kind (by external id) that are their children. It is
@@ -29284,12 +29428,15 @@ func validateMediaKind(m Manifest, k MediaKindMeta, base string, hasProvider boo
 		if lv.Role != "" && !validKindLevelRole(lv.Role) {
 			add(lbase+".role", "must be trimmed printable text of at most 40 characters")
 		}
-		if lv.Playable {
+		if lv.Launchable && (lv.Playable || lv.Container || lv.Members) {
+			add(lbase+".launchable", "requires a leaf without standard playback")
+		}
+		if lv.Playable || lv.Launchable {
 			playable = true
 		}
 	}
 	if len(k.Levels) > 0 && !playable {
-		add(base+".levels", "at least one level must be playable")
+		add(base+".levels", "at least one level must be playable or launchable")
 	}
 	for j, lv := range k.Levels {
 		if lv.Parent != "" {
@@ -29343,6 +29490,12 @@ func validateMediaKind(m Manifest, k MediaKindMeta, base string, hasProvider boo
 					seenValues[v] = true
 				}
 			}
+		}
+	}
+
+	for j, lv := range k.Levels {
+		if lv.Presentation != nil {
+			validateLevelPresentation(lv.Presentation, fields, fmt.Sprintf("%s.levels[%d].presentation", base, j), add, label)
 		}
 	}
 
@@ -30247,8 +30400,8 @@ func ValidateMediaKindsUpgrade(prev, next []MediaKindMeta) error {
 			if nl.Key != lv.Key {
 				add(lbase+".key", "levels cannot be removed or reordered; add new levels at the end")
 			}
-			if nl.Playable != lv.Playable || nl.Container != lv.Container {
-				add(lbase, "level "+lv.Key+" changed its playable or container flag")
+			if nl.Playable != lv.Playable || nl.Launchable != lv.Launchable || nl.Container != lv.Container {
+				add(lbase, "level "+lv.Key+" changed its playable, launchable or container flag")
 			}
 			if old.LevelParent(lv.Key) != nk.LevelParent(nl.Key) {
 				add(lbase+".parent", "level "+lv.Key+" changed its parent")
@@ -30433,6 +30586,45 @@ func (k MediaKindMeta) ListLevels() []KindLevel {
 		}
 	}
 	return out
+}
+``````
+
+## Source: internal/plugins/manifest_kinds.go#validateLevelPresentation
+
+``````
+func validateLevelPresentation(p *core.KindLevelPresentation, fields map[string]KindField, base string, add func(string, string), label func(string, string, int)) {
+	if !core.ValidCardShape(p.CardShape) {
+		add(base+".cardShape", "must be poster, landscape or square")
+	}
+	if p.ViewerActions != nil {
+		seen := make(map[string]bool)
+		for i, action := range *p.ViewerActions {
+			path := fmt.Sprintf("%s.viewerActions[%d]", base, i)
+			switch action {
+			case "watched", "favorite", "watchlist", "rating", "resume", "playlist", "download":
+				if seen[action] {
+					add(path, "is listed twice")
+				}
+				seen[action] = true
+			default:
+				add(path, "must be watched, favorite, watchlist, rating, resume, playlist or download")
+			}
+		}
+	}
+	if p.DetailFacts != nil {
+		seen := make(map[string]bool)
+		for i, fact := range *p.DetailFacts {
+			path := fmt.Sprintf("%s.detailFacts[%d]", base, i)
+			switch {
+			case seen[fact.Field]:
+				add(path+".field", "is listed twice")
+			case fields[fact.Field].Key == "" && fact.Field != "year" && fact.Field != "released":
+				add(path+".field", "must name a declared field, year or released")
+			}
+			seen[fact.Field] = true
+			label(path+".label", fact.Label, 40)
+		}
+	}
 }
 ``````
 
@@ -40322,6 +40514,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.contributes.mediaKinds[].levels[].container` | `boolean` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].key` | `string` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].label` | `string` | false | {} |
+| `ether.contributes.mediaKinds[].levels[].launchable` | `boolean` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].media` | `any` | false | {"enum":["video","music","audiobook","book","podcast","photo"]} |
 | `ether.contributes.mediaKinds[].levels[].members` | `boolean` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].parent` | `string` | false | {} |
@@ -41361,6 +41554,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                         "parent": {
                           "type": "string"
                         },
+                        "launchable": { "type": "boolean" },
                         "playable": {
                           "type": "boolean"
                         },
@@ -44115,7 +44309,7 @@ SDK) inside a hosted handler returns the **effective** `deadline` and
 `unitBudget` for the current call after route and owner clamps, alongside
 `memoryBytes`, `readBytes`, `poolSize`, `fetchBytes`, `maxItems` and archive limits. If a viewer-path
 call spends its whole budget, the error names the route and limit (for example
-`used the whole 12 s budget for /ether/v1/kinds/games/resolve (120010/120000 units)`).
+`used the whole 12 s budget for /ether/v1/kinds/recordings/resolve (120010/120000 units)`).
 
 Plugins request higher memory, time, instance pool (`poolSize`, default 2, default owner ceiling 4, raisable up to 16),
 download or archive limits in `ether.runtime.limits` in `manifest.json`. With
@@ -44234,7 +44428,7 @@ and a handler for that path. The first run happens right after install (within o
 scheduler tick once enabled); later runs keep their cadence across server restarts,
 including failed attempts. Scheduled calls run off the scheduler pass, never overlap
 for the same entry, and may return `{job:"/ether/job/import"}` to hand multi-step
-work (for example importing platform game catalogues) to a lowered-priority
+work (for example importing large catalogues) to a lowered-priority
 continuation job with progress and cancel. Store a cursor/etag in KV (`ether.kv.usage()`
 reports `{bytes, keys, quotaBytes, quotaKeys}` including the 256-byte charge per key)
 and process a bounded batch per run. Do not create timers in plugin code. Cache
@@ -69366,15 +69560,54 @@ type KindLibraryShelf struct {
 }
 ``````
 
+## Source: sdk/go/types.go#KindLevelPresentation.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+| `cardShape` | `string` | may be omitted (see validation for conditions) |  |
+| `viewerActions` | `*[]string` | may be omitted (see validation for conditions) | nil follows client defaults; [] suppresses all |
+| `detailFacts` | `*[]KindDetailFactDecl` | may be omitted (see validation for conditions) |  |
+
+
+## Source: sdk/go/types.go#KindLevelPresentation
+
+``````
+// KindLevelPresentation describes how clients present this level.
+type KindLevelPresentation struct {
+	CardShape     string                `json:"cardShape,omitempty"`
+	ViewerActions *[]string             `json:"viewerActions,omitempty"` // nil follows client defaults; [] suppresses all
+	DetailFacts   *[]KindDetailFactDecl `json:"detailFacts,omitempty"`
+}
+``````
+
+## Source: sdk/go/types.go#KindDetailFactDecl.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+| `field` | `string` | emitted (validation may require a value) |  |
+| `label` | `string` | emitted (validation may require a value) |  |
+
+
+## Source: sdk/go/types.go#KindDetailFactDecl
+
+``````
+type KindDetailFactDecl struct {
+	Field string `json:"field"`
+	Label string `json:"label"`
+}
+``````
+
 ## Source: sdk/go/types.go#KindLevel.fields.md
 
 | Field | Go type | Wire presence | Description |
 |---|---|---|---|
+| `presentation` | `*KindLevelPresentation` | may be omitted (see validation for conditions) |  |
 | `key` | `string` | emitted (validation may require a value) |  |
 | `label` | `string` | emitted (validation may require a value) |  |
 | `parent` | `string` | may be omitted (see validation for conditions) | optional earlier level key; defaults to the previous level |
 | `media` | `string` | may be omitted (see validation for conditions) | optional media class override: video\|music\|audiobook\|book\|podcast\|photo |
 | `role` | `string` | may be omitted (see validation for conditions) | free-text semantic role (e.g. artist, album, track, concert) |
+| `launchable` | `bool` | may be omitted (see validation for conditions) |  |
 | `playable` | `bool` | may be omitted (see validation for conditions) |  |
 | `container` | `bool` | may be omitted (see validation for conditions) |  |
 | `members` | `bool` | may be omitted (see validation for conditions) | Members: a list level (a playlist): a root of its own whose items name other items of the kind as their ordered children (KindItem.Members). |
@@ -69385,13 +69618,15 @@ type KindLibraryShelf struct {
 ``````
 // KindLevel is one hierarchy level of a kind.
 type KindLevel struct {
-	Key       string `json:"key"`
-	Label     string `json:"label"`
-	Parent    string `json:"parent,omitempty"` // optional earlier level key; defaults to the previous level
-	Media     string `json:"media,omitempty"`  // optional media class override: video|music|audiobook|book|podcast|photo
-	Role      string `json:"role,omitempty"`   // free-text semantic role (e.g. artist, album, track, concert)
-	Playable  bool   `json:"playable,omitempty"`
-	Container bool   `json:"container,omitempty"`
+	Presentation *KindLevelPresentation `json:"presentation,omitempty"`
+	Key          string                 `json:"key"`
+	Label        string                 `json:"label"`
+	Parent       string                 `json:"parent,omitempty"` // optional earlier level key; defaults to the previous level
+	Media        string                 `json:"media,omitempty"`  // optional media class override: video|music|audiobook|book|podcast|photo
+	Role         string                 `json:"role,omitempty"`   // free-text semantic role (e.g. artist, album, track, concert)
+	Launchable   bool                   `json:"launchable,omitempty"`
+	Playable     bool                   `json:"playable,omitempty"`
+	Container    bool                   `json:"container,omitempty"`
 	// Members: a list level (a playlist): a root of its own whose items name
 	// other items of the kind as their ordered children (KindItem.Members).
 	Members bool `json:"members,omitempty"`
@@ -75920,14 +76155,27 @@ def create_test_harness(
 MAX_KIND_LIBRARY_SHELVES = 40
 
 
+class KindDetailFactDecl(TypedDict):
+    field: str
+    label: str
+
+
+class KindLevelPresentation(TypedDict, total=False):
+    cardShape: Literal["poster", "landscape", "square"]
+    viewerActions: list[Literal["watched", "favorite", "watchlist", "rating", "resume", "playlist", "download"]]
+    detailFacts: list[KindDetailFactDecl]
+
+
 class KindLevel(TypedDict, total=False):
     """One hierarchy level of a contributed media kind."""
 
+    presentation: KindLevelPresentation
     key: str
     label: str
     parent: str
     media: Literal["video", "music", "audiobook", "book", "podcast", "photo"]
     role: str
+    launchable: bool
     playable: bool
     container: bool
     members: bool
@@ -83156,7 +83404,15 @@ export interface Presentations {
   silo?: { type?: string; default?: boolean };
 }
 
+export interface KindLevelPresentation {
+  cardShape?: "poster" | "landscape" | "square";
+  /** Omit for client defaults, or supply an empty array to hide all viewer actions. */
+  viewerActions?: ("watched" | "favorite" | "watchlist" | "rating" | "resume" | "playlist" | "download")[];
+  detailFacts?: { field: string; label: string }[];
+}
+
 export interface KindLevel {
+  presentation?: KindLevelPresentation;
   key: string;
   label: string;
   /** Optional earlier level key; defaults to the previous level. */
@@ -83165,6 +83421,7 @@ export interface KindLevel {
   media?: MediaClass;
   /** Free-text semantic role (e.g. "artist", "album", "track", "concert"). */
   role?: MediaRole | (string & {});
+  launchable?: boolean;
   playable?: boolean;
   container?: boolean;
   /** A list level (a playlist): a root of its own whose items name other items as their ordered children. */
@@ -83174,6 +83431,7 @@ export interface KindLevel {
 export interface KindField {
   key: string;
   type: "string" | "int" | "float" | "bool" | "date" | "duration" | "enum" | "strings" | "people";
+  /** Owner-facing field and facet name. Supports literal text or a "$t:<key>" reference. */
   label: string;
   indexed?: boolean;
   enum?: string[];

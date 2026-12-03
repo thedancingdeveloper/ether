@@ -16,21 +16,25 @@ import (
 )
 
 type launchTestHost struct {
-	calls  int
-	origin clientnet.RequestOrigin
-	parent string
+	calls   int
+	origin  clientnet.RequestOrigin
+	parent  string
+	problem bool
 }
 
 func (s *launchTestHost) Scoped(path string) bool { return strings.HasPrefix(path, "/vela/v0/launch/") }
 func (s *launchTestHost) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
-func (s *launchTestHost) Launch(_ context.Context, _ *frontend.Viewer, _ frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, parent string) (json.RawMessage, int, string) {
+func (s *launchTestHost) Launch(_ context.Context, _ *frontend.Viewer, _ frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, parent string) (json.RawMessage, int, string, string) {
 	s.calls++
 	s.origin = origin
 	s.parent = parent
+	if s.problem {
+		return nil, 409, "setup_required", "Add the required file."
+	}
 	result, _ := json.Marshal(map[string]string{"titleId": titleID})
-	return result, 200, ""
+	return result, 200, "", ""
 }
 
 func TestClientLaunchUsesTitleAuthAndPreservesProxyPrefix(t *testing.T) {
@@ -79,6 +83,11 @@ func TestClientLaunchUsesTitleAuthAndPreservesProxyPrefix(t *testing.T) {
 	}
 	if w := request("Bearer tok", "vela-app://elsewhere", `{"parentOrigin":"vela-app://elsewhere"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("unexpected custom frame parent accepted: HTTP %d", w.Code)
+	}
+	backend.problem = true
+	w = request("Bearer tok", "https://vela.example", `{"parentOrigin":"https://vela.example"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"message":"Add the required file."`) || !strings.Contains(w.Body.String(), `"code":"setup_required"`) {
+		t.Fatalf("launch problem: HTTP %d, %s", w.Code, w.Body.String())
 	}
 
 }

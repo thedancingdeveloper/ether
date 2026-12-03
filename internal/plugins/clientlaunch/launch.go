@@ -169,7 +169,7 @@ func validName(name string) bool {
 		!strings.ContainsAny(name, "\\%?#\x00\r\n")
 }
 
-var player = template.Must(template.New("player").Parse(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Player</title></head><body><main id="game"></main><script nonce="{{.Nonce}}">window.ETHER_LAUNCH = {{.Descriptor}}; window.ETHER_PARENT_ORIGIN = {{.Parent}};</script><script type="module" nonce="{{.Nonce}}" src="script" crossorigin="anonymous"></script></body></html>`))
+var player = template.Must(template.New("player").Parse(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Player</title></head><body><main id="player"></main><script nonce="{{.Nonce}}">window.ETHER_LAUNCH = {{.Descriptor}}; window.ETHER_PARENT_ORIGIN = {{.Parent}};</script><script type="module" nonce="{{.Nonce}}" src="script" crossorigin="anonymous"></script></body></html>`))
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, PadPrefix) {

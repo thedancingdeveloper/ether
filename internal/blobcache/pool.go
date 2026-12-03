@@ -580,7 +580,7 @@ func (c *Cache) WithAllocation(fn func(int64, int64, segcache.FileCandidates) er
 		return fn(a, r, c.fileCandidates)
 	}
 	// In steady-state, segment fills require one small counter read regardless
-	// of the number of indexed games or libraries on the volume.
+	// of the number of indexed items or libraries on the volume.
 	path := filepath.Join(c.dir, ".idle-usage")
 	if data, err := os.ReadFile(path); err == nil {
 		if accounted, err := strconv.ParseInt(string(data), 10, 64); err == nil && accounted >= 0 {

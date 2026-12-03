@@ -329,7 +329,7 @@ results stay findable locally.
 
 ### On-demand facet, person, and container expansion (`browse.expand`)
 
-When a plugin seeds a starter catalogue (for example top games across studios,
+When a plugin seeds a starter catalogue (for example popular titles across publishers,
 or artists with 1–4 featured albums out of 80+) and wants to fetch the full
 back-catalogue of a developer, person, or container only when someone actually
 opens it, declare `browse.expand`:
@@ -458,7 +458,7 @@ Patterns:
   debrid/Usenet/torrent pipeline opens it. For torrents, set
   `release.fileIndex` (zero-based index in the provider's complete file list),
   `release.candidate.fileIndex`, or `release.file` (exact path or unique
-  basename) to open audio, books, comics, ROMs or other non-video files.
+  basename) to open audio, books, comics or other non-video files.
   A top-level `fileIndex` overrides the candidate's index. If both index and
   `file` are supplied they must identify the same file. Empty files,
   invalid indices and missing or ambiguous names fail without fallback.
@@ -490,7 +490,7 @@ Patterns:
   TorBox) ignore a `checkcached` miss, probe with a cached-only add, and
   read the named file directly from inside the server-side ZIP over HTTP
   range requests (stored or deflate members). If that member is itself an
-  archive (for example a ROM `.zip`) and the source also sets `container`,
+  archive (for example a `.zip`) and the source also sets `container`,
   Ether unwraps the inner member transparently and checks declared digests
   against the final bytes served.
 
@@ -961,15 +961,15 @@ zero-based `partIndex`:
 
 ```json
 {
-  "id": "ff7",
-  "level": "game",
-  "title": "Final Fantasy VII",
+  "id": "field-recordings",
+  "level": "item",
+  "title": "Field Recordings",
   "playable": true,
   "hints": {
     "parts": [
-      { "name": "Disc 1.chd", "mime": "application/octet-stream", "size": 524288000 },
-      { "name": "Disc 2.chd", "mime": "application/octet-stream", "size": 512000000 },
-      { "name": "Disc 3.chd", "mime": "application/octet-stream", "size": 498000000 }
+      { "name": "Part 1.bin", "mime": "application/octet-stream", "size": 524288000 },
+      { "name": "Part 2.bin", "mime": "application/octet-stream", "size": 512000000 },
+      { "name": "Part 3.bin", "mime": "application/octet-stream", "size": 498000000 }
     ]
   }
 }
@@ -1429,7 +1429,7 @@ the Studio template are hosted. In hosted JS, read settings with
 ### Granted local files (hosted runtime)
 
 A resolver can return a source such as
-`{"id":"local","pattern":"file","path":"/picked/library/Game.nds","mime":"application/octet-stream"}`.
+`{"id":"local","pattern":"file","path":"/picked/library/Asset.bin","mime":"application/octet-stream"}`.
 This requires `folders: read` and an owner-picked, non-revoked folder grant.
 Ether uses the same `validateLocalFile` and `openGrantedLocalFile` path as
 Stremio `ether.file`: it rejects `..`, resolves symlinks, checks containment at
@@ -1538,7 +1538,7 @@ reason does not grant playback to a nonplayable level.
 
 Hosted and remote clients can keep large data in the host's existing library
 blob cache, reading only the metadata or descriptor bytes the plugin itself must parse.
-Big media (video/audio streams, ROMs, disc images, firmware downloads) never goes through
+Big media (video/audio streams, archive downloads, disc images) never goes through
 `cache.read`, `archive.open`, or `archive.read` — Ether streams cached blobs and archive
 members directly to clients itself (for example via frontend `{ blob: { libraryKey, ref, memberIndex } }`
 descriptors in `internal/plugins/frontend_blob.go`, `frontend.streamURL`, and playable container sources):
@@ -1548,7 +1548,7 @@ const limits = await ctx.ether.runtime!.limits();
 const readBudget = limits.readBytes ?? 8 * 1024 * 1024; // clamp(memoryBytes / 4, 8 MiB, 512 MiB)
 const cached = await ctx.ether.http.fetchToCache!({
   url: "https://datasets.example/platform.zip",
-  libraryKey: "pk-community-example-library-games", // this plugin's own library
+  libraryKey: "pk-community-example-library-assets", // this plugin's own library
   name: "platform.zip",
 });
 const members = await ctx.ether.archive!.list(cached.blob);
@@ -1824,14 +1824,21 @@ explicit level role if a client needs to identify the runtime's UI.
 Vela starts a runtime through `POST /vela/v0/titles/{id}/launch`. After
 checking viewer access, Ether sends `POST /ether/v1/kinds/{kind}/resolve`
 with `{item, clientLaunch: true, titleId}`. The usual pending-resolver job
-contract applies. A ready plugin returns `{launch: {descriptor, script,
+contract applies. A resolver 4xx can include `{"error":{"code":"setup_required",
+"message":"Add the required file."}}`. Ether returns HTTP 409 with the supplied
+code if it matches `^[a-z][a-z0-9_]{0,63}$` and has a nonempty message. Clients
+display the message as plain text. Ether normalizes whitespace, removes control
+characters and limits the message to 512 Unicode characters. Other resolver
+failures use `runtime_unavailable`; preparation still uses `preparing`.
+
+A ready plugin returns `{launch: {descriptor, script,
 modules?, resources, storage?, controller?, padDir?}}`:
 
 - `descriptor` is a JSON object for the client. Ether replaces string values
   beginning with `{launch}/` with ticket-scoped URLs and adds `expiresAt`.
   The player document is available at `{launch}/player/`. It loads the
   package-relative `script` as a module and exposes the descriptor as
-  `window.ETHER_LAUNCH`. Additional ES module imports may be exposed as
+  `window.ETHER_LAUNCH` and provides a `#player` mount element. Additional ES module imports may be exposed as
   `modules: {"relative.mjs":"package/path.mjs"}`.
 - `resources` maps relative paths to `{path?, ref?, text?, name?, mime?,
   size?, mtime?, unzip?}`. Supply one of an owner-granted local file
@@ -1857,3 +1864,46 @@ modules?, resources, storage?, controller?, padDir?}}`:
 The player response uses a script-only CSP sandbox. Runtime requests use
 the ticket, with credential-free opaque-origin CORS. Ether rechecks
 viewer and item access on each ticket request.
+
+### Player bridge
+
+The player and its embedder exchange JSON strings using `window.postMessage`.
+Each message has `{protocol: "ether.clientLaunch", version: 1, type, nonce?,
+id?, payload?}`. Receivers accept only the message types for their direction.
+
+- In a frame, the player accepts commands only from `window.parent` at
+  `window.ETHER_PARENT_ORIGIN` and sends events to that exact origin. The
+  embedder checks that events come from its mounted frame. The sandbox gives
+  the player an opaque origin, so the embedder targets the specific frame window
+  with `"*"`.
+- In a top-level web view, both directions use the page's own window. Require
+  `event.source === window` and use the same envelope and direction checks.
+  The embedder owns any translation to native APIs.
+- The player repeats `hello` until `init` supplies a fresh 32-character
+  lowercase hexadecimal mount nonce. All subsequent messages are bound to
+  that nonce. The player may emit `startRequired` while it waits for a user
+  gesture and emits `ready` when startup completes.
+- Commands carry a string `id` for correlation. The player replies with
+  `ack` or `error` and the same ID after processing the command. Commands
+  include `init` (optional `{muted}`), `pause`, `resume`, `captureState`
+  and `loadState` (`{slot}`), `renew` (the replacement descriptor), and
+  `quit`. A player with persistent state flushes it before acknowledging
+  pause or quit. It also emits a `quit` event when it closes.
+- The embedder owns menu actions and application visibility. A menu can send
+  `pause` while retaining pairings. When the app is hidden, the embedder
+  stops its input sources and sends `pause` with `{background: true}`.
+  That pause releases held input and closes player-side controller pairings.
+- `reserveController` and `revokeController` take `{slot}`. The player
+  reports `controllerReserved` with `{slot, url}`, and `controllerJoined`
+  or `controllerLeft` with `{slot}`.
+- `controllerInput` is a nonce-bound command with no ID and no acknowledgement.
+  For slot 1, accepted payloads are
+  `{slot: 1, type: "standardButton", index, down}` with a W3C standard Gamepad
+  index from 0 through 16 and a boolean `down`,
+  `{slot: 1, type: "axis", axis, value}` where `axis` is `lx`, `ly`, `rx`
+  or `ry` and `value` is finite and between −1 and 1, or
+  `{slot: 1, type: "reset"}` to release held inputs. Slots 2–4 use the
+  declared controller layout. Send `joined` before input and `left` on
+  disconnect. For `button` and `axis` events, send a strictly increasing
+  integer `seq` within the join, and use the declared `button` label and
+  boolean `down` or the axis fields above.

@@ -12,5 +12,5 @@ import (
 type ClientLaunch interface {
 	http.Handler
 	Scoped(path string) bool
-	Launch(ctx context.Context, viewer *Viewer, key RatingKey, titleID string, origin clientnet.RequestOrigin, parent string) (descriptor json.RawMessage, status int, code string)
+	Launch(ctx context.Context, viewer *Viewer, key RatingKey, titleID string, origin clientnet.RequestOrigin, parent string) (descriptor json.RawMessage, status int, code, message string)
 }

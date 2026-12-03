@@ -396,7 +396,7 @@ SDK) inside a hosted handler returns the **effective** `deadline` and
 `unitBudget` for the current call after route and owner clamps, alongside
 `memoryBytes`, `readBytes`, `poolSize`, `fetchBytes`, `maxItems` and archive limits. If a viewer-path
 call spends its whole budget, the error names the route and limit (for example
-`used the whole 12 s budget for /ether/v1/kinds/games/resolve (120010/120000 units)`).
+`used the whole 12 s budget for /ether/v1/kinds/recordings/resolve (120010/120000 units)`).
 
 Plugins request higher memory, time, instance pool (`poolSize`, default 2, default owner ceiling 4, raisable up to 16),
 download or archive limits in `ether.runtime.limits` in `manifest.json`. With
@@ -515,7 +515,7 @@ and a handler for that path. The first run happens right after install (within o
 scheduler tick once enabled); later runs keep their cadence across server restarts,
 including failed attempts. Scheduled calls run off the scheduler pass, never overlap
 for the same entry, and may return `{job:"/ether/job/import"}` to hand multi-step
-work (for example importing platform game catalogues) to a lowered-priority
+work (for example importing large catalogues) to a lowered-priority
 continuation job with progress and cancel. Store a cursor/etag in KV (`ether.kv.usage()`
 reports `{bytes, keys, quotaBytes, quotaKeys}` including the 256-byte charge per key)
 and process a bounded batch per run. Do not create timers in plugin code. Cache
