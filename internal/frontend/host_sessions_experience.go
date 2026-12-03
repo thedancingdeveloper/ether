@@ -357,7 +357,21 @@ func WireID(key core.RatingKey, slot string) int64 {
 	return int64(h.Sum64()%2_000_000_000) + 1
 }
 
+// WithLocalPlayback marks playback authenticated solely by the local listener.
+func WithLocalPlayback(ctx context.Context) context.Context {
+	return context.WithValue(ctx, localPlaybackKey{}, true)
+}
+
+type localPlaybackKey struct{}
+
+// LocalPlayback reports whether media reads must authenticate on the local listener.
+func LocalPlayback(ctx context.Context) bool {
+	local, _ := ctx.Value(localPlaybackKey{}).(bool)
+	return local
+}
+
 type Binding[R any] struct {
+	LocalOnly   bool   // this binding cannot issue portable media credentials
 	ID          string // client "session" param
 	StreamToken string // independent random capability; never a client-chosen ID
 	PlayID      string // core.PlaySession.ID
@@ -799,8 +813,11 @@ func (t *BindingTable[R]) Put(e *Binding[R]) {
 			return
 		}
 		e.StreamToken = old.StreamToken
+		e.LocalOnly = e.LocalOnly || old.LocalOnly
 	}
-	if e.StreamToken == "" {
+	if e.LocalOnly {
+		e.StreamToken = ""
+	} else if e.StreamToken == "" {
 		e.StreamToken = crand.Text()
 	}
 	cp := *e

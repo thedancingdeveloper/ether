@@ -344,18 +344,7 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 					next.ServeHTTP(w, withAuthenticatedViewer(r, pr))
 					return
 				}
-				if s.svc().clientSeen != nil {
-					s.svc().clientSeen(pr.ClientID)
-				}
-				if s.svc().liveTV != nil {
-					s.svc().liveTV.NoteClientActivity()
-				}
-				if pr.Remote && s.svc().remoteClientSeen != nil {
-					s.svc().remoteClientSeen(pr.RemoteIP.String())
-				}
-				s.dashboard().SeeDevice(pr.ClientID, pr.DeviceName, pr.Platform)
-				s.recentClients.recordRequest(r, pr, s.now())
-				s.observePlaybackRequestStart(r, pr)
+				s.noteAuthenticatedClient(r, pr)
 				next.ServeHTTP(w, withAuthenticatedViewer(r, pr))
 				return
 			case err == nil, errors.Is(err, frontend.ErrUnauthorized), errors.Is(err, frontend.ErrNotFound):
@@ -398,18 +387,31 @@ func (s *Server) authenticate(next http.Handler) http.Handler {
 		}
 		if u := s.lanSignIn(r, pr); u != nil {
 			pr.User = u
-			if !s.forwardedOwnerPolicy(r, pr) {
-				writeHTTPError(w, http.StatusForbidden)
-				return
+			w.Header().Set("Cache-Control", "private, no-store")
+			r = r.WithContext(frontend.WithLocalPlayback(r.Context()))
+			if !strings.HasPrefix(r.URL.Path, "/player/") {
+				s.noteAuthenticatedClient(r, pr)
 			}
-			s.dashboard().SeeDevice(pr.ClientID, pr.DeviceName, pr.Platform)
-			s.recentClients.recordRequest(r, pr, s.now())
-			s.observePlaybackRequestStart(r, pr)
 			next.ServeHTTP(w, withAuthenticatedViewer(r, pr))
 			return
 		}
 		writeHTTPError(w, http.StatusUnauthorized)
 	})
+}
+
+func (s *Server) noteAuthenticatedClient(r *http.Request, pr *Request) {
+	if s.svc().clientSeen != nil {
+		s.svc().clientSeen(pr.ClientID)
+	}
+	if s.svc().liveTV != nil {
+		s.svc().liveTV.NoteClientActivity()
+	}
+	if pr.Remote && s.svc().remoteClientSeen != nil {
+		s.svc().remoteClientSeen(pr.RemoteIP.String())
+	}
+	s.dashboard().SeeDevice(pr.ClientID, pr.DeviceName, pr.Platform)
+	s.recentClients.recordRequest(r, pr, s.now())
+	s.observePlaybackRequestStart(r, pr)
 }
 
 // withAuthenticatedViewer attaches the authenticated user as the catalogue

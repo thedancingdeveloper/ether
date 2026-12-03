@@ -141,6 +141,7 @@ func (s *Server) handleStartHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx = r.Context()
 	s.playbackOwners.Bind(pr.User.ID, pr.ClientID, p.key, pr.SessionID, ps.ID, true, s.now())
 	preserveStartIdentity(entry, pr, priorEntry)
+	entry.localOnly = entry.localOnly || frontend.LocalPlayback(ctx)
 	s.transcodes.put(entry)
 
 	dec := frontend.HLSDecision(entry.decision, p.opts.DirectPlay, func() frontend.Decision {

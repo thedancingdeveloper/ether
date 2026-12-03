@@ -577,7 +577,7 @@ func (s *Service) TuneWithSession(ctx context.Context, u *core.User, channelID s
 			ActivityID: liveSessionID(), ClientSessionID: clientSessionID,
 			UserID: u.ID, Channel: c, Programme: p, StartedAt: s.o.Now(),
 		},
-		streamGrant: randomID(), user: *u, caps: caps, last: s.o.Now(),
+		streamGrant: newMediaGrant(ctx), user: *u, caps: caps, last: s.o.Now(),
 	}
 	base := s.serviceContext()
 	if base == nil {
@@ -852,7 +852,7 @@ func (s *Service) TuneDirectStream(ctx context.Context, u *core.User, ds DirectS
 			ActivityID: liveSessionID(), ClientSessionID: clientSessionID,
 			UserID: u.ID, Channel: c, StartedAt: s.o.Now(),
 		},
-		streamGrant: randomID(), user: *u, caps: caps, last: s.o.Now(),
+		streamGrant: newMediaGrant(ctx), user: *u, caps: caps, last: s.o.Now(),
 	}
 	ss.ctx, ss.cancel = context.WithCancel(base)
 	ss.direct = newDirectStreamState(ss.ctx, ds.URL, ds.Headers, ds.Resolve)
