@@ -16,6 +16,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend/kit/reqmemo"
 	"github.com/braedonsaunders/ether/internal/markers"
 	"github.com/braedonsaunders/ether/internal/playback"
+	"github.com/braedonsaunders/ether/internal/releaseparse"
 	"github.com/braedonsaunders/ether/internal/resolver"
 	"github.com/braedonsaunders/ether/internal/trackprefs"
 	"github.com/braedonsaunders/ether/internal/transcode"
@@ -185,7 +186,11 @@ func (a *App) buildPlaybackPresentation() {
 				if err != nil || u == nil {
 					return nil, nil
 				}
-				return a.resolver.ProfileFor(core.ClientCaps{}, u).PreferredLanguages, nil
+				profile := a.resolver.ProfileFor(core.ClientCaps{}, u)
+				if lang := releaseparse.LanguageName(profile.Language); releaseparse.KnownLanguage(lang) {
+					return []string{lang}, nil
+				}
+				return profile.PreferredLanguages, nil
 			})
 			return langs
 		},

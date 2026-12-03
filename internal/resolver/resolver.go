@@ -1338,7 +1338,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 
 		// A locally verified feed answer can avoid a search. A slow feed
 		// gets only 100ms head start, then keeps checking alongside search.
-		if !hdrAuto && len(library) == 0 && len(discovered) > 0 && !early.disabled {
+		if !hdrAuto && len(library) == 0 && len(discovered) > 0 && !early.disabled && !early.deferValidation {
 			deadline := time.NewTimer(100 * time.Millisecond)
 			tick := time.NewTicker(5 * time.Millisecond)
 		feedWait:
@@ -2715,6 +2715,9 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		}
 		preferred := pinned || (req.Prefer != "" && rel.ID == req.Prefer)
 		probe, probed := s.probedMediaFor(rel)
+		if prepared.releaseID != "" && rel.ID == prepared.releaseID {
+			probe, probed = prepared.info, true
+		}
 		probedLangs := releasepolicy.ProbedAudioLanguages(probe.Streams)
 		langRel := withProbedAudioLanguages(rel, probedLangs)
 		policyResult := policy.Evaluate(langRel, policyContext)
@@ -2765,9 +2768,6 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		if (reason == "" || (videoOff && reason == ReasonAboveProfileMaxResolution)) &&
 			(videoOff || rcfg.PreferDirectVersions != "off" || menu || req.Client.PreferredSourceHeight >= 720) {
 			videoPenalty, audio = releaseDevicePenalties(rel, t, deviceCaps, deviceRemoteCap, probe, probed, rcfg.PreferDirectVersions != "off", wanted)
-			if prepared.releaseID != "" && rel.ID == prepared.releaseID {
-				videoPenalty = releaseVideoPenalty(rel, t, deviceCaps, deviceRemoteCap, prepared.info, true)
-			}
 			if videoOff && videoPenalty > 0 && !menu {
 				reason = ReasonNeedsVideoTranscode
 			}
@@ -2821,6 +2821,20 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 		trackPreference := 0
 		if preferOriginal {
 			trackPreference = originalAudioPreference(langRel, t, original)
+		} else if langActive && !inferAddonOrder && len(wanted) > 0 &&
+			(prefLang != "" || probed && titleOriginalLanguage(t) != "") {
+			// Compatibility can break ties between releases carrying the same
+			// preferred audio. A codec or an unspecified MULTI tag is not
+			// evidence that the release carries that language.
+			matchesPreferred := langMatch.Matched && langMatch.Rank == 0 && langMatch.Language != releaseparse.LanguageMulti
+			if probed && slices.ContainsFunc(probe.Streams, func(stream core.StreamInfo) bool { return stream.Type == "audio" }) {
+				matchesPreferred = slices.ContainsFunc(probedLangs, func(lang string) bool {
+					return releaseparse.LanguageMatch(lang, wanted[0]) != releaseparse.LanguageNoMatch
+				})
+			}
+			if matchesPreferred {
+				trackPreference = 1
+			}
 		}
 		preferredSubtitles := langOK && preferSubs && hasSubs
 		// Within a quality group, prefer wanted subtitles even if the audio

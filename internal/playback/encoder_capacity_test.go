@@ -59,6 +59,7 @@ func TestAutoPlaybackPrefersVideoCopy(t *testing.T) {
 		remembered   bool
 		disableRemux bool
 		actualHD     int
+		hdLanguage   string
 		want         string
 	}{
 		{name: "Apple TV HD", height: 1080, want: "HD"},
@@ -66,6 +67,7 @@ func TestAutoPlaybackPrefersVideoCopy(t *testing.T) {
 		{name: "Apple TV 4K keeps UHD", height: 2160, want: "UHD"},
 		{name: "copy mode must be enabled", height: 1080, disableRemux: true, want: "UHD"},
 		{name: "probe must meet quality floor", height: 1080, actualHD: 480, want: "UHD"},
+		{name: "preferred English survives an untagged copy alternate", height: 1080, hdLanguage: "und", want: "UHD"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -83,6 +85,16 @@ func TestAutoPlaybackPrefersVideoCopy(t *testing.T) {
 				h.resolver.candidates[0].Info = core.ReleaseInfo{Height: 2160, VideoCodec: "hevc"}
 				h.resolver.candidates[1].Info = core.ReleaseInfo{Height: 1080, VideoCodec: "h264"}
 			})
+			if tc.hdLanguage != "" {
+				hd.AudioLanguages = []string{tc.hdLanguage}
+				selectProfile := h.m.deps.SelectProfile
+				h.m.deps.SelectProfile = func(caps core.ClientCaps, user *core.User, media string) core.QualityProfile {
+					profile := selectProfile(caps, user, media)
+					profile.Language = "en"
+					profile.AudioLanguageMode = core.AudioLanguageModePreferred
+					return profile
+				}
+			}
 			h.m.deps.Resolver = copySelectionResolver{h.resolver}
 			h.m.deps.FetchNZB = func(_ context.Context, rel core.Release) ([]byte, error) {
 				return fmt.Appendf(nil, "nzb-%s", rel.ID), nil

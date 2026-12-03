@@ -389,7 +389,7 @@ func preferredSource(mode string) string {
 	return ""
 }
 
-// prioritizeOwnerTracks restores original-audio preference after soft quality and
+// prioritizeOwnerTracks restores audio preference after soft quality and
 // delivery promotions, keeping identity and required-audio checks first.
 func prioritizeOwnerTracks(cands []candidate) {
 	if len(cands) < 2 || !slices.ContainsFunc(cands[1:], func(c candidate) bool {

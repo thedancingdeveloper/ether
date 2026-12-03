@@ -118,7 +118,7 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 			}
 			continue
 		}
-		if betterOnly && c.bandwidth <= baseline.bandwidth {
+		if betterOnly && c.trackPreference <= baseline.trackPreference && c.bandwidth <= baseline.bandwidth {
 			caps := req.Client
 			hd := c.rel.Info.Height >= 720 && c.rel.Info.Height <= 1080 && baseline.rel.Info.Height > 1080
 			compact := hd && caps.MaxBitrateKbps > 0 && caps.MaxBitrateKbps <= 12000 && !caps.DefaultRemoteBitrate
@@ -154,6 +154,7 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 			ready := peer.localFirst || peer.verified || s.candidateKnownCached(peer) ||
 				(protocolOf(peer.rel) == core.ProtocolUsenet && vault.KeyOf(peer.rel) != "")
 			return ready && sameQuality(c, peer) && peer.bandwidth >= c.bandwidth &&
+				peer.trackPreference == c.trackPreference && peer.audioUnverified == c.audioUnverified &&
 				peer.identityWeak == c.identityWeak && peer.identityConflict == c.identityConflict
 		})
 		if next >= 0 {

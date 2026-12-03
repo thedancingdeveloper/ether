@@ -269,6 +269,48 @@ func TestAutoDevicePlaybackPrefersCompatibleAudio(t *testing.T) {
 	}
 }
 
+func TestAutoDevicePlaybackKeepsPreferredLanguage(t *testing.T) {
+	for _, fallbackLanguage := range []string{"jpn", "und"} {
+		t.Run(fallbackLanguage, func(t *testing.T) {
+			cfg := testCfg()
+			cfg.Quality.Default, cfg.Quality.DefaultAway, cfg.Quality.Rules = "test", "", nil
+			cfg.Quality.Profiles = []core.QualityProfile{{Name: "test", MaxHeight: 2160, Language: "English", AudioLanguageMode: core.AudioLanguageModePreferred}}
+			cfg.Resolver.OptimisticStart = false
+			cfg.Resolver.AlternativesPerResolution = true
+			releases := []core.Release{
+				rel("english", "The.Signal.1999.1080p.BluRay.DUAL.H264.DTS-GRP", 8000),
+				rel("copy", "The.Signal.1999.1080p.WEB-DL.H264.AAC-GRP", 4000),
+			}
+			s := New(&fakeIndexer{releases: releases}, fakeHealth{}, nil, cfg, Options{})
+			t.Cleanup(func() { _ = s.Close() })
+			s.SetProbedMedia(func(r core.Release) (core.MediaInfo, bool) {
+				streams := []core.StreamInfo{{Type: "video", Codec: "h264", Width: 1920, Height: 1080}}
+				if r.ID == "english" {
+					streams = append(streams, core.StreamInfo{Type: "audio", Index: 1, Codec: "aac", Language: "jpn", Default: true},
+						core.StreamInfo{Type: "audio", Index: 2, Codec: "dts", Language: "eng"})
+				} else {
+					streams = append(streams, core.StreamInfo{Type: "audio", Index: 1, Codec: "aac", Language: fallbackLanguage})
+				}
+				return core.MediaInfo{Container: "mkv", Streams: streams}, true
+			})
+			title := matrixTitle()
+			title.Language = "ja"
+			req := core.ResolveRequest{Title: title, Client: core.ClientCaps{MaxHeight: 1080, VideoCodecs: []string{"h264"}, AudioCodecs: []string{"aac"}}}
+			res, err := s.Resolve(t.Context(), req)
+			if err != nil || res.Release.ID != "english" {
+				t.Fatalf("Auto playback = %+v, %v; want the English-capable release", res, err)
+			}
+			// A previously played fallback cannot stand in for the current
+			// Auto release on a detail response.
+			req.PlayedRelease = "copy"
+			versions, err := s.VersionSlots(t.Context(), req, core.MaxVariants, true)
+			if err != nil || len(versions) == 0 || versions[0].Release.ID != "english" {
+				t.Fatalf("Auto details = %+v, %v; want the English-capable release", versions, err)
+			}
+		})
+	}
+}
+
 func TestVelaAutoRechecksRememberedSDRAgainstNewEpisodeReleases(t *testing.T) {
 	for _, tc := range []struct {
 		name, want, prefer                       string

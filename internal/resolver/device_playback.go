@@ -205,7 +205,7 @@ func rankDevicePlayback(cands []candidate, mode, preferred string, menu bool, tr
 	// Keep the original order between language and release policy bands.
 	for start := 0; start < len(cands); {
 		end := start + 1
-		for end < len(cands) && (mode == "only" || sameDevicePreferenceBand(cands[start], cands[end])) {
+		for end < len(cands) && sameDevicePreferenceBand(cands[start], cands[end], mode == "only") {
 			end++
 		}
 		group := cands[start:end]
@@ -238,10 +238,9 @@ func rankDevicePlayback(cands []candidate, mode, preferred string, menu bool, tr
 	return cands
 }
 
-func sameDevicePreferenceBand(a, b candidate) bool {
-	return a.identityWeak == b.identityWeak && a.audioUnverified == b.audioUnverified &&
-		a.trackPreference == b.trackPreference && a.policy.Fallback == b.policy.Fallback && a.langOK == b.langOK &&
-		a.bandwidth == b.bandwidth
+func sameDevicePreferenceBand(a, b candidate, only bool) bool {
+	return a.identityWeak == b.identityWeak && a.audioUnverified == b.audioUnverified && a.trackPreference == b.trackPreference &&
+		(only || a.policy.Fallback == b.policy.Fallback && a.langOK == b.langOK && a.bandwidth == b.bandwidth)
 }
 
 func (s *Service) autoVersionCandidates(caps core.ClientCaps, candidates []candidate) []candidate {

@@ -25,6 +25,42 @@ type slowTailIndexer struct {
 	joined atomic.Bool
 }
 
+func TestOptimisticPlayUsesArrivedSourcesWithoutWaitingForTheFleet(t *testing.T) {
+	cfg := testCfg()
+	cfg.Resolver.OptimisticStart = true
+	s := New(nil, nil, nil, cfg, Options{})
+	t.Cleanup(func() { _ = s.Close() })
+	title := matrixTitle()
+	prep := newSearchPreparation(t.Context(), s, core.ResolveRequest{Title: title}, searchRequestFor(title), core.QualityProfile{}, "")
+	t.Cleanup(prep.close)
+	source := rel("fast", "The.Signal.1999.1080p.BluRay.x264-GROUP", 6000)
+	prep.arrived([]core.Release{source})
+	prep.first = time.Now().Add(-playStartDeadline)
+	if ready := prep.readyResults(); len(ready) != 0 || len(prep.byID) != 0 {
+		t.Fatalf("optimistic discovery started speculative validation: %v", ready)
+	}
+	if arrived := prep.overdueResults(t.Context()); len(arrived) != 1 || arrived[0].ID != "fast" {
+		t.Fatalf("foreground admission did not get the arrived release: %v", arrived)
+	}
+}
+
+func TestEarlyPlayWaitsForRequestedRelease(t *testing.T) {
+	s := New(nil, nil, nil, testCfg(), Options{})
+	t.Cleanup(func() { _ = s.Close() })
+	title := matrixTitle()
+	prep := newSearchPreparation(t.Context(), s, core.ResolveRequest{Title: title, Prefer: "picked"}, searchRequestFor(title), core.QualityProfile{}, "")
+	t.Cleanup(prep.close)
+	prep.arrived([]core.Release{rel("other", "The.Signal.1999.1080p.BluRay.x264-ONE", 6000)})
+	prep.first = time.Now().Add(-playStartDeadline)
+	if got := prep.overdueResults(t.Context()); len(got) != 0 {
+		t.Fatalf("discovery stopped before the requested release arrived: %v", got)
+	}
+	prep.arrived([]core.Release{rel("picked", "The.Signal.1999.1080p.BluRay.x264-TWO", 6000)})
+	if got := prep.overdueResults(t.Context()); len(got) != 2 {
+		t.Fatalf("discovery kept waiting after the requested release arrived: %v", got)
+	}
+}
+
 func (p *slowTailIndexer) SearchWith(ctx context.Context, _ core.SearchRequest, arrived func([]core.Release)) ([]core.Release, error) {
 	arrived(p.releases)
 	<-ctx.Done() // Represents an indexer whose trailing response never finishes.

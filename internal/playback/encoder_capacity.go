@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/releaseparse"
+	"github.com/braedonsaunders/ether/internal/releasepolicy"
 	"github.com/braedonsaunders/ether/internal/transcode"
 )
 
@@ -77,6 +79,16 @@ func (m *Manager) preferVideoCopy(ctx context.Context, s *session, profile core.
 			}
 		}
 	}
+	wanted, _ := m.wantedAudioLanguages(s, profile)
+	preferredAudio := func(info core.MediaInfo) bool {
+		if len(wanted) == 0 {
+			return false
+		}
+		return slices.ContainsFunc(releasepolicy.ProbedAudioLanguages(info.Streams), func(lang string) bool {
+			return releaseparse.LanguageMatch(lang, wanted[0]) != releaseparse.LanguageNoMatch
+		})
+	}
+	keepPreferredAudio := !info.Estimated && preferredAudio(info)
 	canCopy := func(info core.MediaInfo, res *core.Resolution) bool {
 		if v := info.Video(); v == nil || v.Codec == "" ||
 			profile.MinHeight > 0 && warmResolutionHeight(v.Width, v.Height) < profile.MinHeight {
@@ -124,6 +136,9 @@ func (m *Manager) preferVideoCopy(ctx context.Context, s *session, profile core.
 			continue
 		}
 		facts, probed := m.cachedReleaseProbe(ctx, alt)
+		if probed && keepPreferredAudio && !preferredAudio(facts) {
+			continue
+		}
 		if !probed {
 			if estimator == nil {
 				continue
@@ -158,6 +173,8 @@ func (m *Manager) preferVideoCopy(ctx context.Context, s *session, profile core.
 			return errors.New("alternate has hardcoded subtitles")
 		case probedRequiredAudioRejection(profile, s.title, g.res.Release, info, false) != "":
 			return errors.New("alternate lacks profile-required audio")
+		case keepPreferredAudio && !preferredAudio(info):
+			return errors.New("alternate lacks the primary's preferred audio language")
 		case !m.probedAudioAcceptable(s, profile, info):
 			return errors.New("alternate lacks viewer audio language")
 		default:
