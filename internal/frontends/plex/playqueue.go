@@ -173,8 +173,8 @@ func (s *Server) handlePlayQueueCreate(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		if startIdx < 0 && playlistID == "" {
-			if reseeded, ok := s.reseedQueueAtKey(ctx, pr, keys, start, q.Get("continuous") == "1"); ok {
+		if startIdx < 0 && playlistID == "" && plKey == 0 && q.Get("continuous") == "1" {
+			if reseeded, ok := s.reseedQueueAtKey(ctx, pr, uri, keys, start); ok {
 				keys, startIdx = reseeded, 0
 			}
 		}
@@ -273,8 +273,13 @@ func (s *Server) queuePlaylist(ctx context.Context, pr *Request, key frontend.Ra
 // the same show outside the seed's presented season, which continuous
 // expansion deliberately does not load. The queue then runs from start to the
 // end of start's own season, as if the client had seeded it there.
-func (s *Server) reseedQueueAtKey(ctx context.Context, pr *Request, seed []frontend.RatingKey, start frontend.RatingKey, continuous bool) ([]frontend.RatingKey, bool) {
-	if !continuous || len(seed) == 0 || seed[0].Kind() != frontend.KindEpisode || start.Kind() != frontend.KindEpisode {
+func (s *Server) reseedQueueAtKey(ctx context.Context, pr *Request, uri string, seed []frontend.RatingKey, start frontend.RatingKey) ([]frontend.RatingKey, bool) {
+	if len(seed) == 0 || seed[0].Kind() != frontend.KindEpisode || start.Kind() != frontend.KindEpisode {
+		return nil, false
+	}
+	path, err := uriPath(uri)
+	path, _, _ = strings.Cut(path, "?")
+	if err != nil || strings.TrimSuffix(path, "/") != "/library/metadata/"+seed[0].String() {
 		return nil, false
 	}
 	seedTitle, err := s.metadataTitle(ctx, pr, seed[0])
@@ -282,10 +287,13 @@ func (s *Server) reseedQueueAtKey(ctx context.Context, pr *Request, seed []front
 		return nil, false
 	}
 	startTitle, err := s.metadataTitle(ctx, pr, start)
-	if err != nil || startTitle == nil {
+	if err != nil || startTitle == nil || startTitle.IsFutureRelease(s.now()) {
 		return nil, false
 	}
 	if show := titleShow(seedTitle); show == 0 || show != titleShow(startTitle) {
+		return nil, false
+	}
+	if s.presentedParent(ctx, pr, seedTitle) == s.presentedParent(ctx, pr, startTitle) {
 		return nil, false
 	}
 	keys, err := s.expandQueueURI(ctx, pr, "/library/metadata/"+start.String(), true)

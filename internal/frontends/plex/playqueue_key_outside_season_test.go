@@ -3,6 +3,7 @@ package plex
 import (
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
 )
@@ -27,6 +28,16 @@ func TestPlayQueueKeyOutsideSeedSeason(t *testing.T) {
 	}
 	f.catalog.children[season2.Key] = s2
 	unknown := core.EpisodeKey(breakingBad.Key.TMDB(), 2, 99)
+	future := f.catalog.titles[s2[2]]
+	future.Key, future.Episode, future.Released = core.EpisodeKey(breakingBad.Key.TMDB(), 2, 4), 4, fixedNow.Add(24*time.Hour)
+	f.catalog.titles[future.Key] = future
+	f.catalog.children[season2.Key] = append(f.catalog.children[season2.Key], future.Key)
+	otherShow := breakingBad
+	otherShow.Key = core.ShowKey(1001)
+	f.catalog.titles[otherShow.Key] = otherShow
+	other := bbE1
+	other.Key, other.ShowKey = core.EpisodeKey(1001, 1, 1), otherShow.Key
+	f.catalog.titles[other.Key] = other
 
 	seed := "server://" + f.srv.identity().MachineIdentifier + "/com.plexapp.plugins.library/library/metadata/" + bbE1.Key.String()
 	for _, tc := range []struct {
@@ -41,6 +52,8 @@ func TestPlayQueueKeyOutsideSeedSeason(t *testing.T) {
 		{"last of later season", "/library/metadata/" + s2[2].String(), 200, s2[2], 1, 0},
 		{"key in list", "/library/metadata/" + bbE2.Key.String(), 200, bbE2.Key, 2, 1},
 		{"key absent", "", 200, bbE1.Key, 2, 0},
+		{"future key", "/library/metadata/" + future.Key.String(), 404, 0, 0, 0},
+		{"other show", "/library/metadata/" + other.Key.String(), 404, 0, 0, 0},
 		{"unknown key", "/library/metadata/" + unknown.String(), 404, 0, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
