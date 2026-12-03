@@ -36,6 +36,5 @@ and token, never a real user's.
 - **Bounded discovery.** Without `-rating-keys`, discovery samples at most
   `-discover-limit` titles (default 20) using paged requests
   (`X-Plex-Container-Start`/`-Size`, 50 per page at most), so large libraries
-  are not enumerated.
-
-See `BENCHMARK_RESULTS.md` for a sample run.
+  are not enumerated. TV sections page episodes at the section level
+  (`type=4`) rather than loading each show's episode list.

@@ -53,11 +53,6 @@ type benchConfig struct {
 	Pace           bool
 	Seeks          []seekOp
 	SeekEvery      time.Duration
-	SwitchBitrates []int
-	SwitchAudio    bool
-	SwitchSubtitle bool
-	SwitchTitles   bool
-	SwitchEvery    time.Duration
 	SLO            sloConfig
 	Baseline       string
 	Output         string
@@ -91,9 +86,6 @@ type streamReport struct {
 	SeekP95MS       float64     `json:"seekP95Ms,omitempty"`
 	SeekMaxMS       float64     `json:"seekMaxMs,omitempty"`
 	SeekLatenciesMS []float64   `json:"seekLatenciesMs,omitempty"`
-	SwitchesOK      int         `json:"switchesOk,omitempty"`
-	SwitchP50MS     float64     `json:"switchP50Ms,omitempty"`
-	SwitchP95MS     float64     `json:"switchP95Ms,omitempty"`
 	Stalls          int         `json:"stalls"`
 	StallMS         float64     `json:"stallMs"`
 	StatusCounts    map[int]int `json:"statusCounts,omitempty"`
@@ -119,8 +111,6 @@ type summaryReport struct {
 	TotalSeeks      int            `json:"totalSeeks,omitempty"`
 	SeekP50MS       float64        `json:"seekP50Ms,omitempty"`
 	SeekP95MS       float64        `json:"seekP95Ms,omitempty"`
-	TotalSwitches   int            `json:"totalSwitches,omitempty"`
-	SwitchP95MS     float64        `json:"switchP95Ms,omitempty"`
 	TotalBytesRead  int64          `json:"totalBytesRead"`
 	AggregateMbps   float64        `json:"aggregateMbps"`
 	TotalStalls     int            `json:"totalStalls"`
@@ -138,11 +128,10 @@ func main() {
 
 func run() error {
 	var (
-		cfg            benchConfig
-		tokenFile      string
-		ratingKeys     string
-		seeksSpec      string
-		switchBitrates string
+		cfg        benchConfig
+		tokenFile  string
+		ratingKeys string
+		seeksSpec  string
 	)
 	flag.StringVar(&cfg.BaseURL, "url", "", "Ether base URL (e.g. https://ether.int.sprooty.com)")
 	flag.StringVar(&tokenFile, "token-file", "", "path to file containing Plex X-Plex-Token (or use PLEX_TOKEN env)")
@@ -161,11 +150,6 @@ func run() error {
 	flag.BoolVar(&cfg.Pace, "pace", true, "pace range reads at the media's declared bitrate")
 	flag.StringVar(&seeksSpec, "seeks", "", "comma-separated seek/skip/rewind ops (e.g. '+5m,+10m,-3m,1800s')")
 	flag.DurationVar(&cfg.SeekEvery, "seek-every", 4*time.Second, "playback interval between scripted seek operations")
-	flag.StringVar(&switchBitrates, "switch-bitrates", "", "comma-separated kbps quality levels to switch mid-stream in HLS mode (e.g. '8000,4000,12000')")
-	flag.BoolVar(&cfg.SwitchAudio, "switch-audio", false, "switch audio stream mid-playback when multiple audio tracks exist")
-	flag.BoolVar(&cfg.SwitchSubtitle, "switch-subtitle", false, "toggle/switch subtitle stream mid-playback when subtitle tracks exist")
-	flag.BoolVar(&cfg.SwitchTitles, "switch-titles", false, "switch between discovered/supplied titles mid-run on each worker")
-	flag.DurationVar(&cfg.SwitchEvery, "switch-every", 5*time.Second, "interval between mid-stream quality/track/title switches")
 	flag.Float64Var(&cfg.SLO.MaxDecisionP95MS, "max-decision-p95-ms", 0, "SLO: fail if decision p95 exceeds this ms (0 disables)")
 	flag.Float64Var(&cfg.SLO.MaxTTFBP95MS, "max-ttfb-p95-ms", 0, "SLO: fail if TTFB p95 exceeds this ms (0 disables)")
 	flag.Float64Var(&cfg.SLO.MaxSeekP95MS, "max-seek-p95-ms", 0, "SLO: fail if seek p95 exceeds this ms (0 disables)")
@@ -189,14 +173,6 @@ func run() error {
 	cfg.Seeks = seeks
 	if cfg.SeekEvery <= 0 {
 		cfg.SeekEvery = 4 * time.Second
-	}
-	bitrates, err := parseIntList(switchBitrates)
-	if err != nil {
-		return err
-	}
-	cfg.SwitchBitrates = bitrates
-	if cfg.SwitchEvery <= 0 {
-		cfg.SwitchEvery = 5 * time.Second
 	}
 
 	cfg.BaseURL = strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
@@ -314,11 +290,7 @@ func executeBench(ctx context.Context, client *http.Client, cfg benchConfig) (su
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if cfg.SwitchTitles && len(keys) > 1 {
-				results[idx] = runTitleSwitchStream(ctx, client, cfg, idx, keys)
-			} else {
-				results[idx] = runStream(ctx, client, cfg, idx, key)
-			}
+			results[idx] = runStream(ctx, client, cfg, idx, key)
 		}()
 	}
 	wg.Wait()
@@ -363,7 +335,6 @@ func discoverPlayableKeys(ctx context.Context, client *http.Client, cfg benchCon
 	type metaPage struct {
 		MediaContainer struct {
 			TotalSize int `json:"totalSize"`
-			Size      int `json:"size"`
 			Metadata  []struct {
 				RatingKey string `json:"ratingKey"`
 				Type      string `json:"type"`
@@ -378,6 +349,11 @@ func discoverPlayableKeys(ctx context.Context, client *http.Client, cfg benchCon
 			"X-Plex-Container-Start": {strconv.Itoa(start)},
 			"X-Plex-Container-Size":  {strconv.Itoa(size)},
 		}
+		if chosenType == "show" {
+			// Page episodes (type=4) at the section level so the server
+			// never loads a whole show's episode list.
+			q.Set("type", "4")
+		}
 		err := plexJSON(ctx, client, cfg, "plexbench-discover", path+"?"+q.Encode(), &p)
 		return p, err
 	}
@@ -389,9 +365,8 @@ func discoverPlayableKeys(ctx context.Context, client *http.Client, cfg benchCon
 	}
 
 	var keys []string
-	scanned := 0 // titles examined, bounds work on large libraries
-	for start := 0; len(keys) < limit && scanned < limit; {
-		want := pageSize(limit - scanned)
+	for start := 0; len(keys) < limit; {
+		want := pageSize(limit - len(keys))
 		p, err := page("/library/sections/"+chosenKey+"/all", start, want)
 		if err != nil {
 			return nil, err
@@ -401,24 +376,7 @@ func discoverPlayableKeys(ctx context.Context, client *http.Client, cfg benchCon
 			break
 		}
 		for _, m := range items {
-			if len(keys) >= limit || scanned >= limit {
-				break
-			}
-			scanned++
-			if m.RatingKey == "" {
-				continue
-			}
-			if chosenType == "show" || m.Type == "show" {
-				lp, lerr := page("/library/metadata/"+m.RatingKey+"/allLeaves", 0, pageSize(limit-len(keys)))
-				if lerr != nil {
-					continue
-				}
-				for _, ep := range lp.MediaContainer.Metadata {
-					if ep.RatingKey != "" && len(keys) < limit {
-						keys = append(keys, ep.RatingKey)
-					}
-				}
-			} else {
+			if m.RatingKey != "" && len(keys) < limit {
 				keys = append(keys, m.RatingKey)
 			}
 		}
@@ -442,7 +400,6 @@ type decisionResponse struct {
 	MediaContainer struct {
 		GeneralDecisionCode    int    `json:"generalDecisionCode"`
 		GeneralDecisionText    string `json:"generalDecisionText"`
-		DirectPlayDecisionCode int    `json:"directPlayDecisionCode"`
 		DirectPlayDecisionText string `json:"directPlayDecisionText"`
 		Metadata               []struct {
 			Title    string `json:"title"`
@@ -452,14 +409,8 @@ type decisionResponse struct {
 				Container       string `json:"container"`
 				Bitrate         int    `json:"bitrate"`
 				Part            []struct {
-					ID     json.RawMessage `json:"id"`
-					Key    string          `json:"key"`
-					Size   int64           `json:"size"`
-					Stream []struct {
-						ID         json.RawMessage `json:"id"`
-						StreamType int             `json:"streamType"`
-						Selected   bool            `json:"selected"`
-					} `json:"Stream"`
+					Key  string `json:"key"`
+					Size int64  `json:"size"`
 				} `json:"Part"`
 			} `json:"Media"`
 		} `json:"Metadata"`
@@ -797,7 +748,7 @@ func verifyRangeResponse(status int, contentRange string, start, end, got int64)
 	if status != http.StatusPartialContent {
 		return fmt.Errorf("HTTP %d: want 206 for range request", status)
 	}
-	first, last, err := parseContentRange(contentRange)
+	first, last, size, err := parseContentRange(contentRange)
 	if err != nil {
 		return err
 	}
@@ -807,43 +758,52 @@ func verifyRangeResponse(status int, contentRange string, start, end, got int64)
 	if last > end {
 		return fmt.Errorf("Content-Range ends at %d, past requested %d", last, end)
 	}
+	if last < end {
+		// A shorter range is only valid when it reaches the end of the file.
+		if size < 0 || last != size-1 {
+			return fmt.Errorf("Content-Range %q ends at %d, short of requested %d and not at end of file", contentRange, last, end)
+		}
+	}
 	if want := last - first + 1; got != want {
 		return fmt.Errorf("body is %d bytes, Content-Range %q covers %d", got, contentRange, want)
 	}
 	return nil
 }
 
-// parseContentRange parses "bytes first-last/size" (size may be "*").
-func parseContentRange(v string) (first, last int64, err error) {
+// parseContentRange parses "bytes first-last/size"; size is -1 when "*".
+func parseContentRange(v string) (first, last, size int64, err error) {
+	bad := func() (int64, int64, int64, error) {
+		return 0, 0, 0, fmt.Errorf("missing or invalid Content-Range %q", v)
+	}
 	v = strings.TrimSpace(v)
 	rest, ok := strings.CutPrefix(v, "bytes ")
 	if !ok {
-		return 0, 0, fmt.Errorf("missing or invalid Content-Range %q", v)
+		return bad()
 	}
-	span, size, ok := strings.Cut(rest, "/")
+	span, sz, ok := strings.Cut(rest, "/")
 	if !ok {
-		return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+		return bad()
 	}
 	a, b, ok := strings.Cut(span, "-")
 	if !ok {
-		return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+		return bad()
 	}
 	if first, err = strconv.ParseInt(strings.TrimSpace(a), 10, 64); err != nil {
-		return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+		return bad()
 	}
 	if last, err = strconv.ParseInt(strings.TrimSpace(b), 10, 64); err != nil {
-		return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+		return bad()
 	}
-	if size = strings.TrimSpace(size); size != "*" {
-		total, perr := strconv.ParseInt(size, 10, 64)
-		if perr != nil || total <= last {
-			return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+	size = -1
+	if sz = strings.TrimSpace(sz); sz != "*" {
+		if size, err = strconv.ParseInt(sz, 10, 64); err != nil || size <= last {
+			return bad()
 		}
 	}
 	if first < 0 || last < first {
-		return 0, 0, fmt.Errorf("invalid Content-Range %q", v)
+		return bad()
 	}
-	return first, last, nil
+	return first, last, size, nil
 }
 
 // originScopedRedirect returns a CheckRedirect func that keeps the Plex token
@@ -879,6 +839,8 @@ func originPort(u *url.URL) string {
 
 func stripPlexToken(req *http.Request) {
 	req.Header.Del("X-Plex-Token")
+	// Go sets Referer to the previous URL, which may carry the token.
+	req.Header.Del("Referer")
 	q := req.URL.Query()
 	changed := false
 	for k := range q {
@@ -920,21 +882,17 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 		StreamDurationS: cfg.Duration.Seconds(),
 		Streams:         streams,
 	}
-	var decs, ttfbs, seeks, switches []float64
+	var decs, ttfbs, seeks []float64
 	for _, s := range streams {
 		if s.Passed {
 			sum.PassedStreams++
 			decs = append(decs, s.DecisionMS)
 			ttfbs = append(ttfbs, s.TTFBMS)
-			if s.SwitchesOK > 0 {
-				switches = append(switches, s.SwitchP95MS)
-			}
 		} else {
 			sum.FailedStreams++
 		}
 		sum.TotalSeeks += s.SeeksOK
 		seeks = append(seeks, s.SeekLatenciesMS...)
-		sum.TotalSwitches += s.SwitchesOK
 		sum.TotalBytesRead += s.BytesRead
 		sum.TotalStalls += s.Stalls
 	}
@@ -944,7 +902,6 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 	sum.TTFBP95MS = percentile(ttfbs, 95)
 	sum.SeekP50MS = percentile(seeks, 50)
 	sum.SeekP95MS = percentile(seeks, 95)
-	sum.SwitchP95MS = percentile(switches, 95)
 	wallSec := finished.Sub(started).Seconds()
 	if wallSec > 0 && sum.TotalBytesRead > 0 {
 		sum.AggregateMbps = round2((float64(sum.TotalBytesRead) * 8.0) / wallSec / 1_000_000.0)
@@ -980,13 +937,9 @@ func printTable(w io.Writer, s summaryReport) {
 	if s.TotalSeeks > 0 {
 		seekNote = fmt.Sprintf(" | seeks=%d p50=%.1fms p95=%.1fms", s.TotalSeeks, s.SeekP50MS, s.SeekP95MS)
 	}
-	switchNote := ""
-	if s.TotalSwitches > 0 {
-		switchNote = fmt.Sprintf(" | switches=%d p95=%.1fms", s.TotalSwitches, s.SwitchP95MS)
-	}
-	fmt.Fprintf(w, "\nSummary: %d/%d passed | decision p50=%.1fms p95=%.1fms | ttfb p50=%.1fms p95=%.1fms%s%s | aggregate=%.2f Mbps | total=%.1f MiB | stalls=%d\n",
+	fmt.Fprintf(w, "\nSummary: %d/%d passed | decision p50=%.1fms p95=%.1fms | ttfb p50=%.1fms p95=%.1fms%s | aggregate=%.2f Mbps | total=%.1f MiB | stalls=%d\n",
 		s.PassedStreams, len(s.Streams), s.DecisionP50MS, s.DecisionP95MS, s.TTFBP50MS, s.TTFBP95MS,
-		seekNote, switchNote, s.AggregateMbps, float64(s.TotalBytesRead)/(1024*1024), s.TotalStalls)
+		seekNote, s.AggregateMbps, float64(s.TotalBytesRead)/(1024*1024), s.TotalStalls)
 }
 
 func percentile(vals []float64, p float64) float64 {

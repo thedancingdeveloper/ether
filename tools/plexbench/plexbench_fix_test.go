@@ -12,17 +12,17 @@ import (
 )
 
 func TestOriginScopedRedirectStripsTokenCrossOrigin(t *testing.T) {
-	var otherToken, otherQueryToken string
+	var otherToken, otherQueryToken, otherReferer string
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		otherToken = r.Header.Get("X-Plex-Token")
 		otherQueryToken = r.URL.Query().Get("X-Plex-Token")
+		otherReferer = r.Header.Get("Referer")
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer other.Close()
 
 	var sameToken string
-	var origin *httptest.Server
-	origin = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/cross":
 			http.Redirect(w, r, other.URL+"/x?X-Plex-Token=secret&keep=1", http.StatusFound)
@@ -44,8 +44,8 @@ func TestOriginScopedRedirectStripsTokenCrossOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if otherToken != "" || otherQueryToken != "" {
-		t.Fatalf("token leaked cross-origin: header=%q query=%q", otherToken, otherQueryToken)
+	if otherToken != "" || otherQueryToken != "" || otherReferer != "" {
+		t.Fatalf("token leaked cross-origin: header=%q query=%q referer=%q", otherToken, otherQueryToken, otherReferer)
 	}
 
 	req, _ = plexRequest(context.Background(), cfg, "s", "/same")
@@ -95,6 +95,9 @@ func TestVerifyRangeResponse(t *testing.T) {
 		{"missing header", 206, "", 100, 199, 100, false},
 		{"wrong start", 206, "bytes 0-99/1000", 100, 199, 100, false},
 		{"past end", 206, "bytes 100-299/1000", 100, 199, 200, false},
+		{"short non-EOF range", 206, "bytes 100-100/1000", 100, 199, 1, false},
+		{"short range reaching EOF", 206, "bytes 950-999/1000", 950, 1049, 50, true},
+		{"short range unknown size", 206, "bytes 100-150/*", 100, 199, 51, false},
 		{"short body", 206, "bytes 100-199/1000", 100, 199, 50, false},
 		{"garbage", 206, "bytes x-y/z", 100, 199, 100, false},
 	}
@@ -171,5 +174,29 @@ func TestDiscoverPlayableKeysIsBoundedAndPaged(t *testing.T) {
 	}
 	if maxSize > 7 || requests > 3 {
 		t.Fatalf("unbounded discovery: maxSize=%d requests=%d", maxSize, requests)
+	}
+}
+
+func TestDiscoverTVPagesEpisodesAtSectionLevel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/library/sections":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Directory":[{"key":"2","title":"TV","type":"show"}]}}`))
+		case r.URL.Path == "/library/sections/2/all" && r.URL.Query().Get("type") == "4" &&
+			r.URL.Query().Get("X-Plex-Container-Size") != "":
+			_, _ = w.Write([]byte(`{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":"e1","type":"episode"},{"ratingKey":"e2","type":"episode"}]}}`))
+		default:
+			t.Errorf("unexpected request %s (per-show allLeaves must not be used)", r.URL.String())
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	cfg := benchConfig{BaseURL: srv.URL, Token: "t", Timeout: 5 * time.Second, DiscoverLimit: 10}
+	keys, err := discoverPlayableKeys(context.Background(), srv.Client(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[0] != "e1" || keys[1] != "e2" {
+		t.Fatalf("keys = %v", keys)
 	}
 }

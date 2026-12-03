@@ -184,3 +184,45 @@ func TestExecuteBenchHLSAutoFallbackAndSeeks(t *testing.T) {
 		t.Fatalf("expected >=3 init/segment reads, got %d", segReads.Load())
 	}
 }
+
+func TestHLSSeekWithEmptyPlaylistFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/video/:/transcode/universal/decision":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"MediaContainer":{"generalDecisionCode":1001,"Metadata":[{"title":"HLS Movie","duration":3600000,"Media":[{"videoResolution":"1080","container":"mkv","bitrate":12000,"Part":[{"size":1000000000}]}]}]}}`))
+		case r.URL.Path == "/video/:/transcode/universal/start.m3u8":
+			fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=12000000\n/video/:/transcode/universal/session/s1/index.m3u8?offset=%s\n", r.URL.Query().Get("offset"))
+		case strings.HasSuffix(r.URL.Path, "/index.m3u8"):
+			if off := r.URL.Query().Get("offset"); off != "" && off != "0" && off != "0.0" {
+				fmt.Fprint(w, "#EXTM3U\n#EXT-X-ENDLIST\n") // seek: no segments
+				return
+			}
+			var b strings.Builder
+			b.WriteString("#EXTM3U\n")
+			for i := 0; i < 200; i++ {
+				fmt.Fprintf(&b, "#EXTINF:2.0,\nseg-%d.m4s\n", i)
+			}
+			b.WriteString("#EXT-X-ENDLIST\n")
+			fmt.Fprint(w, b.String())
+		case strings.Contains(r.URL.Path, "seg-"):
+			_, _ = w.Write(make([]byte, 32<<10))
+		default:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+	ops, _ := parseSeekOps("+10m")
+	cfg := benchConfig{
+		BaseURL: srv.URL, Token: "tok", RatingKeys: []string{"1"}, Mode: "hls",
+		Concurrency: 1, RampStep: 1, Duration: 300 * time.Millisecond,
+		HeadBytes: 64 << 10, ChunkBytes: 64 << 10, Timeout: 5 * time.Second,
+		Seeks: ops, SeekEvery: 5 * time.Millisecond,
+	}
+	rep, _ := executeBench(context.Background(), srv.Client(), cfg)
+	st := rep.Streams[0]
+	if st.Passed || st.SeeksOK != 0 || !strings.Contains(st.Error, "no media segments") {
+		t.Fatalf("empty-playlist seek must fail: passed=%v seeksOk=%d err=%q", st.Passed, st.SeeksOK, st.Error)
+	}
+}

@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
-	"strings"
 )
 
 type sloConfig struct {
@@ -98,24 +96,4 @@ func printSLOsAndDiff(w io.Writer, rep summaryReport) {
 			fmt.Fprintf(w, "  - %s: %.2f (want %s %.2f)\n", v.Metric, v.Actual, v.Operator, v.Limit)
 		}
 	}
-}
-
-func parseIntList(spec string) ([]int, error) {
-	spec = strings.TrimSpace(spec)
-	if spec == "" {
-		return nil, nil
-	}
-	var out []int
-	for _, p := range strings.Split(spec, ",") {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		v, err := strconv.Atoi(p)
-		if err != nil || v <= 0 {
-			return nil, fmt.Errorf("invalid bitrate %q", p)
-		}
-		out = append(out, v)
-	}
-	return out, nil
 }

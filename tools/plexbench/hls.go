@@ -62,14 +62,9 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 	rep.Mode = "hls"
 
 	curBitrate := cfg.MaxBitrateKbps
-	if curBitrate == 0 && len(cfg.SwitchBitrates) > 0 {
-		curBitrate = cfg.SwitchBitrates[0]
-	}
 
 	// If not already decided (direct hls mode), run HLS decision first.
 	var durMS int64
-	var partID string
-	var audioIDs, subIDs []int
 	if existing == nil {
 		q := hlsQuery(ratingKey, sessID, 0, curBitrate)
 		decStart := time.Now()
@@ -94,20 +89,6 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 				if len(meta.Media[0].Part) > 0 {
 					part := meta.Media[0].Part[0]
 					rep.FileSizeBytes = part.Size
-					partID = strings.Trim(string(part.ID), `"`)
-					for _, st := range part.Stream {
-						idStr := strings.Trim(string(st.ID), `"`)
-						sid, err := strconv.Atoi(idStr)
-						if err != nil || sid <= 0 {
-							continue
-						}
-						switch st.StreamType {
-						case 2:
-							audioIDs = append(audioIDs, sid)
-						case 3:
-							subIDs = append(subIDs, sid)
-						}
-					}
 				}
 			}
 		}
@@ -199,106 +180,13 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 	deadline := streamStart.Add(cfg.Duration)
 	var chunkLatencies []float64
 	var seekLatencies []float64
-	var switchLatencies []float64
 	var seqBytes int64
 	seenSegs := map[string]bool{}
 	firstSeg := true
 	seekIdx := 0
 	nextSeekAt := streamStart.Add(cfg.SeekEvery)
-	switchIdx := 0
-	if len(cfg.SwitchBitrates) > 0 && curBitrate == cfg.SwitchBitrates[0] {
-		switchIdx = 1
-	}
-	audioSwitched := false
-	subSwitched := false
-	switchEvery := cfg.SwitchEvery
-	if switchEvery <= 0 {
-		switchEvery = 5 * time.Second
-	}
-	nextSwitchAt := streamStart.Add(switchEvery)
 
 	for time.Now().Before(deadline) && ctx.Err() == nil {
-		// Execute mid-stream quality/audio/subtitle switch if due.
-		wantBitrateSwitch := switchIdx < len(cfg.SwitchBitrates)
-		wantAudioSwitch := cfg.SwitchAudio && !audioSwitched && partID != "" && len(audioIDs) > 1
-		wantSubSwitch := cfg.SwitchSubtitle && !subSwitched && partID != "" && len(subIDs) > 0
-		if (wantBitrateSwitch || wantAudioSwitch || wantSubSwitch) && !time.Now().Before(nextSwitchAt) {
-			nextSwitchAt = time.Now().Add(switchEvery)
-			swStart := time.Now()
-			if wantBitrateSwitch {
-				curBitrate = cfg.SwitchBitrates[switchIdx]
-				switchIdx++
-			}
-			if wantAudioSwitch {
-				st, err := selectTrack(ctx, client, cfg, sessID, partID, audioIDs[1], -1)
-				if st > 0 {
-					rep.StatusCounts[st]++
-				}
-				if err != nil {
-					rep.Error = fmt.Sprintf("audio switch: %v", err)
-					return rep
-				}
-				audioSwitched = true
-			}
-			if wantSubSwitch {
-				st, err := selectTrack(ctx, client, cfg, sessID, partID, 0, subIDs[0])
-				if st > 0 {
-					rep.StatusCounts[st]++
-				}
-				if err != nil {
-					rep.Error = fmt.Sprintf("subtitle switch: %v", err)
-					return rep
-				}
-				subSwitched = true
-			}
-			sq := hlsQuery(ratingKey, sessID, float64(curPosMS)/1000.0, curBitrate)
-			var sdec decisionResponse
-			sStatus, serr := plexJSONStatusWithProfile(ctx, client, cfg, sessID, "/video/:/transcode/universal/decision?"+sq.Encode(), hlsProfileExtra, &sdec)
-			if sStatus > 0 {
-				rep.StatusCounts[sStatus]++
-			}
-			if serr != nil {
-				rep.Error = fmt.Sprintf("switch decision: %v", serr)
-				return rep
-			}
-			vPath, newPL, _, serr := startPlaylist(float64(curPosMS)/1000.0, curBitrate)
-			if serr != nil {
-				rep.Error = fmt.Sprintf("switch playlist: %v", serr)
-				return rep
-			}
-			variantPath = vPath
-			pl = newPL
-			seenSegs = map[string]bool{}
-			initFetched = ""
-			if serr := fetchInit(variantPath, pl.InitURI); serr != nil {
-				rep.Error = fmt.Sprintf("switch init: %v", serr)
-				return rep
-			}
-			if len(pl.Segments) > 0 {
-				seg := pl.Segments[0]
-				segPath, rerr := resolveRelativePath(variantPath, seg.URI)
-				if rerr != nil {
-					rep.Error = fmt.Sprintf("switch seg path: %v", rerr)
-					return rep
-				}
-				_, _, n, st, rerr := fetchBytes(ctx, client, cfg, sessID, segPath, hlsProfileExtra)
-				if st > 0 {
-					rep.StatusCounts[st]++
-				}
-				if rerr != nil {
-					rep.Error = fmt.Sprintf("switch seg read: %v", rerr)
-					return rep
-				}
-				seenSegs[seg.URI] = true
-				rep.ChunksOK++
-				rep.BytesRead += n
-				seqBytes += n
-			}
-			switchLatencies = append(switchLatencies, ms(time.Since(swStart)))
-			rep.SwitchesOK++
-			continue
-		}
-
 		// Execute scripted seek if due.
 		if seekIdx < len(cfg.Seeks) && !time.Now().Before(nextSeekAt) {
 			op := cfg.Seeks[seekIdx]
@@ -330,7 +218,13 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 				rep.Error = fmt.Sprintf("hls seek %s: %v", op.Raw, serr)
 				return rep
 			}
-			if len(pl.Segments) > 0 {
+			// A seek only counts once a media segment actually arrives; an
+			// empty playlist is a failed seek.
+			if len(pl.Segments) == 0 {
+				rep.Error = fmt.Sprintf("hls seek %s: playlist has no media segments", op.Raw)
+				return rep
+			}
+			{
 				seg := pl.Segments[0]
 				segPath, rerr := resolveRelativePath(variantPath, seg.URI)
 				if rerr != nil {
@@ -343,6 +237,10 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 				}
 				if rerr != nil {
 					rep.Error = fmt.Sprintf("hls seek %s seg read: %v", op.Raw, rerr)
+					return rep
+				}
+				if n <= 0 {
+					rep.Error = fmt.Sprintf("hls seek %s: empty media segment", op.Raw)
 					return rep
 				}
 				seenSegs[seg.URI] = true
@@ -429,12 +327,6 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 					remaining = untilSeek
 				}
 			}
-			if switchIdx < len(cfg.SwitchBitrates) || (cfg.SwitchAudio && !audioSwitched) || (cfg.SwitchSubtitle && !subSwitched) {
-				untilSwitch := time.Until(nextSwitchAt)
-				if untilSwitch < remaining {
-					remaining = untilSwitch
-				}
-			}
 			if sleepFor > remaining {
 				sleepFor = remaining
 			}
@@ -457,8 +349,6 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 	rep.SeekP50MS = percentile(seekLatencies, 50)
 	rep.SeekP95MS = percentile(seekLatencies, 95)
 	rep.SeekMaxMS = percentile(seekLatencies, 100)
-	rep.SwitchP50MS = percentile(switchLatencies, 50)
-	rep.SwitchP95MS = percentile(switchLatencies, 95)
 	rep.StallMS = round2(rep.StallMS)
 	rep.Passed = true
 	return rep
