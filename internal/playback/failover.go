@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
@@ -162,6 +163,15 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	hdrAuto := s.caps.Protocol == "vela" && (s.caps.DolbyVision && profile.AllowDolbyVision || s.caps.HDR10 && profile.AllowHDR)
 	wanted, _ := m.wantedAudioLanguages(s, profile)
 	var audioSearch *core.AudioSearch
+	var evidence searchEvidence
+	ctx = withSearchEvidence(ctx, &evidence)
+	// searchScope is the cache scope the search runs against, taken before it
+	// starts (or after its first resolve, on a cold cache).
+	var searchScope audioFallbackScope
+	searchScopeOK := false
+	if auto && len(wanted) > 0 {
+		searchScope, searchScopeOK = m.audioFallbackScope(s, wanted)
+	}
 	if auto && (len(wanted) != 0 || len(profile.ReleaseRules) != 0) {
 		ctx, audioSearch = core.WithAudioSearch(ctx, func(rel core.Release) bool {
 			info, ok := m.CachedReleaseProbe(rel)
@@ -361,10 +371,12 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		fallbackGen = nil
 		if fallbackLanguage != "" {
 			m.selectAudioFallback(ctx, s, g, fallbackLanguage)
-			if settled && !searchIncomplete && !capFallbackAttempted && lastCapErr == nil && !audioSearch.Exhausted() &&
+			if settled && !searchIncomplete && !evidence.transient.Load() && !capFallbackAttempted && lastCapErr == nil && !audioSearch.Exhausted() &&
 				ctx.Err() == nil && !fallbackBurned && g != nil && g.res != nil && g.res.Release.ID != "" {
-				if langs, rev, ok := m.audioFallbackScope(s, wanted); ok {
-					m.rememberAudioFallback(s.ident.key, s.profileKey, langs, rev, g.res.Release.ID)
+				// The verdict belongs to the candidate set the search saw. If
+				// the set changed before adoption, the search is stale.
+				if now, ok := m.audioFallbackScope(s, wanted); ok && searchScopeOK && now == searchScope {
+					m.rememberAudioFallback(s.ident.key, s.profileKey, searchScope, g.res.Release.ID)
 				}
 			}
 		}
@@ -475,6 +487,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			}
 			res, err = m.nextResolutionTracking(resolveCtx, s, &tried, audioRejected, alternates, searchAllAlternates)
 			continuing, continuation = false, nil
+			if err == nil && !searchScopeOK && auto && len(wanted) > 0 {
+				searchScope, searchScopeOK = m.audioFallbackScope(s, wanted)
+			}
 			if err == nil && len(tried) == 0 && s.prefer != "" && !s.exact && !isSlot && !res.MatchesVersion(s.prefer) {
 				// The picked version fell back to normal ranking. Play the
 				// automatic choice the warm-up (or resume) already holds, so
@@ -664,7 +679,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				audioOK = true
 			}
 			if !audioOK && required == "" && !burned && len(wanted) > 0 {
-				if langs, rev, ok := m.audioFallbackScope(s, wanted); ok && m.audioFallbackCached(s.ident.key, s.profileKey, langs, rev, res.Release.ID) {
+				if sc, ok := m.audioFallbackScope(s, wanted); ok && m.audioFallbackCached(s.ident.key, s.profileKey, sc, res.Release.ID) {
 					audioOK = true
 					m.selectAudioFallback(ctx, s, g, wanted[0])
 				}
@@ -802,6 +817,24 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	return nil, releasesFailed(len(tried), lastErr, allUncached)
 }
 
+// searchEvidence carries facts about an audio-language search across its
+// resolve attempts, which return only their last error.
+type searchEvidence struct{ transient atomic.Bool }
+
+type searchEvidenceKey struct{}
+
+func withSearchEvidence(ctx context.Context, e *searchEvidence) context.Context {
+	return context.WithValue(ctx, searchEvidenceKey{}, e)
+}
+
+// noteTransientSearch records that a candidate was lost to a failure that may
+// clear on a replay, so the search did not see the whole set.
+func noteTransientSearch(ctx context.Context) {
+	if e, _ := ctx.Value(searchEvidenceKey{}).(*searchEvidence); e != nil {
+		e.transient.Store(true)
+	}
+}
+
 // searchExhausted reports whether a resolve error means the candidate set ran
 // out, as opposed to a timeout, cancellation, uncached or auth failure that
 // may clear on the next play.
@@ -936,6 +969,10 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 					Detail:  OwnerError(err),
 				})
 				fetchErr = err
+				if !settledOpenFailure(err) {
+					// A later resolve may answer ErrNotAvailable and hide this.
+					noteTransientSearch(ctx)
+				}
 				if isSlot && !errors.Is(err, releasehealth.ErrBlocked) {
 					m.noteStaleRelease(s.ident.key, alt.ID, s.title, "", err.Error())
 				}

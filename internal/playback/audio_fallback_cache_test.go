@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 )
@@ -22,39 +24,45 @@ func TestAudioFallbackCache(t *testing.T) {
 	const (
 		key       = core.RatingKey(1000000001595223)
 		profile   = "4K|abc"
-		langs     = "fr,de"
-		revision  = "rev-1"
 		releaseID = "3bf71c733706ef88413a18bcd9e33b2bdbcd3598"
 	)
+	scope := audioFallbackScope{langs: "fr,de", revision: "rev-1", eligibility: "caps-1"}
 
-	if m.audioFallbackCached(key, profile, langs, revision, releaseID) {
+	if m.audioFallbackCached(key, profile, scope, releaseID) {
 		t.Fatal("expected cache miss before rememberAudioFallback")
 	}
 
-	m.rememberAudioFallback(key, profile, langs, revision, releaseID)
+	m.rememberAudioFallback(key, profile, scope, releaseID)
 
-	if !m.audioFallbackCached(key, profile, langs, revision, releaseID) {
+	if !m.audioFallbackCached(key, profile, scope, releaseID) {
 		t.Fatal("expected cache hit for matching key")
 	}
+	with := func(f func(*audioFallbackScope)) audioFallbackScope { sc := scope; f(&sc); return sc }
 	for name, hit := range map[string]bool{
-		"release":  m.audioFallbackCached(key, profile, langs, revision, "other-release"),
-		"profile":  m.audioFallbackCached(key, "1080p|def", langs, revision, releaseID),
-		"language": m.audioFallbackCached(key, profile, "fr", revision, releaseID),
-		"revision": m.audioFallbackCached(key, profile, langs, "rev-2", releaseID),
-		"title":    m.audioFallbackCached(key+1, profile, langs, revision, releaseID),
+		"release":     m.audioFallbackCached(key, profile, scope, "other-release"),
+		"profile":     m.audioFallbackCached(key, "1080p|def", scope, releaseID),
+		"language":    m.audioFallbackCached(key, profile, with(func(s *audioFallbackScope) { s.langs = "fr" }), releaseID),
+		"revision":    m.audioFallbackCached(key, profile, with(func(s *audioFallbackScope) { s.revision = "rev-2" }), releaseID),
+		"eligibility": m.audioFallbackCached(key, profile, with(func(s *audioFallbackScope) { s.eligibility = "caps-2" }), releaseID),
+		"title":       m.audioFallbackCached(key+1, profile, scope, releaseID),
 	} {
 		if hit {
 			t.Fatalf("expected cache miss for different %s", name)
 		}
 	}
-	m.rememberAudioFallback(key, profile, langs, "", releaseID)
-	if m.audioFallbackCached(key, profile, langs, "", releaseID) {
-		t.Fatal("a verdict without a candidate revision must not be cached")
+	for name, sc := range map[string]audioFallbackScope{
+		"revision":    with(func(s *audioFallbackScope) { s.revision = "" }),
+		"eligibility": with(func(s *audioFallbackScope) { s.eligibility = "" }),
+	} {
+		m.rememberAudioFallback(key, profile, sc, releaseID)
+		if m.audioFallbackCached(key, profile, sc, releaseID) {
+			t.Fatalf("a verdict without a %s must not be cached", name)
+		}
 	}
 
 	// Expire after audioFallbackTTL.
 	now = now.Add(audioFallbackTTL + time.Second)
-	if m.audioFallbackCached(key, profile, langs, revision, releaseID) {
+	if m.audioFallbackCached(key, profile, scope, releaseID) {
 		t.Fatal("expected cache miss after TTL expiry")
 	}
 }
@@ -62,8 +70,9 @@ func TestAudioFallbackCache(t *testing.T) {
 func TestAudioFallbackCacheStaysBounded(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	m := &Manager{now: func() time.Time { return now }}
+	scope := audioFallbackScope{langs: "fr", revision: "rev", eligibility: "caps"}
 	for i := range audioFallbackMaxLen + 10 {
-		m.rememberAudioFallback(core.RatingKey(i+1), "p", "fr", "rev", "rel")
+		m.rememberAudioFallback(core.RatingKey(i+1), "p", scope, "rel")
 		if n := len(m.audioFallbacks); n > audioFallbackMaxLen {
 			t.Fatalf("cache grew to %d entries, want at most %d", n, audioFallbackMaxLen)
 		}
@@ -77,6 +86,20 @@ type revisionResolver struct {
 	*fakeResolver
 	mu       sync.Mutex
 	disabled bool
+	// bumpOnExhaust publishes a new candidate set the moment a resolve
+	// reports the candidates exhausted: a refresh landing mid-play.
+	bumpOnExhaust bool
+	bumped        bool
+}
+
+func (r *revisionResolver) Resolve(ctx context.Context, req core.ResolveRequest) (*core.Resolution, error) {
+	res, err := r.fakeResolver.Resolve(ctx, req)
+	if err != nil && errors.Is(err, core.ErrNotAvailable) {
+		r.mu.Lock()
+		r.bumped = r.bumped || r.bumpOnExhaust
+		r.mu.Unlock()
+	}
+	return res, err
 }
 
 func (r *revisionResolver) CandidateRevision(*core.Title) (string, bool) {
@@ -91,7 +114,11 @@ func (r *revisionResolver) CandidateRevision(*core.Title) (string, bool) {
 	for _, c := range r.fakeResolver.candidates {
 		ids = append(ids, c.ID)
 	}
-	return strings.Join(ids, ","), true
+	rev := strings.Join(ids, ",")
+	if r.bumped {
+		rev += "+refresh"
+	}
+	return rev, true
 }
 
 // fallbackFixture builds a title whose every candidate lacks the viewer's
@@ -249,4 +276,61 @@ func TestAudioFallbackNotCachedWhenSearchIncomplete(t *testing.T) {
 			t.Fatalf("cached %d verdicts, want 1: a missing-article release is a final answer", n)
 		}
 	})
+}
+
+func TestAudioFallbackNotCachedWhenCandidatesRefreshDuringPlay(t *testing.T) {
+	h, rr := fallbackFixture(t, false)
+	rr.bumpOnExhaust = true
+	playFallback(t, h, "fr")
+	if n := cachedFallbacks(h.m); n != 0 {
+		t.Fatalf("cached %d verdicts stamped with a candidate set the search never saw", n)
+	}
+}
+
+func TestAudioFallbackNotCachedAfterTransientAlternateFetchFailure(t *testing.T) {
+	h, _ := fallbackFixture(t, false)
+	h.m.deps.FetchNZB = func(_ context.Context, r core.Release) ([]byte, error) {
+		if r.ID == "b" {
+			return nil, errors.New("read tcp: connection reset by peer")
+		}
+		return []byte("nzb-" + r.ID), nil
+	}
+	playFallback(t, h, "fr")
+	if n := cachedFallbacks(h.m); n != 0 {
+		t.Fatalf("cached %d verdicts for a search that lost an alternate to a transient fetch failure", n)
+	}
+}
+
+func TestAudioFallbackNotReusedByMoreCapableClient(t *testing.T) {
+	h, _ := fallbackFixture(t, false)
+	// One profile for every client, so only the client limits differ.
+	profile := config.DefaultQuality().Profiles[0]
+	h.m.deps.SelectProfile = func(core.ClientCaps, *core.User, string) core.QualityProfile { return profile }
+	searches := countSearches(h)
+	play := func(maxHeight int) {
+		t.Helper()
+		caps := defaultCaps("language-search")
+		caps.MaxHeight = maxHeight
+		ps, err := h.m.PrepareSurface(core.WithExplicitPlay(t.Context()), &core.User{ID: 2, AudioLanguages: []string{"fr"}}, movieKey, caps, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.m.Stop(ps.ID)
+	}
+	play(720)
+	if n := cachedFallbacks(h.m); n != 1 {
+		t.Fatalf("cached %d verdicts, want 1", n)
+	}
+	before := searches.Load()
+	play(720)
+	if searches.Load() != before {
+		t.Fatal("the same client did not reuse its verdict")
+	}
+	play(2160)
+	if searches.Load() == before {
+		t.Fatal("a more capable client reused a stricter client's fallback")
+	}
+	if n := cachedFallbacks(h.m); n != 2 {
+		t.Fatalf("cached %d verdicts, want one per client limit", n)
+	}
 }
