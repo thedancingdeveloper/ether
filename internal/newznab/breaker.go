@@ -369,6 +369,12 @@ func (c *Client) guardSearch(ctx context.Context, hostURL string, adaptive bool,
 		br.neutral(tk)
 		return res, err
 	}
+	if err != nil && !chargeBudgetExpiry(ctx) {
+		// The search's own budget already counted once against the breaker.
+		settled = true
+		br.neutral(tk)
+		return res, err
+	}
 	if err != nil && limit > 0 && rctx.Err() != nil {
 		err = fmt.Errorf("indexer %q: no answer within %s (its usual time is far shorter): %w", c.Name(), limit.Round(time.Second), context.DeadlineExceeded)
 	}
@@ -418,6 +424,9 @@ func (c *Client) settleBreaker(ctx context.Context, br *breaker, tk breakerTicke
 // into the circuit breaker so repeated hangs still open backoff.
 func (c *Client) recordSearchTimeout(ctx context.Context, br *breaker, err error, elapsed time.Duration) {
 	if errors.Is(err, core.ErrBudgetExhausted) {
+		return
+	}
+	if !chargeBudgetExpiry(ctx) {
 		return
 	}
 	tk, admitErr := br.admit(c.now())

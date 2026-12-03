@@ -342,6 +342,12 @@ func TestPlaybackCeilingVsBackgroundContinuationForProwlarr(t *testing.T) {
 // empty result, and holds every other (fallback) query until the client
 // goes away, counting how many fallback requests arrived.
 func budgetServer(t *testing.T, fallbacks *atomic.Int32) *httptest.Server {
+	return budgetServerDelayed(t, fallbacks, 0)
+}
+
+// budgetServerDelayed is budgetServer with the imdbid primary answering after
+// primaryDelay, so part of the budget is spent before the fallback hop.
+func budgetServerDelayed(t *testing.T, fallbacks *atomic.Int32, primaryDelay time.Duration) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -350,6 +356,11 @@ func budgetServer(t *testing.T, fallbacks *atomic.Int32) *httptest.Server {
 		case q.Get("t") == "caps":
 			_, _ = w.Write([]byte(`<caps><searching><search available="yes"/><movie-search available="yes" supportedParams="q,imdbid"/></searching></caps>`))
 		case q.Get("imdbid") != "":
+			select {
+			case <-time.After(primaryDelay):
+			case <-r.Context().Done():
+				return
+			}
 			_, _ = w.Write([]byte(`<rss><channel></channel></rss>`))
 		default:
 			fallbacks.Add(1)
@@ -366,10 +377,10 @@ func budgetClient(srv *httptest.Server, budget time.Duration) *Client {
 }
 
 var budgetReq = core.SearchRequest{
-	Title:    "Dune",
-	IDs:      core.IDs{IMDB: "tt1160419"},
-	Type:     core.MediaMovie,
-	Category: "movie",
+	Title: "Dune",
+	IDs:   core.IDs{IMDB: "tt1160419"},
+	Type:  core.MediaMovie,
+	Year:  2021,
 }
 
 func breakerFailures(c *Client) int {
@@ -380,7 +391,7 @@ func breakerFailures(c *Client) int {
 
 func TestSearchBudgetExpiringInFallbackHopCountsAgainstBreaker(t *testing.T) {
 	var fallbacks atomic.Int32
-	srv := budgetServer(t, &fallbacks)
+	srv := budgetServerDelayed(t, &fallbacks, 150*time.Millisecond)
 	c := budgetClient(srv, 400*time.Millisecond)
 
 	start := time.Now()
@@ -439,11 +450,15 @@ func TestSearchShorterCallerDeadlineStaysNeutral(t *testing.T) {
 }
 
 func TestSearchRescueHasOneOverallBudget(t *testing.T) {
-	// Every rescue query hangs; each would get its own request timeout if the
-	// rescue were not bounded as a whole.
+	// A slow caps request eats most of the budget, then every rescue query
+	// stalls. Without one shared budget each query would get its own full
+	// request timeout; with it the whole rescue ends at the budget, and the
+	// single deadline counts once against the breaker (not once per query).
+	const capsDelay, budget = 400 * time.Millisecond, 600 * time.Millisecond
 	var queries atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("t") == "caps" {
+			time.Sleep(capsDelay)
 			w.Header().Set("Content-Type", "application/xml")
 			_, _ = w.Write([]byte(`<caps><searching><search available="yes"/><movie-search available="yes" supportedParams="q,imdbid"/></searching></caps>`))
 			return
@@ -452,7 +467,7 @@ func TestSearchRescueHasOneOverallBudget(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
-	c := budgetClient(srv, 400*time.Millisecond)
+	c := budgetClient(srv, budget)
 
 	start := time.Now()
 	rescueReq := budgetReq
@@ -462,15 +477,52 @@ func TestSearchRescueHasOneOverallBudget(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected the rescue budget to end the search with an error")
 	}
-	if queries.Load() == 0 {
-		t.Fatal("rescue never issued a query")
+	if queries.Load() < 2 {
+		t.Fatalf("rescue issued %d stalled queries, want several", queries.Load())
 	}
-	if elapsed > 1500*time.Millisecond {
-		t.Fatalf("rescue ran %s, want one ~400ms budget", elapsed)
+	if elapsed > budget+150*time.Millisecond {
+		t.Fatalf("rescue ran %s, want one %s budget (caps %s + stalled queries)", elapsed, budget, capsDelay)
 	}
-	// Rescue fans out in parallel, so each hop in flight records the timeout.
-	if got := breakerFailures(c); got < 1 {
-		t.Fatalf("breaker failures = %d, want >= 1: the rescue budget expiring is the indexer's timeout", got)
+	if got := breakerFailures(c); got != 1 {
+		t.Fatalf("breaker failures = %d, want exactly 1 for one expired budget", got)
+	}
+}
+
+func TestSearchBudgetExpiringDuringCapsCountsOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	for name, run := range map[string]func(*Client) error{
+		"search": func(c *Client) error { _, err := c.Search(context.Background(), budgetReq); return err },
+		"rescue": func(c *Client) error { _, err := c.SearchRescue(context.Background(), budgetReq); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := budgetClient(srv, 300*time.Millisecond)
+			if err := run(c); err == nil {
+				t.Fatal("expected an error from a stalled caps request")
+			}
+			if got := breakerFailures(c); got != 1 {
+				t.Fatalf("breaker failures = %d, want 1 for a budget that expired during caps", got)
+			}
+		})
+	}
+}
+
+func TestSearchCallerCancelDuringCapsStaysNeutral(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	c := budgetClient(srv, 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := c.Search(ctx, budgetReq); err == nil {
+		t.Fatal("expected an error at the caller's deadline")
+	}
+	if got := breakerFailures(c); got != 0 {
+		t.Fatalf("breaker failures = %d, want 0 for a caller leaving during caps", got)
 	}
 }
 

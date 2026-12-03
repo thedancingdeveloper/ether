@@ -333,7 +333,27 @@ func (c *Client) withSearchBudget(ctx context.Context) (context.Context, context
 	if dl, ok := bctx.Deadline(); ok && dl.Before(own) {
 		return bctx, cancel // the caller's earlier deadline governs
 	}
+	bctx = context.WithValue(bctx, searchBudgetKey{}, &searchBudget{})
 	return withSearchCeiling(bctx), cancel
+}
+
+type searchBudgetKey struct{}
+
+// searchBudget remembers whether this search's budget expiry has already been
+// charged to the breaker, so one deadline is one failure however many requests
+// (caps, a burst of queries) it cut off.
+type searchBudget struct{ charged atomic.Bool }
+
+// chargeBudgetExpiry reports whether a failure caused by ctx's own search
+// budget expiring should count against the breaker. The first request cut off
+// by the expiry counts; the rest of that search settle neutral. Any other
+// failure counts as usual.
+func chargeBudgetExpiry(ctx context.Context) bool {
+	b, ok := ctx.Value(searchBudgetKey{}).(*searchBudget)
+	if !ok || !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return true
+	}
+	return b.charged.CompareAndSwap(false, true)
 }
 
 // searchClient returns a shallow copy of c.guarded whose Timeout reflects the
@@ -345,6 +365,17 @@ func (c *Client) searchClient() *http.Client {
 		hc.Timeout = c.requestTimeout()
 	}
 	return &hc
+}
+
+// noteCapsTimeout settles a caps request that ended with the search context:
+// the indexer's own budget expiring counts once against the breaker, a caller
+// leaving early does not.
+func (c *Client) noteCapsTimeout(ctx context.Context, br *breaker, err error, started time.Time) {
+	elapsed := time.Since(started)
+	if callerLeft(ctx, elapsed, c.requestTimeout()) {
+		return
+	}
+	c.recordSearchTimeout(ctx, br, err, elapsed)
 }
 
 func (c *Client) setOnEvent(fn func(Event)) {
@@ -1758,10 +1789,7 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 		return nil, capsErr
 	}
 	if capsErr != nil && ctx.Err() != nil {
-		capsElapsed := time.Since(capsStarted)
-		if !callerLeft(ctx, capsElapsed, c.requestTimeout()) {
-			c.recordSearchTimeout(ctx, br, capsErr, capsElapsed)
-		}
+		c.noteCapsTimeout(ctx, br, capsErr, capsStarted)
 		return nil, capsErr
 	}
 	cats = routedCategories(cfg, caps, req)
@@ -2280,8 +2308,13 @@ func (c *Client) SearchRescue(ctx context.Context, req core.SearchRequest) ([]co
 	}
 	media := config.IdentityMediaTypeForSearch(req)
 	id := c.identityFor(config.RequestSearch, c.Config().URL, media)
+	capsStarted := time.Now()
 	caps, capsErr := c.Caps(ctx)
 	if errors.Is(capsErr, core.ErrIndexerHostBusy) {
+		return nil, capsErr
+	}
+	if capsErr != nil && ctx.Err() != nil {
+		c.noteCapsTimeout(ctx, c.searchBreaker(ctx), capsErr, capsStarted)
 		return nil, capsErr
 	}
 	cats := routedCategories(cfg, caps, req)
