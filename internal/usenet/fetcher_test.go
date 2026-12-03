@@ -1291,19 +1291,36 @@ func TestStatManyProtocolErrorDoesNotDemotePipeline(t *testing.T) {
 }
 
 func TestStatManySequentialFallbackYieldsBetweenBatches(t *testing.T) {
-	// With 1 connection and 20ms latency per STAT, a 24-article background
-	// sequential chunk (3 batches of 8) yields between batches so a live
-	// request does not wait for all 24 articles (~480ms).
-	s := nntptest.Start(t, nntptest.Options{Latency: 20 * time.Millisecond})
+	s := nntptest.Start(t, nntptest.Options{})
 	ids := make([]string, 24)
 	for i := range ids {
-		ids[i] = fmt.Sprintf("bg-%02d@x", i)
-		addSeg(t, s, ids[i], []byte("x"))
+		id := fmt.Sprintf("bg-%02d@x", i)
+		ids[i] = id
+		addSeg(t, s, id, []byte("x"))
 	}
 	addSeg(t, s, "live@x", []byte("x"))
 	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 1)}, Options{MinIdle: -1})
 	p := f.pools[0]
 	p.statPipeLimit.Store(1)
+
+	firstBackground := make(chan struct{})
+	liveQueued := make(chan struct{})
+	var bgCommands, liveAfter atomic.Int32
+	var queueOnce sync.Once
+	p.sem.onSaturated = func(_, _, _ int) {
+		queueOnce.Do(func() { close(liveQueued) })
+	}
+	s.SetFault(func(cmd, arg string) nntptest.Fault {
+		if cmd == "STAT" {
+			if arg == "live@x" {
+				liveAfter.Store(bgCommands.Load())
+			} else if bgCommands.Add(1) == 1 {
+				close(firstBackground)
+				<-liveQueued
+			}
+		}
+		return nntptest.Fault{}
+	})
 
 	bgCtx := core.WithBackgroundBudget(context.Background(), func(context.Context, string, string, int64) error { return nil })
 	bgDone := make(chan error, 1)
@@ -1311,16 +1328,13 @@ func TestStatManySequentialFallbackYieldsBetweenBatches(t *testing.T) {
 		_, err := f.StatMany(bgCtx, ids)
 		bgDone <- err
 	}()
-	time.Sleep(40 * time.Millisecond)
-
-	liveStart := time.Now()
+	<-firstBackground
 	ok, err := f.Stat(context.Background(), "live@x")
-	liveElapsed := time.Since(liveStart)
 	if err != nil || !ok {
 		t.Fatalf("live Stat = (%v, %v)", ok, err)
 	}
-	if liveElapsed > 320*time.Millisecond {
-		t.Fatalf("live Stat waited %s behind background sequential STAT (expected yield after <= 8-article batch)", liveElapsed)
+	if got := liveAfter.Load(); got != statSequentialBatchSize {
+		t.Fatalf("live STAT serviced after %d background commands, want %d", got, statSequentialBatchSize)
 	}
 	if err := <-bgDone; err != nil {
 		t.Fatalf("background StatMany: %v", err)
