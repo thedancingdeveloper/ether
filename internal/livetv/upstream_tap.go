@@ -1434,7 +1434,7 @@ func (s *Service) openTap(t *upstreamTap, g *inputGrant, raw string, hdr http.He
 	}
 	var res *http.Response
 	if err == nil {
-		res, err = s.relayFetch(reqCtx, connCancel, g, raw, &http.Request{Header: hdr})
+		res, err = s.fetchTap(reqCtx, connCancel, g, raw, &http.Request{Header: hdr})
 	}
 	if ctx.Err() != nil && err == nil {
 		// The opener left while headers arrived; nobody asked for this stream.

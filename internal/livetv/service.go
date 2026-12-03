@@ -110,6 +110,8 @@ type Service struct {
 	guidePreview          map[string]guidePreviewEntry
 	authCache             authCache  // provider credentials for the stream path (auth.go)
 	inputRelay            inputRelay // loopback ffmpeg input relay (input_relay.go)
+	tapRedirectMu         sync.Mutex
+	tapRedirects          *lru.Cache[string, tapRedirect]
 	probeMu               sync.Mutex
 	probeCache            map[string]liveProbeEntry
 	probeWait             map[string]*liveProbeFlight
@@ -212,6 +214,7 @@ func New(o Options) (*Service, error) {
 		kinds = NewKindRegistry()
 	}
 	s := &Service{
+		tapRedirects:   lru.New(lru.Options[string, tapRedirect]{MaxEntries: 512}),
 		watchSearch:    watchChannelSearchCache{results: lru.New(lru.Options[watchChannelSearchKey, []string]{MaxEntries: 2048})},
 		breakObserved:  make(chan breakObservation, 64),
 		observedBreaks: map[core.RatingKey]breakObservation{},

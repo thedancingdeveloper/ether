@@ -1386,6 +1386,16 @@ func (s *Service) relayFetchAs(ctx context.Context, cancel context.CancelFunc, g
 	ua := defaultUserAgent()
 	origin, headers, mediaHeaders := g.requestScope()
 	scopeInputRedirects(&client, origin, headers, ua, mediaHeaders)
+	if observe, ok := ctx.Value(tapRedirectObserverKey{}).(func(*http.Request)); ok {
+		validate := client.CheckRedirect
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if err := validate(req, via); err != nil {
+				return err
+			}
+			observe(req)
+			return nil
+		}
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, errRelayUnsupported
@@ -1394,7 +1404,7 @@ func (s *Service) relayFetchAs(ctx context.Context, cancel context.CancelFunc, g
 	// A provider that sells connections counts every attempt; it gets one,
 	// not a burst of retries.
 	attempts := 3
-	if g.admitting.Load() && !segment {
+	if cached, _ := ctx.Value(tapRedirectAttemptKey{}).(bool); cached || g.admitting.Load() && !segment {
 		attempts = 1
 	} else if segment {
 		attempts = 2
