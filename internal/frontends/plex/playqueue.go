@@ -173,6 +173,11 @@ func (s *Server) handlePlayQueueCreate(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		if startIdx < 0 && playlistID == "" {
+			if reseeded, ok := s.reseedQueueAtKey(ctx, pr, keys, start, q.Get("continuous") == "1"); ok {
+				keys, startIdx = reseeded, 0
+			}
+		}
 		if startIdx < 0 || !s.queueStartPlayable(ctx, pr, start) {
 			writeHTTPError(w, http.StatusNotFound)
 			return
@@ -261,6 +266,33 @@ func (s *Server) queuePlaylist(ctx context.Context, pr *Request, key frontend.Ra
 		return &frontend.Playlist{Key: key, Title: t.Title}, nil
 	}
 	return s.playlist(ctx, pr.User, key)
+}
+
+// reseedQueueAtKey rebuilds a continuous show queue from start when the client
+// seeded it at one episode (Plezy: the show's first) but pressed an episode of
+// the same show outside the seed's presented season, which continuous
+// expansion deliberately does not load. The queue then runs from start to the
+// end of start's own season, as if the client had seeded it there.
+func (s *Server) reseedQueueAtKey(ctx context.Context, pr *Request, seed []frontend.RatingKey, start frontend.RatingKey, continuous bool) ([]frontend.RatingKey, bool) {
+	if !continuous || len(seed) == 0 || seed[0].Kind() != frontend.KindEpisode || start.Kind() != frontend.KindEpisode {
+		return nil, false
+	}
+	seedTitle, err := s.metadataTitle(ctx, pr, seed[0])
+	if err != nil || seedTitle == nil {
+		return nil, false
+	}
+	startTitle, err := s.metadataTitle(ctx, pr, start)
+	if err != nil || startTitle == nil {
+		return nil, false
+	}
+	if show := titleShow(seedTitle); show == 0 || show != titleShow(startTitle) {
+		return nil, false
+	}
+	keys, err := s.expandQueueURI(ctx, pr, "/library/metadata/"+start.String(), true)
+	if err != nil || len(keys) == 0 || keys[0] != start {
+		return nil, false
+	}
+	return keys, true
 }
 
 func (s *Server) queueStartPlayable(ctx context.Context, pr *Request, key frontend.RatingKey) bool {
