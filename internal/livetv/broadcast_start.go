@@ -526,7 +526,11 @@ func (s *Service) startBroadcast(ctx context.Context, ss *session) error {
 			return err
 		}
 	}
-	if err := awaitBroadcastCushion(startCtx, lease, c.Kind == "iptv"); err != nil {
+	minSegments := 1
+	if c.Kind == "iptv" && browserRelayStartup(caps) {
+		minSegments = browserOpeningSegments
+	}
+	if err := awaitBroadcastCushion(startCtx, lease, c.Kind == "iptv", minSegments); err != nil {
 		ss.mu.Lock()
 		if ss.broadcast == lease {
 			ss.broadcast = nil
