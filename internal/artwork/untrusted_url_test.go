@@ -63,6 +63,11 @@ func TestBlockedArtworkIsLoggedOnceAndNotNegativeCached(t *testing.T) {
 		t.Fatalf("blocked-origin log leaked URL details: %s", logs.String())
 	}
 
+	if failing := images.FailingHosts(); len(failing) != 1 || failing[0].Loopback != "127.0.0.1" ||
+		strings.Contains(failing[0].LastError, "secret") {
+		t.Fatalf("guarded loopback diagnosis = %+v", failing)
+	}
+
 	trusted := safefetch.WithTrustedOriginFor(context.Background(), srv.URL, first)
 	if _, _, err := images.GetUntrustedURL(trusted, first); err != nil {
 		t.Fatalf("same URL remained negatively cached after becoming trusted: %v", err)

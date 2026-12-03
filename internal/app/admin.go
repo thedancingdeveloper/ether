@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/admin"
+	"github.com/braedonsaunders/ether/internal/artwork"
 	"github.com/braedonsaunders/ether/internal/auth"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
@@ -580,6 +581,22 @@ func (a *App) sharePlexViewer(ctx context.Context, usernameOrEmail string, userI
 
 // debridStatus is provider health, counters and latency EWMAs plus the
 // streaming engine's counters.
+// artworkStatus describes only the node serving this dashboard snapshot.
+func (a *App) artworkStatus(context.Context) any {
+	status := struct {
+		Failing []artwork.HostHealth `json:"failing"`
+		Node    string               `json:"node,omitempty"`
+	}{Failing: a.images.FailingHosts()}
+	if a.clustered() {
+		self := a.cluster.Self()
+		status.Node = self.Name
+		if status.Node == "" {
+			status.Node = self.ID
+		}
+	}
+	return status
+}
+
 func (a *App) debridStatus(context.Context) any {
 	st := a.debrid.Status()
 	es := a.media.Stats()

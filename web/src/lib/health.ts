@@ -1021,14 +1021,16 @@ export function artworkHealth(v: unknown): HealthItem | null {
   if (!isPlainObject(v) || !Array.isArray(v.failing)) return null;
   const hosts = v.failing.filter(isPlainObject).filter((h) => str(h.host));
   if (hosts.length === 0) return null;
+  const reason = t("Images can't be fetched from {hosts}", {
+    hosts: hosts.map((h) => str(h.host)).join(", "),
+  });
+  const name = str(v.node);
   return {
     id: "artwork",
     label: t("Artwork"),
     href: "/metadata",
     level: "warn",
-    summary: t("Images can't be fetched from {hosts}", {
-      hosts: hosts.map((h) => str(h.host)).join(", "),
-    }),
+    summary: name ? t("{name}: {reason}", { name, reason }) : reason,
     note: t("New posters stay blank until Ether can reach the host. Cached images still show."),
     details: hosts.map((h) =>
       str(h.loopback)

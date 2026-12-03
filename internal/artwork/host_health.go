@@ -6,131 +6,136 @@ import (
 	"net"
 	"net/netip"
 	"sort"
+	"strings"
+	"sync"
 	"time"
+
+	"github.com/braedonsaunders/ether/internal/safefetch"
 )
 
-// hostFailingWindow is how long a host's last failure keeps it on the
-// console's Health card when nothing has been fetched from it since.
+// hostFailingWindow is the time a failure stays visible without another fetch.
 const hostFailingWindow = 30 * time.Minute
-
-// maxHealthHosts bounds the per-host table; artwork comes from a handful of
-// hosts (TMDB and the plugins' image CDNs).
 const maxHealthHosts = 32
 
-// hostHealth is the recent fetch outcome of one artwork host.
-type hostHealth struct {
-	lastOK   time.Time
-	lastFail time.Time
-	failures int
-	err      string
-	loopback string
-}
-
-// HostHealth is one image host that has been failing, as the console's
-// Health card shows it.
+// HostHealth describes a failing image host for the console's Health card.
 type HostHealth struct {
 	Host        string    `json:"host"`
 	Failures    int       `json:"failures"`
 	LastError   string    `json:"lastError"`
 	LastFailure time.Time `json:"lastFailure"`
-	LastSuccess time.Time `json:"lastSuccess,omitzero"`
-	// Loopback is the loopback or unspecified address the host's name
-	// resolved to. A DNS resolver that answers 127.0.0.1 for a blocked name
-	// sends every fetch back to this server, which refuses it.
-	Loopback string `json:"loopback,omitempty"`
+	Loopback    string    `json:"loopback,omitempty"`
 }
 
-// noteHost records the outcome of one origin fetch. A response of any kind,
-// including 404, means the host is reachable. A paused host or a fetch the
-// requester abandoned says nothing about the host.
+type originHealth struct {
+	// Healthy fetches only check membership. Updates and snapshots take
+	// this separate lock, which never protects image caches or network I/O.
+	failing sync.Map // host -> *HostHealth, fields guarded by mu
+	mu      sync.Mutex
+	count   int
+}
+
 func (im *Images) noteHost(ctx context.Context, host string, res fetchResult) {
-	if host == "" || res.hostPaused || ctx.Err() != nil {
+	if host == "" || len(host) > 261 || res.hostPaused || ctx.Err() != nil {
 		return
 	}
+	state := &im.hostHealth
+	if res.status != 0 {
+		if _, tracked := state.failing.Load(host); !tracked {
+			return
+		}
+		state.mu.Lock()
+		_, recovered := state.failing.LoadAndDelete(host)
+		if recovered {
+			state.count--
+		}
+		state.mu.Unlock()
+		if recovered {
+			im.log.Info("artwork: image host reachable again", "host", host)
+		}
+		return
+	}
+
+	var errText string
+	if res.err != nil {
+		errText = res.err.Error()
+		if len(errText) > 512 {
+			errText = strings.Clone(errText[:512])
+		}
+	}
+	loop := loopbackDial(res.err)
+	state.mu.Lock()
 	now := im.now()
-	reachable := res.status != 0
-	im.mu.Lock()
-	if im.hostHealth == nil {
-		im.hostHealth = make(map[string]*hostHealth)
-	}
-	h := im.hostHealth[host]
-	if h == nil {
-		if len(im.hostHealth) >= maxHealthHosts {
-			im.evictHealthLocked()
+	entry, tracked := state.failing.Load(host)
+	if !tracked {
+		if state.count == maxHealthHosts {
+			state.evictOldestLocked()
 		}
-		h = &hostHealth{}
-		im.hostHealth[host] = h
+		host = strings.Clone(host)
+		entry = &HostHealth{Host: host}
+		state.failing.Store(host, entry)
+		state.count++
 	}
-	wasFailing := h.failures > 0
-	if reachable {
-		h.lastOK = now
-		h.failures = 0
-		h.err = ""
-		h.loopback = ""
-	} else {
-		h.lastFail = now
-		h.failures++
-		if res.err != nil {
-			h.err = res.err.Error()
+	h := entry.(*HostHealth)
+	started := !tracked || now.Sub(h.LastFailure) > hostFailingWindow
+	if started {
+		h.Failures = 0
+	}
+	h.Failures++
+	h.LastFailure, h.LastError, h.Loopback = now, errText, loop
+	state.mu.Unlock()
+	if started {
+		message := "artwork: image host unreachable"
+		if errors.Is(res.err, safefetch.ErrBlocked) {
+			message = "Remote artwork origin blocked by network safety policy"
 		}
-		h.loopback = loopbackDial(res.err)
-	}
-	failures, errText, loop := h.failures, h.err, h.loopback
-	im.mu.Unlock()
-	// One line per change of state, not one per image: a blocked host
-	// fails every poster on a page.
-	switch {
-	case !reachable && !wasFailing:
-		im.log.Warn("artwork: image host unreachable", "host", host, "err", errText, "loopback", loop)
-	case reachable && wasFailing:
-		im.log.Info("artwork: image host reachable again", "host", host)
-	case !reachable && failures%100 == 0:
-		im.log.Warn("artwork: image host still unreachable", "host", host, "failures", failures, "err", errText)
+		im.log.Warn(message, "host", host, "err", errText, "loopback", loop)
 	}
 }
 
-// evictHealthLocked drops the host seen least recently.
-func (im *Images) evictHealthLocked() {
-	var oldest string
-	var at time.Time
-	for host, h := range im.hostHealth {
-		seen := h.lastOK
-		if h.lastFail.After(seen) {
-			seen = h.lastFail
+func (s *originHealth) evictOldestLocked() {
+	var oldest *HostHealth
+	s.failing.Range(func(_, value any) bool {
+		h := value.(*HostHealth)
+		if oldest == nil || h.LastFailure.Before(oldest.LastFailure) {
+			oldest = h
 		}
-		if oldest == "" || seen.Before(at) {
-			oldest, at = host, seen
-		}
-	}
-	delete(im.hostHealth, oldest)
+		return true
+	})
+	s.failing.Delete(oldest.Host)
+	s.count--
 }
 
-// FailingHosts lists the image hosts whose recent fetches all failed, newest
-// failure first.
+// FailingHosts lists hosts with consecutive failures, newest failure first.
 func (im *Images) FailingHosts() []HostHealth {
-	if im == nil {
-		return []HostHealth{}
-	}
-	now := im.now()
-	im.mu.Lock()
-	defer im.mu.Unlock()
 	out := []HostHealth{}
-	for host, h := range im.hostHealth {
-		if h.failures == 0 || now.Sub(h.lastFail) > hostFailingWindow {
-			continue
-		}
-		out = append(out, HostHealth{
-			Host: host, Failures: h.failures, LastError: h.err,
-			LastFailure: h.lastFail, LastSuccess: h.lastOK, Loopback: h.loopback,
-		})
+	if im == nil {
+		return out
 	}
+	state := &im.hostHealth
+	state.mu.Lock()
+	now := im.now()
+	state.failing.Range(func(_, value any) bool {
+		h := value.(*HostHealth)
+		if now.Sub(h.LastFailure) <= hostFailingWindow {
+			out = append(out, *h)
+		}
+		return true
+	})
+	state.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool { return out[i].LastFailure.After(out[j].LastFailure) })
 	return out
 }
 
-// loopbackDial reports the address of a dial that went to this machine's
-// loopback or unspecified address.
+// loopbackDial reports a loopback or unspecified destination, including a
+// guarded DNS answer refused before any connection attempt.
 func loopbackDial(err error) string {
+	var blocked *safefetch.BlockedAddressError
+	if errors.As(err, &blocked) {
+		if ip := blocked.Addr.Unmap(); ip.IsLoopback() || ip.IsUnspecified() {
+			return ip.String()
+		}
+		return ""
+	}
 	var op *net.OpError
 	if !errors.As(err, &op) || op.Op != "dial" || op.Addr == nil {
 		return ""

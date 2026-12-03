@@ -134,9 +134,8 @@ type Images struct {
 	items        *lru.Cache[string, *memImage]
 	negCache     *lru.Cache[string, *negEntry]
 	hostBackoff  *lru.Cache[string, *hostEntry]
-	blockedLog   *lru.Cache[string, bool]
 	hostSeq      uint64 // bumped on every recorded host pause
-	hostHealth   map[string]*hostHealth
+	hostHealth   originHealth
 	revalidating map[string]bool
 	revalCond    *sync.Cond
 	closed       bool
@@ -246,7 +245,6 @@ func NewImages(o ImagesOptions) *Images {
 		}}),
 		negCache:     lru.New(lru.Options[string, *negEntry]{MaxEntries: maxNegEntries}),
 		hostBackoff:  lru.New(lru.Options[string, *hostEntry]{MaxEntries: maxHostEntries}),
-		blockedLog:   lru.New(lru.Options[string, bool]{MaxEntries: maxHostEntries}),
 		revalidating: make(map[string]bool),
 		diskIdx:      make(map[string]*diskEntry),
 		diskLRU:      list.New(),
@@ -736,12 +734,6 @@ type fetchResult struct {
 }
 
 func (im *Images) fetchURL(ctx context.Context, client *http.Client, rawURL string, old *memImage, withValidators bool) fetchResult {
-	res := im.fetchURLOnce(ctx, client, rawURL, old, withValidators)
-	im.noteHost(ctx, urlHost(rawURL), res)
-	return res
-}
-
-func (im *Images) fetchURLOnce(ctx context.Context, client *http.Client, rawURL string, old *memImage, withValidators bool) fetchResult {
 	host := urlHost(rawURL)
 	now := im.now()
 	startSeq := im.hostSeqNow()
@@ -762,12 +754,27 @@ func (im *Images) fetchURLOnce(ctx context.Context, client *http.Client, rawURL 
 	resp, err := client.Do(req)
 	now = im.now()
 	if err != nil {
-		if errors.Is(err, safefetch.ErrBlocked) {
-			im.logBlockedOrigin(rawURL)
+		// A redirect may fail at a different host. The outer URL error also
+		// includes the image URL, which should never enter health or logs.
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			if failedHost := urlHost(requestErr.URL); failedHost != "" && failedHost != host {
+				im.noteHost(ctx, host, fetchResult{status: http.StatusFound})
+				host = failedHost
+			}
+			im.noteHost(ctx, host, fetchResult{err: requestErr.Err})
+		} else {
+			im.noteHost(ctx, host, fetchResult{err: err})
 		}
 		return fetchResult{err: err}
 	}
 	defer resp.Body.Close()
+	im.noteHost(ctx, host, fetchResult{status: resp.StatusCode})
+	if resp.Request != nil && resp.Request.URL != nil && resp.Request.URL.Host != req.URL.Host {
+		if finalHost := urlHost(resp.Request.URL.String()); finalHost != host {
+			im.noteHost(ctx, finalHost, fetchResult{status: resp.StatusCode})
+		}
+	}
 
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable:
@@ -884,22 +891,6 @@ func (im *Images) recordNeg(key string, res fetchResult, now time.Time, revalOnl
 		failures:  failures,
 		revalOnly: revalOnly,
 	})
-}
-
-func (im *Images) logBlockedOrigin(rawURL string) {
-	u, parseErr := url.Parse(rawURL)
-	if parseErr != nil || u.Scheme == "" || u.Host == "" {
-		return
-	}
-	origin := strings.ToLower(u.Scheme) + "://" + urlHost(rawURL)
-	im.mu.Lock()
-	if _, logged := im.blockedLog.Peek(origin); logged {
-		im.mu.Unlock()
-		return
-	}
-	im.blockedLog.Add(origin, true)
-	im.mu.Unlock()
-	im.log.Warn("Remote artwork origin blocked by network safety policy", "origin", origin)
 }
 
 func (im *Images) clearNeg(key string) {
