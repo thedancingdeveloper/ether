@@ -46,12 +46,21 @@ func TestLogStackMasksSensitiveGroupsInEverySink(t *testing.T) {
 	var out bytes.Buffer
 	base := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	logs := admin.NewLogBuffer(100)
-	stack := newLogStack(base, logs, stats.NewSessionLogSink())
+	db := store.OpenTest(t)
+	service := stats.New(db, stats.Options{})
+	t.Cleanup(func() {
+		if err := service.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	playLogs := stats.NewSessionLogSink()
+	service.AttachLogSink(playLogs)
+	stack := newLogStack(base, logs, playLogs)
 
 	const secret = "hunter2-group-secret"
-	stack.WithGroup("token").Info("grouped", "value", secret)
-	stack.WithGroup("token").With("pre", secret).Info("grouped with attrs", "value", secret)
-	stack.Info("nested", slog.Group("token", slog.String("value", secret)))
+	stack.With("session", "redaction-test").WithGroup("token").Info("grouped", "value", secret)
+	stack.With("session", "redaction-test").WithGroup("token").With("pre", secret).Info("grouped with attrs", "value", secret)
+	stack.With("session", "redaction-test").Info("nested", slog.Group("token", slog.String("value", secret)))
 
 	if strings.Contains(out.String(), secret) {
 		t.Fatalf("base sink leaked the credential: %q", out.String())
@@ -62,6 +71,17 @@ func TestLogStackMasksSensitiveGroupsInEverySink(t *testing.T) {
 				t.Fatalf("log buffer leaked the credential in %s=%q", k, v)
 			}
 		}
+	}
+	if err := service.FlushTimeline(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var rows, leaked int
+	if err := db.QueryRowContext(t.Context(), `SELECT COUNT(*), COUNT(CASE WHEN detail LIKE ? THEN 1 END)
+FROM stats_play_timeline WHERE play_id = ?`, "%"+secret+"%", "redaction-test").Scan(&rows, &leaked); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 3 || leaked != 0 {
+		t.Fatalf("session sink recorded %d entries and leaked %d credentials", rows, leaked)
 	}
 }
 

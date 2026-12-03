@@ -795,7 +795,7 @@ func (n *Namespace) putUnified(ctx context.Context, key string, r io.Reader, siz
 	}
 	result, err := p.commit(ctx, key, mime, &stat)
 	if err == nil && n.cache.debugOn(ctx) {
-		n.cache.logger.Debug("blobcache: put", "library", n.libraryKeySafe(), "ref", result.Ref, "size", p.size, "key_hash", blobKeyHash(key), "unified", true)
+		n.cache.logger.Debug("blobcache: put", "namespace_hash", blobKeyHash(n.key), "ref", result.Ref, "size", p.size, "key_hash", blobKeyHash(key), "unified", true)
 	}
 	return result.Ref, err
 }

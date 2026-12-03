@@ -94,3 +94,33 @@ func TestWriterAndMigrationDebugFollowGate(t *testing.T) {
 		})
 	}
 }
+
+func TestPostgresMigrationDebugFollowsGate(t *testing.T) {
+	rawURL := pgURL(t)
+	ctx := t.Context()
+	defer debuggate.Set(nil)
+	for _, level := range []slog.Level{slog.LevelInfo, slog.LevelDebug} {
+		t.Run(level.String(), func(t *testing.T) {
+			db, err := OpenTestPostgres(ctx, rawURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.ExecContext(ctx, `DROP TABLE storetest_queue, storetest_child, storetest_links, storetest_settings;
+DELETE FROM schema_migrations WHERE component='storetest'`); err != nil {
+				t.Fatal(err)
+			}
+			var out syncBuf
+			logger := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			debuggate.Set(func(context.Context) bool { return level == slog.LevelDebug })
+			if err := migratePostgresWithLog(ctx, db, logger, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			for _, msg := range []string{"store: applying migration", "store: applied migration"} {
+				if got := strings.Contains(out.String(), msg); got != (level == slog.LevelDebug) {
+					t.Errorf("%q at %v: logged = %v", msg, level, got)
+				}
+			}
+		})
+	}
+}

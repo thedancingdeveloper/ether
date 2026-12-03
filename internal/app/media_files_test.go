@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
 	"github.com/braedonsaunders/ether/internal/config"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/startup"
 )
 
@@ -146,5 +149,21 @@ func TestMediaFileExplorerProtectsReadsAndClearsFile(t *testing.T) {
 	}
 	if _, ok := ns.LookupKey("test/game.iso"); ok {
 		t.Fatal("cleared file still present")
+	}
+}
+
+func TestMediaFilesDebugMissFollowsConfiguredLevel(t *testing.T) {
+	previous := slog.Default()
+	t.Cleanup(func() {
+		slog.SetDefault(previous)
+		debuggate.Set(nil)
+	})
+	a := setupTestApp(t, true)
+	ns := a.mediaFiles.Namespace("debug-level-test", blobcache.Quota{})
+	if _, err := ns.OpenByKey("missing"); !errors.Is(err, blobcache.ErrNotFound) {
+		t.Fatalf("cache miss: %v", err)
+	}
+	if got := a.logs.Entries(0, "", "blobcache: miss"); len(got) != 0 {
+		t.Fatalf("app media cache emitted %d debug miss records at Info", len(got))
 	}
 }
