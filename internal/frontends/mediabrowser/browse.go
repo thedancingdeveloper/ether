@@ -627,6 +627,10 @@ func (i *instance) browseRoutes() error {
 			return
 		}
 		wireID := r.PathValue("id")
+		if number, err := ids.ParseDecimal(wireID); i.protocol == "emby" && err == nil && number > 0 {
+			i.writeFacetItem(w, r, v, wireID)
+			return
+		}
 		if i.catchUpDetail(w, r, v, token, wireID) {
 			return
 		}
@@ -650,9 +654,6 @@ func (i *instance) browseRoutes() error {
 			}
 			if err != nil {
 				if i.writePersonItem(w, r, v, wireID) {
-					return
-				}
-				if i.writeFacetItem(w, r, v, wireID) {
 					return
 				}
 				http.NotFound(w, r)

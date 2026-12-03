@@ -3,7 +3,9 @@ package mediabrowser
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/braedonsaunders/ether/internal/core"
@@ -78,6 +80,55 @@ func TestEmbyNamedFacetNumbersNameOneKind(t *testing.T) {
 	for _, request := range []string{"/Items?StudioIds=7", "/Items?GenreIds=9"} {
 		if err := i.resolveFilters(httptest.NewRequest("GET", request, nil), &frontend.Viewer{ID: 1}, &frontend.ItemQuery{}); err == nil {
 			t.Fatalf("accepted the wrong facet kind for %s", request)
+		}
+	}
+}
+
+func TestEmbyFacetPagesUseExactLookups(t *testing.T) {
+	viewer := &frontend.Viewer{ID: 1}
+	lookups := 0
+	exp := namedFacetExperience{
+		Experience: frontendtest.Experience{
+			FacetsFunc: func(context.Context, *frontend.Viewer, frontend.Device, string, string) ([]frontend.FacetValue, error) {
+				t.Error("facet detail listed the vocabulary")
+				return nil, frontend.ErrNotFound
+			},
+		},
+		lookup: func(v *frontend.Viewer, kind, name string) (frontend.FacetValue, error) {
+			lookups++
+			if v != viewer || (kind+":"+name != "genre:Drama" && kind+":"+name != "studio:Syncopy") {
+				return frontend.FacetValue{}, frontend.ErrNotFound
+			}
+			return frontend.FacetValue{Key: name, Title: name}, nil
+		},
+	}
+	host := frontend.Host{
+		Identity:   frontendtest.Identity{ResolveFunc: func(context.Context, string) (*frontend.Viewer, error) { return viewer, nil }},
+		Experience: exp, IDs: ids.Codecs{Allocator: embyFacetAllocator{}},
+	}
+	inst, err := (Emby{MachineID: "test"}).Mount(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, _ := ids.GUID(ids.User, viewer.ID)
+	for _, tc := range []struct {
+		path, id      string
+		status, calls int
+	}{
+		{"/Users/" + uid + "/Items/7", "7", http.StatusOK, 1},
+		{"/Items/9", "9", http.StatusOK, 1},
+		{"/Genres/Drama", "7", http.StatusOK, 1},
+		{"/Studios/Syncopy", "9", http.StatusOK, 1},
+		{"/Genres/Unknown", "", http.StatusNotFound, 1},
+		{"/Items/8", "", http.StatusNotFound, 0},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/emby"+tc.path, nil)
+		r.Header.Set("X-Emby-Token", "grant")
+		w := httptest.NewRecorder()
+		before := lookups
+		inst.Handler().ServeHTTP(w, r)
+		if w.Code != tc.status || lookups-before != tc.calls || (tc.id != "" && !strings.Contains(w.Body.String(), `"Id":"`+tc.id+`"`)) {
+			t.Errorf("%s: status %d, %d lookups, body %s", tc.path, w.Code, lookups-before, w.Body)
 		}
 	}
 }

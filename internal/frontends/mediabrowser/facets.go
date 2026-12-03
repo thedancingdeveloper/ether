@@ -237,17 +237,18 @@ func (i *instance) resolveFacetFilter(r *http.Request, viewer *frontend.Viewer, 
 }
 
 // writeFacetItem answers detail requests for Emby's compact named facet IDs.
-func (i *instance) writeFacetItem(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, id string) bool {
+func (i *instance) writeFacetItem(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, id string) {
 	kind, name, err := i.embyFacetRef(r.Context(), id)
 	if err != nil {
-		return false
+		http.NotFound(w, r)
+		return
 	}
 	title, ok := i.lookupFacetName(r, v, kind, name)
 	if !ok {
-		return false
+		http.NotFound(w, r)
+		return
 	}
 	i.writeFacetDetail(w, id, title, kind)
-	return true
 }
 
 func (i *instance) lookupFacetName(r *http.Request, viewer *frontend.Viewer, kind, name string) (string, bool) {
