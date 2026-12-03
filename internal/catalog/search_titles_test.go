@@ -422,3 +422,26 @@ func TestShortChildSnapshotRejectsStaleRevision(t *testing.T) {
 		t.Fatal("accepted a stale short search snapshot")
 	}
 }
+
+func TestSearchLocalBrowseUsesStoredSourceMembership(t *testing.T) {
+	c := newChunkTestCatalog(t)
+	ctx := core.WithSearchLocalOnly(t.Context())
+	title := core.Title{Key: core.MovieKey(41), IDs: core.IDs{TMDB: 41}, Type: core.TypeMovie, Title: "City at Night", Released: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)}
+	if err := c.upsert(ctx, title, upsertOpts{browsable: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.ExecContext(ctx, "INSERT INTO libraries_catalogue_members(source_id,key) VALUES ('fixture-source',?)", title.Key); err != nil {
+		t.Fatal(err)
+	}
+	c.SetCatalogueSourceLoader(func(context.Context, []string) error {
+		t.Fatal("local search attempted to load a catalogue source")
+		return nil
+	})
+	page, err := c.Browse(ctx, core.BrowseQuery{
+		Filter: core.Filter{Type: core.TypeMovie, LocalOnly: true, IncludeKeys: []core.RatingKey{title.Key}, CatalogueSources: []string{"fixture-source"}},
+		Limit:  1, NoTotal: true, Sort: core.SortKey,
+	})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Key != title.Key {
+		t.Fatalf("local source search = %+v, %v", page, err)
+	}
+}

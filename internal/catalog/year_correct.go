@@ -12,9 +12,22 @@ import (
 	"github.com/braedonsaunders/ether/internal/tmdb"
 )
 
+const digitalMovieYearVersion = 88
+
 func init() {
-	store.Register("catalog", 88, digitalMovieYearMigration(store.SQLite))
-	store.RegisterDialect("catalog", 88, store.Postgres, digitalMovieYearMigration(store.Postgres))
+	store.Register("catalog", digitalMovieYearVersion, digitalMovieYearMigration(store.SQLite))
+	store.RegisterDialect("catalog", digitalMovieYearVersion, store.Postgres, digitalMovieYearMigration(store.Postgres))
+	store.RegisterRestore("catalog_digital_movie_year", func(ctx context.Context, _ *sql.Tx) (func(context.Context, *sql.Tx) error, error) {
+		if !store.BackupRestore(ctx) || store.RestoreSourceVersion(ctx, "catalog") >= digitalMovieYearVersion {
+			return nil, nil
+		}
+		return func(ctx context.Context, tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, digitalMovieYearMigration(store.RestoreDialect(ctx))); err != nil {
+				return fmt.Errorf("restore digital movie years: %w", err)
+			}
+			return nil
+		}, nil
+	})
 }
 
 func movieYearSQL(d store.Dialect, column string) string {

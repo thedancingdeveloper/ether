@@ -282,3 +282,48 @@ func TestVerifyTVDBAliasThroughConfiguredSource(t *testing.T) {
 		})
 	}
 }
+
+func TestTVmazeVerificationWithoutExpectedIMDb(t *testing.T) {
+	var mazeLookups atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tv/93392":
+			fmt.Fprint(w, `{"id":93392,"external_ids":{"tvdb_id":473968}}`)
+		case "/find/335985":
+			fmt.Fprint(w, `{}`)
+		case "/lookup/shows":
+			mazeLookups.Add(1)
+			fmt.Fprint(w, raisingDionTVmaze)
+		default:
+			t.Errorf("unexpected lookup %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	for _, tc := range []struct {
+		name string
+		tmdb int64
+		want resolver.TitleIDVerdict
+		err  error
+	}{
+		{"official TMDB match", 93392, resolver.TitleIDVerified, nil},
+		{"official TMDB mismatch", 93393, resolver.TitleIDConflict, errTVmazeUnverified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			official := &officialTVDBFixture{configured: true, ids: core.IDs{TVDB: 335985, TMDB: tc.tmdb, IMDB: "tt7826108"}}
+			a := &App{
+				tmdb:            tmdb.New("test-key", quietLog(), tmdb.WithBaseURL(srv.URL), tmdb.WithMaxRetries(0)),
+				metadataSources: core.NewMetadataSources(official),
+			}
+			reported := core.IDs{TVDB: 335985}
+			expected := core.IDs{TVDB: 473968, TMDB: 93392}
+			verdict, err := a.verifyTitleIDsWithTVmaze(t.Context(), core.TypeShow, reported, expected, srv.URL)
+			if verdict != tc.want || !errors.Is(err, tc.err) || official.lookups != 1 {
+				t.Fatalf("verify = %v, %v with %d official lookups; want %v, %v with one lookup", verdict, err, official.lookups, tc.want, tc.err)
+			}
+		})
+	}
+	if got := mazeLookups.Load(); got != 0 {
+		t.Errorf("TVmaze received %d lookups without an expected IMDb ID", got)
+	}
+}

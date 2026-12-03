@@ -105,7 +105,12 @@ func (v *tvmazeVerification) verify(ctx context.Context, baseURL string, tvdb, t
 		// a hard deadline and can populate the cache for the next search.
 		lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tvmazeTimeout)
 		defer cancel()
-		err := verifyTVmazeIMDb(lookupCtx, baseURL, tvdb, imdb)
+		// TVmaze can only compare IMDb IDs when the expected ID is
+		// available. The official source can also verify a TMDB match.
+		err := core.ErrNotFound
+		if imdb != "" {
+			err = verifyTVmazeIMDb(lookupCtx, baseURL, tvdb, imdb)
+		}
 		if errors.Is(err, core.ErrNotFound) {
 			err = errTVmazeUnverified
 			if official != nil {

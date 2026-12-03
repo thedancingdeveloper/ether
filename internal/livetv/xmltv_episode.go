@@ -40,7 +40,7 @@ func applyXMLTVEpisode(item *Item, p xmlProgramme) {
 			}
 		}
 	}
-	if p.New != nil {
+	if p.New != nil || p.Premiere != nil {
 		item.Premiere = true
 	}
 	if ms, ok := parseXMLTVDate(p.Date); ok {

@@ -68,3 +68,33 @@ func TestParseXMLTVNS(t *testing.T) {
 		}
 	}
 }
+
+func TestXMLTVUploadKeepsEpisodeFacts(t *testing.T) {
+	ctx := t.Context()
+	s := testService(t, Options{Now: func() time.Time { return guideTestNow }})
+	guide := `<tv><channel id="c"><display-name>C</display-name></channel>
+<programme channel="c" start="20261019120000 +0000" stop="20261019130000 +0000">
+  <title>Show</title><sub-title>Pilot</sub-title><date>20260923</date>
+  <episode-num system="xmltv_ns">.4/10.0/1</episode-num>
+  <episode-num system="plex">plex://episode/abc</episode-num><new/>
+</programme></tv>`
+	if _, err := s.ImportSource(ctx, Source{ID: "epg", Name: "EPG", Guide: guide}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ImportUpload(ctx, "epg", "guide", strings.NewReader(guide)); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := s.storedSourceByID(ctx, "epg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, _, err := parseXMLTV(strings.NewReader(stored.Guide), guideFilter{})
+	if err != nil || len(g.Programmes) != 1 {
+		t.Fatalf("reparse stored guide: %+v, %v", g, err)
+	}
+	item := g.Programmes[0].Item
+	if item.Season != 0 || item.Episode != 5 || !item.Premiere || item.GUID != "plex://episode/abc" ||
+		time.UnixMilli(item.ReleasedMS).UTC().Format("20060102") != "20260923" {
+		t.Fatalf("episode facts changed on upload: %+v", item)
+	}
+}

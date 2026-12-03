@@ -3314,6 +3314,7 @@ func (s *Service) ImportUpload(ctx context.Context, id, part string, body io.Rea
 			return nameCandidates(cs, channels, names)
 		}
 	}
+	filter.keepUploadFacts = true
 	g, _, err := parseXMLTV(rd, filter)
 	if err != nil {
 		return src, err

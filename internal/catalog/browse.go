@@ -927,7 +927,12 @@ func (c *Catalog) browseWhereTier(f core.Filter, membershipOnly bool, tier brows
 			marks[i] = "?"
 			args = append(args, core.CatalogueSourceStorageKey(id))
 		}
-		clause := "t.key IN (SELECT lcm.key FROM libraries_catalogue_members lcm WHERE lcm.source_id IN (" + strings.Join(marks, ",") + "))"
+		sourceMembers := " FROM libraries_catalogue_members lcm WHERE lcm.source_id IN (" + strings.Join(marks, ",") + ")"
+		clause := "t.key IN (SELECT lcm.key" + sourceMembers + ")"
+		if f.IncludeKeys != nil {
+			// Probe the candidate's membership through (source_id, key).
+			clause = "EXISTS (SELECT 1" + sourceMembers + " AND lcm.key=t.key)"
+		}
 		if slices.Contains(f.CatalogueSources, string(core.MetadataManual)) {
 			clause = "(" + clause + " OR t.manual_type<>'')"
 		} else if f.ManualLibraryID != 0 {
@@ -942,7 +947,11 @@ func (c *Catalog) browseWhereTier(f core.Filter, membershipOnly bool, tier brows
 		// SQLite and PostgreSQL drive from collections_members instead of
 		// scanning catalog_titles. Only a shared member is shown to everyone;
 		// per-viewer rules are the collection engine's business, not this page's.
-		conds = append(conds, "t.key IN (SELECT cm.key FROM collections_members cm WHERE cm.spec_id=? AND cm.shared=1)")
+		clause := "t.key IN (SELECT cm.key FROM collections_members cm WHERE cm.spec_id=? AND cm.shared=1)"
+		if f.IncludeKeys != nil {
+			clause = "EXISTS (SELECT 1 FROM collections_members cm WHERE cm.spec_id=? AND cm.key=t.key AND cm.shared=1)"
+		}
+		conds = append(conds, clause)
 		args = append(args, f.CollectionMembers)
 	}
 	if f.IncludeKeys != nil {

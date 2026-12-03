@@ -424,6 +424,7 @@ func fetchSourceGuide(ctx context.Context, s *Service, src *Source, cs []Channel
 		}
 	} else if strings.TrimSpace(src.Guide) != "" {
 		var dropped bool
+		filter.keepUploadFacts = true
 		g, dropped, err = parseXMLTV(strings.NewReader(src.Guide), filter)
 		if err != nil {
 			return XMLGuide{}, err

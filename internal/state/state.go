@@ -25,6 +25,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/store"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func init() {
@@ -724,10 +725,10 @@ func (s *State) PageUserData(ctx context.Context, userID int64, keys []core.Rati
 // update runs one read-modify-write of watch rows: fn mutates the loaded
 // row and reports whether to log history (and whether that history entry is
 // a completion). The rows and history are written in one transaction. When
-// another node changed a row in between, the transaction is discarded and
-// re-run from fresh reads, so fn must be safe to call again. Events are
-// returned so the caller emits them after the lock is released (subscribers
-// may call back into State).
+// another node changes a row or PostgreSQL aborts a conflicting transaction,
+// the transaction is re-run from fresh reads, so fn must be safe to call again.
+// The caller emits events after the lock is released (subscribers may call
+// back into State).
 func (s *State) update(ctx context.Context, userID int64, keys []core.RatingKey, fn func(cur *row, now time.Time) (logHistory, completed bool, evs []Event)) error {
 	return s.updateAt(ctx, userID, keys, time.Time{}, fn)
 }
@@ -746,7 +747,7 @@ func (s *State) updateAt(ctx context.Context, userID int64, keys []core.RatingKe
 	var err error
 	for attempt := 0; attempt < maxUpdateAttempts; attempt++ {
 		events, err = s.updateTx(ctx, userID, keys, now, fn)
-		if !errors.Is(err, errConflict) {
+		if !retryWatchUpdate(err) {
 			break
 		}
 	}
@@ -766,6 +767,14 @@ func (s *State) updateAt(ctx context.Context, userID int64, keys []core.RatingKe
 		}
 	}
 	return nil
+}
+
+func retryWatchUpdate(err error) bool {
+	if errors.Is(err, errConflict) {
+		return true
+	}
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001")
 }
 
 func (s *State) lockWrites(ctx context.Context) error {

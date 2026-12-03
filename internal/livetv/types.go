@@ -375,6 +375,7 @@ type EventStreamRef struct {
 }
 
 type Programme struct {
+	xmltvFacts       *xmlProgrammeFacts
 	BlockID          string `json:"blockId,omitempty"`
 	SourceID         string `json:"sourceId,omitempty"`
 	Pinned           bool   `json:"pinned,omitempty"`
