@@ -296,6 +296,12 @@ func (m *Manager) serveRange(w http.ResponseWriter, r *http.Request, sessionID s
 		r.Header.Get(core.DeliveryHopHeader) == "" && !strings.Contains(r.Header.Get("Range"), ",") {
 		grant = newProvisionalGrant(rangeGen)
 	}
+	freshCoordinates := recovered != ""
+	var pinned *generation
+	if freshCoordinates || original.Revision != "" {
+		pinned = rangeGen
+	}
+	onOriginalLost := original.Lost
 	rep.body = func(w io.Writer, start, length int64) error {
 		s.activeReads.Add(1)
 		defer s.activeReads.Add(-1)
@@ -339,13 +345,9 @@ func (m *Manager) serveRange(w http.ResponseWriter, r *http.Request, sessionID s
 				w = meter
 			}
 		}
-		var pinned *generation
-		if recovered != "" || original.Revision != "" {
-			pinned = rangeGen
-		}
-		err := m.streamClientRange(r.Context(), w, s, start, length, pinned, recovered != "", grant)
-		if errors.Is(err, core.ErrOriginalLost) && original.Lost != nil {
-			original.Lost()
+		err := m.streamClientRange(r.Context(), w, s, start, length, pinned, freshCoordinates, grant)
+		if errors.Is(err, core.ErrOriginalLost) && onOriginalLost != nil {
+			onOriginalLost()
 		}
 		if meter != nil {
 			meter.flush(m.now())
