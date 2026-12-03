@@ -31,8 +31,8 @@ func TestStatsFirstBodyByteBesideFetchTime(t *testing.T) {
 	if st.AvgFetchTime < stall {
 		t.Fatalf("whole fetch %v, want at least %v", st.AvgFetchTime, stall)
 	}
-	if st.AvgFirstByteTime <= 0 || st.AvgFirstByteTime >= stall/2 {
-		t.Fatalf("first body byte %v, want above zero and well under %v", st.AvgFirstByteTime, stall)
+	if n := firstByteSamples(f); n != 1 || st.AvgFirstByteTime < 0 || st.AvgFirstByteTime >= stall/2 {
+		t.Fatalf("first body byte %v over %d samples, want one sample well under %v", st.AvgFirstByteTime, n, stall)
 	}
 }
 
@@ -85,8 +85,8 @@ func TestStatsFirstBodyByteIsFirstDataNotFirstLine(t *testing.T) {
 	if _, err := f.Body(context.Background(), "slow@test", nil, core.PriorityLive); err != nil {
 		t.Fatal(err)
 	}
-	if st := statsFor(f, "p"); st.AvgFirstByteTime <= 0 || st.AvgFirstByteTime >= stall/2 {
-		t.Fatalf("first body byte %v, want above zero and well under %v", st.AvgFirstByteTime, stall)
+	if st, n := statsFor(f, "p"), firstByteSamples(f); n != 1 || st.AvgFirstByteTime < 0 || st.AvgFirstByteTime >= stall/2 {
+		t.Fatalf("first body byte %v over %d samples, want one sample well under %v", st.AvgFirstByteTime, n, stall)
 	}
 }
 
@@ -135,4 +135,14 @@ func TestFirstBodyBytePeekKeepsReadError(t *testing.T) {
 	if st := p.stats(); st.AvgFirstByteTime != 0 {
 		t.Fatalf("failed body recorded first byte %v", st.AvgFirstByteTime)
 	}
+}
+
+// firstByteSamples reports how many first-byte times the pool recorded. A
+// coarse clock (Windows) can measure a sample as zero, so presence is
+// asserted by count rather than by a nonzero average.
+func firstByteSamples(f *Fetcher) int64 {
+	p := f.pools[0]
+	p.latMu.Lock()
+	defer p.latMu.Unlock()
+	return p.firstByte.n
 }
