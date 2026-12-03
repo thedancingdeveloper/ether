@@ -26,6 +26,7 @@ func TestKindCatalogSkipBrowseMatchesBrowse(t *testing.T) {
 				"library": map[string]any{"name": "Music", "card": "square"},
 				"levels": []any{
 					map[string]any{"key": "album", "label": "Album", "playable": true},
+					map[string]any{"key": "track", "label": "Track", "parent": "album", "playable": true},
 				},
 				"present": map[string]any{
 					"plex":         map[string]any{"base": "artist"},
@@ -42,6 +43,7 @@ func TestKindCatalogSkipBrowseMatchesBrowse(t *testing.T) {
 	var items []core.KindItem
 	for i := 0; i < 60; i++ {
 		items = append(items, core.KindItem{ID: fmt.Sprintf("alb-%02d", i), Level: "album", Title: fmt.Sprintf("Album %02d", i), Playable: true})
+		items = append(items, core.KindItem{ID: fmt.Sprintf("track-%02d", i), ParentID: "alb-00", Level: "track", Title: fmt.Sprintf("Track %02d", i), Index: i + 1, Playable: true})
 	}
 	if _, err := h.items.KindUpsert(ctx, pluginID, "music", items); err != nil {
 		t.Fatal(err)
@@ -72,5 +74,25 @@ func TestKindCatalogSkipBrowseMatchesBrowse(t *testing.T) {
 	// A level no query shape matches answers empty, as Browse does.
 	if next, skipped, ok, err = h.catalog.SkipBrowse(ctx, lib, frontend.ItemQuery{Level: "nope"}, "", 5); err != nil || !ok || next != "" || skipped != 0 {
 		t.Fatalf("unmatched = %q %d %v %v", next, skipped, ok, err)
+	}
+
+	parent := all.Items[0].Key
+	childQuery := frontend.ItemQuery{Level: "track"}
+	children, err := h.catalog.ChildrenQuery(ctx, parent, childQuery, "", 60)
+	if err != nil || len(children.Items) != 60 {
+		t.Fatalf("children = %d %v", len(children.Items), err)
+	}
+	next, skipped, ok, err = h.catalog.SkipChildren(ctx, parent, childQuery, "", n)
+	if err != nil || !ok || skipped != n || next == "" {
+		t.Fatalf("SkipChildren = %q %d %v %v", next, skipped, ok, err)
+	}
+	page, err = h.catalog.ChildrenQuery(ctx, parent, childQuery, next, 10)
+	if err != nil || len(page.Items) != 10 {
+		t.Fatalf("child page = %d %v", len(page.Items), err)
+	}
+	for i, it := range page.Items {
+		if it.Key != children.Items[n+i].Key {
+			t.Fatalf("child %d = %d, want %d", i, it.Key, children.Items[n+i].Key)
+		}
 	}
 }

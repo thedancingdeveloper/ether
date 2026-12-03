@@ -1459,6 +1459,61 @@ func (c *KindCatalog) ChildrenFiltered(ctx context.Context, parent core.RatingKe
 	}, cursor, limit)
 }
 
+// SkipChildren seeks in the ordered direct-child index. Recursive walks,
+// artist release groups and synthetic parts keep their existing paths.
+func (c *KindCatalog) SkipChildren(ctx context.Context, parent core.RatingKey, q frontend.ItemQuery, cursor string, n int) (string, int, bool, error) {
+	if c == nil || c.items == nil || c.libs == nil || !parent.IsPluginKey() || parent.IsPluginPartKey() || strings.HasPrefix(cursor, "part:") {
+		return "", 0, false, nil
+	}
+	item, libID, err := c.items.GetByKey(ctx, parent)
+	if err != nil {
+		return "", 0, false, nil
+	}
+	lib, err := c.libs.Get(ctx, libID)
+	if err != nil {
+		return "", 0, false, nil
+	}
+	rec, err := c.items.GetKindByLibrary(ctx, libID)
+	if err != nil {
+		return "", 0, false, nil
+	}
+	level, levelIdx, _ := rec.Decl.Level(item.Level)
+	if level.Members {
+		start, _ := strconv.Atoi(cursor)
+		return strconv.Itoa(max(start, 0) + n), n, true, nil
+	}
+	_, role := pluginitems.ResolveMediaClassAndRole(item.Level, rec.Decl, lib.Present)
+	levels, filtering, allDirect := resolveChildLevelsForQuery(rec.Decl, lib.Present, item.Level, q)
+	if (!filtering && (role == core.MediaRoleArtist || item.Playable)) ||
+		(q.Recursive && hasGrandchildLevels(rec.Decl, item.Level) && !(filtering && allDirect)) {
+		return "", 0, false, nil
+	}
+	c.expandChildrenPage(ctx, parent, rec, lib, item, levelIdx, cursor)
+	if filtering && len(levels) == 0 {
+		return "", 0, true, nil
+	}
+	policy, err := c.items.LibraryPolicy(ctx, lib)
+	if err != nil {
+		return "", 0, false, err
+	}
+	return c.items.SkipBrowse(ctx, pluginitems.BrowseQuery{
+		LibraryID: lib.ID, ParentRef: item.Ref, Levels: levels, Cursor: cursor, Policy: policy, Sort: "index",
+	}, n)
+}
+
+func (c *KindCatalog) expandChildrenPage(ctx context.Context, parent core.RatingKey, rec pluginitems.KindRecord, lib core.Library, item core.KindItem, levelIdx int, cursor string) {
+	if cursor != "" || core.NoContainerExpand(ctx) {
+		return
+	}
+	if rec.Decl.Browse.Expand.ExpandsLevel(item.Level) {
+		if _, timedOut := c.maybeExpandContainer(ctx, rec, lib, item); timedOut {
+			core.ReportDetailPending(ctx, parent, "children")
+		}
+		return
+	}
+	c.maybeHydrateContainer(ctx, rec, lib, item, levelIdx)
+}
+
 // ChildrenQuery implements experience.PluginQueryChildrenLibraries, pushing
 // optional child level, role, and media-type filters directly into SQL so
 // filtered and typed child paging stays O(page).
@@ -1517,15 +1572,7 @@ func (c *KindCatalog) ChildrenQuery(ctx context.Context, parent core.RatingKey, 
 		return experience.PluginBrowsePage{Items: titles, Total: total, TotalExact: false, NextCursor: next}, nil
 	}
 	_, parentRole := pluginitems.ResolveMediaClassAndRole(parentItem.Level, rec.Decl, lib.Present)
-	if cursor == "" && !core.NoContainerExpand(ctx) {
-		if rec.Decl.Browse.Expand.ExpandsLevel(parentItem.Level) {
-			if _, timedOut := c.maybeExpandContainer(ctx, rec, lib, parentItem); timedOut {
-				core.ReportDetailPending(ctx, parent, "children")
-			}
-		} else {
-			c.maybeHydrateContainer(ctx, rec, lib, parentItem, levelIdx)
-		}
-	}
+	c.expandChildrenPage(ctx, parent, rec, lib, parentItem, levelIdx, cursor)
 
 	recursive := q.Recursive
 	targetLevels, filtering, allDirect := resolveChildLevelsForQuery(rec.Decl, lib.Present, parentItem.Level, q)

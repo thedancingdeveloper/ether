@@ -137,6 +137,10 @@ type PluginQueryChildrenLibraries interface {
 	ChildrenQuery(ctx context.Context, parent core.RatingKey, q frontend.ItemQuery, cursor string, limit int) (PluginBrowsePage, error)
 }
 
+type PluginChildrenSkipper interface {
+	SkipChildren(ctx context.Context, parent core.RatingKey, q frontend.ItemQuery, cursor string, n int) (next string, skipped int, ok bool, err error)
+}
+
 // PluginFacetPerson is one distinct person entry for a plugin library's people tab.
 type PluginFacetPerson struct {
 	PersonID    int64
@@ -1464,6 +1468,20 @@ func (s *Service) pluginChildren(ctx context.Context, v *core.User, parent core.
 				if cached, at, ok := s.pluginCursors.floor(prefix, offset); ok {
 					cursor = cached
 					curOffset = at
+				}
+			}
+			if skipper, ok := s.d.PluginLibraries.(PluginChildrenSkipper); ok && curOffset < offset {
+				next, skipped, supported, err := skipper.SkipChildren(ctx, parent, q, cursor, offset-curOffset)
+				if err != nil {
+					return core.Page{}, err
+				}
+				if supported {
+					if next == "" {
+						return core.Page{Items: []core.Title{}, Total: curOffset + skipped}, nil
+					}
+					curOffset += skipped
+					cursor = next
+					checkpoint(curOffset, cursor)
 				}
 			}
 			for curOffset < offset {
