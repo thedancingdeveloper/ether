@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/braedonsaunders/ether/internal/debuggate"
 )
 
 // SQLite has one writer. Left to SQLite, connections that want to write at
@@ -158,7 +160,7 @@ func (g *writeGate) acquire(ctx context.Context) error {
 			wait := time.Since(start)
 			if wait >= time.Second {
 				storeLog().Warn("sqlite writer waited", "wait", wait, "holder_at_start", prior, "holder_age_at_start", start.Sub(priorStart))
-			} else if wait >= 20*time.Millisecond {
+			} else if wait >= 20*time.Millisecond && debuggate.Enabled(ctx, storeLog()) {
 				storeLog().Debug("sqlite writer waited", "wait", wait, "holder_at_start", prior, "holder_age_at_start", start.Sub(priorStart))
 			}
 			return nil
@@ -262,7 +264,7 @@ func (g *writeGate) release() {
 	if !started.IsZero() {
 		if elapsed >= time.Second {
 			storeLog().Warn("sqlite writer held", "holder", label, "duration", elapsed)
-		} else if elapsed >= 50*time.Millisecond {
+		} else if elapsed >= 50*time.Millisecond && debuggate.Enabled(context.Background(), storeLog()) {
 			storeLog().Debug("sqlite writer held", "holder", label, "duration", elapsed)
 		}
 	}

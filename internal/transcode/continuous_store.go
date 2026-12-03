@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 
 	"io"
-	"log/slog"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -15,8 +15,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // continuousStore receives a continuous encoder's HLS output over loopback
@@ -83,7 +81,7 @@ func newBudgetedContinuousStore(dir string, keep int, notify func(), cache *Live
 	s := &continuousStore{dir: dir, token: hex.EncodeToString(b[:]), ln: ln, keep: max(keep, 4), notify: notify, files: map[string]*storeFile{}, queue: make(chan storeJob, storeQueue), done: make(chan struct{}), writeFile: os.WriteFile}
 	// ffmpeg keeps its PUT connections open between segments; an idle
 	// close would make it reconnect on the publication path.
-	s.srv = &http.Server{Handler: http.HandlerFunc(s.serveHTTP), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 10 * time.Minute, ErrorLog: slog.NewLogLogger(logredact.Handler(slog.Default().Handler()), slog.LevelDebug)}
+	s.srv = &http.Server{Handler: http.HandlerFunc(s.serveHTTP), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 10 * time.Minute, ErrorLog: log.New(io.Discard, "", 0)}
 	if cache != nil {
 		s.budgeted = true
 		if rewind {

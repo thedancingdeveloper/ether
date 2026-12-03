@@ -259,6 +259,24 @@ func Unwrap(h slog.Handler) slog.Handler {
 	}
 }
 
+// Around builds a fan-out over h's sink and puts one redaction layer in front
+// of it. fanout receives h with its redaction layers removed and returns the
+// handler that tees to every sink. If h (or a layer under it) sits inside a
+// credential-named group, the new layer carries that state, so the group's
+// masking applies before records reach any sink, not only h's own.
+func Around(h slog.Handler, fanout func(slog.Handler) slog.Handler) slog.Handler {
+	secret := false
+	for {
+		u, ok := h.(*handler)
+		if !ok {
+			break
+		}
+		secret = secret || u.secretGroup
+		h = u.next
+	}
+	return &handler{next: fanout(h), secretGroup: secret}
+}
+
 type handler struct {
 	next        slog.Handler
 	secretGroup bool

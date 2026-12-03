@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"math"
 	"mime"
@@ -25,7 +26,6 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
-	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // The input relay hands ffmpeg and ffprobe a loopback URL for a session's
@@ -547,7 +547,7 @@ func (s *Service) startRelayLocked() error {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    16 << 10,
 		// net/http's own messages can quote request paths, which hold tokens.
-		ErrorLog: slog.NewLogLogger(logredact.Handler(s.logger().Handler()), slog.LevelDebug),
+		ErrorLog: log.New(io.Discard, "", 0),
 	}
 	r.host = ln.Addr().String()
 	r.grants, r.bySess = map[[sha256.Size]byte]*inputGrant{}, map[*session]*inputGrant{}

@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/braedonsaunders/ether/internal/admin"
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/stats"
 	"github.com/braedonsaunders/ether/internal/store"
 )
@@ -16,7 +19,7 @@ import (
 func TestStoreDebugTimingFollowsConfiguredLevelWithRealLogStack(t *testing.T) {
 	prev := slog.Default()
 	defer slog.SetDefault(prev)
-	defer store.SetDebugGate(nil)
+	defer debuggate.Set(nil)
 
 	for _, tc := range []struct {
 		level slog.Level
@@ -26,13 +29,62 @@ func TestStoreDebugTimingFollowsConfiguredLevelWithRealLogStack(t *testing.T) {
 		base := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: tc.level}))
 		stack := newLogStack(base, admin.NewLogBuffer(100), stats.NewSessionLogSink())
 		slog.SetDefault(stack)
-		store.SetDebugGate(func(ctx context.Context) bool { return base.Handler().Enabled(ctx, slog.LevelDebug) })
+		debuggate.Set(func(ctx context.Context) bool { return base.Handler().Enabled(ctx, slog.LevelDebug) })
 
 		if !stack.Enabled(context.Background(), slog.LevelDebug) {
 			t.Fatal("precondition: the stack's buffer should enable Debug at any level")
 		}
 		if got := store.DebugTimingEnabled(context.Background()); got != tc.want {
 			t.Fatalf("level %v: DebugTimingEnabled = %v, want %v", tc.level, got, tc.want)
+		}
+	}
+}
+
+// A credential logged under a credential-named group must be masked in every
+// sink behind the stack: the console buffer, the per-play sink and the base.
+func TestLogStackMasksSensitiveGroupsInEverySink(t *testing.T) {
+	var out bytes.Buffer
+	base := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logs := admin.NewLogBuffer(100)
+	stack := newLogStack(base, logs, stats.NewSessionLogSink())
+
+	const secret = "hunter2-group-secret"
+	stack.WithGroup("token").Info("grouped", "value", secret)
+	stack.WithGroup("token").With("pre", secret).Info("grouped with attrs", "value", secret)
+	stack.Info("nested", slog.Group("token", slog.String("value", secret)))
+
+	if strings.Contains(out.String(), secret) {
+		t.Fatalf("base sink leaked the credential: %q", out.String())
+	}
+	for _, e := range logs.Entries(0, "", "") {
+		for k, v := range e.Attrs {
+			if strings.Contains(v, secret) {
+				t.Fatalf("log buffer leaked the credential in %s=%q", k, v)
+			}
+		}
+	}
+}
+
+// A base logger already inside a credential-named group must not let its
+// credentials reach the other sinks through the fan-out.
+func TestLogStackMasksGroupedBaseInEverySink(t *testing.T) {
+	var out bytes.Buffer
+	leaf := slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})
+	base := slog.New(logredact.Handler(leaf).WithGroup("token"))
+	logs := admin.NewLogBuffer(100)
+	stack := newLogStack(base, logs, stats.NewSessionLogSink())
+
+	const secret = "hunter2-base-secret"
+	stack.Info("grouped base", "value", secret)
+
+	if strings.Contains(out.String(), secret) {
+		t.Fatalf("base sink leaked the credential: %q", out.String())
+	}
+	for _, e := range logs.Entries(0, "", "") {
+		for k, v := range e.Attrs {
+			if strings.Contains(v, secret) {
+				t.Fatalf("log buffer leaked the credential in %s=%q", k, v)
+			}
 		}
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"github.com/braedonsaunders/ether/internal/atomicfile"
 	"github.com/braedonsaunders/ether/internal/dburl"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -577,8 +578,12 @@ func migrateSQLiteWithLog(ctx context.Context, db *sql.DB, log *slog.Logger, pro
 			continue
 		}
 		report(progress, Progress{Stage: StageMigrate, Name: fmt.Sprintf("%s/%d", m.component, m.version), Done: i, Total: len(pending)})
-		log.Debug("store: applying migration", "dialect", "sqlite", "component", m.component, "version", m.version, "step", i+1, "total", len(pending))
-		stepStart := time.Now()
+		debug := debuggate.Enabled(ctx, log)
+		var stepStart time.Time
+		if debug {
+			log.Debug("store: applying migration", "dialect", "sqlite", "component", m.component, "version", m.version, "step", i+1, "total", len(pending))
+			stepStart = time.Now()
+		}
 		gate.extendMaintenance(time.Now().Add(maintenanceHold))
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -610,7 +615,9 @@ func migrateSQLiteWithLog(ctx context.Context, db *sql.DB, log *slog.Logger, pro
 		if err := tx.Commit(); err != nil {
 			return err
 		}
-		log.Debug("store: applied migration", "dialect", "sqlite", "component", m.component, "version", m.version, "duration", time.Since(stepStart))
+		if debug {
+			log.Debug("store: applied migration", "dialect", "sqlite", "component", m.component, "version", m.version, "duration", time.Since(stepStart))
+		}
 	}
 	return nil
 }

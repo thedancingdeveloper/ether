@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"github.com/braedonsaunders/ether/internal/dburl"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"log/slog"
 	"net/url"
 	"strconv"
@@ -194,8 +195,12 @@ func migratePostgresWithLog(ctx context.Context, db *sql.DB, log *slog.Logger, g
 			continue
 		}
 		report(progress, Progress{Stage: StageMigrate, Name: fmt.Sprintf("%s/%d", m.component, m.version), Done: done, Total: total})
-		log.Debug("store: applying migration", "dialect", "postgres", "component", m.component, "version", m.version, "step", done+1, "total", total)
-		stepStart := time.Now()
+		debug := debuggate.Enabled(ctx, log)
+		var stepStart time.Time
+		if debug {
+			log.Debug("store: applying migration", "dialect", "postgres", "component", m.component, "version", m.version, "step", done+1, "total", total)
+			stepStart = time.Now()
+		}
 		done++
 		for _, match := range reSeedInsert.FindAllStringSubmatch(m.sqlFor(Postgres), -1) {
 			seeded[match[1]] = true
@@ -217,7 +222,9 @@ func migratePostgresWithLog(ctx context.Context, db *sql.DB, log *slog.Logger, g
 			return err
 		}
 		applied[key] = true
-		log.Debug("store: applied migration", "dialect", "postgres", "component", m.component, "version", m.version, "duration", time.Since(stepStart))
+		if debug {
+			log.Debug("store: applied migration", "dialect", "postgres", "component", m.component, "version", m.version, "duration", time.Since(stepStart))
+		}
 	}
 	if len(seeded) > 0 {
 		if err := advanceIdentities(ctx, tx, seeded); err != nil {

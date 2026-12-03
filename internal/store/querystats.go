@@ -15,6 +15,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/braedonsaunders/ether/internal/debuggate"
 )
 
 // QueryStats accumulates the database work done on behalf of one unit of
@@ -69,30 +71,12 @@ func storeLog() *slog.Logger {
 	return slog.Default().With("component", "store")
 }
 
-// debugGate, when set, decides whether per-statement debug timing runs. The
-// default logger can't answer that: its console buffer always enables Debug,
-// so slog.Default().Enabled(Debug) is true at the normal Info level.
-var debugGate atomic.Pointer[func(context.Context) bool]
-
-// SetDebugGate installs the check for whether debug output is wanted by a
-// real sink (the configured console or file level). Pass nil to restore the
-// default-logger check.
-func SetDebugGate(gate func(context.Context) bool) {
-	if gate == nil {
-		debugGate.Store(nil)
-		return
-	}
-	debugGate.Store(&gate)
-}
-
-// DebugTimingEnabled reports whether the store times statements for debug logs.
+// DebugTimingEnabled reports whether the store times statements for debug
+// logs: only when a sink at the configured level wants Debug (see debuggate).
 func DebugTimingEnabled(ctx context.Context) bool { return storeDebugEnabled(ctx) }
 
 func storeDebugEnabled(ctx context.Context) bool {
-	if g := debugGate.Load(); g != nil {
-		return (*g)(ctx)
-	}
-	return slog.Default().Enabled(ctx, slog.LevelDebug)
+	return debuggate.Enabled(ctx, slog.Default())
 }
 
 // sqlVerbs is the set of statement verbs sql_op may report. Anything else is
@@ -123,7 +107,7 @@ func logSlowQuery(ctx context.Context, op, query string, d time.Duration) {
 	if d < slowQueryThreshold {
 		return
 	}
-	if log := storeLog(); log.Enabled(ctx, slog.LevelDebug) {
+	if log := storeLog(); debuggate.Enabled(ctx, log) {
 		verb, hash := sqlFingerprint(query)
 		log.Debug("store: slow query", "op", op, "duration", d, "sql_op", verb, "sql_hash", hash)
 	}
@@ -133,7 +117,7 @@ func logSlowTxBegin(ctx context.Context, d time.Duration) {
 	if d < slowQueryThreshold {
 		return
 	}
-	if log := storeLog(); log.Enabled(ctx, slog.LevelDebug) {
+	if log := storeLog(); debuggate.Enabled(ctx, log) {
 		log.Debug("store: slow tx begin", "duration", d)
 	}
 }

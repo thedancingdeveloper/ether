@@ -24,6 +24,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debrid"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/diagnostics"
 	"github.com/braedonsaunders/ether/internal/disc/bdj"
 	"github.com/braedonsaunders/ether/internal/discovery"
@@ -393,7 +394,9 @@ func (a *App) fixtureClock() func() time.Time {
 // newLogStack builds the app logger: base's sink, the in-memory buffer and the
 // per-play sink, all behind one redaction layer.
 func newLogStack(base *slog.Logger, logs *admin.LogBuffer, playLogs *stats.SessionLogSink) *slog.Logger {
-	return slog.New(logredact.Handler(playLogs.Wrap(admin.TeeHandler(logredact.Unwrap(base.Handler()), logs))))
+	return slog.New(logredact.Around(base.Handler(), func(sink slog.Handler) slog.Handler {
+		return playLogs.Wrap(admin.TeeHandler(sink, logs))
+	}))
 }
 
 // New builds every component. Nothing listens until Run.
@@ -418,7 +421,7 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	slog.SetDefault(a.log)
 	// The log buffer always enables Debug, so the default logger can't tell
 	// the store whether anyone wants debug output; the configured sink can.
-	store.SetDebugGate(func(ctx context.Context) bool { return base.Handler().Enabled(ctx, slog.LevelDebug) })
+	debuggate.Set(func(ctx context.Context) bool { return base.Handler().Enabled(ctx, slog.LevelDebug) })
 	if opts.front != nil {
 		a.proxyAuth = opts.front.proxyAuth
 	} else {

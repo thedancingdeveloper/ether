@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/braedonsaunders/ether/internal/debuggate"
 )
 
 func TestSlowQueryLoggingGatedAndFingerprinted(t *testing.T) {
@@ -67,14 +69,14 @@ func TestSQLFingerprintVerbAllowlist(t *testing.T) {
 func TestDebugGateOverridesDefaultLogger(t *testing.T) {
 	prev := slog.Default()
 	defer slog.SetDefault(prev)
-	defer SetDebugGate(nil)
+	defer debuggate.Set(nil)
 	// Default logger enables Debug (as the console buffer does) ...
 	slog.SetDefault(slog.New(slog.NewTextHandler(&bytes.Buffer{}, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	if !DebugTimingEnabled(context.Background()) {
 		t.Fatal("without a gate the default logger decides")
 	}
 	// ... but the installed gate says no sink wants it.
-	SetDebugGate(func(context.Context) bool { return false })
+	debuggate.Set(func(context.Context) bool { return false })
 	if DebugTimingEnabled(context.Background()) {
 		t.Fatal("gate must override the default logger")
 	}
