@@ -2410,8 +2410,8 @@ func filterOutPlaceholders(in []core.Release) []core.Release {
 }
 
 func (s *Service) normalizeSearchResults(req core.SearchRequest, results []core.Release) []core.Release {
-	results = expandReleaseFallbacks(results)
-	results = filterOutPlaceholders(results)
+	// Indexers can return the same result slice to concurrent searches.
+	results = slices.Clone(filterOutPlaceholders(expandReleaseFallbacks(results)))
 	for i := range results {
 		if results[i].Info.Title == "" && results[i].Info.Height == 0 && results[i].Info.Source == core.SourceUnknown {
 			results[i].Info = releaseparse.Parse(results[i].Name)

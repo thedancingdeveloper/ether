@@ -39,6 +39,9 @@ CREATE TABLE IF NOT EXISTS plugin_catalogue_revision (
 );
 INSERT INTO plugin_catalogue_revision (id, revision) VALUES (1, 0) ON CONFLICT(id) DO NOTHING;
 `)
+	// Checkpoint revisions are local cache identities. The restore hook
+	// publishes a fresh one for both current and older dumps.
+	store.RegisterLocalTable("plugin_catalogue_revision")
 	// search_tsv exists only on PostgreSQL (SQLite searches plugin_item_fts),
 	// so a cluster's dump restored on a standalone server skips it.
 	store.RegisterLocalColumn("plugin_items", "search_tsv")
