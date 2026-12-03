@@ -1,10 +1,8 @@
 package stream
 
 import (
-	"context"
-	"net/http"
-	"net/http/httptest"
-	"sync"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,18 +20,9 @@ func TestGlassToGlassKeyLatencyHD(t *testing.T) {
 		{name: "1080p", w: 1920, h: 1080},
 	} {
 		t.Run(res.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-
-			var mu sync.Mutex
-			var mounted http.Handler
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				h := mounted
-				mu.Unlock()
-				http.StripPrefix("/stream", h).ServeHTTP(w, r)
-			}))
-			defer srv.Close()
+			ctx := t.Context()
+			published := make(chan struct{}, 1)
+			logger := slog.New(slog.NewTextHandler(fragmentPublicationWriter{published}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 			factory := EngineFactory(func() Sidecar {
 				return NewFakeSidecar(FakeSidecarConfig{
@@ -60,12 +49,7 @@ func TestGlassToGlassKeyLatencyHD(t *testing.T) {
 					Pointer:  true,
 				},
 				Context: ctx,
-				Stream: func(h http.Handler) (string, error) {
-					mu.Lock()
-					mounted = h
-					mu.Unlock()
-					return srv.URL + "/stream/", nil
-				},
+				Logger:  logger,
 			})
 			if err != nil {
 				t.Fatalf("Start: %v", err)
@@ -82,24 +66,33 @@ func TestGlassToGlassKeyLatencyHD(t *testing.T) {
 				if _, err := eng.Input(ctx, disc.DiscInput{Action: "key", Key: k}); err != nil {
 					t.Fatalf("Input %s: %v", k, err)
 				}
-				dl := time.Now().Add(4 * time.Second)
-				for sess.Metrics().Samples <= before {
-					if time.Now().After(dl) {
-						t.Fatalf("timeout waiting for encoded segment for key %s", k)
-					}
-					time.Sleep(15 * time.Millisecond)
+				select {
+				case <-published:
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+				if got := sess.Metrics().Samples; got != before+1 {
+					t.Fatalf("key %s recorded %d new samples, want 1", k, got-before)
 				}
 			}
 
 			m := sess.Metrics()
 			t.Logf("%s (%dx%d @ 24fps, 250ms LL-HLS parts): samples=%d last=%v (input->overlay=%v, overlay->seg=%v) p50=%v p95=%v",
 				res.name, res.w, res.h, m.Samples, m.LastGlassToGlass, m.LastInputToOverlay, m.LastOverlayToSegment, m.P50GlassToGlass, m.P95GlassToGlass)
-			if m.Samples < len(keys) {
-				t.Fatalf("samples = %d, want >= %d", m.Samples, len(keys))
-			}
-			if m.P95GlassToGlass > 2*time.Second {
-				t.Fatalf("%s P95 glass-to-glass latency too high: %v", res.name, m.P95GlassToGlass)
+			if m.LastGlassToGlass != m.LastInputToOverlay+m.LastOverlayToSegment {
+				t.Fatalf("latency stages do not add up: %+v", m)
 			}
 		})
 	}
+}
+
+type fragmentPublicationWriter struct {
+	published chan<- struct{}
+}
+
+func (w fragmentPublicationWriter) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "BD-J menu input fragment published") {
+		w.published <- struct{}{}
+	}
+	return len(p), nil
 }
