@@ -85,7 +85,7 @@ func (s *Service) serveOwnedDASH(w http.ResponseWriter, r *http.Request, ss *ses
 	defer cancel()
 	var err error
 	if lease.relay != nil {
-		err = waitOwnedRelayStart(r.Context(), ctx, lease)
+		err = waitOwnedRelayStart(r.Context(), ctx, lease, 1)
 	} else {
 		err = lease.tl.waitStarted(ctx)
 	}
