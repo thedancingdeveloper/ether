@@ -58,7 +58,7 @@ func (a *App) frontendClientLaunch(protocol frontend.Protocol, exp frontend.Expe
 				if err != nil {
 					return clientlaunch.Access{}, err
 				}
-				return clientlaunch.Access{PluginID: ref.Plugin(), LibraryKey: lib.Key}, nil
+				return clientlaunch.Access{PluginID: ref.Plugin(), LibraryKey: lib.Key, Item: item}, nil
 			},
 			Open: a.openLaunchResource,
 		},
@@ -93,7 +93,7 @@ func (a *App) launchItem(ctx context.Context, viewer int64, itemRef string) (cor
 	return ref, item, lib, nil
 }
 
-func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewer, key frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, parent string) (json.RawMessage, int, string, string) {
+func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewer, key frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, parent string, intent frontend.ClientLaunchIntent) (json.RawMessage, int, string, string) {
 	if !key.IsPluginKey() || s.app.pluginsRT == nil {
 		return nil, 409, "not_launchable", ""
 	}
@@ -101,11 +101,14 @@ func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewe
 	if err != nil {
 		return nil, 404, "not_found", ""
 	}
-	ref, item, _, err := s.app.launchItem(ctx, viewer.ID, item.Ref.String())
+	ref, item, libID, err := s.app.launchItem(ctx, viewer.ID, item.Ref.String())
 	if err != nil {
 		return nil, 409, "not_launchable", ""
 	}
-	body, _ := json.Marshal(map[string]any{"item": item, "clientLaunch": true, "titleId": titleID})
+	if intent == frontend.LaunchPrefetch {
+		ctx = plugins.WithLocalLaunchPrefetch(ctx)
+	}
+	body, _ := json.Marshal(map[string]any{"item": item, "clientLaunch": true, "titleId": titleID, "intent": intent})
 	// Reuse the resolver preparation lane for a first-use runtime download.
 	route := "/ether/v1/kinds/" + ref.Kind() + "/resolve"
 	resp, err := s.app.pluginsRT.mgr.Call(ctx, ref.Plugin(), plugins.Request{Method: http.MethodPost, Path: route, Body: body})
@@ -123,6 +126,12 @@ func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewe
 	}
 	if json.Unmarshal(resp.Body, &reply) != nil {
 		return nil, 409, "runtime_unavailable", ""
+	}
+	if intent == frontend.LaunchPrefetch {
+		s.app.warmLaunchPlan(ctx, libID, item, &reply.Launch)
+	} else {
+		reply.Launch.PrefetchOnly = false
+		reply.Launch.CacheOnly = false
 	}
 	desc, err := s.Issue(viewer.ID, ref.String(), titleID, reply.Launch, origin.BaseURL(""), origin.Scheme+"://"+origin.Host, parent)
 	if err != nil {
@@ -211,6 +220,12 @@ func (a *App) openLaunchResource(ctx context.Context, access clientlaunch.Access
 	var digest string
 	var err error
 	switch {
+	case spec.Release != nil:
+		blob, openErr := a.openMaterializedLaunchRelease(ctx, access, *spec.Release, plan.CacheOnly)
+		if openErr != nil {
+			return clientlaunch.Resource{}, openErr
+		}
+		file = blob
 	case spec.Ref != "" && spec.Path == "":
 		if a.pluginsRT.blobcache == nil {
 			return clientlaunch.Resource{}, core.ErrNotFound

@@ -37,14 +37,16 @@ type Resource struct {
 }
 
 type BlobSpec struct {
-	Size  int64  `json:"size"`
-	Mtime int64  `json:"mtime"`
-	Text  string `json:"text"`
-	Unzip bool   `json:"unzip"`
-	Path  string `json:"path"`
-	Ref   string `json:"ref"`
-	MIME  string `json:"mime"`
-	Name  string `json:"name"`
+	Size         int64        `json:"size"`
+	Mtime        int64        `json:"mtime"`
+	Text         string       `json:"text"`
+	Unzip        bool         `json:"unzip"`
+	Path         string       `json:"path"`
+	Ref          string       `json:"ref"`
+	MIME         string       `json:"mime"`
+	Name         string       `json:"name"`
+	Release      *ReleaseSpec `json:"release,omitempty"`
+	PlayRequired bool         `json:"playRequired,omitempty"`
 }
 
 type StorageSpec struct {
@@ -55,16 +57,18 @@ type StorageSpec struct {
 }
 
 type Plan struct {
-	Companion   *CompanionSpec      `json:"companion"`
-	MenuActions []MenuAction        `json:"menuActions"`
-	Modules     map[string]string   `json:"modules"`
-	Controller  *Controller         `json:"controller"`
-	PadDir      string              `json:"padDir"`
-	Descriptor  json.RawMessage     `json:"descriptor"`
-	Script      string              `json:"script"`
-	Resources   map[string]BlobSpec `json:"resources"`
-	Storage     []StorageSpec       `json:"storage"`
-	Resume      *ResumeSpec         `json:"resume,omitempty"`
+	Companion    *CompanionSpec      `json:"companion"`
+	MenuActions  []MenuAction        `json:"menuActions"`
+	Modules      map[string]string   `json:"modules"`
+	Controller   *Controller         `json:"controller"`
+	PadDir       string              `json:"padDir"`
+	Descriptor   json.RawMessage     `json:"descriptor"`
+	Script       string              `json:"script"`
+	Resources    map[string]BlobSpec `json:"resources"`
+	Storage      []StorageSpec       `json:"storage"`
+	PrefetchOnly bool                `json:"prefetchOnly,omitempty"`
+	CacheOnly    bool                `json:"cacheOnly,omitempty"`
+	Resume       *ResumeSpec         `json:"resume,omitempty"`
 }
 
 type launchResponse struct {
@@ -75,6 +79,7 @@ type launchResponse struct {
 	Companion       *companionDescriptor `json:"companion,omitempty"`
 	MenuActions     []MenuAction         `json:"menuActions,omitempty"`
 	Payload         json.RawMessage      `json:"payload"`
+	PrefetchOnly    bool                 `json:"prefetchOnly,omitempty"`
 	SupportsSuspend bool                 `json:"supportsSuspend,omitempty"`
 }
 
@@ -82,6 +87,7 @@ type launchResponse struct {
 type Access struct {
 	PluginID   string
 	LibraryKey string
+	Item       string
 }
 
 type Service struct {
@@ -186,6 +192,13 @@ func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, ori
 		}
 		names[spec.Path] = true
 	}
+	for name, resource := range plan.Resources {
+		if (resource.Release != nil || resource.PlayRequired) &&
+			(!validName(name) || resource.Path != "" || resource.Ref != "" || resource.Text != "" || resource.Unzip ||
+				resource.Release != nil && (resource.PlayRequired || !resource.Release.Valid())) {
+			return nil, errors.New("invalid materialized launch resource")
+		}
+	}
 	var descriptor map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(plan.Descriptor))
 	decoder.UseNumber()
@@ -242,7 +255,7 @@ func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, ori
 	}
 	reply := launchResponse{
 		Version: 1, TitleID: titleID, ExpiresAt: expires, PlayerURL: ticketURL + "player/",
-		Payload: resolved, MenuActions: plan.MenuActions, SupportsSuspend: plan.Resume != nil && s.Resume != nil,
+		Payload: resolved, MenuActions: plan.MenuActions, PrefetchOnly: plan.PrefetchOnly, SupportsSuspend: plan.Resume != nil && s.Resume != nil,
 	}
 	if plan.Companion != nil {
 		reply.Companion = plan.Companion.descriptor(ticketURL)
@@ -375,9 +388,20 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	spec := grant.plan.Resources[resource]
+	if spec.PlayRequired {
+		writeResourceProblem(w, r, &ResourceProblem{
+			Status: http.StatusConflict, Code: "play_required", Message: "Start playback to load this content.",
+		})
+		return
+	}
+	if spec.Release != nil && r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	file, err := s.Open(r.Context(), access, grant.plan, resource)
 	if err != nil {
-		http.NotFound(w, r)
+		writeResourceProblem(w, r, err)
 		return
 	}
 	defer file.Reader.Close()

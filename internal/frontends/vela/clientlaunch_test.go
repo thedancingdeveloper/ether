@@ -19,6 +19,7 @@ type launchTestHost struct {
 	calls   int
 	origin  clientnet.RequestOrigin
 	parent  string
+	intent  frontend.ClientLaunchIntent
 	problem bool
 }
 
@@ -26,10 +27,11 @@ func (s *launchTestHost) Scoped(path string) bool { return strings.HasPrefix(pat
 func (s *launchTestHost) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
-func (s *launchTestHost) Launch(_ context.Context, _ *frontend.Viewer, _ frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, parent string) (json.RawMessage, int, string, string) {
+func (s *launchTestHost) Launch(_ context.Context, _ *frontend.Viewer, _ frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, parent string, intent frontend.ClientLaunchIntent) (json.RawMessage, int, string, string) {
 	s.calls++
 	s.origin = origin
 	s.parent = parent
+	s.intent = intent
 	if s.problem {
 		return nil, 409, "setup_required", "Add the required file."
 	}
@@ -75,7 +77,7 @@ func TestClientLaunchUsesTitleAuthAndPreservesProxyPrefix(t *testing.T) {
 		t.Fatalf("invalid parent: %d", w.Code)
 	}
 	w := request("Bearer tok", "https://vela.example", `{"parentOrigin":"https://vela.example"}`)
-	if w.Code != 200 || backend.calls != 1 || backend.parent != "https://vela.example" || backend.origin.BaseURL("") != "https://ether.example/prefix" || w.Header().Get("Cache-Control") != "no-store" {
+	if w.Code != 200 || backend.calls != 1 || backend.intent != frontend.LaunchPlay || backend.parent != "https://vela.example" || backend.origin.BaseURL("") != "https://ether.example/prefix" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("launch response: HTTP %d, origin %+v, parent %s", w.Code, backend.origin, backend.parent)
 	}
 	if w := request("Bearer tok", "vela-app://app", `{"parentOrigin":"vela-app://app"}`); w.Code != http.StatusOK || backend.parent != "vela-app://app" {
@@ -83,6 +85,13 @@ func TestClientLaunchUsesTitleAuthAndPreservesProxyPrefix(t *testing.T) {
 	}
 	if w := request("Bearer tok", "vela-app://elsewhere", `{"parentOrigin":"vela-app://elsewhere"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("unexpected custom frame parent accepted: HTTP %d", w.Code)
+	}
+	if w := request("Bearer tok", "https://vela.example", `{"intent":"prefetch"}`); w.Code != http.StatusOK || backend.intent != frontend.LaunchPrefetch {
+		t.Fatalf("prefetch intent: HTTP %d, %q", w.Code, backend.intent)
+	}
+	calls := backend.calls
+	if w := request("Bearer tok", "https://vela.example", `{"intent":"unknown"}`); w.Code != http.StatusBadRequest || backend.calls != calls {
+		t.Fatalf("unknown intent: HTTP %d", w.Code)
 	}
 	backend.problem = true
 	w = request("Bearer tok", "https://vela.example", `{"parentOrigin":"https://vela.example"}`)

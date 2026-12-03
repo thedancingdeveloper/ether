@@ -28,7 +28,8 @@ func (i *instance) launchClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ParentOrigin string `json:"parentOrigin"`
+		ParentOrigin string                      `json:"parentOrigin"`
+		Intent       frontend.ClientLaunchIntent `json:"intent"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	err = decoder.Decode(&body)
@@ -42,6 +43,13 @@ func (i *instance) launchClient(w http.ResponseWriter, r *http.Request) {
 		!clientnet.ValidClientLaunchParent(body.ParentOrigin) ||
 		(body.ParentOrigin != "" && r.Header.Get("Origin") != body.ParentOrigin) {
 		problem(w, 400, "request", "invalid_parent_origin")
+		return
+	}
+	if body.Intent == "" {
+		body.Intent = frontend.LaunchPlay
+	}
+	if body.Intent != frontend.LaunchPlay && body.Intent != frontend.LaunchPrefetch {
+		problem(w, 400, "request", "invalid_launch_intent")
 		return
 	}
 	origin, ok := i.host.Origin(r)
@@ -58,7 +66,7 @@ func (i *instance) launchClient(w http.ResponseWriter, r *http.Request) {
 		problem(w, 409, "conflict", "not_launchable")
 		return
 	}
-	desc, status, code, message := i.host.ClientLaunch.Launch(r.Context(), viewer, k, ids.RatingKeyGUID(k), origin, body.ParentOrigin)
+	desc, status, code, message := i.host.ClientLaunch.Launch(r.Context(), viewer, k, ids.RatingKeyGUID(k), origin, body.ParentOrigin, body.Intent)
 	if status != 200 {
 		if status == http.StatusServiceUnavailable {
 			w.Header().Set("Retry-After", "3")

@@ -2032,3 +2032,35 @@ generation usable. The player may emit `notice` with
 `{code: "resume_incompatible" | "checkpoint_failed", message}` for a quiet
 plain-text status message. The host uses the title's resume mode to show
 resuming progress while the player initializes.
+
+#### Launch intent and selected releases
+
+The launch POST accepts optional `intent: "play" | "prefetch"` and passes it to
+the resolver. The default is `play`. A prefetch can prepare a ticket for
+existing local bytes only. Its resolve cannot use network or indexed source
+services. It can return a successful normal ticket and set `prefetchOnly: true`
+when essential content is missing. A resource with `playRequired: true` answers
+409 with `{"error":{"code":"play_required","message":"…"}}`. The embedder makes
+a fresh Play-intent request for a prefetch-only response. A complete prefetch
+ticket can be used for Play. Renew by passing the same intent.
+
+With the `kind_resolver` capability and source acquisition permission, a
+plugin can declare a resource with a single `release` source. Use
+`{nzbRef?, torrentRef?, infoHash?, file, member?, fileCount?, maxBytes}`.
+Pass the vault reference returned by `nzb_request` or the torrent reference
+or info hash from the host source resolver. `file` is the exact selected
+payload file listed by `release_files`. For an archived payload, pass the
+exact `member` too. Set a positive `maxBytes` within the plugin's download
+and member limits. Ether uses its ordinary owner-configured release opener
+and archive readers. Provider URLs and credentials remain on the server.
+
+On the first byte GET under a Play ticket, Ether materializes the selected
+payload into a quota-bound blob in the item's library, reusing existing
+cached bytes when available. Cancelling the request cancels the open or copy.
+The player can emit `startupProgress` with phase `loading` while it waits for
+these bytes. A HEAD probe does not start materialization. Prefetch tickets
+can use only already cached materializations and return 409
+`play_required` if they are missing or have since been evicted. The player
+replies to `init` with an error code `play_required` in that case so the
+embedder can retry once under a new Play ticket. A payload that cannot fit
+in the media cache returns `source_too_large`.

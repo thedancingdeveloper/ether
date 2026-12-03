@@ -78,7 +78,7 @@ func isPendingResolverRoute(path string) bool {
 
 // Call applies the total pending budget to kind resolvers and matchers.
 func (m *Manager) Call(ctx context.Context, pluginID string, req Request) (Response, error) {
-	if !isPendingResolverRoute(req.Path) {
+	if localLaunchPrefetch(ctx) || !isPendingResolverRoute(req.Path) {
 		return m.callOnce(ctx, pluginID, req)
 	}
 	parent := ctx

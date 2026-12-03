@@ -13,7 +13,7 @@ import (
 type ClientLaunch interface {
 	http.Handler
 	Scoped(path string) bool
-	Launch(ctx context.Context, viewer *Viewer, key RatingKey, titleID string, origin clientnet.RequestOrigin, parent string) (descriptor json.RawMessage, status int, code, message string)
+	Launch(ctx context.Context, viewer *Viewer, key RatingKey, titleID string, origin clientnet.RequestOrigin, parent string, intent ClientLaunchIntent) (descriptor json.RawMessage, status int, code, message string)
 }
 
 const ImageResume = "resume"
@@ -36,3 +36,10 @@ type ClientResumeArtwork interface {
 	AuthorizeResumeArtwork(ctx context.Context, viewer *Viewer, item RatingKey, image Image) error
 	ReadResumeArtwork(ctx context.Context, viewer *Viewer, item RatingKey, image Image) ([]byte, error)
 }
+
+type ClientLaunchIntent string
+
+const (
+	LaunchPlay     ClientLaunchIntent = "play"
+	LaunchPrefetch ClientLaunchIntent = "prefetch"
+)
