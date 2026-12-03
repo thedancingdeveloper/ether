@@ -2,7 +2,6 @@ package pluginitems
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -22,30 +21,62 @@ const skipPlanItems = 30_000
 func skipPlanFixture(t *testing.T) *Service {
 	t.Helper()
 	ctx := context.Background()
-	s, _ := openTestService(t, Options{})
-	if _, err := s.UpsertKind(ctx, "test.works", skipPlanLibrary, largeFacetTestDecl(), false); err != nil {
+	s, db := openTestService(t, Options{})
+	const pluginID, kindKey = "test.works", "works"
+	if _, err := s.UpsertKind(ctx, pluginID, skipPlanLibrary, largeFacetTestDecl(), false); err != nil {
 		t.Fatal(err)
 	}
-	for start := 0; start < skipPlanItems; start += 5000 {
-		items := make([]core.KindItem, 0, 5000)
-		for g := start; g < start+5000; g++ {
-			var tags []string
-			if g%10 < 8 {
-				tags = append(tags, "dense")
-			}
-			if g%5 == 1 {
-				tags = append(tags, "mid")
-			}
-			if g%100 == 7 {
-				tags = append(tags, "sparse")
-			}
-			tags = append(tags, "all")
-			items = append(items, core.KindItem{
-				ID: fmt.Sprintf("w%06d", g), Level: "work", Title: fmt.Sprintf("Work %06d", g),
-				Fields: map[string]json.RawMessage{"tags": rawJSON(t, tags)},
-			})
-		}
-		if _, err := s.UpsertItems(ctx, "test.works", "works", items); err != nil {
+	// Seed the browse rows and tallies in bulk. This test exercises read
+	// plans, so adaptive write chunks and background maintenance during
+	// ingestion should not determine whether the fixture can be built.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+WITH RECURSIVE numbers(n) AS (
+	SELECT 0 UNION ALL SELECT n+1 FROM numbers WHERE n+1 < ?
+), names AS (
+	SELECT n, substr('000000' || CAST(n AS TEXT), length(CAST(n AS TEXT))+1) AS suffix FROM numbers
+)
+INSERT INTO plugin_items (item_ref, seq, plugin_id, kind_key, library_id, external_id,
+	level, title, sort_title, playable, added_at, updated_at, seen_at)
+SELECT ? || suffix, n+1, ?, ?, ?, 'w' || suffix, 'work',
+	'Work ' || suffix, 'work ' || suffix, 1, 0, 0, 0 FROM names`,
+		skipPlanItems, string(core.NewItemRef(pluginID, kindKey, "w")), pluginID, kindKey, int64(skipPlanLibrary)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO plugin_item_fields (item_ref, field, v_text, v_fold)
+SELECT item_ref, 'tags', tag, tag
+FROM plugin_items
+CROSS JOIN (SELECT 'all' AS tag UNION ALL SELECT 'dense' UNION ALL SELECT 'mid' UNION ALL SELECT 'sparse') tags
+WHERE tag = 'all' OR (tag = 'dense' AND (seq-1)%10 < 8)
+	OR (tag = 'mid' AND (seq-1)%5 = 1) OR (tag = 'sparse' AND (seq-1)%100 = 7)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO plugin_item_tally (library_id, level, n)
+SELECT library_id, level, COUNT(*) FROM plugin_items
+GROUP BY library_id, level`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `
+INSERT INTO plugin_item_field_tally (library_id, level, field, v_text, v_lower, v_fold, cnt, rep_ref)
+SELECT i.library_id, levels.level, f.field, f.v_text, f.v_text, f.v_fold, COUNT(*), MIN(f.item_ref)
+FROM plugin_item_fields f JOIN plugin_items i ON i.item_ref = f.item_ref
+CROSS JOIN (SELECT 'work' AS level UNION ALL SELECT '') levels
+GROUP BY i.library_id, levels.level, f.field, f.v_text, f.v_fold`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if store.DialectOf(db) == store.Postgres {
+		// Index-only costing depends on the visibility map. Model a
+		// maintained catalogue without racing autovacuum on fresh rows.
+		if _, err := db.ExecContext(ctx, "VACUUM ANALYZE plugin_items"); err != nil {
 			t.Fatal(err)
 		}
 	}
