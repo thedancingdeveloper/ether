@@ -38,8 +38,8 @@ func (pr *Request) ClientCapsWith(remoteMaxKbps int, overrides []frontend.Client
 		return frontend.ClientCaps{}
 	}
 	// Plex Web's browser split, desktop mpv clients, Plezy's platform split
-	// and the Fire TV 4K Max model patch all live in the registry. An owner
-	// override sits under the headers this request actually sent.
+	// and the Fire TV 4K Max model patch all live in the registry. Device
+	// edits are reapplied after the client profile is parsed.
 	b := playbackCaps(pr, overrides)
 	c := frontend.ClientCaps{
 		Protocol:                   "plex",

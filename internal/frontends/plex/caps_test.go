@@ -394,7 +394,7 @@ func TestRemote4KProfileClearsDefault8MbpsRemoteBitrateCap(t *testing.T) {
 	}
 }
 
-func TestCapabilityOverrideChangesRegistryAndYieldsToProfile(t *testing.T) {
+func TestCapabilityOverrideChangesRegistryAndDeviceEditsWin(t *testing.T) {
 	pr := &Request{Product: "Plex for Apple TV", Platform: "tvOS", Device: "Apple TV"}
 	base := pr.ClientCaps(0)
 	if !base.SupportsVideo("hevc") || !base.DolbyVision || base.MaxHeight != 2160 || len(base.DVProfiles) != 0 {
@@ -413,8 +413,8 @@ func TestCapabilityOverrideChangesRegistryAndYieldsToProfile(t *testing.T) {
 	}
 	pr.ProfileExtra = "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mpegts&videoCodec=hevc&audioCodec=aac)"
 	runtime := pr.ClientCapsWith(0, []core.ClientCapabilityOverride{{ID: "apple-tv", VideoCodecs: []string{"h264"}}})
-	if !runtime.SupportsVideo("h264") || !runtime.SupportsVideo("hevc") {
-		t.Fatalf("profile extra should add hevc on top of the override: %+v", runtime)
+	if !runtime.SupportsVideo("h264") || runtime.SupportsVideo("hevc") {
+		t.Fatalf("registry device edit should take precedence: %+v", runtime)
 	}
 	forced := pr.ClientCapsWith(0, []core.ClientCapabilityOverride{{ID: "apple-tv", Force: true, VideoCodecs: []string{"h264"}}})
 	if forced.SupportsVideo("hevc") || !forced.SupportsVideo("h264") || !forced.ForcedOverrideApplied {

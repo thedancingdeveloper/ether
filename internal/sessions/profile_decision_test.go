@@ -77,6 +77,40 @@ func TestClientProfilePairsAndDelivery(t *testing.T) {
 	}
 }
 
+func TestOwnerAudioOverrideAppliesToDirectProfileOnly(t *testing.T) {
+	info := core.MediaInfo{Container: "mkv", Streams: []core.StreamInfo{
+		{Index: 0, Type: "video", Codec: "hevc", Width: 1920, Height: 1080},
+		{Index: 1, Type: "audio", Codec: "truehd", Channels: 8},
+	}}
+	profile := &core.ClientCapabilityProfiles{
+		DirectPlay: []core.ClientDirectPlayProfile{{MediaType: "video", Containers: []string{"mkv"}, VideoCodecs: []string{"hevc"}, AudioCodecs: []string{"aac"}}},
+		Codecs: []core.ClientCodecProfile{{MediaType: "videoaudio", Codecs: []string{"truehd"}, Conditions: []core.ClientProfileCondition{
+			{Property: "AudioChannels", Operator: "LessThanEqual", Value: "6", Required: true},
+		}}},
+		Transcoding: []core.ClientTranscodeProfile{{MediaType: "video", Delivery: "hls", Containers: []string{"mp4"}, VideoCodecs: []string{"hevc"}, AudioCodecs: []string{"aac"}, MaxAudioChannels: "2"}},
+	}
+	b := &Broker{deps: BrokerDeps{SurfacePolicy: testSessionPolicy, Transcoder: profileTranscoder{}}}
+	for _, proto := range []core.Protocol{"jellyfin", "emby", "vela"} {
+		caps := transcode.ApplyForcedOverrides(core.ClientCaps{
+			Protocol: proto, DeviceName: "Soundbar TV", VideoCodecs: []string{"hevc"}, AudioCodecs: []string{"aac"},
+			Containers: []string{"mkv"}, Profiles: profile,
+		}, "", []core.ClientCapabilityOverride{{Device: "Soundbar TV", AudioCodecs: []string{"truehd"}}})
+		req := frontend.PlanRequest{Protocol: proto, Caps: caps, Intent: frontend.PlayIntent{Options: core.DecideOptions{
+			DirectPlay: true, DirectStream: true, Protocol: core.ProtocolHLS, AudioStream: 1, SubtitleStream: -1,
+		}}}
+		d, err := b.decideProfile(&core.PlaySession{Info: info}, req)
+		if err != nil || d.Kind != core.DecisionDirectPlay || d.AudioCodec != "truehd" {
+			t.Fatalf("%s: owner edit failed: %+v, %v", proto, d, err)
+		}
+		if profileDirectAllowed(profile, info, d) {
+			t.Fatalf("%s: the request profile was mutated", proto)
+		}
+		if profileDeliveryAllowed(profile, core.Decision{Container: "fmp4", VideoCodec: "hevc", AudioCodec: "truehd", AudioStream: 1, AudioCopy: true}, info, "hls") {
+			t.Fatalf("%s: the owner edit leaked into the output profile", proto)
+		}
+	}
+}
+
 func TestProfileDecisionChoosesDeclaredFallbackAndSubtitle(t *testing.T) {
 	info := core.MediaInfo{Container: "mp4", Streams: []core.StreamInfo{{Index: 0, Type: "video", Codec: "hevc", Width: 1920, Height: 1080}, {Index: 1, Type: "audio", Codec: "aac"}, {Index: 2, Type: "subtitle", Codec: "hdmv_pgs_subtitle"}}}
 	profiles := &core.ClientCapabilityProfiles{DirectPlay: []core.ClientDirectPlayProfile{{MediaType: "video", Containers: []string{"mkv"}, VideoCodecs: []string{"hevc"}, AudioCodecs: []string{"aac"}}}, Transcoding: []core.ClientTranscodeProfile{{MediaType: "video", Delivery: "hls", Containers: []string{"mpegts"}, VideoCodecs: []string{"h264"}, AudioCodecs: []string{"aac"}}}, Subtitles: []core.ClientSubtitleProfile{}}

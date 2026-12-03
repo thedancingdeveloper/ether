@@ -455,7 +455,7 @@ type issueContext struct {
 
 // collectIssues lists, in order, what blocks keeping the video, the audio
 // and the stream as they are.
-func collectIssues(info core.MediaInfo, v, a, sub *core.StreamInfo, ctx issueContext) (videoIssues, audioIssues, otherIssues []string) {
+func collectIssues(info core.MediaInfo, v, a, sub *core.StreamInfo, ctx issueContext, original bool) (videoIssues, audioIssues, otherIssues []string) {
 	caps := ctx.caps
 	if v != nil {
 		identity := strings.ToLower(caps.Platform + " " + caps.Product + " " + caps.Device)
@@ -498,7 +498,7 @@ func collectIssues(info core.MediaInfo, v, a, sub *core.StreamInfo, ctx issueCon
 			videoIssues = append(videoIssues, r)
 		}
 	}
-	audioIssues = audioDecodeIssues(a, caps)
+	audioIssues = audioDecodeIssues(a, caps, original)
 	if a != nil && len(ctx.audioFilters) > 0 {
 		audioIssues = append(audioIssues, "audio processing requested")
 	}
@@ -514,14 +514,14 @@ func collectIssues(info core.MediaInfo, v, a, sub *core.StreamInfo, ctx issueCon
 // AudioNeedsConversion checks decoder constraints when the delivery container
 // is unknown. Decide also checks the selected delivery's muxer and profile.
 func AudioNeedsConversion(a core.StreamInfo, caps core.ClientCaps) bool {
-	return len(audioDecodeIssues(&a, caps)) > 0
+	return len(audioDecodeIssues(&a, caps, true)) > 0
 }
 
-func audioDecodeIssues(a *core.StreamInfo, caps core.ClientCaps) (issues []string) {
+func audioDecodeIssues(a *core.StreamInfo, caps core.ClientCaps, original bool) (issues []string) {
 	if a != nil && ((len(caps.AudioCodecs) > 0 && !caps.SupportsAudio(a.Codec)) || (caps.ConvertSurroundAudio && core.IsSurroundAudioCodec(a.Codec))) {
 		issues = append(issues, fmt.Sprintf("audio codec %s not supported", a.Codec))
 	}
-	if a != nil {
+	if a != nil && !(original && caps.OwnerPlayback.SupportsAudio(a.Codec)) {
 		for _, limit := range caps.AudioLimits {
 			if limit.Codec != "" && limit.Codec != "*" && limit.Codec != a.Codec {
 				continue
@@ -811,7 +811,7 @@ func Decide(info core.MediaInfo, caps core.ClientCaps, opts core.DecideOptions, 
 	// What blocks keeping the video and audio as they are.
 	videoIssues, audioIssues, otherIssues := collectIssues(info, v, a, sub, issueContext{
 		caps: caps, heightCap: heightCap, bitrateCap: bitrateCap, burn: burn, audioFilters: d.AudioFilters,
-	})
+	}, opts.DirectPlay)
 	containerOK := len(caps.Containers) == 0 || caps.SupportsContainer(info.Container)
 	name := clientName(caps)
 
@@ -856,13 +856,15 @@ func Decide(info core.MediaInfo, caps core.ClientCaps, opts core.DecideOptions, 
 		caps.VideoCodecs = caps.TranscodeVideoCodecs
 		videoIssues, _, _ = collectIssues(info, v, a, sub, issueContext{
 			caps: caps, heightCap: heightCap, bitrateCap: bitrateCap, burn: burn, audioFilters: d.AudioFilters,
-		})
+		}, false)
 	}
 	if len(caps.TranscodeAudioCodecs) > 0 {
 		caps.AudioCodecs = caps.TranscodeAudioCodecs
+	}
+	if len(caps.TranscodeAudioCodecs) > 0 || (opts.DirectPlay && a != nil && caps.OwnerPlayback.SupportsAudio(a.Codec)) {
 		_, audioIssues, _ = collectIssues(info, v, a, sub, issueContext{
 			caps: caps, heightCap: heightCap, bitrateCap: bitrateCap, burn: burn, audioFilters: d.AudioFilters,
-		})
+		}, false)
 	}
 
 	// Audio-only items (music tracks, audiobooks, podcasts): never invent a
@@ -1229,6 +1231,10 @@ func hdr10BaseReason(v *core.StreamInfo, caps core.ClientCaps, opts core.DecideO
 	if !hasHDR10Base(v, caps) {
 		return ""
 	}
+	if opts.DirectPlay && caps.DolbyVision && !caps.DolbyVisionBaseOnly &&
+		(caps.OwnerPlayback.DV || caps.OwnerPlayback.DVProfiles) && supportsDVStream(caps, v) {
+		return ""
+	}
 	id := clientreg.Identity{Product: caps.Product, Platform: caps.Platform, Device: caps.Device, Version: caps.Version}
 	switch {
 	case !supportsDVStream(caps, v) && (androidClient(caps) || len(caps.DVProfileVariants) > 0):
@@ -1311,10 +1317,13 @@ func SegmentedAudioCopyOK(caps core.ClientCaps, codec string) bool {
 }
 
 func segmentedAudioRefused(caps core.ClientCaps, codec string) bool {
+	if codec == "truehd" || codec == "mlp" {
+		return true
+	}
 	if HLSContainer(caps, "", codec) == ContainerMatroska && !matroskaAudioOK(codec, true) {
 		return true
 	}
-	if caps.SegmentedSurroundOff && core.IsSurroundAudioCodec(codec) {
+	if caps.SegmentedSurroundOff && core.IsSurroundAudioCodec(codec) && !caps.OwnerPlayback.SupportsAudio(codec) {
 		return true
 	}
 	return clientreg.SegmentedAudioRefused(clientreg.Identity{Product: caps.Product, Platform: caps.Platform, Device: caps.Device, Version: caps.Version}, codec)

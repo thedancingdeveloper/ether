@@ -74,7 +74,7 @@ func (i *instance) clientCapabilities(r *http.Request, v *frontend.Viewer, c cli
 	// builder reads as "every range" and so turns HDR10 on for any HEVC client.
 	// Vela's hdr list is the display's declaration: without hdr10 or hlg the
 	// output is SDR (tone-mapped), as an empty list already disables DV.
-	result.Client.HDR10 = result.Client.HDR10 && hdr
+	result.Client.HDR10 = result.Client.HDR10 && (hdr || result.Client.OwnerPlayback.HDR)
 	velaDolbyVisionProfiles(&result.Client, c)
 	result.Quality.AllowDolbyVision = result.Quality.AllowDolbyVision && result.Client.DolbyVision
 	// Preserve exact declarations, after owner rules have denied any ranges.
@@ -92,7 +92,7 @@ func (i *instance) clientCapabilities(r *http.Request, v *frontend.Viewer, c cli
 // velaDolbyVisionProfiles fills a missing profile policy with the client's
 // declared variants. An empty declaration disables DV even on a known device.
 func velaDolbyVisionProfiles(cc *frontend.ClientCaps, c client) {
-	if !slices.Contains(c.HDR, "dv") {
+	if !slices.Contains(c.HDR, "dv") && !cc.OwnerPlayback.DV && !cc.OwnerPlayback.DVProfiles {
 		cc.DolbyVision = false
 		cc.DolbyVisionBaseOnly = true
 		return
@@ -101,10 +101,13 @@ func velaDolbyVisionProfiles(cc *frontend.ClientCaps, c client) {
 		cc.DolbyVision = false
 		return
 	}
-	if !cc.DolbyVision || cc.DolbyVisionBaseOnly || c.DolbyVisionProfiles == nil {
+	if !cc.DolbyVision || cc.DolbyVisionBaseOnly || cc.OwnerPlayback.DVProfiles || c.DolbyVisionProfiles == nil {
 		return
 	}
 	if len(*c.DolbyVisionProfiles) == 0 {
+		if cc.OwnerPlayback.DV {
+			return
+		}
 		cc.DVProfiles = nil
 		cc.DVProfilesExplicit = true
 		cc.DVProfilesForced = false

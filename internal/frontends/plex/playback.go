@@ -471,6 +471,12 @@ func (p playRequest) normalizedSettings() playRequest {
 // subsequent starts). Quality limits from the query are also in opts. Keep the
 // original options since prepare adds owner limits and track preferences.
 func (p playRequest) sameSettings(other playRequest) bool {
+	// A saved decision cannot outlive a device edit or a changed declaration
+	// for an edited device. Omitted loader fields are inherited before this check.
+	if (p.caps.OwnerPlayback.Active() || other.caps.OwnerPlayback.Active()) &&
+		(!reflect.DeepEqual(p.caps, other.caps) || p.client != other.client) {
+		return false
+	}
 	p, other = p.normalizedSettings(), other.normalizedSettings()
 	// The burn option is compared in opts. Of the remaining modes, only
 	// none changes what the encoder delivers.
@@ -592,7 +598,8 @@ func mergeSessionProfile(pr *Request, entry *transcodeEntry) *Request {
 	cp.Platform = cmp.Or(cp.Platform, rc.platform, entry.caps.Platform)
 	cp.PlatformVersion = cmp.Or(cp.PlatformVersion, rc.platformVersion)
 	cp.Device = cmp.Or(cp.Device, rc.device, entry.caps.Device)
-	cp.Model = cmp.Or(cp.Model, rc.model)
+	cp.DeviceName = cmp.Or(cp.DeviceName, entry.caps.DeviceName)
+	cp.Model = cmp.Or(cp.Model, rc.model, entry.caps.Model)
 	cp.ProfileName = cmp.Or(cp.ProfileName, rc.profileName)
 	cp.ProfileExtra = cmp.Or(cp.ProfileExtra, rc.profileExtra)
 	cp.ClientCapabilities = cmp.Or(cp.ClientCapabilities, rc.clientCapabilities)
@@ -698,7 +705,7 @@ func (s *Server) parsePlayRequest(r *http.Request) (playRequest, error) {
 		}
 	}
 	caps := s.clientCapsForKey(capsPR, key)
-	if s.dvBaseOnly(capsPR, key) {
+	if !(caps.DolbyVision && (caps.OwnerPlayback.DV || caps.OwnerPlayback.DVProfiles)) && s.dvBaseOnly(capsPR, key) {
 		caps.DolbyVisionBaseOnly = true // this start stalled in Dolby Vision
 	}
 	if s.segmentedSurroundOff(capsPR) {

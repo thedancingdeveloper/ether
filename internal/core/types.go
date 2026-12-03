@@ -562,7 +562,8 @@ type ClientCaps struct {
 	// DVProfilesForced records an owner-forced non-empty Dolby Vision profile list.
 	DVProfilesForced bool `json:"-"`
 	// ForcedOverrideApplied records a runtime declaration replaced by an owner edit.
-	ForcedOverrideApplied bool `json:"-"`
+	ForcedOverrideApplied bool              `json:"-"`
+	OwnerPlayback         OwnerPlaybackCaps `json:"-"`
 	// Broadcast inputs are selected for the channel rendition, independently
 	// of viewer quality preferences. Exclusions last only for this airing.
 	BroadcastBitrateKbps  int      `json:"-"`

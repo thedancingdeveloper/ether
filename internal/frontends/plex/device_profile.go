@@ -37,7 +37,7 @@ func profileContains(list, value string) bool {
 	return false
 }
 
-func (rule devicePlaybackRule) directReason(media model.Media, audio, subtitle int, explicitAudio bool) string {
+func (rule devicePlaybackRule) directReason(media model.Media, audio, subtitle int, explicitAudio bool, caps frontend.ClientCaps) string {
 	if len(media.Part) == 0 {
 		return "App cannot direct play this item."
 	}
@@ -110,9 +110,18 @@ func (rule devicePlaybackRule) directReason(media model.Media, audio, subtitle i
 			return "App cannot direct play this item. Selected audio stream is not the first audio stream and app cannot select audio streams in direct play."
 		}
 	}
+	owner := caps.OwnerPlayback
 	var matches []deviceMediaRule
 	for _, r := range rule.direct {
-		if (r.protocol == "" || r.protocol == "http") && profileContains(r.container, media.Container) && profileContains(r.video, video.Codec) {
+		containerOK := profileContains(r.container, media.Container)
+		if owner.Containers {
+			containerOK = caps.SupportsContainer(media.Container)
+		}
+		videoOK := profileContains(r.video, video.Codec)
+		if owner.Video {
+			videoOK = caps.SupportsVideo(normalizeCodec(video.Codec))
+		}
+		if (r.protocol == "" || r.protocol == "http") && containerOK && videoOK {
 			matches = append(matches, r)
 		}
 	}
@@ -125,7 +134,7 @@ func (rule devicePlaybackRule) directReason(media model.Media, audio, subtitle i
 			hasSubtitleRenderer = true
 		}
 	}
-	if si >= 0 && subs[si].Index == nil && !hasSubtitleRenderer {
+	if si >= 0 && subs[si].Index == nil && !hasSubtitleRenderer && !owner.Subtitles {
 		selectedCompatible := rule.selectedAudioOnly
 		if selectedAudio != nil {
 			for _, r := range matches {
@@ -143,7 +152,7 @@ func (rule devicePlaybackRule) directReason(media model.Media, audio, subtitle i
 			if rule.selectedAudioOnly && selectedAudio != nil && a.ID != selectedAudio.ID {
 				continue
 			}
-			if !profileContains(r.audio, a.Codec) {
+			if !profileContains(r.audio, a.Codec) && !owner.SupportsAudio(a.Codec) {
 				compatible = false
 				break
 			}
@@ -158,7 +167,7 @@ func (rule devicePlaybackRule) directReason(media model.Media, audio, subtitle i
 			if rule.selectedAudioOnly && selectedAudio != nil && a.ID != selectedAudio.ID {
 				continue
 			}
-			found := false
+			found := owner.SupportsAudio(a.Codec)
 			for _, r := range matches {
 				found = found || profileContains(r.audio, a.Codec)
 			}
@@ -189,6 +198,10 @@ func (rule devicePlaybackRule) directReason(media model.Media, audio, subtitle i
 			subtitleAllowed = true
 			break
 		}
+	}
+	if si >= 0 && owner.Subtitles {
+		subtitleAllowed = slices.Contains(caps.SubtitleCodecs, normalizeCodec(subtitleCodec)) ||
+			slices.ContainsFunc(caps.SubtitleCodecs, func(codec string) bool { return plexCodec(codec) == subtitleCodec })
 	}
 	if !subtitleAllowed {
 		audioCodec := "none"
@@ -222,7 +235,7 @@ func (rule devicePlaybackRule) directReason(media model.Media, audio, subtitle i
 					}
 					codec = selectedAudio.Codec
 				}
-				if !profileContains(l.codec, codec) {
+				if !profileContains(l.codec, codec) || ownerOverridesDeviceLimit(caps, l, selectedAudio) {
 					continue
 				}
 				if !wildcard {
@@ -263,6 +276,24 @@ func (rule devicePlaybackRule) directReason(media model.Media, audio, subtitle i
 		}
 	}
 	return ""
+}
+
+func ownerOverridesDeviceLimit(caps frontend.ClientCaps, limit deviceLimit, audio *model.Stream) bool {
+	owner := caps.OwnerPlayback
+	if strings.HasPrefix(limit.field, "audio.") {
+		return audio != nil && owner.SupportsAudio(audio.Codec)
+	}
+	switch strings.ToLower(limit.field) {
+	case "video.width", "video.height":
+		return owner.Height
+	case "video.bitrate":
+		return owner.Bitrate
+	case "video.bitdepth", "video.colortrc":
+		return (owner.HDR && caps.HDR10) || (owner.DV && caps.DolbyVision)
+	case "video.doviprofile":
+		return (owner.DV || owner.DVProfiles) && caps.DolbyVision
+	}
+	return false
 }
 
 func deviceLimitValue(field string, p model.Part, v model.Stream, a *model.Stream) string {
@@ -512,7 +543,7 @@ func (s *Server) applyDeviceProfile(pr *Request, t *frontend.Title, ps *frontend
 	if pr.User != nil {
 		explicit = s.selections.get(pr.User.ID, int64(p.key)).audioSet
 	}
-	reason := rule.directReason(source, p.opts.AudioStream, p.opts.SubtitleStream, explicit)
+	reason := rule.directReason(source, p.opts.AudioStream, p.opts.SubtitleStream, explicit, p.caps)
 	if !p.opts.DirectPlay {
 		reason = textDirectPlayDisable
 	}
@@ -521,9 +552,11 @@ func (s *Server) applyDeviceProfile(pr *Request, t *frontend.Title, ps *frontend
 	if reason == "" {
 		// A file accepted by this concrete profile is not constrained by the
 		// fallback registry for requests that did not carry a profile.
-		p.caps.Containers = addUnique(p.caps.Containers, ps.Info.Container)
+		if !p.caps.OwnerPlayback.Containers {
+			p.caps.Containers = addUnique(p.caps.Containers, ps.Info.Container)
+		}
 		for _, st := range ps.Info.Streams {
-			if st.Type == "video" {
+			if st.Type == "video" && !p.caps.OwnerPlayback.Video {
 				p.caps.VideoCodecs = addUnique(p.caps.VideoCodecs, st.Codec)
 			}
 			if st.Type == "audio" {
@@ -601,7 +634,7 @@ func (s *Server) selectLegacyDecoderAudio(pr *Request, p *playRequest, info fron
 		return
 	}
 	for _, st := range info.Streams {
-		if st.Type == "audio" && st.Index == p.opts.AudioStream && slices.Contains(decoders, normalizeCodec(st.Codec)) {
+		if st.Type == "audio" && st.Index == p.opts.AudioStream && (slices.Contains(decoders, normalizeCodec(st.Codec)) || p.caps.OwnerPlayback.SupportsAudio(st.Codec)) {
 			return
 		}
 	}
