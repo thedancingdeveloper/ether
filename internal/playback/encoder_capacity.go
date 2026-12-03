@@ -55,9 +55,10 @@ func (m *Manager) preferVideoCopy(ctx context.Context, s *session, profile core.
 	if d.Kind == "" || d.Kind == core.DecisionDirectPlay || d.BurnSubtitles || !d.EncodesVideo(info) || m.ownerChoiceCovers(s, primary.releaseID()) {
 		return nil
 	}
+	slot, _ := m.deps.Transcoder.(interface{ VideoEncoderBusy(string) bool })
+	encoderBusy := slot != nil && slot.VideoEncoderBusy(s.caps.MultiviewGroup)
 	if !videoOff {
-		budget, _ := m.deps.Transcoder.(interface{ VideoEncoderBusy(string) bool })
-		if budget == nil || !budget.VideoEncoderBusy(s.caps.MultiviewGroup) {
+		if !encoderBusy {
 			releaseID := primary.releaseID()
 			if reader, ok := m.deps.Resolver.(viewerChoiceReader); ok && releaseID != "" &&
 				reader.ActiveViewerChoiceRelease(core.ResolveRequest{Title: s.title, Client: s.caps, User: &s.user, Prefer: s.prefer}) == releaseID {
@@ -86,7 +87,14 @@ func (m *Manager) preferVideoCopy(ctx context.Context, s *session, profile core.
 			(opts.DirectStream && d.Kind != "" && d.Kind != core.DecisionDirectPlay && d.VideoCopy)
 	}
 
-	ctx, cancel := context.WithTimeout(withDeferredGenerationFills(ctx), 3*time.Second)
+	// When the primary can play, avoid spending most of the startup budget
+	// proving that a different source saves an encode. Preserve the longer
+	// search when a video encode is forbidden or cannot be admitted.
+	budget := 1750 * time.Millisecond
+	if videoOff || encoderBusy {
+		budget = 3 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(withDeferredGenerationFills(ctx), budget)
 	defer cancel()
 	ctx = core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback)
 	estimator, _ := m.deps.Resolver.(interface {
