@@ -40557,6 +40557,12 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.contributes.mediaKinds[].levels[].members` | `boolean` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].parent` | `string` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].playable` | `boolean` | false | {} |
+| `ether.contributes.mediaKinds[].levels[].presentation` | `object` | false | {} |
+| `ether.contributes.mediaKinds[].levels[].presentation.cardShape` | `string` | false | {} |
+| `ether.contributes.mediaKinds[].levels[].presentation.detailFacts` | `array` | false | {} |
+| `ether.contributes.mediaKinds[].levels[].presentation.detailFacts[].field` | `string` | false | {} |
+| `ether.contributes.mediaKinds[].levels[].presentation.detailFacts[].label` | `string` | false | {} |
+| `ether.contributes.mediaKinds[].levels[].presentation.viewerActions` | `array` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].role` | `string` | false | {} |
 | `ether.contributes.mediaKinds[].library` | `object` | false | {} |
 | `ether.contributes.mediaKinds[].library.card` | `any` | false | {"enum":["poster","landscape","square"]} |
@@ -41576,6 +41582,9 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                         "label": {
                           "type": "string"
                         },
+                        "launchable": {
+                          "type": "boolean"
+                        },
                         "media": {
                           "enum": [
                             "video",
@@ -41592,9 +41601,36 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                         "parent": {
                           "type": "string"
                         },
-                        "launchable": { "type": "boolean" },
                         "playable": {
                           "type": "boolean"
+                        },
+                        "presentation": {
+                          "properties": {
+                            "cardShape": {
+                              "type": "string"
+                            },
+                            "detailFacts": {
+                              "items": {
+                                "properties": {
+                                  "field": {
+                                    "type": "string"
+                                  },
+                                  "label": {
+                                    "type": "string"
+                                  }
+                                },
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "viewerActions": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
                         },
                         "role": {
                           "type": "string"
@@ -42749,8 +42785,8 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                   ]
                 },
                 "fileCoverage": {
-                  "type": "boolean",
-                  "description": "Opt a hosted stream_source with folders read permission in to POST /ether/source/file-coverage. Ether sends {root, paths} with up to 32 slash-relative paths, including directories. Return {covered} with the exact requested paths already matched by the plugin. Ether keeps entries visible if the callback fails."
+                  "description": "Opt a hosted stream_source with folders read permission in to POST /ether/source/file-coverage. Ether sends {root, paths} with up to 32 slash-relative paths, including directories. Return {covered} with the exact requested paths already matched by the plugin. Ether keeps entries visible if the callback fails.",
+                  "type": "boolean"
                 },
                 "limits": true,
                 "search": {
@@ -42785,8 +42821,8 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                   "type": "object"
                 },
                 "season": {
-                  "type": "boolean",
-                  "description": "Set when the plugin can answer a whole season in one lookup: asked for the stream route of a season's first episode with the season hint and no episode hint, it returns every release of that season, single episodes and packs. The console's Pin a release for every episode then asks it once per season and fills every episode row from that answer instead of asking per episode. Play still asks per episode. Leave it unset when a season lookup returns only packs."
+                  "description": "Set when the plugin can answer a whole season in one lookup: asked for the stream route of a season's first episode with the season hint and no episode hint, it returns every release of that season, single episodes and packs. The console's Pin a release for every episode then asks it once per season and fills every episode row from that answer instead of asking per episode. Play still asks per episode. Leave it unset when a season lookup returns only packs.",
+                  "type": "boolean"
                 }
               },
               "required": [
