@@ -68,11 +68,12 @@ type DiscoveryLLM interface {
 // DiscoveryFeatures exposes optional discovery capabilities to frontends and
 // shared presentation services without importing domain implementations.
 type DiscoveryFeatures struct {
-	Watchlist DiscoveryWatchlist
-	Ratings   DiscoveryRatings
-	Overlays  DiscoveryOverlays
-	Personal  DiscoveryPersonal
-	LLM       DiscoveryLLM
+	HomeAvailability func(context.Context, *core.User, int) ([]core.Hub, error)
+	Watchlist        DiscoveryWatchlist
+	Ratings          DiscoveryRatings
+	Overlays         DiscoveryOverlays
+	Personal         DiscoveryPersonal
+	LLM              DiscoveryLLM
 	// OverviewTranslate is optional. detail is true only when a viewer opened
 	// the item. A library row passes false and must not call a model.
 	OverviewTranslate func(ctx context.Context, t *core.Title, lang string, detail bool) (summary, tagline string, ok bool)

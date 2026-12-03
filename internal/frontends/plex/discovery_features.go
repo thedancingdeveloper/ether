@@ -111,6 +111,9 @@ func (s *Server) discoveryHubsFor(ctx context.Context, pr *Request, limit int, s
 			out = append(out, hubSpec{Hub: h})
 		}
 	}
+	if !section && d.HomeAvailability != nil {
+		add(frontend.RowRecommendation, d.HomeAvailability)
+	}
 	if d.Watchlist != nil {
 		add(frontend.RowWatchlist, func(ctx context.Context, viewer *frontend.User, limit int) ([]frontend.Hub, error) {
 			return d.Watchlist.Hubs(ctx, viewer, limit, pr.Language)

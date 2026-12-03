@@ -1271,7 +1271,10 @@ func (s *Server) findHub(ctx context.Context, pr *Request, id string, sections [
 		}
 	}
 	if !singleKindSection {
-		for _, h := range s.discoveryHubsFor(ctx, pr, count, section != 0) {
+		// A Home availability shelf also opens from a pinned library block.
+		// Discover it again if the original emitted snapshot has expired.
+		libraryPage := section != 0 && native != "availability.movies" && native != "availability.episodes"
+		for _, h := range s.discoveryHubsFor(ctx, pr, count, libraryPage) {
 			if !matchHubID(h.ID, candidates) || !s.hubInSections(h.Hub, sections) {
 				continue
 			}
