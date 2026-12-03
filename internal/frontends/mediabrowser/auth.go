@@ -139,6 +139,16 @@ func (i *instance) authenticate(r *http.Request) (*frontend.Viewer, string, erro
 					boundViewer, stored, bindingErr, claim.ID = bv, st, nil, base
 				}
 			}
+			// Roku appends the sanitized User.Name from the sign-in response
+			// to its channel ID on authenticated calls. Validate the exact
+			// underlying grant and keep its ID for downstream session scope.
+			if bindingErr != nil && i.protocol == "jellyfin" && (claim.Client == "" || isJellyfinRoku(claim)) {
+				if base, ok := rokuBaseDeviceID(claim.ID, frontend.ViewerDisplayName(v)); ok {
+					if bv, st, _, e := grants.ResolveGrantDevice(r.Context(), token, base); e == nil && isJellyfinRoku(st) {
+						boundViewer, stored, bindingErr, claim.ID = bv, st, nil, base
+					}
+				}
+			}
 			// Android TV hashes installation+username for sign-in, then
 			// installation+user UUID for authenticated calls (and a random
 			// UUID for Quick Connect). These hashes cannot be correlated.
@@ -181,6 +191,22 @@ func userScopedDeviceID(claim string, viewerID int64) (string, bool) {
 		return "", false
 	}
 	return claim[:len(claim)-len(dashed)], true
+}
+
+func rokuBaseDeviceID(claim, viewerName string) (string, bool) {
+	// Match Jellyfin Roku's SetServerDeviceName and its ASCII-only
+	// friendlyName. An empty suffix must never change the claim.
+	suffix := strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			return r
+		}
+		return -1
+	}, viewerName)
+	if suffix == "" {
+		return "", false
+	}
+	base, ok := strings.CutSuffix(claim, suffix)
+	return base, ok && base != ""
 }
 
 func (i *instance) viewer(r *http.Request) (*frontend.Viewer, string, error) {
