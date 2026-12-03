@@ -33,11 +33,11 @@ func init() {
 	store.Register("pluginitems", 26, `ALTER TABLE plugin_sync_state ADD COLUMN failure_json TEXT NOT NULL DEFAULT '';`)
 	store.Register("pluginitems", 27, `SELECT 1;`)
 	store.Register("pluginitems", 31, `
-CREATE TABLE plugin_catalogue_revision (
+CREATE TABLE IF NOT EXISTS plugin_catalogue_revision (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     revision BIGINT NOT NULL
 );
-INSERT INTO plugin_catalogue_revision (id, revision) VALUES (1, 0);
+INSERT INTO plugin_catalogue_revision (id, revision) VALUES (1, 0) ON CONFLICT(id) DO NOTHING;
 `)
 	// search_tsv exists only on PostgreSQL (SQLite searches plugin_item_fts),
 	// so a cluster's dump restored on a standalone server skips it.
