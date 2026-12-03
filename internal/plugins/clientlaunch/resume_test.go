@@ -84,7 +84,7 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 	if err := jpeg.Encode(&thumbnail, image.NewGray(image.Rect(0, 0, 4, 3)), nil); err != nil {
 		t.Fatal(err)
 	}
-	stage := func(gen, state string, spec ResumeSpec, ticket string) *httptest.ResponseRecorder {
+	stage := func(gen, state string, spec ResumeSpec, ticket string, withThumbnail bool) *httptest.ResponseRecorder {
 		t.Helper()
 		body := new(bytes.Buffer)
 		m := multipart.NewWriter(body)
@@ -94,8 +94,10 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 		}
 		part, _ := m.CreateFormFile("state", "state")
 		_, _ = part.Write([]byte(state))
-		part, _ = m.CreateFormFile("thumbnail", "snapshot.jpg")
-		_, _ = part.Write(thumbnail.Bytes())
+		if withThumbnail {
+			part, _ = m.CreateFormFile("thumbnail", "snapshot.jpg")
+			_, _ = part.Write(thumbnail.Bytes())
+		}
 		if err := m.Close(); err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +122,7 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 		}
 	}
 	wantStatus(call(base, "GET", "resume", nil, nil), 404)
-	wantStatus(stage(first, "first bytes", spec, base), 204)
+	wantStatus(stage(first, "first bytes", spec, base, true), 204)
 	wantStatus(call(base, "GET", "resume", nil, nil), 404)
 	firstCommit := commit(first, "", base)
 	wantStatus(firstCommit, 204)
@@ -133,7 +135,7 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 	}
 	wantStatus(call(otherViewer, "GET", "resume", nil, nil), 404)
 	wantStatus(call(otherTitle, "GET", "resume", nil, nil), 404)
-	wantStatus(stage(second, "second bytes", spec, base), 204)
+	wantStatus(stage(second, "second bytes", spec, base, false), 204)
 	state(base, firstTag, "first bytes") // uploaded, never committed
 	wantStatus(commit(second, resumeETag(third), base), 412)
 	state(base, firstTag, "first bytes")
@@ -151,20 +153,28 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 	wantStatus(call(base, "GET", "resume", nil, nil), 404)
 	renewed := baseFor(3, "title", plan)
 	state(renewed, firstTag, "first bytes")
+	secondCommit := commit(second, firstTag, renewed)
+	wantStatus(secondCommit, 204)
+	secondTag := secondCommit.Header().Get("ETag")
+	state(renewed, secondTag, "second bytes")
+	image, err = s.Resume.Thumbnail(3, "title", "library", second)
+	if err != nil || !bytes.Equal(image, thumbnail.Bytes()) {
+		t.Fatalf("background commit lost the preview: %v", err)
+	}
 	newSpec := spec
 	newSpec.Compatibility = "build-b"
 	changedPlan := plan
 	changedPlan.Resume = &newSpec
 	changed := baseFor(3, "title", changedPlan)
-	wantStatus(call(changed, "GET", "resume/state", nil, map[string]string{"If-Match": firstTag}), 409)
+	wantStatus(call(changed, "GET", "resume/state", nil, map[string]string{"If-Match": secondTag}), 409)
 	// A failed admission after replacing an uncommitted generation never
 	// removes the previous committed state or its thumbnail.
 	capacity = 640
-	wantStatus(stage(third, "third bytes", newSpec, changed), 507)
-	state(renewed, firstTag, "first bytes")
+	wantStatus(stage(third, "third bytes", newSpec, changed, true), 507)
+	state(renewed, secondTag, "second bytes")
 	capacity = 1 << 20
-	wantStatus(stage(third, "third bytes", newSpec, changed), 204)
-	thirdCommit := commit(third, firstTag, changed)
+	wantStatus(stage(third, "third bytes", newSpec, changed, true), 204)
+	thirdCommit := commit(third, secondTag, changed)
 	wantStatus(thirdCommit, 204)
 	state(changed, thirdCommit.Header().Get("ETag"), "third bytes")
 	if _, err := blobs.ClearFiles(); err != nil {

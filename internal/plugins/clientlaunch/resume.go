@@ -322,6 +322,19 @@ func (s resumeScope) storeStage(ctx context.Context, item, library string, stage
 			return http.StatusConflict
 		}
 	}
+	active := record.Active
+	if staged.ImageSize == 0 && active != nil && active.ImageSize > 0 &&
+		active.Format == staged.Format && active.Compatibility == staged.Compatibility {
+		source, err := s.open(record, active.Generation)
+		if err != nil {
+			return http.StatusConflict
+		}
+		defer source.Close()
+		// Copy the previous image into the staged bundle. The ordinary CAS
+		// publishes its bytes with the new state or leaves both untouched.
+		body = io.MultiReader(body, io.NewSectionReader(source, active.Offset+active.Size, active.ImageSize))
+		staged.ImageSize, staged.Width, staged.Height = active.ImageSize, active.Width, active.Height
+	}
 	record.Staged = staged
 	// Record the staged key before admission so interrupted writes can be
 	// found and removed on the next transaction without a storage scan.

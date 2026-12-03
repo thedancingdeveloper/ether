@@ -2003,7 +2003,9 @@ storage. Requests omit credentials and use the player ticket.
   `state` part, and an optional JPEG `thumbnail` part of at most 256 KiB and
   640×360 pixels. Device names are plain text of up to 80 Unicode characters.
   The state declarations must match the ticket. Success returns 204 and leaves
-  the committed state available. Keep at most one staged generation.
+  the committed state available. If a new thumbnail is unavailable, Ether
+  carries forward the last committed thumbnail for the same format and
+  compatibility key. Keep at most one staged generation.
 - `POST resume/commit` takes JSON `{generation}` with `If-Match` for the
   old revision or `If-None-Match: *` for the first. Success returns 204 and
   the new ETag. Repeating a commit of the already committed generation
