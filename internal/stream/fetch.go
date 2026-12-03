@@ -483,7 +483,8 @@ func (e *Engine) run(ctx context.Context, fl *flight, key flightKey, rel *releas
 		fetchCtx = core.WithArticleProgress(ctx, fo.prefix.progress())
 	}
 	seg, fromCache, err := e.loadFlight(fetchCtx, fl, pf, i, id, key.seg, prio, fo)
-	if err == nil && fo.prefix != nil && !fromCache && !seg.crcChecked {
+	published := fo.prefix != nil && fo.prefix.finish()
+	if err == nil && published && !seg.crcChecked {
 		// Retry without publishing a prefix. The same provider can return
 		// the same unchecked bytes, so the retry still needs a checked CRC
 		// before it can update the layout or reach the cache or waiters.

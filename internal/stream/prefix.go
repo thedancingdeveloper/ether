@@ -82,6 +82,15 @@ func (a *articlePrefix) at(off int64) ([]byte, <-chan struct{}) {
 	return nil, a.wake
 }
 
+// finish stops further publication, including from a losing provider
+// canceled by a hedge, and says whether any bytes were made available.
+func (a *articlePrefix) finish() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refused = true
+	return len(a.data) > 0
+}
+
 // provesPlace reports whether an article header alone fixes where slot i's
 // bytes go: it names this part of a file whose size is known, with the
 // range the index holds for the slot (the conditions normalize marks
