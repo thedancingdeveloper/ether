@@ -1345,10 +1345,11 @@ export function ConnectDeviceCard({
   const id = info.descriptor.id;
   const conflict = portConflictInfo(info.status);
   const effectivePublished = publishedAddresses ?? info.status.publishedAddresses ?? [];
+  const appPort = String(
+    conflict?.actualPort ?? preferredPort ?? info.descriptor.defaultPort ?? "",
+  );
   const { primary } = classifyAppAddresses(info.status, {
-    preferredPort: String(
-      conflict?.actualPort ?? preferredPort ?? info.descriptor.defaultPort ?? "",
-    ),
+    preferredPort: appPort,
     configuredRemote,
     publishedAddresses: effectivePublished,
   });
@@ -1356,8 +1357,8 @@ export function ConnectDeviceCard({
   const displayAddress =
     shareAddress ||
     (info.descriptor.defaultPort
-      ? `http://<server-ip>:${info.descriptor.defaultPort}`
-      : `http://<server-ip>:32400/${id === "plex" ? "" : id}`);
+      ? `http://<server-ip>:${appPort}`
+      : `http://<server-ip>:${appPort || 32400}/${id === "plex" ? "" : id}`);
   const showQR = info.enabled && Boolean(shareAddress) && PHONE_QR_APPS.has(id);
   const [qr, setQR] = useState<string>();
 
