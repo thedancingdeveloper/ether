@@ -48,13 +48,16 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 		{ID: libraries.TMDBMoviesSource, Name: "TMDB Movies", Owner: "Built in", Group: "builtin", MediaTypes: []string{"movie"}, Enabled: !cfg.TMDBDisabled, Health: "ok", Libraries: []catalogueLibrary{}},
 		{ID: libraries.TMDBShowsSource, Name: "TMDB TV shows", Owner: "Built in", Group: "builtin", MediaTypes: []string{"show"}, Enabled: !cfg.TMDBDisabled, Health: "ok", Libraries: []catalogueLibrary{}},
 		{ID: "manual", Name: "Manual titles", Owner: "Built in", Group: "builtin", MediaTypes: []string{"movie"}, Enabled: true, Health: "ok", Libraries: []catalogueLibrary{}},
-		{ID: "tvdb", Name: "TheTVDB", Owner: "TheTVDB", Group: "builtin", MediaTypes: []string{"show"}, Enabled: tvdb.ResolveKey(cfg.TVDBKey) != "", Health: "unknown", Libraries: []catalogueLibrary{}},
+		{ID: "tvdb", Name: "TheTVDB", Owner: "TheTVDB", Group: "builtin", MediaTypes: []string{"show"}, Enabled: (!cfg.TVDBDisabled || tvdb.EnvKey() != "") && tvdb.ResolveKey(cfg.TVDBKey) != "", Health: "unknown", Libraries: []catalogueLibrary{}},
 	}
 	for _, connection := range config.ArrIntegrations {
+		if connection.Disabled && r.URL.Query().Get("includeDisabled") != "true" {
+			continue
+		}
 		out = append(out, catalogueSource{
 			ID: core.ArrCatalogueSourcePrefix + connection.ID, IntegrationID: connection.ID,
 			Name: connection.Brand() + " — " + connection.Name, Owner: connection.Brand(), Group: "arr",
-			MediaTypes: []string{connection.MediaType()}, Enabled: true, Health: "unknown", Libraries: []catalogueLibrary{},
+			MediaTypes: []string{connection.MediaType()}, Enabled: !connection.Disabled, Health: "unknown", Libraries: []catalogueLibrary{},
 		})
 	}
 	if c.app.catalog != nil {

@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within, cleanup } from "@testing-library/react";
 import { afterEach, it, expect } from "vitest";
-import { renderApp } from "./harness";
+import { calls, renderApp } from "./harness";
 afterEach(cleanup);
 it.each([
   "Trakt",
@@ -22,15 +22,13 @@ it.each([
     f.state.config.trakt.enabled = false;
     f.state.config.simkl = { enabled: false, clientId: "", clientSecret: "" };
     f.state.config.llm.enabled = false;
+    f.state.config.llm.model = "";
     f.state.config.openSubtitles.enabled = false;
     f.state.config.subdl.enabled = false;
     f.state.config.subsource.enabled = false;
     f.state.config.markers = { theIntroDb: false, apiKey: "" };
   });
-  const toggle =
-    name === "TMDB"
-      ? await screen.findByRole("button", { name: "Set up TMDB" })
-      : await screen.findByRole("switch", { name: name + " enabled" });
+  const toggle = await screen.findByRole("switch", { name: name + " enabled" });
   await waitFor(() => expect(toggle).toBeEnabled());
   fireEvent.click(toggle);
   const dialog = await screen.findByRole("dialog");
@@ -58,6 +56,21 @@ it.each([
   };
   cleanup();
   renderApp("/services/" + routes[name], {}, (f) => {
+    if (name === "OMDb and MDBList") {
+      const fetch = f.fetch;
+      f.fetch = (input, init) =>
+        String(input).endsWith("/discovery/ratings/settings")
+          ? Promise.resolve(
+              Response.json({
+                enabled: true,
+                provider: "omdb",
+                apiKey: "[configured]",
+                backupProvider: "",
+                backupApiKey: "",
+              }),
+            )
+          : fetch(input, init);
+    }
     f.state.config.trakt.enabled = true;
     f.state.config.simkl = { enabled: true, clientId: "", clientSecret: "" };
     f.state.config.llm.enabled = true;
@@ -88,7 +101,7 @@ it.each([
   await waitFor(() =>
     expect(
       screen.getByRole("tab", {
-        name: name === "OMDb and MDBList" ? "Ratings" : name,
+        name,
       }),
     ).toHaveAttribute("aria-selected", "true"),
   );
@@ -139,13 +152,12 @@ it("keeps the TMDB overview switch editable when the environment owns the key", 
     f.state.config.catalog.tmdbKey = "";
     f.state.config.catalog.tmdbDisabled = true;
   });
-  const manage = await screen.findByRole("link", { name: "Manage TMDB" });
-  const toggle = screen.getByRole("switch", { name: "TMDB enabled" });
-  expect(toggle).toBeEnabled();
+  const toggle = await screen.findByRole("switch", { name: "TMDB enabled" });
+  await waitFor(() => expect(toggle).toBeEnabled());
   expect(toggle).not.toBeChecked();
   fireEvent.click(toggle);
   await waitFor(() => expect(fake.state.config.catalog.tmdbDisabled).toBe(false));
-  fireEvent.click(manage);
+  fireEvent.click(await screen.findByRole("link", { name: "Manage TMDB" }));
   expect(await screen.findByLabelText("TMDB API key")).toBeDisabled();
 });
 
@@ -182,10 +194,82 @@ it("enables and disables MDBList and Ratings from /services/overview", async () 
   );
 });
 
-it("opens MDBList setup drawer when routed to /services/mdblist while disabled", async () => {
+it("offers setup on Overview when a disabled integration URL is opened", async () => {
   renderApp("/services/mdblist", {}, (f) => {
     f.state.config.mdblist = { enabled: false };
   });
-  const dialog = await screen.findByRole("dialog");
-  expect(within(dialog).getByRole("button", { name: "Save and enable" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Set up MDBList" })).toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "MDBList" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("configures, pauses and resumes TheTVDB without discarding the key", async () => {
+  const { fake } = renderApp("/services");
+  const setup = await screen.findByRole("button", { name: "Set up TheTVDB" });
+  await waitFor(() => expect(setup).toBeEnabled());
+  fireEvent.click(setup);
+  const drawer = await screen.findByRole("dialog", { name: "Set up TheTVDB" });
+  fireEvent.change(within(drawer).getByLabelText("TheTVDB API key"), {
+    target: { value: "tvdb-key" },
+  });
+  fireEvent.click(within(drawer).getByRole("button", { name: "Save and enable" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Manage TheTVDB" }));
+  expect(await screen.findByRole("tab", { name: "TheTVDB" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const on = await screen.findByRole("switch", { name: "TheTVDB account enabled" });
+  await waitFor(() => expect(on).toBeEnabled());
+  fireEvent.click(on);
+  const off = await screen.findByRole("switch", { name: "TheTVDB enabled" });
+  await waitFor(() => expect(off).not.toBeChecked());
+  expect(fake.state.config.catalog.tvdbKey).toBe("••••");
+  expect(calls(fake, "PUT", "/config/catalog").at(-1)?.body).toEqual({ tvdbDisabled: true });
+  expect(screen.queryByRole("tab", { name: "TheTVDB" })).toBeNull();
+  await waitFor(() => expect(off).toBeEnabled());
+  fireEvent.click(off);
+  expect(await screen.findByRole("link", { name: "Manage TheTVDB" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("manages multiple Radarr instances inline, and hides the tab after the last is removed", async () => {
+  const { fake } = renderApp("/services");
+  fireEvent.click(await screen.findByRole("link", { name: "Manage Radarr" }));
+  expect(await screen.findByRole("tab", { name: "Radarr" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add Radarr" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Movies archive" } });
+  fireEvent.change(screen.getByLabelText("Server URL"), {
+    target: { value: "http://archive:7878" },
+  });
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "arr-key" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  for (const name of ["Movies archive", "Home server"]) {
+    fireEvent.click(await screen.findByRole("button", { name: `Manage ${name}` }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByLabelText("Name")).toHaveValue(name);
+    fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: `Manage ${name}` })).toBeNull(),
+    );
+  }
+  const setup = await screen.findByRole("button", { name: "Set up Radarr" });
+  expect(screen.queryByRole("tab", { name: "Radarr" })).toBeNull();
+  fireEvent.click(setup);
+  expect(await screen.findByRole("dialog", { name: "Set up Radarr" })).toBeVisible();
+  expect(calls(fake, "DELETE", "/arr-integrations/")).toHaveLength(2);
+});
+
+it("opens a catalogue plugin and PosterFlow as integration tabs", async () => {
+  renderApp("/services");
+  for (const name of ["Open Library", "PosterFlow"]) {
+    fireEvent.click(await screen.findByRole("link", { name: `Manage ${name}` }));
+    expect(await screen.findByRole("heading", { name })).toBeVisible();
+    expect(screen.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getAllByRole("tab", { name: "Overview" })[0]!);
+  }
 });

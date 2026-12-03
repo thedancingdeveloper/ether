@@ -18,7 +18,7 @@ import { ClusterOverview, useClustered } from "./Cluster";
 import { ConsolePortSection } from "./ConsolePortDrawer";
 import { OutboundInternet } from "./OutboundInternet";
 import { ServerProtection } from "./ServerProtection";
-import { ConnectedServices, integrationTabs, type ServiceTab } from "./ConnectedServices";
+import { ConnectedServices, integrationTabs } from "./ConnectedServices";
 import * as S from "./schema";
 import { buildCannotCheckUpdates, UpdatesStatus } from "./sections";
 
@@ -115,12 +115,11 @@ function RunSetupWizard() {
 }
 
 export function ServicesPage() {
-  const [enabled, setEnabled] = useState<Partial<Record<ServiceTab, boolean>>>({});
-  const tabs = integrationTabs(enabled);
+  const [tabs, setTabs] = useState(() => integrationTabs({}));
   const tab = useRouteTab(tabs);
   return (
     <DomainPage title={t("Integrations")} base="/services" tabs={tabs} active={tab}>
-      <ConnectedServices tab={tab} onEnabled={setEnabled} />
+      <ConnectedServices tab={tab} onEnabled={setTabs} />
     </DomainPage>
   );
 }

@@ -19,6 +19,7 @@ func (c *librariesConsole) arrIntegrationsHandler() http.Handler {
 	mux.HandleFunc("GET /{$}", c.listArrIntegrations)
 	mux.HandleFunc("POST /{$}", c.saveArrIntegration)
 	mux.HandleFunc("POST /test", c.testArrIntegration)
+	mux.HandleFunc("PUT /kind/{kind}", c.setArrKindEnabled)
 	mux.HandleFunc("PUT /{connection}", c.saveArrIntegration)
 	mux.HandleFunc("DELETE /{connection}", c.saveArrIntegration)
 	return mux
@@ -27,7 +28,7 @@ func (c *librariesConsole) arrIntegrationsHandler() http.Handler {
 func (a *App) arrConnection(source string) (config.ArrIntegration, bool) {
 	id := strings.TrimPrefix(source, core.ArrCatalogueSourcePrefix)
 	for _, row := range a.cfg.Read().ArrIntegrations {
-		if row.ID == id {
+		if row.ID == id && !row.Disabled {
 			return row, true
 		}
 	}
@@ -132,8 +133,10 @@ func (c *librariesConsole) saveArrIntegration(w http.ResponseWriter, r *http.Req
 			return arrEditError{err.Error()}
 		}
 		if creating {
+			saved.Disabled = false
 			cfg.ArrIntegrations = append(cfg.ArrIntegrations, saved)
 		} else {
+			saved.Disabled = cfg.ArrIntegrations[i].Disabled
 			cfg.ArrIntegrations[i] = saved
 		}
 		return nil
@@ -147,10 +150,73 @@ func (c *librariesConsole) saveArrIntegration(w http.ResponseWriter, r *http.Req
 	case r.Method == http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		if err := a.queueCatalogueSync(r.Context(), core.ArrCatalogueSourcePrefix+id); err != nil {
-			a.log.Warn("could not schedule Arr connection refresh", "err", err)
+		if !saved.Disabled {
+			if err := a.queueCatalogueSync(r.Context(), core.ArrCatalogueSourcePrefix+id); err != nil {
+				a.log.Warn("could not schedule Arr connection refresh", "err", err)
+			}
 		}
 		libJSON(w, http.StatusOK, maskedArr(a.cfg.Read(), saved))
+	}
+}
+
+// setArrKindEnabled pauses or resumes all saved instances without changing
+// credentials, membership, or the IDs stored in libraries.
+func (c *librariesConsole) setArrKindEnabled(w http.ResponseWriter, r *http.Request) {
+	kind := r.PathValue("kind")
+	if kind != "radarr" && kind != "sonarr" {
+		libError(w, http.StatusBadRequest, "Choose Radarr or Sonarr")
+		return
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !decodeLibBody(w, r, &body) {
+		return
+	}
+	if body.Enabled == nil {
+		libError(w, http.StatusBadRequest, "Choose whether to enable the integration")
+		return
+	}
+	a := c.app
+	a.arrMu.Lock()
+	defer a.arrMu.Unlock()
+	var resumed []string
+	err := a.cfg.Update(func(cfg *config.Config) error {
+		resumed = nil
+		locks := cfg.SourceFileLocks().ArrIntegrations
+		found := false
+		for i := range cfg.ArrIntegrations {
+			row := &cfg.ArrIntegrations[i]
+			if row.Kind != kind {
+				continue
+			}
+			found = true
+			if slices.Contains(locks, row.ID) {
+				return arrEditError{"This connection is managed by the server configuration"}
+			}
+			if row.Disabled && *body.Enabled {
+				resumed = append(resumed, row.ID)
+			}
+			row.Disabled = !*body.Enabled
+		}
+		if !found {
+			return arrEditError{"This connection no longer exists"}
+		}
+		return nil
+	})
+	var invalid arrEditError
+	switch {
+	case errors.As(err, &invalid):
+		libError(w, http.StatusBadRequest, invalid.Error())
+	case err != nil:
+		libError(w, http.StatusInternalServerError, "Could not save the connection")
+	default:
+		for _, id := range resumed {
+			if err := a.queueCatalogueSync(r.Context(), core.ArrCatalogueSourcePrefix+id); err != nil {
+				a.log.Warn("could not schedule Arr connection refresh", "err", err)
+			}
+		}
+		c.listArrIntegrations(w, r)
 	}
 }
 

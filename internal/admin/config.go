@@ -218,6 +218,9 @@ func (h *Handler) validateEnvironmentLocks(next, prev config.Config) []FieldErro
 	if tvdb.EnvKey() != "" && next.Catalog.TVDBKey != prev.Catalog.TVDBKey {
 		errs = append(errs, FieldError{Field: "catalog.tvdbKey", Message: "set by environment (" + tvdb.APIKeyEnv + ")"})
 	}
+	if tvdb.EnvKey() != "" && next.Catalog.TVDBDisabled != prev.Catalog.TVDBDisabled {
+		errs = append(errs, FieldError{Field: "catalog.tvdbDisabled", Message: "set by environment (" + tvdb.APIKeyEnv + ")"})
+	}
 	if env, _ := config.EnvTrustedProxies(); env != nil && !slices.Equal(next.Server.TrustedProxyCIDRs, prev.Server.TrustedProxyCIDRs) {
 		errs = append(errs, FieldError{Field: "server.trustedProxyCIDRs", Message: "set by environment (" + config.TrustedProxiesEnv + ")"})
 	}

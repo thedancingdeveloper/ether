@@ -788,7 +788,10 @@ export function createFakeServer(opts: FakeOptions = {}) {
           : "none";
     const tmdbEnabled = !state.config.catalog.tmdbDisabled;
     const tvdbDefault = previewParams.get("tvdbDefault") === "1";
-    const tvdbConfigured = Boolean(envTVDB || state.config.catalog.tvdbKey || tvdbDefault);
+    const tvdbConfigured = Boolean(
+      envTVDB ||
+      (!state.config.catalog.tvdbDisabled && (state.config.catalog.tvdbKey || tvdbDefault)),
+    );
     return [
       {
         id: "tmdb",
@@ -2502,7 +2505,14 @@ export function createFakeServer(opts: FakeOptions = {}) {
   const booksIcon = `data:image/svg+xml,${encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#6d28d9"/><path d="M14 17h9a9 9 0 0 1 9 9v23a9 9 0 0 0-9-9h-9zm36 0h-9a9 9 0 0 0-9 9v23a9 9 0 0 1 9-9h9z" fill="none" stroke="#f5f3ff" stroke-width="3.5" stroke-linejoin="round"/></svg>',
   )}`;
-  const mockArr = [
+  const mockArr: {
+    id: string;
+    kind: string;
+    name: string;
+    url: string;
+    apiKey: string;
+    disabled?: boolean;
+  }[] = [
     {
       id: "demo-radarr",
       kind: "radarr",
@@ -3122,6 +3132,12 @@ export function createFakeServer(opts: FakeOptions = {}) {
       const id = seg[1];
       const stored = mockArr.find((row) => row.id === id);
       if (method === "GET") return json(mockArr);
+      if (method === "PUT" && id === "kind") {
+        for (const row of mockArr) {
+          if (row.kind === seg[2]) row.disabled = b.enabled === false;
+        }
+        return json(mockArr);
+      }
       if (method === "DELETE" && stored) {
         mockArr.splice(mockArr.indexOf(stored), 1);
         return new Response(null, { status: 204 });
@@ -3165,22 +3181,25 @@ export function createFakeServer(opts: FakeOptions = {}) {
               ? [{ ...entry, id, mediaTypes: [mediaType ?? "movie"], parameters, health: "ok" }]
               : [];
           }),
-          ...mockArr.map((row) => {
-            const show = row.kind === "sonarr";
-            const owner = show ? "Sonarr" : "Radarr";
-            return {
-              id: `arr:${row.id}`,
-              integrationId: row.id,
-              name: `${owner} — ${row.name}`,
-              owner,
-              group: "arr",
-              mediaTypes: [show ? "show" : "movie"],
-              health: "ok",
-              itemCount: show ? 187 : 1204,
-              pluginId: undefined,
-              libraries: [],
-            };
-          }),
+          ...mockArr
+            .filter((row) => !row.disabled || url.searchParams.get("includeDisabled") === "true")
+            .map((row) => {
+              const show = row.kind === "sonarr";
+              const owner = show ? "Sonarr" : "Radarr";
+              return {
+                id: `arr:${row.id}`,
+                integrationId: row.id,
+                enabled: !row.disabled,
+                name: `${owner} — ${row.name}`,
+                owner,
+                group: "arr",
+                mediaTypes: [show ? "show" : "movie"],
+                health: "ok",
+                itemCount: show ? 187 : 1204,
+                pluginId: undefined,
+                libraries: [],
+              };
+            }),
           {
             id: "tmdb-movies",
             name: "TMDB Movies",

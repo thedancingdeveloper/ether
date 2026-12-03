@@ -12,11 +12,12 @@ const ArrIntegrationsEnv = "ETHER_ARR_INTEGRATIONS"
 
 // ArrIntegration supplies membership to one or more catalogue libraries.
 type ArrIntegration struct {
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Name   string `json:"name"`
-	URL    string `json:"url"`
-	APIKey string `json:"apiKey"`
+	ID       string `json:"id"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	URL      string `json:"url"`
+	APIKey   string `json:"apiKey"`
+	Disabled bool   `json:"disabled,omitempty"`
 }
 
 func (a ArrIntegration) Brand() string {

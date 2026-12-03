@@ -666,7 +666,8 @@ type Catalog struct {
 	TVDBKey           string                  `json:"tvdbKey"`
 	TMDBKey           string                  `json:"tmdbKey"`      // owner override
 	TMDBDisabled      bool                    `json:"tmdbDisabled"` // explicit opt-out, including the bundled key
-	Language          string                  `json:"language"`     // TMDB language, e.g. "en-US"
+	TVDBDisabled      bool                    `json:"tvdbDisabled,omitempty"`
+	Language          string                  `json:"language"` // TMDB language, e.g. "en-US"
 	Region            string                  `json:"region"`
 	MinPopularity     float64                 `json:"minPopularity"`
 	MinVotes          int                     `json:"minVotes"`

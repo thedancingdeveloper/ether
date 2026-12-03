@@ -576,6 +576,7 @@ export interface EtherConfig {
     tmdbKey: string;
     tmdbDisabled?: boolean;
     tvdbKey: string;
+    tvdbDisabled?: boolean;
     language: string;
     region: string;
     minPopularity: number;
