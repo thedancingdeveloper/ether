@@ -200,6 +200,7 @@ func (l *encoderLifetime) advance() {
 	err := l.inputError
 	l.mu.Unlock()
 	if err == nil && s != nil {
+		s.saveReplayOpening()
 		remove := s.m.encoderRemove
 		if remove == nil {
 			remove = removeAllRetry

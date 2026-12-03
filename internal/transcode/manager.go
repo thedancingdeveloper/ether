@@ -266,6 +266,7 @@ func (m *Manager) stageExternalSubtitle(dir string, info core.MediaInfo, source 
 
 // Manager runs ffmpeg for Ether. It implements core.Transcoder.
 type Manager struct {
+	replayOpenings          replayOpenings
 	videoEncoderUnavailable bool // established by startup capability checks
 	vaapiSpeed              *vaapiSpeedCache
 	textCues                textCueStore
@@ -1309,6 +1310,7 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 	// title and the first run starts at the offset's segment.
 	base, startSeg, total := offset, 0, 0
 	var opening []time.Duration
+	var shortenOpening bool
 	if req.Continuous && proto == core.ProtocolHLS && req.Resume == nil && req.Info.Duration > 0 && !req.LiveInput && v != nil && !enhancementSelected(d) {
 		if !d.VideoCopy {
 			opening = []time.Duration{500 * time.Millisecond, 500 * time.Millisecond, time.Second}
@@ -1414,6 +1416,16 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 		if req.Continuous {
 			adapt.FastStart, adapt.Governor = false, false
 		}
+		// VOD playlists can be returned before these files exist. Keep the
+		// requested media-response lead, but shorten the published prefix
+		// when a copy timeline can cut on the source's indexed keyframes.
+		shortenOpening = req.StartupSegments > 1 && req.StartupSegments <= replayOpeningCount &&
+			req.Resume == nil && req.SegmentDuration <= 0 && req.FirstSegmentAt == 0 &&
+			offset == 0 && span > 0 && !req.LiveInput && !req.ArchiveInput &&
+			d.VideoCopy && d.Container == ContainerMPEGTS && !adapt.FastStart && !req.AdaptiveHLS
+		if shortenOpening {
+			opening = shortCopyOpening(req.Info.Keyframes, opening, segDur, req.StartupSegments)
+		}
 		fastStart := !req.LiveInput && adapt.FastStart && v != nil && (!d.VideoCopy || (d.Container == ContainerMPEGTS && len(req.Info.Keyframes) > 0))
 		plan = buildTimeline(span, segDur, timelineOptions{
 			steadyMode:      steadyMode,
@@ -1449,12 +1461,21 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 		// opens it keeps one copy plan, exactly as when it went unsampled.
 		rampBoundary := d.Container == ContainerMPEGTS && adapt.FastStart && hasSampledRampBoundary(points, offset, nominal)
 		sampledRamp := offset > 0 && rampBoundary
-		if sample.complete || sampledRamp {
+		oldOpeningCount := len(opening)
+		if shortenOpening {
+			opening = shortCopyOpening(points, opening, segDur, req.StartupSegments)
+		}
+		indexed := sample.complete || sampledRamp
+		if indexed {
 			req.Info.Keyframes = points
 			adaptiveCopyAligned = req.AdaptiveHLS && copyStart.closed && sample.complete && adaptiveCopyIndex(req.Info, base, copyStart.next, segDur)
+		}
+		if indexed || len(opening) > oldOpeningCount {
+			// A partial sample can prove the opening cuts without
+			// imposing its incomplete index on the remaining timeline.
 			plan = buildTimeline(plan.span, segDur, timelineOptions{steadyMode: ModeCopy, opening: opening,
-				fastStart: rampBoundary, rampSegs: adapt.RampSegs, rampDur: adapt.RampDur,
-				keyframes: points, base: base, snap: true, strictKeyframes: adaptiveCopyAligned || (sample.complete && d.AndroidMatroskaHLS && d.Container == ContainerMatroska)})
+				fastStart: indexed && rampBoundary, rampSegs: adapt.RampSegs, rampDur: adapt.RampDur,
+				keyframes: points, base: base, snap: indexed, strictKeyframes: adaptiveCopyAligned || (sample.complete && d.AndroidMatroskaHLS && d.Container == ContainerMatroska)})
 			total = plan.Total()
 		}
 		if len(rungs) > 0 {
@@ -1474,6 +1495,9 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+	}
+	if shortenOpening && len(opening) < req.StartupSegments {
+		m.log.Warn("keeping normal HLS cuts because the opening GOPs cannot be shortened", "session", req.SessionID, "required", req.StartupSegments)
 	}
 	// A full-timeline playlist starts at zero while its client seeks straight
 	// to the resume point: encode from that segment first, not from zero.
@@ -1634,6 +1658,7 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 	}
 	s.startupSegment = startSeg
 	s.mu.Lock()
+	s.loadReplayOpening(req)
 	var err error
 	// A ladder has no selected rendition until the first media/init GET.
 	// Avoid encoding an expensive base only to discard it at that GET.

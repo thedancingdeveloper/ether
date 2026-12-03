@@ -347,6 +347,9 @@ func (s *Session) pruneLocked() {
 			s.listedLocked(t) // keep pruned segments in the EVENT playlist
 		}
 		for n := range done {
+			if t == 0 && n < replayOpeningCount && s.replayKey != ([32]byte{}) {
+				continue
+			}
 			if t == leadTrack && n >= leadFrom && n <= leadTo {
 				continue
 			}

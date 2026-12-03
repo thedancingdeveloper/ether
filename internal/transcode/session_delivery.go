@@ -157,12 +157,35 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 				s.notePlayheadLocked(t, n)
 			}
 		}
+		if n < len(s.replaySegments) && !stale && s.replayOpeningActiveLocked(t) && !s.done[t][n] {
+			data := s.replaySegments[n]
+			// Start the same continuous run at zero so the first uncached
+			// segment continues the original mux clock.
+			if s.cur == nil && !s.pendingStart && r.Method == http.MethodGet {
+				s.wantTrack = 0
+				if err := s.startRunForLocked(0, false, "replayed opening"); err != nil {
+					s.log.Warn("cannot continue replayed HLS opening", "err", err)
+					s.mu.Unlock()
+					http.Error(w, "could not start segment producer", http.StatusServiceUnavailable)
+					return
+				}
+			}
+			s.mu.Unlock()
+			s.setSegmentHeaders(w)
+			armSegmentDeadline(w)
+			s.serveCounted(w, r, s.segName(n), time.Time{}, bytes.NewReader(data), t, n)
+			return
+		}
 		paths, availability := s.segmentFilesLocked(t, n, r.Method)
 		if availability == segmentRetry {
 			s.mu.Unlock()
 			continue
 		}
 		if availability == segmentReady && !s.startupBufferReadyLocked(t, n) {
+			if !s.startupWaitLogged {
+				s.startupWaitLogged = true
+				s.log.Warn("holding first HLS media response for startup buffer", "segment", n, "track", t, "required", s.startupSegments)
+			}
 			ch := s.changed
 			s.mu.Unlock()
 			select {
@@ -335,7 +358,7 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 // the immediately following request only a few milliseconds; serving the
 // opening segment alone lets the player cancel before the next one is ready.
 func (s *Session) startupBufferReadyLocked(t, n int) bool {
-	if s.startupSegments <= 1 || n != s.startupSegment || s.liveInput || s.startupBuffered[t] {
+	if s.replayOpeningActiveLocked(t) || s.startupSegments <= 1 || n != s.startupSegment || s.liveInput || s.startupBuffered[t] {
 		return true
 	}
 	end := n + s.startupSegments

@@ -74,6 +74,7 @@ func (b *Broker) StartSegmentedHLS(ctx context.Context, viewer *core.User, playI
 		q.InputLease = lease
 	}
 	q.WaitForEncoder, q.EncoderViewer = true, v.Username
+	q.ReplaySource = sourceRevision(ps)
 	hs, err := b.deps.Transcoder.StartHLS(ctx, q)
 	if (err != nil || hs == nil) && lease != nil {
 		lease.SealInput()

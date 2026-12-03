@@ -36,6 +36,9 @@ type ArchiveRangeInput struct {
 }
 
 type HLSRequest struct {
+	// ReplaySource is the authorized source file revision for local opening reuse.
+	ReplaySource string `json:"-"`
+
 	// WaitForEncoder gives interactive starts a bounded wait at the local encoder.
 	// EncoderViewer identifies a viewer in owner-only capacity diagnostics.
 	WaitForEncoder bool   `json:"-"`

@@ -27,6 +27,8 @@ import (
 // track per representation (video, audio); ffmpeg's dash muxer writes short
 // chunks that the session regroups into numbered segments by timestamp.
 type Session struct {
+	replayKey        [32]byte
+	replaySegments   [][]byte
 	vaapiToneLogged  sync.Once
 	archiveInput     bool
 	openArchiveRange core.ArchiveRangeOpener
@@ -75,7 +77,8 @@ type Session struct {
 	removals                pendingRemovals
 	segDur                  time.Duration
 	startupSegments         int
-	startupSegment          int          // first media segment at the admitted play position
+	startupSegment          int // first media segment at the admitted play position
+	startupWaitLogged       bool
 	startupBuffered         map[int]bool // guarded by mu; leading segments became ready together per rendition
 	base                    time.Duration
 	total                   int // segments in the playlist; 0 = unknown duration
