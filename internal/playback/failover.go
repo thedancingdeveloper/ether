@@ -2044,6 +2044,12 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 		return alts
 	}
 	alternates = orderAlternates(alternates)
+	if fo.encoder {
+		// The current encoder is still producing output. Limit speculative
+		// recovery to a single batch of already known alternatives.
+		alternates = withoutTried(alternates, tried)
+		alternates = alternates[:min(len(alternates), failoverRaceWidth)]
+	}
 	fallback := func(size int64) core.MediaInfo {
 		info := oldInfo
 		info.Size = size
@@ -2152,7 +2158,9 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 		tried = append(tried, failed...)
 	}
 	search := searchAllAlternates
-	if fo.repeatedStalls {
+	if fo.encoder {
+		search = searchKnownAlternates
+	} else if fo.repeatedStalls {
 		search = searchStallRecovery
 	}
 	const maxFailoverMorePasses = 8

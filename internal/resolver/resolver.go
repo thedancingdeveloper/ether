@@ -2578,6 +2578,14 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 	menu, _ := ctx.Value(versionMenuKey{}).(bool)
 	policy, hot, exclude, rcfg, wanted, accepted := env.policy, env.hot, env.exclude, env.rcfg, env.wanted, env.accepted
 	deviceCaps, deviceRemoteCap := devicePlaybackCaps(req.Client, remoteCap, videoOff)
+	if !req.Client.Download && core.IsAutoVersionSelector(req.Prefer) && req.Client.PreferredSourceHeight >= 720 {
+		// Judge Auto copy at the requested output limits. Keep decoder-only
+		// compatibility for explicit versions.
+		deviceCaps, deviceRemoteCap = req.Client, remoteCap
+		if deviceCaps.MaxHeight == 0 || req.Client.PreferredSourceHeight < deviceCaps.MaxHeight {
+			deviceCaps.MaxHeight = req.Client.PreferredSourceHeight
+		}
+	}
 	upscales := presumedUpscales(results, t.IsAnime())
 	ids := make([]string, len(results))
 	targeted := make([]core.Release, len(results))

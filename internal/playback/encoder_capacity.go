@@ -61,7 +61,7 @@ func (m *Manager) preferVideoCopy(ctx context.Context, s *session, profile core.
 				reader.ActiveViewerChoiceRelease(core.ResolveRequest{Title: s.title, Client: s.caps, User: &s.user, Prefer: s.prefer}) == releaseID {
 				return nil
 			}
-			if mode == "only" {
+			if mode == "only" && s.caps.PreferredSourceHeight < 720 {
 				// An output cap can require encoding even when the device
 				// supports the source. Use the negotiated device capabilities
 				// with the delivery limits cleared to distinguish the two.
