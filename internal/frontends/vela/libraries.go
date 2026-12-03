@@ -249,6 +249,11 @@ func (i *instance) libraries(w http.ResponseWriter, r *http.Request) {
 		fail(w, err, r)
 		return
 	}
+	views, err = i.navigationLibraries(r, v, views)
+	if err != nil {
+		fail(w, err, r)
+		return
+	}
 	scope, err := i.livePageScope(r, v, token)
 	if err != nil {
 		fail(w, err, r)
@@ -281,7 +286,38 @@ func (i *instance) libraries(w http.ResponseWriter, r *http.Request) {
 		}
 		page["continuation"], page["nextCursor"] = "more", next
 	}
+	w.Header().Set("Vary", "Authorization, X-Vela-Device-Id, X-Vela-Screen-Renderer, X-Vela-Screen-Preview")
 	cache(w, r, page)
+}
+
+// navigationLibraries filters the tab list before pagination. Other library
+// reads still use the complete set of views.
+func (i *instance) navigationLibraries(r *http.Request, v *frontend.Viewer, views []frontend.View) ([]frontend.View, error) {
+	client := screenClient(r)
+	if client.Renderer >= screenLibrarySlotRenderer {
+		return views, nil
+	}
+	if client.Renderer == 0 {
+		// Vela 0.2.90 declares renderer 26 on bootstrap only. Use its
+		// renderer here to find the screens that can replace a library tab.
+		client.Renderer = screenLibrarySlotRenderer - 1
+	}
+	navigation, err := i.screenNavigation(r.Context(), v, client)
+	if err != nil {
+		return nil, err
+	}
+	replaced := make(map[string]bool)
+	for _, entry := range navigation {
+		if library, ok := entry["library"].(string); ok && library != "" {
+			replaced[library] = true
+		}
+	}
+	if len(replaced) == 0 {
+		return views, nil
+	}
+	return slices.DeleteFunc(slices.Clone(views), func(view frontend.View) bool {
+		return replaced[view.ID]
+	}), nil
 }
 
 func offeredFacet(filters object, field string) bool {

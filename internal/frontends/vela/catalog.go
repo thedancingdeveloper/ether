@@ -1050,7 +1050,7 @@ func (i *instance) buildBootstrap(r *http.Request, v *frontend.Viewer, t string,
 	}
 	viewer["spoilerFree"] = spoilerFree
 	appDoc := i.appearanceDocument()
-	navigation, err := i.screenNavigation(r, v)
+	navigation, err := i.screenNavigation(r.Context(), v, screenClient(r))
 	if err != nil {
 		return nil, err
 	}

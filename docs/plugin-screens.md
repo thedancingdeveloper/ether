@@ -23,9 +23,19 @@ that declares the `game` kind can contribute:
 When the kind has an active library that is published to Vela and visible to the
 viewer, the screen entry in Vela bootstrap has a `library` property such as
 `"library": "42"`. The value is the same decimal string as the library's `id`
-in `GET /vela/v0/libraries`. Vela opens the screen from the library's navigation
-slot, using the viewer's existing order and hidden state. The library remains
-published for browsing, title pages, search and launches.
+in `GET /vela/v0/libraries`.
+
+Vela clients that support library slots send `X-Vela-Screen-Renderer: 27` or
+higher on bootstrap and every page of the library list. Ether returns both the
+screen and the library for those clients. Vela opens the screen from the
+library's navigation slot, using the viewer's existing order and hidden state.
+
+For a library list request below renderer 27, Ether omits a library tab when
+its screen is available to the viewer and has a compatible document. A library
+list request without the header uses renderer 26 for this check because Vela
+0.2.90 sends its renderer only on bootstrap and screen requests. The screen
+provides the navigation entry, and the library remains available for cards,
+direct browsing, title pages, search and launches.
 
 If the library is missing, unpublished or inaccessible to the viewer, Ether
 omits `library` and the screen remains a standalone navigation entry.
