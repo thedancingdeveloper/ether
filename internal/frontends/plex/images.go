@@ -194,6 +194,7 @@ func (s *Server) serveItemImage(w http.ResponseWriter, r *http.Request, key fron
 		}
 	}
 
+	r = r.WithContext(s.revalidateOwnerFallback(r.Context(), key, element))
 	if key.IsPreroll() && s.prerollThumb(w, r, key) {
 		return
 	}
@@ -339,6 +340,30 @@ type stampedArtworkKey struct{}
 // URLs (/library/metadata/{key}/{element}/{ts}) locally for 7 days while
 // keeping responses private per viewer (Vary: X-Plex-Product, X-Plex-Token).
 const stampedArtworkCacheControl = "private, max-age=604800"
+
+// revalidateOwnerFallback keeps a response revalidating when the owner's
+// artwork was not served although the title has an owner-artwork version. The
+// stamp then names the owner's image, and what is about to be served is the
+// provider's, so it must not get 7-day freshness under that stamp.
+func (s *Server) revalidateOwnerFallback(ctx context.Context, key frontend.RatingKey, element string) context.Context {
+	if stamped, _ := ctx.Value(stampedArtworkKey{}).(bool); !stamped {
+		return ctx
+	}
+	kind := ""
+	switch element {
+	case "poster", "thumb", "composite", "squareArt":
+		kind = frontend.ImagePoster
+	case "art", "background":
+		kind = frontend.ImageBackdrop
+	default:
+		return ctx
+	}
+	t, err := (refreshingArtworkCatalog{s.catalog()}).StoredTitle(ctx, key)
+	if err != nil || t == nil || s.ownerArtworkVersion(t, kind) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, stampedArtworkKey{}, false)
+}
 
 // withArtworkStamp marks ctx for the 7-day policy only when ts is the stamp
 // this server issues today for key's element, so it names the artwork being

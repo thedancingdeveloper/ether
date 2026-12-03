@@ -6,6 +6,7 @@ package artwork
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -110,6 +111,9 @@ type ImagesOptions struct {
 	// Now returns the current time (default time.Now).
 	Now    func() time.Time
 	Logger *slog.Logger
+
+	// evictHook, for tests, runs before each eviction removes its victim.
+	evictHook func(path string)
 }
 
 // Images is a caching TMDB and third-party image store. Concurrent requests
@@ -137,15 +141,27 @@ type Images struct {
 	posterSlots     chan struct{}
 	posterHosts     map[string]*posterHost
 	posterRefreshes int
-	diskMu          sync.Mutex
-	diskUsed        int64
-	diskKnown       bool
+	// diskMu guards the in-memory index of the disk cache (diskIdx, diskLRU,
+	// diskUsed) and every file replace or removal under o.Dir, so eviction
+	// and accounting never disagree with a concurrent write.
+	diskMu   sync.Mutex
+	diskIdx  map[string]*diskEntry
+	diskLRU  *list.List // *diskEntry, most recently used first
+	diskUsed int64
 
 	// bg tracks admitted immutable fetches and the disk trimmer so Close can
 	// wait for them. trimRunning/trimAgain are guarded by mu.
 	bg          sync.WaitGroup
 	trimRunning bool
 	trimAgain   bool
+}
+
+// diskEntry is one cached file. A rewrite installs a new entry, so an evictor
+// holding the old pointer can tell its victim was replaced.
+type diskEntry struct {
+	path string
+	size int64
+	elem *list.Element
 }
 
 type memImage struct {
@@ -220,10 +236,17 @@ func NewImages(o ImagesOptions) *Images {
 		hostBackoff:  lru.New(lru.Options[string, *hostEntry]{MaxEntries: maxHostEntries}),
 		blockedLog:   lru.New(lru.Options[string, bool]{MaxEntries: maxHostEntries}),
 		revalidating: make(map[string]bool),
+		diskIdx:      make(map[string]*diskEntry),
+		diskLRU:      list.New(),
 		bgCtx:        bgCtx,
 		bgCancel:     bgCancel,
 	}
 	im.revalCond = sync.NewCond(&im.mu)
+	if o.Dir != "" {
+		// Learn what an earlier run left behind, and bring it within budget.
+		im.bg.Add(1)
+		go im.reconcileDisk()
+	}
 	return im
 }
 
@@ -292,7 +315,7 @@ func (im *Images) InvalidateTMDB(paths []string) {
 			im.negCache.Remove(key)
 			im.mu.Unlock()
 			if im.o.Dir != "" {
-				_ = os.Remove(im.diskPath(key))
+				im.removeDisk(im.diskPath(key))
 			}
 		}
 	}
@@ -975,7 +998,8 @@ func (im *Images) readDiskRaw(key string) ([]byte, time.Time, bool) {
 		return nil, time.Time{}, false
 	}
 	now := im.now()
-	_ = os.Chtimes(p, now, now) // LRU by modification time
+	_ = os.Chtimes(p, now, now) // recency across restarts
+	im.diskTouch(p)
 	return data, mod, true
 }
 
@@ -1060,34 +1084,122 @@ func (im *Images) writeDisk(key string, data []byte) {
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(p), filepath.Base(p)+".*.tmp")
+	if err != nil {
 		return
 	}
-	im.diskMu.Lock()
-	defer im.diskMu.Unlock()
-	var oldSize int64
-	if fi, err := os.Stat(p); err == nil {
-		oldSize = fi.Size()
+	tmp := f.Name()
+	_, werr := f.Write(data)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
 	}
-	if err := os.Rename(tmp, p); err != nil {
+	if werr != nil {
 		_ = os.Remove(tmp)
 		return
 	}
-	// The first write after start does not know the cache size; the scan and
-	// any eviction run in the background, never on the request path.
-	over := !im.diskKnown
-	if im.diskKnown {
-		im.diskUsed += int64(len(data)) - oldSize
-		over = im.diskUsed > im.o.DiskBytes
+	_ = os.Chmod(tmp, 0o644)
+	im.diskMu.Lock()
+	if err := os.Rename(tmp, p); err != nil {
+		im.diskMu.Unlock()
+		_ = os.Remove(tmp)
+		return
 	}
+	im.diskPutLocked(p, int64(len(data)))
+	over := im.o.DiskBytes > 0 && im.diskUsed > im.o.DiskBytes
+	im.diskMu.Unlock()
+	if over {
+		im.scheduleTrim() // eviction never runs on the request path
+	}
+}
+
+// diskPutLocked records p as the newest file, replacing any earlier entry.
+func (im *Images) diskPutLocked(p string, size int64) {
+	if old, ok := im.diskIdx[p]; ok {
+		im.diskLRU.Remove(old.elem)
+		im.diskUsed -= old.size
+	}
+	e := &diskEntry{path: p, size: size}
+	e.elem = im.diskLRU.PushFront(e)
+	im.diskIdx[p] = e
+	im.diskUsed += size
+}
+
+func (im *Images) diskTouch(p string) {
+	im.diskMu.Lock()
+	if e, ok := im.diskIdx[p]; ok {
+		im.diskLRU.MoveToFront(e.elem)
+	}
+	im.diskMu.Unlock()
+}
+
+// removeDisk deletes a cached file and its accounting together.
+func (im *Images) removeDisk(p string) {
+	im.diskMu.Lock()
+	defer im.diskMu.Unlock()
+	_ = os.Remove(p)
+	if e, ok := im.diskIdx[p]; ok {
+		im.diskLRU.Remove(e.elem)
+		delete(im.diskIdx, p)
+		im.diskUsed -= e.size
+	}
+}
+
+// reconcileDisk indexes the files an earlier run left in the cache directory
+// (oldest by modification time evicted first), then trims to budget. It walks
+// the directory once, off the request path. Files written since the store
+// opened are newer and keep their entries.
+func (im *Images) reconcileDisk() {
+	defer im.bg.Done()
+	type file struct {
+		path string
+		size int64
+		mod  time.Time
+	}
+	var files []file
+	opened := time.Now().Add(-time.Second) // tmp files newer than this are live writes
+	_ = filepath.WalkDir(im.o.Dir, func(p string, d os.DirEntry, err error) error {
+		if im.bgCtx.Err() != nil {
+			return im.bgCtx.Err()
+		}
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".tmp") {
+			if fi.ModTime().Before(opened) {
+				_ = os.Remove(p) // a write interrupted by an earlier run
+			}
+			return nil
+		}
+		files = append(files, file{p, fi.Size(), fi.ModTime()})
+		return nil
+	})
+	if im.bgCtx.Err() != nil {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
+	im.diskMu.Lock()
+	for _, f := range files {
+		if _, ok := im.diskIdx[f.path]; ok {
+			continue
+		}
+		e := &diskEntry{path: f.path, size: f.size}
+		e.elem = im.diskLRU.PushBack(e)
+		im.diskIdx[f.path] = e
+		im.diskUsed += f.size
+	}
+	over := im.o.DiskBytes > 0 && im.diskUsed > im.o.DiskBytes
+	im.diskMu.Unlock()
 	if over {
 		im.scheduleTrim()
 	}
 }
 
-// scheduleTrim starts the single background trimmer, or asks the running one
-// to go round again. It never blocks on the scan.
+// scheduleTrim starts the single background evictor, or asks the running one
+// to go round again. It never blocks on eviction.
 func (im *Images) scheduleTrim() {
 	im.mu.Lock()
 	if im.closed {
@@ -1108,12 +1220,7 @@ func (im *Images) scheduleTrim() {
 func (im *Images) trimLoop() {
 	defer im.bg.Done()
 	for {
-		total := trimDirCtx(im.bgCtx, im.o.Dir, im.o.DiskBytes, im.o.DiskBytes*9/10)
-		if im.bgCtx.Err() == nil {
-			im.diskMu.Lock()
-			im.diskUsed, im.diskKnown = total, true
-			im.diskMu.Unlock()
-		}
+		im.evictToTarget()
 		im.mu.Lock()
 		if !im.trimAgain || im.closed {
 			im.trimRunning = false
@@ -1122,6 +1229,35 @@ func (im *Images) trimLoop() {
 		}
 		im.trimAgain = false
 		im.mu.Unlock()
+	}
+}
+
+// evictToTarget removes least recently used files until the cache is at 90%
+// of its budget. It picks a victim under the lock, and removes it only if the
+// same entry is still the oldest when it takes the lock again, so a file that
+// was rewritten or read in between is never deleted.
+func (im *Images) evictToTarget() {
+	target := im.o.DiskBytes * 9 / 10
+	for im.bgCtx.Err() == nil {
+		im.diskMu.Lock()
+		back := im.diskLRU.Back()
+		if im.diskUsed <= target || back == nil {
+			im.diskMu.Unlock()
+			return
+		}
+		victim := back.Value.(*diskEntry)
+		im.diskMu.Unlock()
+		if im.o.evictHook != nil {
+			im.o.evictHook(victim.path)
+		}
+		im.diskMu.Lock()
+		if im.diskIdx[victim.path] == victim && im.diskLRU.Back() == victim.elem {
+			_ = os.Remove(victim.path)
+			im.diskLRU.Remove(victim.elem)
+			delete(im.diskIdx, victim.path)
+			im.diskUsed -= victim.size
+		}
+		im.diskMu.Unlock()
 	}
 }
 
@@ -1141,13 +1277,6 @@ func dirSize(dir string) int64 {
 // trimDir deletes the least recently used files until the directory is
 // under target bytes, and returns the new size.
 func trimDir(dir string, target int64) int64 {
-	return trimDirCtx(context.Background(), dir, target, target)
-}
-
-// trimDirCtx does nothing while the directory is within limit; over it, it
-// deletes the least recently used files down to target. It stops early when
-// ctx ends and returns the size it saw.
-func trimDirCtx(ctx context.Context, dir string, limit, target int64) int64 {
 	type file struct {
 		path string
 		size int64
@@ -1156,9 +1285,6 @@ func trimDirCtx(ctx context.Context, dir string, limit, target int64) int64 {
 	var files []file
 	var total int64
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
 		if err == nil && !d.IsDir() && !strings.HasSuffix(d.Name(), ".tmp") {
 			if fi, err := d.Info(); err == nil {
 				files = append(files, file{p, fi.Size(), fi.ModTime()})
@@ -1167,12 +1293,9 @@ func trimDirCtx(ctx context.Context, dir string, limit, target int64) int64 {
 		}
 		return nil
 	})
-	if total <= limit || ctx.Err() != nil {
-		return total
-	}
 	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
 	for _, f := range files {
-		if total <= target || ctx.Err() != nil {
+		if total <= target {
 			break
 		}
 		if os.Remove(f.path) == nil {

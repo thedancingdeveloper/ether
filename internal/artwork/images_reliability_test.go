@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -85,25 +87,125 @@ func TestDiskCacheStaysWithinBudgetAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestDiskTrimRunsOffTheRequestPath(t *testing.T) {
-	img := testPNG(t, color.RGBA{R: 1, G: 2, B: 3, A: 255})
-	im := NewImages(ImagesOptions{Dir: t.TempDir(), DiskBytes: 1})
+// Eviction runs off the request path: with it held open mid-eviction, a
+// concurrent write still returns at once.
+func TestEvictionIsOffTheRequestPath(t *testing.T) {
+	entered := make(chan string, 4)
+	release := make(chan struct{})
+	var once sync.Once
+	im := NewImages(ImagesOptions{Dir: t.TempDir(), DiskBytes: 100, evictHook: func(p string) {
+		once.Do(func() { entered <- p; <-release })
+	}})
 	defer im.Close()
-	im.diskMu.Lock() // a trim that scans or evicts inline would block here
+	im.writeDisk("a", bytes.Repeat([]byte{1}, 60))
+	im.writeDisk("b", bytes.Repeat([]byte{2}, 60)) // 120 > 100: eviction starts
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("eviction did not start")
+	}
 	done := make(chan struct{})
 	go func() {
-		im.writeDisk("k", img)
+		im.writeDisk("c", bytes.Repeat([]byte{3}, 10))
 		close(done)
 	}()
-	im.diskMu.Unlock()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("writeDisk did not return")
+	case <-time.After(2 * time.Second):
+		t.Fatal("writeDisk blocked behind eviction")
 	}
+	close(release)
 	im.waitBackground()
-	if got := dirSize(im.o.Dir); got > 1 {
-		t.Fatalf("disk cache = %d bytes after background trim, want <= 1", got)
+	if used := dirSize(im.o.Dir); used > 100 {
+		t.Fatalf("disk cache = %d bytes, want <= 100", used)
+	}
+}
+
+// A file rewritten while eviction is paused on it is not deleted, and the
+// byte accounting matches the directory afterwards.
+func TestWriteDuringEvictionKeepsFreshFileAndAccounting(t *testing.T) {
+	entered := make(chan string, 4)
+	release := make(chan struct{})
+	var once sync.Once
+	im := NewImages(ImagesOptions{Dir: t.TempDir(), DiskBytes: 100, evictHook: func(p string) {
+		once.Do(func() { entered <- p; <-release })
+	}})
+	defer im.Close()
+	im.writeDisk("a", bytes.Repeat([]byte{1}, 60))
+	im.writeDisk("b", bytes.Repeat([]byte{2}, 60))
+	var victim string
+	select {
+	case victim = <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("eviction did not start")
+	}
+	if victim != im.diskPath("a") {
+		t.Fatalf("victim = %s, want the oldest file", victim)
+	}
+	fresh := bytes.Repeat([]byte{9}, 40)
+	im.writeDisk("a", fresh) // replaces the file eviction is about to delete
+	close(release)
+	im.waitBackground()
+
+	got, err := os.ReadFile(im.diskPath("a"))
+	if err != nil || !bytes.Equal(got, fresh) {
+		t.Fatalf("freshly written file was lost or changed: %v", err)
+	}
+	if _, err := os.Stat(im.diskPath("b")); err == nil {
+		t.Fatal("older file b survived; eviction should have taken it instead")
+	}
+	im.diskMu.Lock()
+	used := im.diskUsed
+	im.diskMu.Unlock()
+	if want := dirSize(im.o.Dir); used != want || used > 100 {
+		t.Fatalf("tracked %d bytes, directory holds %d, cap 100", used, want)
+	}
+}
+
+// A cache left over budget by an earlier run is brought within it on open,
+// without any write.
+func TestOpenReconcilesOversizedDiskCache(t *testing.T) {
+	dir := t.TempDir()
+	prev := NewImages(ImagesOptions{Dir: dir, DiskBytes: 1 << 20})
+	base := time.Now().Add(-time.Hour)
+	for i := 0; i < 4; i++ {
+		key := fmt.Sprintf("k%d", i)
+		prev.writeDisk(key, bytes.Repeat([]byte{byte(i)}, 32))
+		mod := base.Add(time.Duration(i) * time.Minute)
+		_ = os.Chtimes(prev.diskPath(key), mod, mod)
+	}
+	prev.Close()
+	stale := filepath.Join(dir, "stale.tmp") // an interrupted write from an earlier run
+	if err := os.WriteFile(stale, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	_ = os.Chtimes(stale, old, old)
+	if got := dirSize(dir); got != 128 {
+		t.Fatalf("setup: %d bytes", got)
+	}
+
+	im := NewImages(ImagesOptions{Dir: dir, DiskBytes: 64})
+	defer im.Close()
+	im.waitBackground()
+	if got := dirSize(dir); got > 64 {
+		t.Fatalf("disk cache = %d bytes after open, want <= 64", got)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Error("stale tmp file was not cleaned up")
+	}
+	// The newest file is the one kept.
+	for i, want := range []bool{false, false, false, true} {
+		_, err := os.Stat(im.diskPath(fmt.Sprintf("k%d", i)))
+		if (err == nil) != want {
+			t.Errorf("k%d present = %v, want %v", i, err == nil, want)
+		}
+	}
+	im.diskMu.Lock()
+	used := im.diskUsed
+	im.diskMu.Unlock()
+	if used != dirSize(dir) {
+		t.Fatalf("tracked %d bytes, directory holds %d", used, dirSize(dir))
 	}
 }
 
