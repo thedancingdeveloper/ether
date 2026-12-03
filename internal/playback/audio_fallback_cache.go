@@ -18,7 +18,8 @@ const (
 )
 
 // candidateRevisioner is an optional Resolver capability: a cheap per-title
-// digest of the candidate set the resolver currently holds.
+// digest of the pool the resolver last ranked for the title (indexer, feed,
+// library and rescue releases alike).
 type candidateRevisioner interface {
 	CandidateRevision(*core.Title) (string, bool)
 }
@@ -84,8 +85,13 @@ func clientEligibility(caps core.ClientCaps) (string, bool) {
 		return "", false
 	}
 	// Fields hidden from JSON still bound eligibility.
-	extra := fmt.Sprintf("|%d|%d|%d|%d|%d|%d|%v|%v|%d", caps.DeviceMaxHeight, caps.QualityRuleMaxHeight, caps.QualityRuleMaxBitrateKbps,
-		caps.UploadBudgetCapKbps, caps.BroadcastBitrateKbps, len(caps.BroadcastExclude), caps.DVProfilesForced, caps.DeviceMaxHeightCaptured, caps.PreferredSourceHeight)
+	// The excluded releases themselves, not their count: two different
+	// one-item exclusion lists remove different candidates.
+	excluded := slices.Clone(caps.BroadcastExclude)
+	slices.Sort(excluded)
+	excluded = slices.Compact(excluded)
+	extra := fmt.Sprintf("|%d|%d|%d|%d|%d|%q|%v|%v|%d", caps.DeviceMaxHeight, caps.QualityRuleMaxHeight, caps.QualityRuleMaxBitrateKbps,
+		caps.UploadBudgetCapKbps, caps.BroadcastBitrateKbps, excluded, caps.DVProfilesForced, caps.DeviceMaxHeightCaptured, caps.PreferredSourceHeight)
 	sum := sha256.Sum256(append(b, extra...))
 	return hex.EncodeToString(sum[:12]), true
 }

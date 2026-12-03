@@ -371,7 +371,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		fallbackGen = nil
 		if fallbackLanguage != "" {
 			m.selectAudioFallback(ctx, s, g, fallbackLanguage)
-			if settled && !searchIncomplete && !evidence.transient.Load() && !capFallbackAttempted && lastCapErr == nil && !audioSearch.Exhausted() &&
+			if settled && !searchIncomplete && !evidence.transient.Load() && !evidence.coverage.Incomplete() && !capFallbackAttempted && lastCapErr == nil && !audioSearch.Exhausted() &&
 				ctx.Err() == nil && !fallbackBurned && g != nil && g.res != nil && g.res.Release.ID != "" {
 				// The verdict belongs to the candidate set the search saw. If
 				// the set changed before adoption, the search is stale.
@@ -819,11 +819,17 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 
 // searchEvidence carries facts about an audio-language search across its
 // resolve attempts, which return only their last error.
-type searchEvidence struct{ transient atomic.Bool }
+type searchEvidence struct {
+	transient atomic.Bool
+	// coverage collects every indexer gap any resolve of this play noted: a
+	// paused or silent indexer, a failed or skipped rescue, a failed search.
+	coverage *core.SearchCoverage
+}
 
 type searchEvidenceKey struct{}
 
 func withSearchEvidence(ctx context.Context, e *searchEvidence) context.Context {
+	ctx, e.coverage = core.WithSearchCoverage(ctx)
 	return context.WithValue(ctx, searchEvidenceKey{}, e)
 }
 

@@ -358,6 +358,7 @@ type Service struct {
 	reps             map[string]reputation
 	avail            map[int64]availEntry
 	searchCache      map[string]searchCacheEntry
+	poolRevisions    map[core.RatingKey]poolRevision // last ranked pool per title (candidate_revision.go)
 	recentWarmPicks  map[warmPickKey]recentWarmPick
 	retentionDays    int
 	verified         map[string]time.Time // release id -> last passed health check
@@ -441,7 +442,7 @@ func New(indexer core.Indexer, health core.HealthChecker, db *sql.DB, cfg config
 		bad: map[string]badMark{}, badContent: map[string]badMark{},
 		contentByRelease: map[string]contentLink{}, failedGrabs: map[string]failedGrabMark{},
 		reps:  map[string]reputation{},
-		avail: map[int64]availEntry{}, searchCache: map[string]searchCacheEntry{},
+		avail: map[int64]availEntry{}, searchCache: map[string]searchCacheEntry{}, poolRevisions: map[core.RatingKey]poolRevision{},
 		flights:        map[string]*inflight{},
 		retentionDays:  opts.RetentionDays,
 		maxTraces:      opts.MaxTraces,
@@ -602,6 +603,7 @@ func (s *Service) forgetSourceResults(ctx context.Context) {
 		}
 	}
 	clear(s.searchCache)
+	clear(s.poolRevisions)
 	clear(s.recentWarmPicks)
 	clear(s.failedHealth)
 	clear(s.failedGrabs)
@@ -634,6 +636,7 @@ func (s *Service) VODCatalogChanged(ctx context.Context) {
 		}
 	}
 	clear(s.searchCache)
+	clear(s.poolRevisions)
 	s.mu.Unlock()
 	if s.db != nil {
 		if _, err := s.db.ExecContext(ctx, `DELETE FROM resolver_availability WHERE available = 0`); err != nil {
@@ -1086,6 +1089,11 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	ctx, _ = core.WithPrivateHashes(ctx)
 	t := req.Title
 	hasExclude := len(req.Exclude) > 0 || len(req.ExcludeReleases) > 0
+	if !hasExclude {
+		// This resolve may answer without ranking the whole pool (a feed or
+		// library hit, a pin); an older pool's revision must not outlive it.
+		s.dropPoolRevision(req.Title.Key)
+	}
 	warmKey, shareWarmPick := recentWarmKey(req)
 	warming := core.IndexerPurpose(ctx) == core.IndexerPurposeWarmup &&
 		!core.IsBackgroundCheck(ctx) && !core.IsBackgroundAnalysis(ctx)
@@ -1427,6 +1435,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	}
 	trace.SearchDuration = time.Since(searchStart)
 	if searchErr != nil {
+		core.NoteSearchIncomplete(ctx) // the search did not finish
 		if prepared == nil && pin == nil && len(discovered) == 0 && len(library) == 0 {
 			trace.Err = searchErr.Error()
 			return nil, searchErr
@@ -1594,6 +1603,9 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	// fast instead of running rescue searches for a language that cannot match.
 	if len(cands) == 0 && searchErr == nil && ctx.Err() == nil && (speculative || requiredLangRejected) {
 		rescueSkipped = true
+		if speculative {
+			core.NoteSearchIncomplete(ctx) // the rescue never ran
+		}
 	} else if len(cands) == 0 && searchErr == nil && ctx.Err() == nil {
 		rescueTried = true
 		var rejected bool
@@ -1603,6 +1615,14 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			trace.Err = err.Error()
 			return nil, err
 		}
+	}
+
+	// The pool this resolve ranked, feed, library and rescue releases
+	// included, names the candidate set a playback verdict was reached on. A
+	// resolve with exclusions skips the feed and library, so its pool is a
+	// subset and is not recorded.
+	if searchErr == nil && !coverage.Incomplete() && !hasExclude {
+		s.notePoolRevision(t.Key, results)
 	}
 
 	failed := func(fallback error) error {
@@ -2048,6 +2068,8 @@ func (s *Service) searchRescue(ctx context.Context, req core.SearchRequest) ([]c
 		core.NoteSearchIncomplete(ctx)
 	}
 	if err != nil {
+		// A rescue that failed outright did not ask every indexer.
+		core.NoteSearchIncomplete(ctx)
 		return nil, ""
 	}
 	results = s.normalizeSearchResults(req, results)

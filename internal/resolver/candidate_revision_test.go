@@ -1,46 +1,120 @@
 package resolver
 
 import (
+	"context"
+	"errors"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
-	"github.com/braedonsaunders/ether/internal/store"
+	"github.com/braedonsaunders/ether/internal/releaseparse"
 )
 
-func TestCandidateRevisionTracksCachedCandidateSet(t *testing.T) {
-	db := store.OpenTest(t)
-	s := New(&fakeIndexer{}, nil, db, testCfg(), Options{})
-	defer s.Close()
-	title := &core.Title{Key: 1, Type: core.TypeMovie, Title: "The Signal", Year: 1999}
-	key := searchCacheKey(searchRequestFor(title))
-	put := func(expires time.Time, ids ...string) {
-		var rels []core.Release
-		for _, id := range ids {
-			rels = append(rels, core.Release{ID: id})
-		}
-		s.mu.Lock()
-		s.searchCache[key] = searchCacheEntry{results: rels, expires: expires}
-		s.mu.Unlock()
-	}
+func revRel(id, name string) core.Release {
+	r := rel(id, name, 8000)
+	r.Info = releaseparse.Parse(r.Name)
+	return r
+}
 
+// A release that arrives through the feed joins the ranked pool without
+// touching the cached indexer results, so the revision must move with it.
+func TestCandidateRevisionIncludesFeedReleases(t *testing.T) {
+	idx := &fakeIndexer{releases: []core.Release{revRel("idx", "The.Signal.1999.1080p.BluRay.x264-GRP")}}
+	var mu sync.Mutex
+	var feed []core.Release
+	s := New(idx, fakeHealth{unhealthy: map[string]bool{"feed-fr": true}}, nil, testCfg(), Options{Discovered: func(context.Context, *core.Title) []core.Release {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]core.Release(nil), feed...)
+	}})
+	defer s.Close()
+	title := matrixTitle()
 	if _, ok := s.CandidateRevision(title); ok {
-		t.Fatal("revision without a cached search")
+		t.Fatal("revision before any resolve ranked a pool")
 	}
-	put(time.Now().Add(time.Hour), "a", "b")
+	resolve := func() {
+		t.Helper()
+		if _, err := s.Resolve(t.Context(), core.ResolveRequest{Title: title, Client: webCaps()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resolve()
 	first, ok := s.CandidateRevision(title)
-	if !ok || first == "" {
-		t.Fatal("no revision for a cached search")
+	if !ok {
+		t.Fatal("no revision after a complete resolve")
 	}
-	if again, _ := s.CandidateRevision(title); again != first {
-		t.Fatal("revision changed with the candidate set unchanged")
+	mu.Lock()
+	feed = []core.Release{revRel("feed-fr", "The.Signal.1999.FRENCH.1080p.BluRay.x264-GRP")}
+	mu.Unlock()
+	resolve()
+	next, ok := s.CandidateRevision(title)
+	if !ok || next == first {
+		t.Fatalf("a new feed release did not change the revision (%q -> %q)", first, next)
 	}
-	put(time.Now().Add(time.Hour), "a", "b", "c")
-	if next, _ := s.CandidateRevision(title); next == first {
-		t.Fatal("revision did not change when a candidate appeared")
+}
+
+// A resolve that answers from the feed without ranking the whole pool leaves
+// no revision behind, rather than an older one.
+func TestCandidateRevisionDroppedByFeedAnswer(t *testing.T) {
+	idx := &fakeIndexer{releases: []core.Release{revRel("idx", "The.Signal.1999.1080p.BluRay.x264-GRP")}}
+	var feed []core.Release
+	s := New(idx, fakeHealth{}, nil, testCfg(), Options{Discovered: func(context.Context, *core.Title) []core.Release { return feed }})
+	defer s.Close()
+	title := matrixTitle()
+	if _, err := s.Resolve(t.Context(), core.ResolveRequest{Title: title, Client: webCaps()}); err != nil {
+		t.Fatal(err)
 	}
-	put(time.Now().Add(-time.Minute), "a", "b")
+	if _, ok := s.CandidateRevision(title); !ok {
+		t.Fatal("no revision after a complete resolve")
+	}
+	feed = []core.Release{revRel("feed", "The.Signal.1999.FRENCH.1080p.BluRay.x264-GRP")}
+	if _, err := s.Resolve(t.Context(), core.ResolveRequest{Title: title, Client: webCaps()}); err != nil {
+		t.Fatal(err)
+	}
+	if rev, ok := s.CandidateRevision(title); ok {
+		t.Fatalf("a feed-answered resolve left a stale revision %q", rev)
+	}
+}
+
+// A resolve that hit a gap (a failed search) leaves no revision, and one with
+// exclusions, which skips the feed and library, does not overwrite a full one.
+func TestCandidateRevisionSkippedWhenPoolPartial(t *testing.T) {
+	idx := &fakeIndexer{releases: []core.Release{revRel("a", "The.Signal.1999.1080p.BluRay.x264-GRP"), revRel("b", "The.Signal.1999.720p.BluRay.x264-GRP")}}
+	s := New(idx, fakeHealth{}, nil, testCfg(), Options{})
+	defer s.Close()
+	title := matrixTitle()
+	ctx, cov := core.WithSearchCoverage(t.Context())
+	_ = cov
+	if _, err := s.Resolve(ctx, core.ResolveRequest{Title: title, Client: webCaps(), Exclude: []string{"a"}}); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := s.CandidateRevision(title); ok {
-		t.Fatal("revision from an expired search")
+		t.Fatal("a resolve with exclusions recorded a revision")
+	}
+}
+
+// failingRescueIndexer finds nothing and fails its rescue search outright.
+type failingRescueIndexer struct{ fakeIndexer }
+
+func (f *failingRescueIndexer) SearchRescue(context.Context, core.SearchRequest) ([]core.Release, error) {
+	return nil, errors.New("indexer unreachable")
+}
+
+// A rescue that fails ends in ErrNotAvailable, but the search did not finish:
+// the playback-wide coverage must record the gap, and no revision is left.
+func TestFailedRescueMarksSearchIncomplete(t *testing.T) {
+	s := New(&failingRescueIndexer{}, fakeHealth{}, nil, testCfg(), Options{})
+	defer s.Close()
+	title := matrixTitle()
+	ctx, cov := core.WithSearchCoverage(t.Context())
+	_, err := s.Resolve(ctx, core.ResolveRequest{Title: title, Client: webCaps()})
+	if !errors.Is(err, core.ErrNotAvailable) {
+		t.Fatalf("resolve error = %v, want not available", err)
+	}
+	if !cov.Incomplete() {
+		t.Fatal("a failed rescue left the search looking complete")
+	}
+	if _, ok := s.CandidateRevision(title); ok {
+		t.Fatal("a partial search left a revision")
 	}
 }

@@ -79,13 +79,22 @@ func TestAudioFallbackCacheStaysBounded(t *testing.T) {
 	}
 }
 
-// revisionResolver adds the optional per-title candidate revision to the fake
-// resolver: a digest of the candidate IDs, as the real resolver derives from
-// its cached search.
+// revisionResolver wraps the fake resolver the way the real one reports on a
+// search: it records the digest of the pool it ranked (indexer candidates plus
+// any feed or library releases) and notes a coverage gap when told an indexer
+// went missing.
 type revisionResolver struct {
 	*fakeResolver
 	mu       sync.Mutex
 	disabled bool
+	// feed holds releases only the feed or vault supplies: they join the
+	// ranked pool without touching the cached indexer results.
+	feed []core.Release
+	// partial makes every resolve note a missed indexer, as a rescue that
+	// failed to reach one does, then report the candidates exhausted.
+	partial bool
+	// partialOnce does the same for the first exhausted resolve only.
+	partialOnce bool
 	// bumpOnExhaust publishes a new candidate set the moment a resolve
 	// reports the candidates exhausted: a refresh landing mid-play.
 	bumpOnExhaust bool
@@ -97,11 +106,17 @@ func (r *revisionResolver) Resolve(ctx context.Context, req core.ResolveRequest)
 	if err != nil && errors.Is(err, core.ErrNotAvailable) {
 		r.mu.Lock()
 		r.bumped = r.bumped || r.bumpOnExhaust
+		if r.partial || r.partialOnce {
+			core.NoteSearchIncomplete(ctx)
+			r.partialOnce = false
+		}
 		r.mu.Unlock()
 	}
 	return res, err
 }
 
+// CandidateRevision digests the ranked pool: the indexer candidates plus the
+// feed releases, as the real resolver does.
 func (r *revisionResolver) CandidateRevision(*core.Title) (string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -114,11 +129,13 @@ func (r *revisionResolver) CandidateRevision(*core.Title) (string, bool) {
 	for _, c := range r.fakeResolver.candidates {
 		ids = append(ids, c.ID)
 	}
-	rev := strings.Join(ids, ",")
-	if r.bumped {
-		rev += "+refresh"
+	for _, f := range r.feed {
+		ids = append(ids, f.ID)
 	}
-	return rev, true
+	if r.bumped {
+		ids = append(ids, "refresh")
+	}
+	return core.DigestCandidateIDs(ids), true
 }
 
 // fallbackFixture builds a title whose every candidate lacks the viewer's
@@ -332,5 +349,83 @@ func TestAudioFallbackNotReusedByMoreCapableClient(t *testing.T) {
 	}
 	if n := cachedFallbacks(h.m); n != 2 {
 		t.Fatalf("cached %d verdicts, want one per client limit", n)
+	}
+}
+
+// A feed or vault release joins the ranked pool without changing the cached
+// indexer results, so the revision must come from the pool the resolver
+// ranked. Without that, the replay reuses a verdict reached before the new
+// French release existed.
+func TestAudioFallbackInvalidatedByNewFeedRelease(t *testing.T) {
+	h, rr := fallbackFixture(t, false)
+	searches := countSearches(h)
+	playFallback(t, h, "fr")
+	if n := cachedFallbacks(h.m); n != 1 {
+		t.Fatalf("cached %d verdicts, want 1", n)
+	}
+	name := "[feed] The Signal 1999 [French].mkv"
+	rr.mu.Lock()
+	rr.feed = append(rr.feed, core.Release{ID: "feed", Name: name, Info: releaseparse.Parse(name)})
+	rr.mu.Unlock()
+	before := searches.Load()
+	playFallback(t, h, "fr")
+	if searches.Load() == before {
+		t.Fatal("replay after a new feed release reused the cached verdict")
+	}
+	if n := cachedFallbacks(h.m); n != 2 {
+		t.Fatalf("cached %d verdicts, want the old and the new pool", n)
+	}
+}
+
+// A rescue that missed an indexer ends in ErrNotAvailable, but the search did
+// not finish: the missed indexer may hold the language.
+func TestAudioFallbackNotCachedAfterPartialSearch(t *testing.T) {
+	t.Run("every resolve partial", func(t *testing.T) {
+		h, rr := fallbackFixture(t, false)
+		rr.partial = true
+		playFallback(t, h, "fr")
+		if n := cachedFallbacks(h.m); n != 0 {
+			t.Fatalf("cached %d verdicts for a search that missed an indexer", n)
+		}
+	})
+	t.Run("early resolve partial, final resolve clean", func(t *testing.T) {
+		h, rr := fallbackFixture(t, false)
+		rr.partialOnce = true
+		playFallback(t, h, "fr")
+		if n := cachedFallbacks(h.m); n != 0 {
+			t.Fatalf("cached %d verdicts; the gap in an earlier retry was forgotten", n)
+		}
+	})
+}
+
+// The key holds the excluded releases, not how many there are.
+func TestAudioFallbackKeyedOnBroadcastExclusionIDs(t *testing.T) {
+	h, _ := fallbackFixture(t, false)
+	searches := countSearches(h)
+	play := func(exclude ...string) {
+		t.Helper()
+		caps := defaultCaps("language-search")
+		caps.BroadcastExclude = exclude
+		ps, err := h.m.PrepareSurface(core.WithExplicitPlay(t.Context()), &core.User{ID: 2, AudioLanguages: []string{"fr"}}, movieKey, caps, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.m.Stop(ps.ID)
+	}
+	play("x")
+	if n := cachedFallbacks(h.m); n != 1 {
+		t.Fatalf("cached %d verdicts, want 1", n)
+	}
+	before := searches.Load()
+	play("x")
+	if searches.Load() != before {
+		t.Fatal("the same exclusion list did not reuse its verdict")
+	}
+	play("y")
+	if searches.Load() == before {
+		t.Fatal("a different one-item exclusion list reused the old verdict")
+	}
+	if n := cachedFallbacks(h.m); n != 2 {
+		t.Fatalf("cached %d verdicts, want one per exclusion list", n)
 	}
 }
