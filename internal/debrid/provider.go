@@ -365,24 +365,28 @@ func kindLabel(kind string) (string, bool) {
 // ---------------------------------------------------------------------------
 // HTTP plumbing shared by providers.
 
+var errAPIResponseTooLarge = errors.New("debrid: provider response exceeded its byte budget")
+
 // apiRequest is one provider API call.
 type apiRequest struct {
-	retryDelay *time.Duration
-	reply      *apiReply // when set, receives the response status and headers
-	pace       *accountPacer
-	retry      bool
-	paced      bool
-	method     string
-	path       string
-	query      url.Values
-	form       url.Values // urlencoded body
-	body       io.Reader  // raw body (with contentType)
-	ctype      string
-	hash       string // the add's info hash, for Real-Debrid decline tracking
+	maxResponseBytes int64 // optional endpoint-specific response limit
+	retryDelay       *time.Duration
+	reply            *apiReply // when set, receives the response status and headers
+	pace             *accountPacer
+	retry            bool
+	paced            bool
+	method           string
+	path             string
+	query            url.Values
+	form             url.Values // urlencoded body
+	body             io.Reader  // raw body (with contentType)
+	ctype            string
+	hash             string // the add's info hash, for Real-Debrid decline tracking
 }
 
 // apiReply is the status and headers of a provider response.
 type apiReply struct {
+	size   int64
 	status int
 	header http.Header
 }
@@ -553,12 +557,22 @@ func call(ctx context.Context, hc *http.Client, base string, r apiRequest, auth 
 	if r.reply != nil {
 		*r.reply = apiReply{status: resp.StatusCode, header: resp.Header}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	limit := int64(32 << 20)
+	if r.maxResponseBytes > 0 {
+		limit = r.maxResponseBytes + 1
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return resp.StatusCode, nil, fmt.Errorf("%w: %w", ErrTransport, sanitize(err))
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
 		return resp.StatusCode, data, &rateLimitError{retryAfter: retryAfter(resp.Header.Get("Retry-After"))}
+	}
+	if r.maxResponseBytes > 0 && int64(len(data)) > r.maxResponseBytes {
+		return resp.StatusCode, nil, errAPIResponseTooLarge
+	}
+	if r.reply != nil {
+		r.reply.size = int64(len(data))
 	}
 	return resp.StatusCode, data, nil
 }

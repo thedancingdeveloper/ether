@@ -32,8 +32,9 @@ type rdLists struct {
 }
 
 type rdList struct {
-	at     time.Time
-	byHash map[string]string
+	at        time.Time
+	byHash    map[string]string
+	mutations int
 	// second names, for a hash with more than one row, the row byHash
 	// would name without its own; rest holds the hash of every row
 	// neither names, by id.
@@ -262,16 +263,20 @@ func (c *rdLists) read(ctx context.Context, clock func() time.Time, now time.Tim
 		c.mu.Lock()
 		l.flight = nil
 		switch {
+		case errors.Is(err, errRDListBudget):
+			err = notCountedError{err}
+			c.unsettled, c.unsettledUntil = err, clock().Add(listTTL)
 		case errors.Is(err, errListUnsettled):
 			err = notCountedError{err}
 			c.unsettled, c.unsettledUntil = err, clock().Add(rdUnsettledHold)
-		case err == nil && names(got.byHash, f.removed):
+		case err == nil && (f.dropped || names(got.byHash, f.removed)):
 			f.dropped = true
 		case err == nil:
 			for hash, id := range f.added {
 				got.byHash[hash] = id
 			}
 			got.at = now
+			got.mutations = len(f.added)
 			*l = got
 		}
 		f.err = err
@@ -298,16 +303,33 @@ func names(m map[string]string, ids map[string]bool) bool {
 	return false
 }
 
+// Only keep a fixed amount of overlay data from concurrent operations.
+// Discard a snapshot that can no longer safely record a mutation.
+const (
+	rdListMaxMutations  = 256
+	rdListMutationBytes = 256
+)
+
 // remember records a torrent this server just added.
 func (c *rdLists) remember(hash, id string) {
 	hash = strings.ToLower(hash)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, l := range []*rdList{&c.recent, &c.full} {
+		oversized := len(hash)+len(id) > rdListMutationBytes
 		if l.byHash != nil {
-			l.byHash[hash] = id
+			if oversized || l.mutations == rdListMaxMutations {
+				*l = rdList{flight: l.flight}
+			} else {
+				l.byHash[hash] = id
+				l.mutations++
+			}
 		}
-		if f := l.flight; f != nil {
+		if f := l.flight; f != nil && !f.dropped {
+			if oversized || len(f.added) == rdListMaxMutations {
+				f.dropped = true
+				continue
+			}
 			if f.added == nil {
 				f.added = map[string]string{}
 			}
@@ -323,11 +345,15 @@ func (c *rdLists) forget(id string) {
 	for _, l := range []*rdList{&c.recent, &c.full} {
 		for _, v := range l.byHash {
 			if v == id {
-				l.byHash = nil
+				*l = rdList{flight: l.flight}
 				break
 			}
 		}
-		if f := l.flight; f != nil {
+		if f := l.flight; f != nil && !f.dropped {
+			if len(id) > rdListMutationBytes || len(f.removed) == rdListMaxMutations {
+				f.dropped = true
+				continue
+			}
 			if f.removed == nil {
 				f.removed = map[string]bool{}
 			}

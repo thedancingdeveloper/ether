@@ -86,9 +86,15 @@ func (p *realDebrid) do(ctx context.Context, r apiRequest, out any) error {
 }
 
 func (p *realDebrid) request(ctx context.Context, r apiRequest, out any) error {
+	if r.method == http.MethodGet && r.path == "/torrents" && r.maxResponseBytes == 0 {
+		r.maxResponseBytes = rdListPageBytes
+	}
 	status, body, err := call(ctx, p.opts.HTTPClient, p.opts.BaseURL, r, func(req *http.Request) {
 		req.Header.Set("Authorization", "Bearer "+p.key)
 	})
+	if errors.Is(err, errAPIResponseTooLarge) {
+		return fmt.Errorf("%w: %w", ErrListIncomplete, errRDListBudget)
+	}
 	if err != nil {
 		if status != 0 {
 			logProviderHTTPError(ctx, p.key, status, body)
@@ -193,6 +199,17 @@ var errListUnsettled = errors.New("real-debrid: torrent list changed or could no
 // rdListPage is the largest page Real-Debrid documents for GET /torrents.
 const rdListPage = 5000
 
+// A full read can spend four data pages plus one head verification. Bound
+// decoded row count and decompressed response bytes independently.
+const (
+	rdListMaxPages  = 4
+	rdListMaxRows   = 16000
+	rdListPageBytes = 4 << 20
+	rdListMaxBytes  = 8 << 20
+)
+
+var errRDListBudget = errors.New("real-debrid: torrent list exceeded its read budget")
+
 // listAll reads the account's whole torrent list (newest first), one page
 // at a time, each page through the account's pacer like any other call.
 // Every page must report the same total in X-Total-Count. Each page after
@@ -213,26 +230,36 @@ func (p *realDebrid) listAll(ctx context.Context) ([]rdListItem, error) {
 
 // listPages makes the paged read for listAll.
 func (p *realDebrid) listPages(ctx context.Context) ([]rdListItem, error) {
-	page, total, err := p.listPage(ctx, 0, rdListPage)
+	remaining := int64(rdListMaxBytes)
+	page, total, err := p.listPage(ctx, 0, rdListPage, &remaining)
 	if err != nil {
 		return nil, err
 	}
+	if total > rdListMaxRows {
+		return nil, errRDListBudget
+	}
 	out, read, pages := page, len(page), 1
 	for len(page) == rdListPage && read < total {
+		if pages == rdListMaxPages {
+			return nil, errRDListBudget
+		}
 		last := page[len(page)-1]
 		var n int
-		if page, n, err = p.listPage(ctx, read-1, rdListPage); err != nil {
+		if page, n, err = p.listPage(ctx, read-1, rdListPage, &remaining); err != nil {
 			return nil, err
 		}
 		if n != total || len(page) == 0 || !sameListRow(page[0], last) {
 			return nil, errListUnsettled
 		}
-		out = append(out, page[1:]...)
 		read += len(page) - 1
+		if read > rdListMaxRows {
+			return nil, errRDListBudget
+		}
+		out = append(out, page[1:]...)
 		pages++
 	}
 	if pages > 1 {
-		head, n, err := p.listPage(ctx, 0, 1)
+		head, n, err := p.listPage(ctx, 0, 1, &remaining)
 		if err != nil {
 			return nil, err
 		}
@@ -270,13 +297,17 @@ func sameListRow(a, b rdListItem) bool {
 // listPage reads up to limit rows from offset, and the total the reply
 // reports. A reply without exactly one valid X-Total-Count, or a 200 whose
 // body is not an array, is unsettled; HTTP 204 is an empty page.
-func (p *realDebrid) listPage(ctx context.Context, offset, limit int) ([]rdListItem, int, error) {
+func (p *realDebrid) listPage(ctx context.Context, offset, limit int, remaining *int64) ([]rdListItem, int, error) {
+	if *remaining <= 0 {
+		return nil, 0, errRDListBudget
+	}
 	var page []rdListItem
 	var reply apiReply
 	query := url.Values{"offset": {strconv.Itoa(offset)}, "limit": {strconv.Itoa(limit)}}
-	if err := p.do(ctx, apiRequest{method: http.MethodGet, path: "/torrents", query: query, reply: &reply}, &page); err != nil {
+	if err := p.do(ctx, apiRequest{method: http.MethodGet, path: "/torrents", query: query, reply: &reply, maxResponseBytes: min(*remaining, rdListPageBytes)}, &page); err != nil {
 		return nil, 0, err
 	}
+	*remaining -= reply.size
 	counts := reply.header.Values("X-Total-Count")
 	if len(counts) != 1 {
 		return nil, 0, errListUnsettled
@@ -329,7 +360,7 @@ func (p *realDebrid) findOther(ctx context.Context, hash, stale string, cause er
 	}
 	id, listed, err := p.list.findOther(ctx, p.opts.Now, hash, stale, p.loadRecent, p.loadAll)
 	switch {
-	case err != nil && lowPriority(ctx) && (errors.Is(err, core.ErrBudgetExhausted) || errors.Is(err, errListUnsettled) || ctx.Err() != nil):
+	case err != nil && lowPriority(ctx) && (errors.Is(err, core.ErrBudgetExhausted) || errors.Is(err, errListUnsettled) || errors.Is(err, errRDListBudget) || ctx.Err() != nil):
 		return "", fmt.Errorf("%w: %w", errRDListUnknown, err)
 	case err != nil:
 		return "", err

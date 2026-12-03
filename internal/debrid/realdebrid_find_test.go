@@ -1049,3 +1049,36 @@ func TestRealDebridFindRereadsBoundedAfterPublication(t *testing.T) {
 		t.Fatalf("requests %v", a.requests())
 	}
 }
+
+func TestRealDebridFindOverRowBudgetDoesNotAdd(t *testing.T) {
+	clk := &rdClock{at: time.Unix(1_800_000_000, 0)}
+	a := newRDAccount(t, 16001)
+	rd, svc := a.startWith(clk, nil)
+
+	for _, hash := range []string{rdRowHash(100), rdRowHash(15000)} {
+		if id, err := rd.Find(t.Context(), hash); id != "" || !errors.Is(err, ErrListIncomplete) {
+			t.Fatalf("over-budget lookup = %q, %v", id, err)
+		}
+	}
+	if _, err := rdPlay(t, svc, rdRowHash(15000)); err == nil || a.count("add") != 0 {
+		t.Fatalf("play with an unknown torrent = %v, requests %v", err, a.requests())
+	}
+	if id, err := rd.Find(t.Context(), rdRowHash(2)); id != "R2" || err != nil {
+		t.Fatalf("recent lookup = %q, %v", id, err)
+	}
+	wantRequests(t, a, "recent", "0/5000")
+}
+
+func TestRealDebridFindStopsAtAggregateByteBudget(t *testing.T) {
+	a := newRDAccount(t, 13000)
+	for i := range a.rows {
+		// Each full page is below the per-page cap, while all three
+		// combined exceed the aggregate response budget.
+		a.rows[i].status = strings.Repeat("s", 600)
+	}
+	rd := a.start()
+	if id, err := rd.Find(t.Context(), rdRowHash(12500)); id != "" || !errors.Is(err, ErrListIncomplete) {
+		t.Fatalf("over-budget lookup = %q, %v", id, err)
+	}
+	wantRequests(t, a, "recent", "0/5000", "4999/5000", "9998/5000")
+}
