@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
@@ -400,6 +401,7 @@ type hlsSegment struct {
 // and full HLS segments in memory and serves them via http.Handler with
 // RFC 8216bis blocking playlist reload and preload hints.
 type liveHLSBuffer struct {
+	log             *slog.Logger
 	mu              sync.Mutex
 	partsPerSegment int
 	partTarget      time.Duration
@@ -702,12 +704,12 @@ func (b *liveHLSBuffer) waitForTarget(ctx context.Context, wantMSN uint64, wantP
 	}
 }
 
-func (b *liveHLSBuffer) renderPlaylist() (string, bool) {
+func (b *liveHLSBuffer) renderPlaylist() (body string, nextMSN uint64, parts int, ok bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	if !b.playlistReadyLocked() {
-		return "", false
+		return "", 0, 0, false
 	}
 
 	mediaSeq := b.nextMSN
@@ -772,7 +774,7 @@ func (b *liveHLSBuffer) renderPlaylist() (string, bool) {
 	if b.closed {
 		sb.WriteString("#EXT-X-ENDLIST\n")
 	}
-	return sb.String(), true
+	return sb.String(), b.nextMSN, len(b.currentParts), true
 }
 
 // ServeHTTP serves index.m3u8 (with LL-HLS blocking reload), init-<v>.mp4,
@@ -809,19 +811,21 @@ func (b *liveHLSBuffer) servePlaylist(w http.ResponseWriter, r *http.Request) {
 	}
 
 	q := r.URL.Query()
-	if msnStr := q.Get("_HLS_msn"); msnStr != "" {
-		if wantMSN, err := strconv.ParseUint(msnStr, 10, 64); err == nil {
-			wantPart := 0
-			if partStr := q.Get("_HLS_part"); partStr != "" {
-				if p, err := strconv.Atoi(partStr); err == nil && p >= 0 {
-					wantPart = p
-				}
-			}
-			_ = b.waitForTarget(waitCtx, wantMSN, wantPart)
+	wantMSN, msnErr := strconv.ParseUint(q.Get("_HLS_msn"), 10, 64)
+	wantPart := -1
+	if part, err := strconv.Atoi(q.Get("_HLS_part")); err == nil && part >= 0 {
+		wantPart = part
+	}
+	if msnErr == nil {
+		// An MSN without a part waits for a complete segment.
+		part := wantPart
+		if part == -1 {
+			part = b.partsPerSegment
 		}
+		_ = b.waitForTarget(waitCtx, wantMSN, part)
 	}
 
-	body, ok := b.renderPlaylist()
+	body, nextMSN, parts, ok := b.renderPlaylist()
 	if !ok {
 		http.Error(w, "stream unavailable", http.StatusServiceUnavailable)
 		return
@@ -832,6 +836,9 @@ func (b *liveHLSBuffer) servePlaylist(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
 		_, _ = io.WriteString(w, body)
+		if b.log != nil {
+			b.log.DebugContext(r.Context(), "BD-J menu playlist served", "next_msn", nextMSN, "available_parts", parts, "requested_msn", wantMSN, "requested_part", wantPart)
+		}
 	}
 }
 

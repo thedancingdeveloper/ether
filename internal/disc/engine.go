@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 )
 
@@ -51,6 +52,8 @@ type Disc struct {
 	// Context is cancelled when the session closes. Operation contexts may
 	// have shorter deadlines. Use Context to supervise long-lived workers.
 	Context context.Context
+	// Logger records diagnostics scoped to this disc session.
+	Logger *slog.Logger
 	// Notify is nonblocking and coalesces calls. Advance drains queued events.
 	Notify func()
 	// Asset registers immutable bytes under a session-scoped URL.

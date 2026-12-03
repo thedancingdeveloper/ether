@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
@@ -28,7 +29,8 @@ type pendingFrame struct {
 // sidecar overlay flush, raw RGBA pipe ingestion, FFmpeg H.264/fMP4 encoding,
 // and live HLS fragment publication.
 type latencyTracker struct {
-	mu sync.Mutex
+	mu  sync.Mutex
+	log *slog.Logger
 
 	inputsSent        uint64
 	framesRendered    uint64
@@ -55,6 +57,9 @@ func newLatencyTracker() *latencyTracker {
 func (t *latencyTracker) RecordInput(seq uint64, sentAt time.Time) {
 	if sentAt.IsZero() {
 		sentAt = time.Now()
+	}
+	if t.log != nil {
+		t.log.Debug("BD-J menu input relayed", "input", seq, "received_at", sentAt)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -116,6 +121,9 @@ func (t *latencyTracker) RecordFrameFed(frameIdx uint64, inputSeq uint64, inputS
 	if overlayAt.IsZero() {
 		overlayAt = time.Now()
 	}
+	if t.log != nil {
+		t.log.Debug("BD-J menu input frame fed to encoder", "input", inputSeq, "frame", frameIdx)
+	}
 	t.pendingFrames = append(t.pendingFrames, pendingFrame{
 		frameIdx:    frameIdx,
 		inputSeq:    inputSeq,
@@ -136,7 +144,7 @@ func (t *latencyTracker) ResetEncoderRun() {
 
 // RecordFragmentPublished finalizes every pending frame whose index is <= endFrame
 // within the current encoder run.
-func (t *latencyTracker) RecordFragmentPublished(endFrame uint64, publishedAt time.Time) {
+func (t *latencyTracker) RecordFragmentPublished(endFrame uint64, publishedAt time.Time, msn uint64, part int) {
 	if publishedAt.IsZero() {
 		publishedAt = time.Now()
 	}
@@ -147,6 +155,9 @@ func (t *latencyTracker) RecordFragmentPublished(endFrame uint64, publishedAt ti
 	keep := t.pendingFrames[:0]
 	for _, pf := range t.pendingFrames {
 		if pf.frameIdx <= endFrame {
+			if t.log != nil {
+				t.log.Debug("BD-J menu input fragment published", "input", pf.inputSeq, "published_at", publishedAt, "msn", msn, "part", part)
+			}
 			if d := publishedAt.Sub(pf.overlayAt); d >= 0 {
 				t.lastOverlayToSegment = d
 			}

@@ -16,7 +16,7 @@ import (
 )
 
 func (a *App) discSessionFactory() func(context.Context) frontend.DiscMenuSessions {
-	opts := disc.ServiceOptions{Factories: a.discFactories(), Enabled: a.discMenusEnabled}
+	opts := disc.ServiceOptions{Factories: a.discFactories(), Enabled: a.discMenusEnabled, Logger: a.log}
 	return func(ctx context.Context) frontend.DiscMenuSessions {
 		return disc.NewService(ctx, opts)
 	}
@@ -69,6 +69,8 @@ type bdjEngine struct {
 	engine  disc.Engine
 }
 
+var _ disc.Advancer = (*bdjEngine)(nil)
+
 func (e *bdjEngine) DiscMenuAvailable() bool {
 	bundle, _ := e.manager.Bundle()
 	return e.ffmpeg != "" && bundle != "" && (bdj.Config{Bundle: bundle}).Available()
@@ -95,6 +97,13 @@ func (e *bdjEngine) Input(ctx context.Context, in disc.DiscInput) (disc.DiscStat
 		return disc.DiscState{Mode: disc.Ended, Reason: "play-main-feature", Message: "Java menus are off on this server"}, nil
 	}
 	return e.engine.Input(ctx, in)
+}
+
+func (e *bdjEngine) Advance(ctx context.Context) (disc.DiscState, error) {
+	if engine, ok := e.engine.(disc.Advancer); ok {
+		return engine.Advance(ctx)
+	}
+	return disc.DiscState{}, nil
 }
 
 func (e *bdjEngine) Close() error {

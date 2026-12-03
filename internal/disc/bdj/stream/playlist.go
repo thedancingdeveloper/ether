@@ -26,6 +26,7 @@ type PlaylistInfo struct {
 	Version         string
 	ClipNames       []string
 	DurationSeconds float64
+	RepeatedLoop    bool // all play items repeat the same clip and time range
 }
 
 // OpenCaseInsensitive opens a Blu-ray BDMV path from disc.Source, trying the
@@ -76,16 +77,19 @@ func ProbePlaylist(ctx context.Context, src disc.Source, playlistNum int) (*Play
 		return nil, fmt.Errorf("bdj/stream: parse playlist %05d: %w", playlistNum, err)
 	}
 	clips := make([]string, 0, len(pl.PlayItems))
+	repeatedLoop := len(pl.PlayItems) > 1
 	for _, item := range pl.PlayItems {
 		if item.ClipName != "" {
 			clips = append(clips, item.ClipName)
 		}
+		repeatedLoop = repeatedLoop && item == pl.PlayItems[0]
 	}
 	return &PlaylistInfo{
 		Number:          playlistNum,
 		Version:         pl.Version,
 		ClipNames:       clips,
 		DurationSeconds: float64(pl.DurationTicks()) / mplsClockHz,
+		RepeatedLoop:    repeatedLoop,
 	}, nil
 }
 

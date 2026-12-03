@@ -128,6 +128,29 @@ func TestProbePlaylistFromMemorySource(t *testing.T) {
 	}
 }
 
+func TestRepeatedPlaylistStaysInMenuStream(t *testing.T) {
+	items := []struct {
+		clip string
+		secs float64
+	}{{clip: "00121", secs: 80}, {clip: "00121", secs: 80}}
+	source := &memSource{files: map[string][]byte{"BDMV/PLAYLIST/00001.MPLS": buildTestMPLS(items)}}
+	s, err := NewSession(disc.Disc{Context: t.Context(), Source: source, Playback: func(context.Context, disc.PlaybackTarget) (disc.PlaybackPlan, error) {
+		t.Fatal("a repeated menu clip must not open a title plan")
+		return nil, nil
+	}}, nil, WithEncoderDisabled(true), WithPlaySwitchDebounce(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.PushMediaEvent(t.Context(), MediaEvent{Kind: MediaEventPlaylist, Playlist: 1}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.Advance(t.Context())
+	if err != nil || state.Mode != "" || s.State().Mode != disc.Stream {
+		t.Fatalf("Advance = %q, %v, current mode %q", state.Mode, err, s.State().Mode)
+	}
+}
+
 func TestNegotiateStreamSize(t *testing.T) {
 	cases := []struct {
 		vp       disc.Viewport
@@ -257,6 +280,61 @@ func TestLiveHLSBufferBlockingReloadAndDiscontinuity(t *testing.T) {
 	resp.Body.Close()
 	if !strings.Contains(string(pl), "#EXT-X-DISCONTINUITY") || !strings.Contains(string(pl), `URI="init-2.mp4"`) {
 		t.Fatalf("expected discontinuity + init-2.mp4 in playlist:\n%s", string(pl))
+	}
+}
+
+func TestHandoffUsesAuthoredSeekInsteadOfHostClock(t *testing.T) {
+	var target disc.PlaybackTarget
+	s, err := NewSession(disc.Disc{Context: t.Context(), Playback: func(_ context.Context, next disc.PlaybackTarget) (disc.PlaybackPlan, error) {
+		target = next
+		return disc.PlaybackPlan{"positionSeconds": next.StartSeconds}, nil
+	}}, nil, WithEncoderDisabled(true), WithPlaySwitchDebounce(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, event := range []MediaEvent{
+		{Kind: MediaEventStill, StillSeconds: -1},
+		{Kind: MediaEventPlaylist, Playlist: 0, DurationSeconds: 5543},
+		{Kind: MediaEventTime, Playlist: 0, PositionSeconds: 521.979778, Seek: true},
+		{Kind: MediaEventTime, Playlist: 0, PositionSeconds: 1},
+		{Kind: MediaEventTime, Playlist: 29, PositionSeconds: 24, Seek: true},
+	} {
+		if err := s.PushMediaEvent(t.Context(), event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, err := s.Advance(t.Context())
+	if err != nil || state.Mode != disc.Play || target.Playlist == nil || *target.Playlist != 0 || target.StartSeconds != 521.979778 {
+		t.Fatalf("Advance = %q, %v, playback target %+v", state.Mode, err, target)
+	}
+}
+
+func TestTransparentFlushesKeepScheduledHandoff(t *testing.T) {
+	s, err := NewSession(disc.Disc{Context: t.Context(), Playback: func(context.Context, disc.PlaybackTarget) (disc.PlaybackPlan, error) {
+		return nil, nil
+	}}, nil, WithEncoderDisabled(true), WithPlaySwitchDebounce(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.PushMediaEvent(t.Context(), MediaEvent{Kind: MediaEventPlaylist, Playlist: 0, DurationSeconds: 5543}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	timer := s.handoffTimer
+	s.mu.Unlock()
+	if timer == nil {
+		t.Fatal("expected a scheduled handoff")
+	}
+	if err := s.PushOverlay(t.Context(), OverlayUpdate{Cmd: OverlayFlush}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	sameTimer := s.handoffTimer == timer
+	s.mu.Unlock()
+	if !sameTimer {
+		t.Fatal("transparent flush replaced the existing handoff timer")
 	}
 }
 

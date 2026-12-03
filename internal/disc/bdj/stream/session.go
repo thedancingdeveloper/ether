@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -122,6 +122,7 @@ type Session struct {
 	hls     *liveHLSBuffer
 	metrics *latencyTracker
 	encoder *encoderPipeline
+	log     *slog.Logger
 
 	inputSeq atomic.Uint64
 
@@ -138,6 +139,7 @@ type Session struct {
 	playlistDur      float64
 	playlistMainHint bool
 	positionSec      float64
+	seekPosition     *float64 // authored seek in the current playlist, until handoff
 	currentPTS       int64
 	stillActive      bool
 	menuActive       bool
@@ -189,6 +191,11 @@ func NewSession(d disc.Disc, sink InputSink, opts ...Option) (*Session, error) {
 		currentPTS:      -1,
 		handoffPl:       -1,
 		handoffFailed:   -1,
+	}
+	if d.Logger != nil {
+		s.log = d.Logger.With("component", "bdj", "menu_session", s.id)
+		metrics.log = s.log
+		hls.log = s.log
 	}
 
 	// Mount live HLS handler under session-scoped signed URL.
@@ -279,6 +286,9 @@ func (s *Session) PushOverlay(ctx context.Context, upd OverlayUpdate) error {
 
 func (s *Session) onCanvasChange(gen uint64, visible bool, inputSeq uint64, flushedAt time.Time) {
 	matchedSeq, sentAt := s.metrics.RecordOverlayFlush(inputSeq, flushedAt)
+	if s.log != nil && matchedSeq != 0 {
+		s.log.Debug("BD-J menu overlay flushed", "input", matchedSeq, "canvas_generation", gen, "flushed_at", flushedAt)
+	}
 	if s.encoder != nil {
 		s.encoder.NoteFlush(gen, matchedSeq, sentAt, flushedAt)
 	}
@@ -344,8 +354,15 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 		return nil
 	case MediaEventTime:
 		s.mu.Lock()
+		if ev.Seek && ev.Playlist != s.currentPlaylist {
+			s.mu.Unlock()
+			return nil
+		}
 		if ev.PositionSeconds >= 0 {
 			s.positionSec = ev.PositionSeconds
+			if ev.Seek && s.mode == disc.Stream {
+				s.seekPosition = &ev.PositionSeconds
+			}
 		}
 		if ev.PTS >= 0 {
 			s.currentPTS = ev.PTS
@@ -431,6 +448,7 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 		s.playlistDur = 0
 		s.playlistMainHint = false
 		s.positionSec = 0
+		s.seekPosition = nil
 		s.mu.Unlock()
 		s.stopFeeder()
 		if s.encoder != nil {
@@ -476,6 +494,9 @@ func (s *Session) handlePlaylistEvent(ctx context.Context, ev MediaEvent) error 
 	if dur <= 0 && probed != nil {
 		dur = probed.DurationSeconds
 	}
+	if s.log != nil {
+		s.log.DebugContext(ctx, "BD-J playlist selected", "playlist", ev.Playlist, "duration_seconds", dur, "position_seconds", ev.PositionSeconds)
+	}
 
 	s.mu.Lock()
 	s.cancelHandoffTimerLocked()
@@ -484,6 +505,8 @@ func (s *Session) handlePlaylistEvent(ctx context.Context, ev MediaEvent) error 
 	s.playlistDur = dur
 	s.playlistMainHint = ev.MainFeature
 	s.positionSec = ev.PositionSeconds
+	s.seekPosition = nil
+	s.stillActive = false
 	if ev.PTS >= 0 {
 		s.currentPTS = ev.PTS
 	}
@@ -545,6 +568,9 @@ func (s *Session) isPlayHandoffEligibleLocked() bool {
 	if s.playlistMainHint {
 		return true
 	}
+	if s.playlistInfo != nil && s.playlistInfo.RepeatedLoop {
+		return false
+	}
 	return s.playlistDur >= s.cfg.MinPlayHandoffDuration.Seconds()
 }
 
@@ -555,10 +581,9 @@ func (s *Session) maybeScheduleHandoffLocked() {
 	if s.canvas.Visible() || !s.isPlayHandoffEligibleLocked() {
 		return
 	}
-	if s.pendingHandoff && s.handoffPl == s.currentPlaylist {
+	if s.handoffTimer != nil || s.pendingHandoff {
 		return
 	}
-	s.cancelHandoffTimerLocked()
 
 	pl := s.currentPlaylist
 	pos := s.positionSec
@@ -572,8 +597,16 @@ func (s *Session) maybeScheduleHandoffLocked() {
 		return
 	}
 
-	s.handoffTimer = time.AfterFunc(delay, func() {
+	// Transparent animation frames may keep flushing after a menu closes.
+	// Debounce the first eligible clear until a visible frame cancels it.
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
 		s.mu.Lock()
+		if s.handoffTimer != timer {
+			s.mu.Unlock()
+			return
+		}
+		s.handoffTimer = nil
 		if s.closed || s.mode != disc.Stream || s.currentPlaylist != pl || s.canvas.Visible() || !s.isPlayHandoffEligibleLocked() {
 			s.mu.Unlock()
 			return
@@ -588,6 +621,7 @@ func (s *Session) maybeScheduleHandoffLocked() {
 		s.mu.Unlock()
 		s.notifyHost()
 	})
+	s.handoffTimer = timer
 }
 
 func (s *Session) cancelHandoffTimerLocked() {
@@ -612,6 +646,9 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 	pl := s.handoffPl
 	pos := s.handoffPos
 	if doHandoff {
+		if s.seekPosition != nil {
+			pos = *s.seekPosition
+		}
 		s.pendingHandoff = false
 		s.handoffPl = -1
 	}
@@ -623,6 +660,9 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 			Playlist:     &plNum,
 			StartSeconds: pos,
 		})
+		if s.log != nil {
+			s.log.DebugContext(ctx, "BD-J title handoff", "playlist", pl, "start_seconds", pos, "play_session", plan["sessionId"], "err", err)
+		}
 		if err != nil {
 			// Direct play handoff failed; stay in stream mode and attach video if possible.
 			s.mu.Lock()
@@ -641,6 +681,7 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 			s.mu.Lock()
 			if !s.closed && s.mode == disc.Stream && !s.canvas.Visible() && s.currentPlaylist == pl {
 				s.mode = disc.Play
+				s.seekPosition = nil
 				s.state = disc.DiscState{
 					Mode:  disc.Play,
 					Plan:  plan,
@@ -823,7 +864,10 @@ func (s *Session) notifyHost() {
 func (s *Session) buildStreamStateLocked() disc.DiscState {
 	msn, winStart, liveEdge, edgeAt := s.hls.liveSnapshot()
 	manifestURL := s.baseURL + "index.m3u8"
-	targetLatency := math.Max(s.cfg.PartDuration.Seconds()*2, 0.4)
+	targetLatency := s.hls.partHoldBack
+	if s.cfg.PartsPerSegment == 1 {
+		targetLatency = s.hls.holdBack
+	}
 
 	path := map[string]any{
 		"id":                    "primary",

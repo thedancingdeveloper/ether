@@ -75,8 +75,6 @@ type encoderPipeline struct {
 	closed    bool
 	lastErr   error
 
-	wakeCh chan struct{}
-
 	// latest flushed input metadata to associate with the next raw frame written
 	metaMu     sync.Mutex
 	latestGen  uint64
@@ -105,7 +103,6 @@ func newEncoderPipeline(parentCtx context.Context, cfg encoderConfig, canvas *Ca
 		buf:       buf,
 		metrics:   metrics,
 		parentCtx: parentCtx,
-		wakeCh:    make(chan struct{}, 1),
 	}
 }
 
@@ -129,7 +126,7 @@ func defaultBitrateKbps(w, h int) int {
 }
 
 // NoteFlush informs the encoder pacer that canvas generation gen was flushed
-// in response to matchedInputSeq and wakes the pacer immediately.
+// in response to matchedInputSeq for the next paced frame.
 func (e *encoderPipeline) NoteFlush(gen uint64, matchedInputSeq uint64, inputSentAt, overlayAt time.Time) {
 	e.metaMu.Lock()
 	if gen >= e.latestGen {
@@ -142,10 +139,6 @@ func (e *encoderPipeline) NoteFlush(gen uint64, matchedInputSeq uint64, inputSen
 	}
 	e.metaMu.Unlock()
 
-	select {
-	case e.wakeCh <- struct{}{}:
-	default:
-	}
 }
 
 // Start launches the FFmpeg pipeline if not already running.
@@ -417,9 +410,6 @@ func (e *encoderPipeline) feedFrames(ctx context.Context, w io.Writer, expectedW
 			case <-ctx.Done():
 				return false
 			case <-ticker.C:
-			case <-e.wakeCh:
-				// Drain ticker if due soon; avoid over-feeding stdin faster than
-				// real time by capping wake bursts to at most 1/2 frame early.
 			}
 		}
 		first = false
@@ -439,7 +429,7 @@ func (e *encoderPipeline) feedFrames(ctx context.Context, w io.Writer, expectedW
 		var inSeq uint64
 		var inSentAt, ovAt time.Time
 		e.metaMu.Lock()
-		if snap.Generation > e.fedGen && snap.Generation <= e.latestGen {
+		if snap.Generation > e.fedGen && snap.Generation == e.latestGen {
 			e.fedGen = snap.Generation
 			inSeq = e.latestMeta.inputSeq
 			inSentAt = e.latestMeta.inputSentAt
@@ -500,8 +490,8 @@ func (e *encoderPipeline) consumeFMP4(ctx context.Context, r io.Reader) error {
 			}
 			encodedFrames += uint64(pendingFrames)
 			now := time.Now()
-			e.buf.PublishFragment(frag, pendingDur, now)
-			e.metrics.RecordFragmentPublished(encodedFrames, now)
+			msn, part, _ := e.buf.PublishFragment(frag, pendingDur, now)
+			e.metrics.RecordFragmentPublished(encodedFrames, now, msn, part)
 		default:
 			// Ignore mfra, free, styp, sidx, etc.
 		}

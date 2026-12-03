@@ -13,6 +13,17 @@ import (
 	"github.com/braedonsaunders/ether/internal/disc/bdj/stream"
 )
 
+func TestReadNavigationUsesSeekEventTime(t *testing.T) {
+	var frame [40]byte
+	le.PutUint32(frame[:], 24)
+	le.PutUint32(frame[12:], 45000*522)
+	le.PutUint64(frame[16:], 90000)
+	event, err := readNavigation(frame[:])
+	if err != nil || !event.Seek || event.PositionSeconds != 522 || event.PTS != 90000*522 {
+		t.Fatalf("readNavigation = %+v, %v", event, err)
+	}
+}
+
 func TestFrameBounds(t *testing.T) {
 	for _, raw := range [][]byte{
 		{0, 0, 0, 0, overlayFrame},

@@ -29,6 +29,34 @@ func (*closeTrackingEngine) Input(context.Context, disc.DiscInput) (disc.DiscSta
 }
 func (e *closeTrackingEngine) Close() error { e.closed = true; return nil }
 
+type advancingEngine struct{ closeTrackingEngine }
+
+func (*advancingEngine) Advance(context.Context) (disc.DiscState, error) {
+	return disc.DiscState{Mode: disc.Play}, nil
+}
+
+func TestManagedEngineForwardsAdvance(t *testing.T) {
+	manager := &BundleManager{active: make(map[*managedEngine]struct{})}
+	manager.status.Enabled = true
+	manager.status.State = "installed"
+	wrapped := manager.Manage(&advancingEngine{})
+	advancer, ok := wrapped.(disc.Advancer)
+	if !ok {
+		t.Fatal("managed engine does not expose Advance")
+	}
+	state, err := advancer.Advance(t.Context())
+	if err != nil || state.Mode != disc.Play {
+		t.Fatalf("Advance = %q, %v", state.Mode, err)
+	}
+	if err := wrapped.Close(); err != nil {
+		t.Fatal(err)
+	}
+	state, err = advancer.Advance(t.Context())
+	if err != nil || state.Mode != "" {
+		t.Fatalf("Advance after close = %q, %v", state.Mode, err)
+	}
+}
+
 type bundleFeatureEngine struct{ manager *BundleManager }
 
 func (*bundleFeatureEngine) Start(context.Context, disc.Disc) (disc.DiscState, error) {

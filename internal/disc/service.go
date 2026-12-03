@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"reflect"
@@ -41,6 +42,7 @@ type Owner struct {
 type ServiceOptions struct {
 	Factories                 map[DiscFormat]Factory
 	Enabled                   func() bool
+	Logger                    *slog.Logger
 	MaxPerViewer, MaxSessions int
 	Idle, Poll                time.Duration
 }
@@ -62,6 +64,7 @@ type session struct {
 	stream      http.Handler
 	owner       Owner
 	id          string
+	log         *slog.Logger
 	ctx         context.Context
 	cancel      context.CancelFunc
 	done        chan struct{}
@@ -261,6 +264,9 @@ func (s *Service) reserve(ctx context.Context, owner Owner, req DiscSessionReque
 			}
 			sctx, cancel := context.WithCancel(s.ctx)
 			ss := &session{owner: owner, id: rand.Text(), ctx: sctx, cancel: cancel, done: make(chan struct{}), notify: make(chan struct{}, 1), touch: make(chan struct{}, 1), changed: make(chan struct{}), assets: make(map[string]Asset), request: req, admitted: true}
+			if s.opts.Logger != nil {
+				ss.log = s.opts.Logger.With("disc_session", ss.id, "title_id", req.TitleID)
+			}
 			s.sessions[ss.id] = ss
 			s.mu.Unlock()
 			return ss, nil, nil
@@ -391,7 +397,7 @@ func (s *Service) prepare(ss *session) error {
 		return err
 	}
 	ss.mounted = Disc{
-		Format: b.Format, Request: ss.request, Source: b.Source, Context: ss.ctx,
+		Format: b.Format, Request: ss.request, Source: b.Source, Context: ss.ctx, Logger: ss.log,
 		Notify:    func() { signal(ss.notify) },
 		Asset:     func(contentType string, data []byte) (string, error) { return s.addAsset(ss, contentType, data) },
 		Stream:    func(h http.Handler) (string, error) { return s.mountStream(ss, h) },
@@ -580,6 +586,9 @@ func (ss *session) setState(state DiscState) {
 	ss.value.Revision++
 	ss.value.State = state
 	ss.value.Title = state.Title
+	if ss.log != nil {
+		ss.log.Debug("disc state revision published", "format", ss.value.Format, "revision", ss.value.Revision, "mode", state.Mode)
+	}
 	close(ss.changed)
 	ss.changed = make(chan struct{})
 }
@@ -649,6 +658,9 @@ func (s *Service) Input(ctx context.Context, owner Owner, id string, input DiscI
 	ss, err := s.lookup(owner, id)
 	if err != nil {
 		return DiscSession{}, err
+	}
+	if ss.log != nil {
+		ss.log.DebugContext(ctx, "disc input received", "revision", input.Revision)
 	}
 	signal(ss.touch)
 	ss.mu.Lock()

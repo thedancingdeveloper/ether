@@ -165,7 +165,11 @@ func readNavigation(data []byte) (stream.MediaEvent, error) {
 		ev.Kind, ev.PlayItem = stream.MediaEventPlayItem, int(param)
 	case 10: // BD_EVENT_END_OF_TITLE
 		ev.Kind = stream.MediaEventPlaybackEnd
-	case 24, 0xffff: // BD_EVENT_SEEK, host clock
+	case 24: // BD_EVENT_SEEK: param carries the event's playlist-relative 45 kHz time.
+		ev.Kind, ev.Seek = stream.MediaEventTime, true
+		ev.PTS = int64(param) * 2
+		ev.PositionSeconds = float64(ev.PTS) / 90000
+	case 0xffff: // host clock
 		ev.Kind = stream.MediaEventTime
 	case 25, 26: // BD_EVENT_STILL, BD_EVENT_STILL_TIME
 		ev.Kind = stream.MediaEventStill

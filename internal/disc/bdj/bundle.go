@@ -594,6 +594,15 @@ func (m *managedEngine) Input(ctx context.Context, in disc.DiscInput) (disc.Disc
 	return m.engine.Input(ctx, in)
 }
 
+func (m *managedEngine) Advance(ctx context.Context) (disc.DiscState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if engine, ok := m.engine.(disc.Advancer); ok {
+		return engine.Advance(ctx)
+	}
+	return disc.DiscState{}, nil
+}
+
 func (m *managedEngine) Close() error {
 	m.owner.mu.Lock()
 	defer m.owner.mu.Unlock()

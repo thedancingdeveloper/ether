@@ -108,6 +108,7 @@ type MediaEvent struct {
 	MainFeature     bool      // optional hint that Playlist is the disc's main feature
 	Error           string    // non-empty on fatal sidecar failure (MediaEventExited)
 	OccurredAt      time.Time // optional timestamp when the event occurred
+	Seek            bool      // MediaEventTime carries an authored navigation seek
 }
 
 // KeyAction distinguishes atomic key presses from explicit down/up edges.
