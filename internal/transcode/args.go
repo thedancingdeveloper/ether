@@ -813,6 +813,10 @@ func buildCodecArgs(s runSpec) []string {
 				// Absolute output times (unlike the expression's t, which
 				// counts from the run's first frame).
 				args = append(args, "-force_key_frames", strings.Join(keys, ","))
+			} else if s.LiveKeyframeOpening && segDur >= time.Second {
+				step := secs(min(500*time.Millisecond, segDur/4))
+				expr := fmt.Sprintf("expr:if(lt(n_forced,3),gte(t,n_forced*%s),gte(t,(n_forced-2)*%s))", step, secs(segDur))
+				args = append(args, "-force_key_frames", expr)
 			} else {
 				args = append(args, "-force_key_frames", "expr:gte(t,n_forced*"+secs(segDur)+")")
 			}
@@ -1341,11 +1345,15 @@ func hlsMuxArgs(s runSpec) []string {
 		"-f", "hls",
 		"-hls_time", secs(segDur),
 	}
-	if s.LiveKeyframeOpening && s.Decision.VideoCopy && start == 0 && segDur >= time.Second {
+	if s.LiveKeyframeOpening && start == 0 && segDur >= time.Second {
 		// The private muxer uses an initial time only with a finite list.
 		// Keep enough entries for the collector to see a connect burst.
 		// FFmpeg still cuts exclusively at video keyframes.
-		args = append(args, "-hls_list_size", "12", "-hls_init_time", "0.25")
+		openingCut := 250 * time.Millisecond
+		if !s.Decision.VideoCopy {
+			openingCut = min(openingCut, segDur/8)
+		}
+		args = append(args, "-hls_list_size", "12", "-hls_init_time", secs(openingCut))
 	} else {
 		args = append(args, "-hls_list_size", "0", "-hls_playlist_type", "event")
 	}

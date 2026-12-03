@@ -186,7 +186,7 @@ func (s *Service) newRelayProducer(ss *session, info core.MediaInfo, caps core.C
 	// playlist waits for them, even when one long copy GOP already covers
 	// the startup media. A real-time producer keeps the bounds above.
 	tl.startAheadSegs = browserOpeningSegments
-	if keyframeRelayOpening(info, dec) {
+	if keyframeRelayOpening(info) {
 		tl.startMinMedia, tl.startMedia = 0, 0
 		tl.startSegs, tl.startAheadSegs = 1, 0
 		tl.startBurstSegments = browserOpeningSegments
@@ -199,14 +199,14 @@ func (s *Service) newRelayProducer(ss *session, info core.MediaInfo, caps core.C
 	tl.stalled = func() bool { return p.starving.Load() || p.inputStalled.Load() }
 	p.ingest = newHLSIngest(tl, nil, log, 0, 2)
 	p.ingest.live = true
-	p.ingest.ownTarget = keyframeRelayOpening(info, dec)
+	p.ingest.ownTarget = keyframeRelayOpening(info)
 	p.ingest.accept = p.accept
 	p.ingest.split = p.split
 	return p
 }
 
-func keyframeRelayOpening(info core.MediaInfo, dec core.Decision) bool {
-	return info.Container == "mpegts" && dec.VideoCopy
+func keyframeRelayOpening(info core.MediaInfo) bool {
+	return info.Container == "mpegts" && info.Video() != nil
 }
 
 func browserRelayStartup(caps core.ClientCaps) bool {
@@ -287,7 +287,7 @@ func (p *relayProducer) launch(ctx context.Context, info core.MediaInfo, dec cor
 	hls, cancel, err := p.s.startOwnedHLS(ctx, ss, core.HLSRequest{
 		SessionID: id, InputURL: input, LiveInput: true, LiveFromBacklog: backlog,
 		LiveEndOnEOF: hlsInput, Info: info, Decision: dec, SegmentDuration: cut, MultiviewGroup: ss.caps.MultiviewGroup,
-		LiveKeyframeOpening: id == "livetv-"+ss.info.ID && keyframeRelayOpening(info, dec),
+		LiveKeyframeOpening: id == "livetv-"+ss.info.ID && keyframeRelayOpening(info),
 	})
 	return id, hls, cancel, err
 }
