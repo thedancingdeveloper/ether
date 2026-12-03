@@ -1895,6 +1895,9 @@
                   "id": {
                     "type": "string"
                   },
+                  "libraryKind": {
+                    "type": "string"
+                  },
                   "pages": {
                     "additionalProperties": {
                       "items": {

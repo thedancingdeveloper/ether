@@ -19,6 +19,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/liveevents"
 	"github.com/braedonsaunders/ether/internal/pluginitems"
 	"github.com/braedonsaunders/ether/internal/plugins"
+	"github.com/braedonsaunders/ether/internal/reqmemo"
 	"github.com/braedonsaunders/ether/internal/screens"
 )
 
@@ -28,6 +29,7 @@ import (
 func (a *App) buildDocRegistry(mgr *plugins.Manager) *screens.DocRegistry {
 	a.screenPublish = screens.NewPublishStore(a.db)
 	reg := screens.NewDocRegistry(screens.DocRegistryOptions{
+		NavigationLibrary: a.screenNavigationLibrary,
 		IsPublished: func(ctx context.Context, pluginID, kind, id, frontendID string, def bool) bool {
 			return a.screenFrontendPublished(frontendID) && a.screenPublish.Published(ctx, pluginID, kind, id, frontendID, def)
 		},
@@ -70,6 +72,33 @@ func (a *App) buildDocRegistry(mgr *plugins.Manager) *screens.DocRegistry {
 	mgr.OnSync(sync)
 	mgr.OnRemove(func(_ context.Context, id string) { reg.Remove(id) })
 	return reg
+}
+
+func (a *App) screenNavigationLibrary(ctx context.Context, viewer *core.User, pluginID, kindKey string) string {
+	if viewer == nil || a.libraries == nil || a.pluginsRT == nil || a.pluginsRT.kindCatalog == nil {
+		return ""
+	}
+	lib, err := a.libraries.ByPluginKind(ctx, pluginID, kindKey)
+	if err != nil || lib.Hidden {
+		return ""
+	}
+	if !a.pluginsRT.kindCatalog.IsPluginLibraryActive(ctx, lib) {
+		return ""
+	}
+	// Vela uses its explicit presentation type to decide publication.
+	if _, _, ok := presentLibraryForProtocol(lib.Present, "vela", ""); !ok {
+		return ""
+	}
+	// Like Experience.Views, check durable library restrictions. The
+	// credential's cached viewer may predate a policy change on another node.
+	current, err := reqmemo.Do(ctx, "screen-navigation-viewer:"+strconv.FormatInt(viewer.ID, 10), func() (*core.User, error) {
+		return a.users.PolicyUser(ctx, viewer.ID)
+	})
+	if err != nil || !current.AllowsLibrary(lib.ID) {
+		return ""
+	}
+	// Vela's /libraries returns the decimal ID from experience.storedViews.
+	return strconv.FormatInt(int64(lib.ID), 10)
 }
 
 // Detail and SpoilerFree make the hub adapter the data reads' LiveDetails.
