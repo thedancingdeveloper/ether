@@ -1006,16 +1006,29 @@ type PluginCatalogRevision interface {
 }
 
 // pluginCursorScope appends the catalogue revision to a cursor scope, so
-// checkpoints taken before a catalogue change never match after it. Without
-// the capability the scope is returned unchanged. The revision is read once
-// per request and the result used for every lookup and store of that request.
+// checkpoints taken before a catalogue change never match after it. An empty
+// scope means the adapter cannot currently establish a committed revision.
 func (s *Service) pluginCursorScope(ctx context.Context, scope string) string {
 	if r, ok := s.d.PluginLibraries.(PluginCatalogRevision); ok {
 		if rev, ok := r.CatalogRevision(ctx); ok {
 			return scope + ":rev:" + strconv.FormatUint(rev, 10)
 		}
+		return ""
 	}
 	return scope
+}
+
+func (s *Service) pluginPageCheckpoints(ctx context.Context, scope string, q frontend.ItemQuery) (string, func(int, string)) {
+	revisionScope := s.pluginCursorScope(ctx, scope)
+	if revisionScope == "" {
+		return "", func(int, string) {}
+	}
+	prefix := pluginCursorPrefix(revisionScope, q)
+	return prefix, func(offset int, cursor string) {
+		if s.pluginCursorScope(ctx, scope) == revisionScope {
+			s.pluginCursors.put(prefix, offset, cursor)
+		}
+	}
 }
 
 // pluginCatalogRulesApply reports whether catalogue viewer rules can judge
@@ -1254,7 +1267,7 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 		if v != nil {
 			viewerID = v.ID
 		}
-		prefix := pluginCursorPrefix(s.pluginCursorScope(ctx, fmt.Sprintf("lib:%d:u:%d", lib.ID, viewerID)), q)
+		prefix, checkpoint := s.pluginPageCheckpoints(ctx, fmt.Sprintf("lib:%d:u:%d", lib.ID, viewerID), q)
 		cursor := ""
 		curOffset := 0
 		if offset > 0 {
@@ -1279,7 +1292,7 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 				}
 				curOffset += skipped
 				cursor = next
-				s.pluginCursors.put(prefix, curOffset, cursor)
+				checkpoint(curOffset, cursor)
 			}
 		}
 		for curOffset < offset {
@@ -1293,17 +1306,13 @@ func (s *Service) readPluginLibraryItems(ctx context.Context, v *core.User, lib 
 			}
 			curOffset += len(page.Items)
 			cursor = page.NextCursor
-			if s.pluginCursors != nil {
-				s.pluginCursors.put(prefix, curOffset, cursor)
-			}
+			checkpoint(curOffset, cursor)
 		}
 		page, err := s.d.PluginLibraries.Browse(ctx, lib, q, cursor, limit)
 		if err != nil {
 			return core.Page{}, err
 		}
-		if page.NextCursor != "" && s.pluginCursors != nil {
-			s.pluginCursors.put(prefix, offset+len(page.Items), page.NextCursor)
-		}
+		checkpoint(offset+len(page.Items), page.NextCursor)
 		if page.Items == nil {
 			page.Items = []core.Title{}
 		}
@@ -1429,7 +1438,7 @@ func (s *Service) pluginChildren(ctx context.Context, v *core.User, parent core.
 	if v != nil && pluginQuerySQLReady(q) && levelRoleSQLReady && len(q.Types) == 0 && len(q.UnservedTypes) == 0 && len(q.ExcludedTypes) == 0 &&
 		q.Watched == nil && v.MaxContentRating == "" && q.Filter.MaxContentRating == "" &&
 		len(q.Filter.ExcludeKeys) == 0 && len(q.Filter.ExcludeGenres) == 0 && s.pluginPolicyPassive(v) && q.Sort == "" && q.Limit > 0 {
-		prefix := pluginCursorPrefix(s.pluginCursorScope(ctx, "child:"+parent.String()), q)
+		prefix, checkpoint := s.pluginPageCheckpoints(ctx, "child:"+parent.String(), q)
 		cursor := ""
 		curOffset := 0
 		if offset > 0 {
@@ -1449,17 +1458,13 @@ func (s *Service) pluginChildren(ctx context.Context, v *core.User, parent core.
 			}
 			curOffset += len(page.Items)
 			cursor = page.NextCursor
-			if s.pluginCursors != nil {
-				s.pluginCursors.put(prefix, curOffset, cursor)
-			}
+			checkpoint(curOffset, cursor)
 		}
 		page, err := fetchChildren(cursor, limit)
 		if err != nil {
 			return core.Page{}, err
 		}
-		if page.NextCursor != "" && s.pluginCursors != nil {
-			s.pluginCursors.put(prefix, offset+len(page.Items), page.NextCursor)
-		}
+		checkpoint(offset+len(page.Items), page.NextCursor)
 		if page.Items == nil {
 			page.Items = []core.Title{}
 		}

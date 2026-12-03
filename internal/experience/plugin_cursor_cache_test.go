@@ -145,3 +145,21 @@ func TestDeepPageCursorKeyedByCatalogRevision(t *testing.T) {
 		t.Fatalf("page after a revision change skipped %d rows, want 720 (cold)", got)
 	}
 }
+
+func TestDeepPageDoesNotCacheCursorAcrossCatalogueWrite(t *testing.T) {
+	v := &virtualLibrary{size: 1_000, rev: 1}
+	s := newVirtualService(t, v)
+	v.onBrowse = func() error {
+		// SkipBrowse obtained the old checkpoint. A write commits while
+		// the page is being read, before it can publish another checkpoint.
+		v.rev++
+		return nil
+	}
+	if _, err := readDeepPage(s, 600); err != nil {
+		t.Fatal(err)
+	}
+	q := frontend.ItemQuery{Level: "album", Limit: 20, Offset: 600}
+	if _, at, ok := s.pluginCursors.floor(pluginCursorPrefix("lib:7:u:5:rev:1", q), 620); ok && at == 620 {
+		t.Fatal("cached a page cursor under a revision that ended during its read")
+	}
+}

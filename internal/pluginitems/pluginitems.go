@@ -539,6 +539,9 @@ type Service struct {
 	syncGen  atomic.Uint64
 	writeGen atomic.Uint64
 
+	catalogueRevision atomic.Uint64
+	catalogueCommits  atomic.Int64
+
 	kindCacheMu  sync.RWMutex
 	kindCacheGen uint64
 	kindByLib    map[core.LibraryID]KindRecord
@@ -909,6 +912,27 @@ func (s *Service) WriteGen() uint64 {
 		return 0
 	}
 	return s.writeGen.Load()
+}
+
+// CommittedCatalogueRevision identifies the committed item view for offset
+// checkpoints. A committing writer can make rows visible before it publishes
+// the new revision, so readers cannot use a checkpoint during that window.
+func (s *Service) CommittedCatalogueRevision() (uint64, bool) {
+	if s.catalogueCommits.Load() != 0 {
+		return 0, false
+	}
+	revision := s.catalogueRevision.Load()
+	return revision, s.catalogueCommits.Load() == 0 && s.catalogueRevision.Load() == revision
+}
+
+func (s *Service) commitCatalogueWrite(tx *sql.Tx) error {
+	s.catalogueCommits.Add(1)
+	defer s.catalogueCommits.Add(-1)
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.catalogueRevision.Add(1)
+	return nil
 }
 
 func (s *Service) noteWrite() {
