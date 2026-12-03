@@ -349,6 +349,9 @@ type stream struct {
 	// Ether is the optional per-stream block of an Ether source plugin
 	// (read by internal/plugins/adapters).
 	Ether json.RawMessage `json:"ether,omitempty"`
+	// ReleaseLabel is supplied by the Ether adapter when the stream has a
+	// separate video filename. It keeps the add-on's release identity.
+	ReleaseLabel string `json:"-"`
 }
 
 // behaviorHints is the part of a stream's behaviorHints Ether reads.
@@ -448,6 +451,20 @@ func convertWith(streams []stream, req core.SearchRequest, packs bool, opts conv
 				continue
 			}
 		}
+		if req.Type == core.TypeEpisode && req.Season > 0 && !req.Anime && !packs && req.Episode > 0 {
+			fileInfo := releaseparse.Parse(file)
+			if file != "" && !releaseparse.EpisodeNumberingUnknown(fileInfo) {
+				labelInfo := releaseparse.Parse(name)
+				if !releaseparse.EpisodeMatchesRequest(fileInfo, req) ||
+					releaseparse.SeriesTitleConflicts(fileInfo.Title, req.Title, nil, aliases) ||
+					releaseparse.SeriesTitleConflicts(labelInfo.Title, req.Title, nil, aliases) {
+					continue
+				}
+				if !releaseparse.EpisodeMatchesRequest(labelInfo, req) {
+					name = file
+				}
+			}
+		}
 		hash, idx, ambiguous := streamTorrent(s)
 		if idx >= 0 && s.FileIdx == nil {
 			// The play link's route names the file: keep it in the GUID
@@ -505,20 +522,18 @@ func convertWith(streams []stream, req core.SearchRequest, packs bool, opts conv
 		rel.Info.Languages = streamLanguages(rel.Info.Languages, s.Name+"\n"+s.Title+"\n"+s.Description)
 		rel.Info = entryEpisodeIdentity(rel.Info, req, opts.entryEpisode)
 		if req.Type == core.TypeEpisode && req.Season > 0 && !req.Anime {
-			if releaseparse.SeriesTitleConflicts(rel.Info.Title, req.Title, nil, aliases) {
+			if releaseparse.SeriesTitleConflicts(rel.Info.Title, req.Title, nil, aliases) ||
+				(s.ReleaseLabel != "" && releaseparse.SeriesTitleConflicts(releaseparse.Parse(s.ReleaseLabel).Title, req.Title, nil, aliases)) {
 				continue
 			}
 			if !packs && req.Episode > 0 {
 				if !releaseparse.EpisodeNumberingUnknown(rel.Info) && !rel.Info.FullSeason && !releaseparse.EpisodeMatchesRequest(rel.Info, req) {
 					continue
 				}
-				parsed := releaseparse.Parse(file)
-				if file != "" && !releaseparse.EpisodeNumberingUnknown(parsed) &&
-					(!releaseparse.EpisodeMatchesRequest(parsed, req) || releaseparse.SeriesTitleConflicts(parsed.Title, req.Title, nil, aliases)) {
-					continue
-				}
 			}
 		}
+		rel.Name = cmp.Or(s.ReleaseLabel, rel.Name)
+		name = rel.Name
 		rel.StremioEpisodeIMDb = episodeIMDb
 		if rel.Name == "" {
 			rel.Name = req.Title

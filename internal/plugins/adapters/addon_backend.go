@@ -536,7 +536,14 @@ func (b *addonBackend) convert(ctx context.Context, rec plugins.Record, req core
 			continue
 		}
 		if eb.ReleaseName != "" {
-			st.BehaviorHints.Filename = eb.ReleaseName
+			hint := strings.TrimSpace(st.BehaviorHints.Filename)
+			if nzb.IsVideoExt(hint[strings.LastIndexByte(hint, '.')+1:]) {
+				// The release label belongs in display and ranking. The actual
+				// media filename must reach the converter's identity checks.
+				st.ReleaseLabel = eb.ReleaseName
+			} else {
+				st.BehaviorHints.Filename = eb.ReleaseName
+			}
 			if st.Description == "" && st.Title == "" {
 				st.Title = eb.ReleaseName
 			}

@@ -696,6 +696,7 @@ func TestIMDbEpisodeStreamIdentity(t *testing.T) {
 		{"different regional edition", "The Office (US)", "The.Office.UK.S01E01", "", false},
 		{"different subtitle", "Law & Order: Special Victims Unit", "Law.and.Order.Criminal.Intent.S01E01", "", false},
 		{"wrong episode", "The Office (US)", "The.Office.US.S01E02", "", false},
+		{"file episode overrides release label", "The Office (US)", "The.Office.US.S01E02", "S01E01.mkv", true},
 		{"wrong numbered file", "The Office (US)", "The.Office.US.S01E01", "The.Office.US.S01E02.mkv", false},
 		{"wrong series in numbered file", "The Office (US)", "The.Office.US.S01E01", "The.Office.UK.S01E01.mkv", false},
 	} {
