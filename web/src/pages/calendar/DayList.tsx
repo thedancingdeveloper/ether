@@ -32,7 +32,7 @@ export function DayList({
   });
 
   return (
-    <ul className="space-y-3">
+    <ul className="w-full space-y-3">
       {entries.map((e) => {
         const state = stateOn(e, today);
         const landscape = Boolean(wideArt(e));
@@ -55,7 +55,7 @@ export function DayList({
                 }
               />
               <span className="min-w-0 flex-1">
-                <span className="block text-base leading-tight font-semibold tracking-tight text-fg [overflow-wrap:anywhere] sm:text-lg">
+                <span className="block text-xl leading-tight font-semibold tracking-tight text-fg [overflow-wrap:anywhere]">
                   {e.title}
                 </span>
                 <span className="mt-1 block text-xs text-fg-muted [overflow-wrap:anywhere] sm:text-sm">

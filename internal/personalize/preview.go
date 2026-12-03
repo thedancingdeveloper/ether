@@ -120,8 +120,68 @@ func (e *Engine) PreviewPage(ctx context.Context, viewer *core.User, key core.Pa
 			out.Summary.Auto++
 		}
 	}
+	e.applyContinuePreviewArtwork(core.WithCatalogViewer(ctx, user), out.Rows)
 	out.Access = e.viewerAccess(ctx, viewer)
 	return out, nil
+}
+
+// applyContinuePreviewArtwork supplies both shapes used by the console.
+// Catalogue episodes store their still in PosterPath, but a portrait card
+// should use the parent show's poster. Landscape cards prefer the still.
+func (e *Engine) applyContinuePreviewArtwork(ctx context.Context, rows []core.HomeRow) {
+	shows := make(map[core.RatingKey]core.Title)
+	var showKeys []core.RatingKey
+	for i := range rows {
+		row := &rows[i]
+		if row.Kind != KindContinue {
+			continue
+		}
+		row.Items = slices.Clone(row.Items)
+		for _, item := range row.Items {
+			key := continuePreviewShow(item)
+			if _, seen := shows[key]; key != 0 && !seen {
+				shows[key] = core.Title{}
+				showKeys = append(showKeys, key)
+			}
+		}
+	}
+	if len(showKeys) == 0 {
+		return
+	}
+	for key, show := range mirroredTitles(ctx, e.catalog, showKeys) {
+		shows[key] = show
+	}
+	for _, key := range showKeys {
+		if shows[key].Key == 0 {
+			if show, err := e.catalog.Get(ctx, key); err == nil && show != nil {
+				shows[key] = *show
+			}
+		}
+	}
+	for i := range rows {
+		if rows[i].Kind != KindContinue {
+			continue
+		}
+		for j := range rows[i].Items {
+			item := &rows[i].Items[j]
+			if key := continuePreviewShow(*item); key != 0 {
+				item.PosterPath = shows[key].PosterPath
+				if item.StillPath != "" {
+					item.BackdropPath = item.StillPath
+				}
+			}
+		}
+	}
+}
+
+func continuePreviewShow(item core.Title) core.RatingKey {
+	if item.Type != core.TypeEpisode || (item.MediaClass != "" && item.MediaClass != core.MediaClassVideo) {
+		return 0
+	}
+	if item.ShowKey != 0 {
+		return item.ShowKey
+	}
+	return item.Key.Parent().Parent()
 }
 
 // previewContext prepares a preview: the draft page (validated), the page

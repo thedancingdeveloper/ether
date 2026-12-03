@@ -60,6 +60,51 @@ const withPlexDefaults = (server: FakeServer) => {
 };
 
 describe("Viewers", () => {
+  it.each([false, true])(
+    "shows the Home device preview only when content differs (%s)",
+    async (differs) => {
+      const row = (id: string, title: string, keys: string[]) => ({
+        hubId: id,
+        title,
+        present: {},
+        items: keys.map((key) => ({ key, title: key, type: "movie" })),
+      });
+      const common = row("common", "Common row", ["A", "B"]);
+      const other = row("other", "Other row", ["C"]);
+      const tvOnly = row("tv-only", "TV shelf", ["D"]);
+      const { fake } = renderApp(
+        "/viewers/2/home",
+        {},
+        extraRoutes((method, path, body) => {
+          if (method !== "POST" || path !== "/pages/home/preview") return;
+          const { device } = body as { device: string };
+          return {
+            rows:
+              device === "tv"
+                ? [common, other, ...(differs ? [tvOnly] : [])]
+                : [other, row("common", "Common row", ["B", "A"])],
+          };
+        }),
+      );
+
+      await screen.findByRole("region", { name: "Common row" }, WAIT);
+      expect(
+        new Set(
+          calls(fake, "POST", "/pages/home/preview").map((c) => (c.body as { at: string }).at),
+        ).size,
+      ).toBe(1);
+      if (differs) {
+        const devices = screen.getByRole("radiogroup", { name: "Preview on:" });
+        expect(screen.getByRole("region", { name: "TV shelf" })).toBeTruthy();
+        fireEvent.click(within(devices).getByRole("radio", { name: "Web" }));
+        expect(screen.queryByRole("region", { name: "TV shelf" })).toBeNull();
+        expect(screen.getByText("1 row on TV is missing on Web.")).toBeTruthy();
+      } else {
+        expect(screen.queryByRole("radiogroup", { name: "Preview on:" })).toBeNull();
+      }
+    },
+  );
+
   it("lists viewers with activity and opens a profile", async () => {
     renderApp("/viewers");
     const row = await screen.findByText("Sam Rivera", {}, WAIT);

@@ -22,7 +22,7 @@ import { Meter } from "../../components/charts";
 import { ErrorPanel, LoadingRows } from "../../components/feedback";
 import { titleSubtitle } from "../../components/Poster";
 import { viewerName } from "../../components/pickers";
-import { t } from "../../i18n";
+import { t, tn } from "../../i18n";
 import SignInMethods from "../me/SignInMethods";
 import { FavoritesMirror } from "../me/FavoritesMirror";
 import { ConnectApps } from "../me/ConnectApps";
@@ -35,7 +35,7 @@ import { Segmented } from "../../components/fields";
 import { formatDateTime, formatPercent, relativeTime } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
 import { titlePosterURL } from "../../lib/titles";
-import { PAGE_HOME, deviceLabel } from "../../lib/pages";
+import { PAGE_HOME, deviceLabel, type PagePreview } from "../../lib/pages";
 import { RowBody } from "../recommendations/RowVisuals";
 import { ViewerWatchlist } from "./sections/ViewerWatchlist";
 import { TasteView } from "./TasteView";
@@ -319,7 +319,7 @@ export default function ViewerProfile() {
           )}
         </div>
       ) : tab === "home" ? (
-        <TheirHome viewer={v} />
+        <TheirHome key={v.id} viewer={v} />
       ) : tab === "activity" ? (
         <Activity viewer={v} />
       ) : tab === "taste" ? (
@@ -463,30 +463,109 @@ function Activity({ viewer }: { viewer: ViewerDetail }) {
   );
 }
 
-function TheirHome({ viewer }: { viewer: Viewer }) {
-  const [device, setDevice] = useState<Device>("tv");
-  const home = useAsync(
-    (signal) =>
-      api.previewPage(
-        PAGE_HOME,
-        { viewer: viewer.id, device, at: new Date().toISOString() },
-        signal,
-      ),
-    [viewer.id, device],
+const HOME_DEVICES = ["tv", "mobile", "desktop", "web"] as const;
+
+function homeContent(preview: PagePreview) {
+  return new Map(
+    (preview.rows ?? [])
+      .filter((row) => !row.ghost)
+      .map((row) => [
+        row.hubId,
+        JSON.stringify([...new Set(row.items?.map((item) => item.key))].sort()),
+      ]),
   );
+}
+
+function homeDeviceDifference(
+  current: PagePreview,
+  other: PagePreview,
+  device: Device,
+  compared: Device,
+) {
+  const visible = homeContent(current);
+  const previous = homeContent(other);
+  const added = [...visible.keys()].filter((id) => !previous.has(id)).length;
+  const removed = [...previous.keys()].filter((id) => !visible.has(id)).length;
+  const changed = [...visible].some(
+    ([id, items]) => previous.has(id) && previous.get(id) !== items,
+  );
+  if (Boolean(added) !== Boolean(removed) && !changed) {
+    return tn(
+      added || removed,
+      "{count} row on {device} is missing on {other}.",
+      "{count} rows on {device} are missing on {other}.",
+      {
+        device: deviceLabel(added ? device : compared),
+        other: deviceLabel(added ? compared : device),
+      },
+    );
+  }
+  if (added || removed) {
+    return t("{device} and {other} show different rows.", {
+      device: deviceLabel(device),
+      other: deviceLabel(compared),
+    });
+  }
+  if (changed) {
+    return t("Some rows contain different titles on {device} and {other}.", {
+      device: deviceLabel(device),
+      other: deviceLabel(compared),
+    });
+  }
+}
+
+function TheirHome({ viewer }: { viewer: Viewer }) {
+  const [{ device, previous }, setPreview] = useState<{ device: Device; previous?: Device }>({
+    device: "tv",
+  });
+  const home = useAsync(
+    async (signal) => {
+      const at = new Date().toISOString();
+      const previews = await Promise.all(
+        HOME_DEVICES.map(
+          async (device) =>
+            [
+              device,
+              await api.previewPage(PAGE_HOME, { viewer: viewer.id, device, at }, signal),
+            ] as const,
+        ),
+      );
+      return new Map(previews);
+    },
+    [viewer.id],
+  );
+  const previews = home.data;
+  const current = previews?.get(device);
+  const difference =
+    previews &&
+    current &&
+    HOME_DEVICES.map((other) => ({
+      other,
+      message: homeDeviceDifference(current, previews.get(other)!, device, other),
+    })).filter(({ message }) => message);
+  const explanation =
+    difference && (difference.find(({ other }) => other === previous) ?? difference[0])?.message;
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Segmented
-          ariaLabel={t("Device")}
-          size="sm"
-          value={device}
-          onChange={setDevice}
-          options={(["tv", "mobile", "desktop", "web"] as const).map((d) => ({
-            value: d,
-            label: deviceLabel(d),
-          }))}
-        />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        {explanation ? (
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-fg-muted">{t("Preview on:")}</span>
+              <Segmented
+                ariaLabel={t("Preview on:")}
+                size="sm"
+                value={device}
+                onChange={(next) => setPreview({ device: next, previous: device })}
+                options={HOME_DEVICES.map((d) => ({ value: d, label: deviceLabel(d) }))}
+              />
+            </div>
+            <p role="status" className="text-xs text-fg-muted">
+              {explanation}
+            </p>
+          </div>
+        ) : null}
         <Link
           to={`/recommendations?page=home&as=${viewer.id}`}
           className="text-sm font-medium text-primary hover:underline"
@@ -496,16 +575,16 @@ function TheirHome({ viewer }: { viewer: Viewer }) {
       </div>
       {home.error ? (
         <ErrorPanel error={home.error} onRetry={() => void home.reload()} />
-      ) : !home.data ? (
+      ) : !current ? (
         <Spinner size={20} label={t("Building their Home")} />
       ) : (
         <div className="space-y-5">
-          {(home.data.rows ?? [])
+          {(current.rows ?? [])
             .filter((r) => !r.ghost)
             .map((r) => (
               <section key={r.hubId} aria-label={r.title} className="space-y-2">
                 <h3 className="text-sm font-semibold text-fg">{r.title}</h3>
-                <RowBody row={r} showRating={Boolean(home.data?.access)} />
+                <RowBody row={r} showRating={Boolean(current.access)} />
               </section>
             ))}
         </div>
