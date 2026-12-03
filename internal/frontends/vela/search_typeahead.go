@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -427,11 +426,13 @@ func sendTypeAhead(w http.ResponseWriter, r *http.Request, out object, local, ca
 		fail(w, err, r)
 		return
 	}
-	ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
-	timings := []string{fmt.Sprintf("local;dur=%.2f, cards;dur=%.2f, live;dur=%.2f, encoding;dur=%.2f", ms(local), ms(cards), ms(live), ms(time.Since(encodeAt)))}
+	timings := []string{
+		serverTiming("local", local), serverTiming("cards", cards), serverTiming("live", live),
+		serverTiming("encoding", time.Since(encodeAt)),
+	}
 	spans := frontend.SearchTimings(r.Context())
 	for _, stage := range slices.Sorted(maps.Keys(spans)) {
-		timings = append(timings, fmt.Sprintf("%s;dur=%.2f", stage, ms(spans[stage])))
+		timings = append(timings, serverTiming(stage, spans[stage]))
 	}
 	w.Header().Set("Server-Timing", strings.Join(timings, ", "))
 	if origin := r.Header.Get("Origin"); origin != "" {

@@ -107,6 +107,7 @@ type Service struct {
 	broadcastProviders    map[string]map[string]string
 	providerWait          providerWaitQueue
 	chanSnap              channelSnapshot // decoded lineup shared by request paths (channel_cache.go)
+	guideWindowSources    guideWindowSourceCache
 	guidePreviewMu        sync.Mutex
 	guidePreview          map[string]guidePreviewEntry
 	authCache             authCache  // provider credentials for the stream path (auth.go)
@@ -1832,13 +1833,17 @@ func (s *Service) PermittedChannels(ctx context.Context, u *core.User, ids []str
 
 func (s *Service) loadProgrammePolicy(ctx context.Context, programmes map[int]Programme) (*searchPolicyCache, error) {
 	policy := newSearchPolicyCache(s)
+	return policy, policy.preloadProgrammes(ctx, programmes)
+}
+
+func (policy *searchPolicyCache) preloadProgrammes(ctx context.Context, programmes map[int]Programme) error {
 	keys := make([]core.RatingKey, 0, len(programmes))
 	for _, p := range programmes {
 		if p.policyTag == nil && p.Item.Key != 0 {
 			keys = append(keys, p.Item.Key)
 		}
 	}
-	return policy, policy.preload(ctx, keys)
+	return policy.preload(ctx, keys)
 }
 
 // programmeAt reads the single programme airing at a time. The primary key

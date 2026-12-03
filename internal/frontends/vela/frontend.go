@@ -772,6 +772,10 @@ func (i *instance) serve(w http.ResponseWriter, r *http.Request) {
 	// and unsupported methods dispatch straight to ServeMux so they answer 404
 	// or 405 instead of 400/401.
 	_, r.Pattern = i.mux.Handler(r)
+	switch r.Pattern {
+	case "GET /vela/v0/live/guide", "POST /vela/v0/live/guide/window":
+		w, r = timeLiveGuide(w, r)
+	}
 	if r.Pattern == "POST /vela/v0/titles/{id}/watch" {
 		r = r.WithContext(context.WithValue(r.Context(), requestReceivedKey{}, received))
 	}
