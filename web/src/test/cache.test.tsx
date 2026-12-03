@@ -122,7 +122,9 @@ describe("Cache management", () => {
     expect(screen.getByRole("button", { name: "Clear Archive-two.iso" })).toBeDisabled();
     await pickToolbarOption("Filter cached media", "Library files");
     expect(screen.queryByText("Arrival")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Search cached media"), { target: { value: "Recordings" } });
+    fireEvent.change(screen.getByLabelText("Search cached media"), {
+      target: { value: "Recordings" },
+    });
     expect(screen.getByText("Archive-one.iso")).toBeInTheDocument();
     await pickToolbarOption("Filter cached media", "Reclaimable");
     expect(screen.queryByText("Archive-two.iso")).not.toBeInTheDocument();
