@@ -135,7 +135,7 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 		if s.closed {
 			s.mu.Unlock()
 			if waitingRun != 0 || superseded {
-				writeSupersededMedia(w)
+				s.writeMediaStartError(w, "segment", t, n, errStartSuperseded)
 			} else {
 				http.Error(w, "session closed", http.StatusGone)
 			}
@@ -195,13 +195,13 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 		waitTail := availability == segmentFinalizing
 		if stale && !waitTail && !s.replacementCoversSegmentLocked(t, n) {
 			s.mu.Unlock()
-			writeSupersededMedia(w)
+			s.writeMediaStartError(w, "segment", t, n, errStartSuperseded)
 			return
 		}
 
 		if s.inputFailed {
 			s.mu.Unlock()
-			writeStartError(w, errInputExhausted)
+			s.writeMediaStartError(w, "segment", t, n, errInputExhausted)
 			return
 		}
 		if s.endSeg >= 0 && n > s.endSeg && (s.total == 0 || n >= s.total) {
@@ -274,16 +274,15 @@ func (s *Session) serveSegment(w http.ResponseWriter, r *http.Request, t, n int)
 				if s.cur != nil && (n < s.cur.startSeg || n < s.cur.next()) {
 					why = "fetch behind"
 				}
-				if err := s.tryStartRunWithDemandLocked(n, s.failures > 0, why, true); err != nil {
+				if err := s.tryStartRunWithDemandLocked(r.Context(), n, s.failures > 0, why); err != nil {
 					s.mu.Unlock()
 					if err == errStartSuperseded {
 						superseded = true
 						continue
 					}
-					if err != errStartInterrupted {
-						s.log.Error("start ffmpeg", "segment", n, "err", err)
+					if r.Context().Err() == nil {
+						s.writeMediaStartError(w, "segment", t, n, err)
 					}
-					writeStartError(w, err)
 					return
 				}
 			}
@@ -796,7 +795,7 @@ func (s *Session) serveInit(w http.ResponseWriter, r *http.Request, t int) {
 		if s.closed {
 			s.mu.Unlock()
 			if waitingRun != 0 || superseded {
-				writeSupersededMedia(w)
+				s.writeMediaStartError(w, "init", t, InitSegment, errStartSuperseded)
 			} else {
 				http.Error(w, "session closed", http.StatusGone)
 			}
@@ -826,7 +825,7 @@ func (s *Session) serveInit(w http.ResponseWriter, r *http.Request, t int) {
 		}
 		if s.inputFailed {
 			s.mu.Unlock()
-			writeStartError(w, errInputExhausted)
+			s.writeMediaStartError(w, "init", t, InitSegment, errInputExhausted)
 			return
 		}
 		// A DASH player requests initialization before media. Selecting a
@@ -852,7 +851,7 @@ func (s *Session) serveInit(w http.ResponseWriter, r *http.Request, t int) {
 		if (probe || superseded) && !activeTrack {
 			s.mu.Unlock()
 			if superseded {
-				writeSupersededMedia(w)
+				s.writeMediaStartError(w, "init", t, InitSegment, errStartSuperseded)
 			} else {
 				http.Error(w, "initialization not ready", http.StatusServiceUnavailable)
 			}
@@ -888,13 +887,15 @@ func (s *Session) serveInit(w http.ResponseWriter, r *http.Request, t int) {
 				if start < 0 {
 					start = 0
 				}
-				if err := s.tryStartRunWithDemandLocked(start, s.failures > 0, "rendition init", true); err != nil {
+				if err := s.tryStartRunWithDemandLocked(r.Context(), start, s.failures > 0, "rendition init"); err != nil {
 					s.mu.Unlock()
 					if err == errStartSuperseded {
 						superseded = true
 						continue
 					}
-					writeStartError(w, err)
+					if r.Context().Err() == nil {
+						s.writeMediaStartError(w, "init", t, start, err)
+					}
 					return
 				}
 			}

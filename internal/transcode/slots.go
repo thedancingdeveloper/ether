@@ -3,6 +3,7 @@ package transcode
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -140,20 +141,23 @@ func (m *Manager) waitViewerSlotLocked(ctx context.Context, retired <-chan struc
 			return context.Canceled
 		default:
 		}
-		if m.slotViewers.Front() == turn {
-			if group == "" || m.groupEncodingCountLocked(group) < maxMultiviewGroupEncoders {
-				for m.transcodeFullLocked(group, "") && m.preemptBackgroundLocked() {
-				}
-			}
-			if !m.transcodeFullLocked(group, "") {
-				return nil
-			}
+		if m.slotViewers.Front() == turn && m.viewerSlotAvailableLocked(group, "") {
+			return nil
 		}
 		if !wait {
 			return m.encoderCapacityErrorLocked()
 		}
 		m.waitSlotChangeLocked(ctx, retired)
 	}
+}
+
+// Only the next eligible viewer can preempt background work.
+func (m *Manager) viewerSlotAvailableLocked(group, except string) bool {
+	if group == "" || m.groupEncodingCountLocked(group) < maxMultiviewGroupEncoders {
+		for m.transcodeFullLocked(group, except) && m.preemptBackgroundLocked() {
+		}
+	}
+	return !m.transcodeFullLocked(group, except)
 }
 
 func (m *Manager) setSlotGroup(h *transcodeSlot, multiviewGroup string) {
@@ -226,6 +230,51 @@ func (m *Manager) VideoEncoderBusy(group string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.transcodeFullLocked(group, "") || m.slotViewers.Len() > 0
+}
+
+// reserveAdaptiveRunLocked charges an adaptive encode at first media demand.
+// It lets in-flight slot releases complete without blocking session retirement
+// or letting the pending start outlive the request.
+func (s *Session) reserveAdaptiveRunLocked(ctx context.Context, sequence, segment int, wait bool) error {
+	const mediaSlotWait = 2 * time.Second
+	bounded, cancel := context.WithTimeout(ctx, mediaSlotWait)
+	defer cancel()
+	m := s.m
+	group := s.encoder.multiviewGroup
+	waited := false
+	started := time.Now()
+	for {
+		if err := s.startOwnershipLocked(sequence, segment); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		m.mu.Lock()
+		if m.closed {
+			m.mu.Unlock()
+			return errStartInterrupted
+		}
+		if m.slotViewers.Len() == 0 && m.viewerSlotAvailableLocked(group, s.id) {
+			s.encoder.encoding.Store(true)
+			m.mu.Unlock()
+			if waited {
+				s.log.Debug("adaptive encoder slot acquired", "segment", segment, "wait", time.Since(started))
+			}
+			return nil
+		}
+		if !wait || bounded.Err() != nil {
+			err := fmt.Errorf("adaptive encoder admission (limit=%d, queued viewers=%d): %w",
+				m.cfg.MaxTranscodes, m.slotViewers.Len(), m.encoderCapacityErrorLocked())
+			m.mu.Unlock()
+			return err
+		}
+		waited = true
+		s.mu.Unlock()
+		m.waitSlotChangeLocked(bounded, s.encoder.cancel)
+		m.mu.Unlock()
+		s.mu.Lock()
+	}
 }
 
 // EncoderCapacityError carries a snapshot of the local budget at rejection.

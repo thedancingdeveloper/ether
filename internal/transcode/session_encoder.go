@@ -1,14 +1,16 @@
 package transcode
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"github.com/braedonsaunders/ether/internal/core"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/braedonsaunders/ether/internal/core"
 )
 
 const (
@@ -375,12 +377,13 @@ func (s *Session) startRunForLocked(seg int, bigProbe bool, reason string) error
 }
 
 func (s *Session) tryStartRunForLocked(seg int, bigProbe bool, reason string) error {
-	return s.tryStartRunWithDemandLocked(seg, bigProbe, reason, false)
+	s.traceCause = reason
+	return s.startRunLocked(seg, bigProbe)
 }
 
-func (s *Session) tryStartRunWithDemandLocked(seg int, bigProbe bool, reason string, demand bool) error {
+func (s *Session) tryStartRunWithDemandLocked(ctx context.Context, seg int, bigProbe bool, reason string) error {
 	s.traceCause = reason
-	return s.startRunWithDemandLocked(seg, bigProbe, demand)
+	return s.startRunWithDemandLocked(ctx, seg, bigProbe, true)
 }
 
 // stopRunForLocked stops the current run and, when playback tracing is on, records why.
@@ -390,10 +393,10 @@ func (s *Session) stopRunForLocked(reason string) {
 }
 
 func (s *Session) startRunLocked(seg int, bigProbe bool) error {
-	return s.startRunWithDemandLocked(seg, bigProbe, false)
+	return s.startRunWithDemandLocked(context.Background(), seg, bigProbe, false)
 }
 
-func (s *Session) startRunWithDemandLocked(seg int, bigProbe, demand bool) error {
+func (s *Session) startRunWithDemandLocked(ctx context.Context, seg int, bigProbe, demand bool) error {
 	s.liveRecovering = false
 	cause := s.traceCause
 	s.traceCause = ""
@@ -795,13 +798,11 @@ func (s *Session) startRunWithDemandLocked(seg int, bigProbe, demand bool) error
 	if s.adaptiveHLS && encoding {
 		// Reserve under the same manager lock that admits other viewers.
 		// runWork takes over the charge until the process and stop fence drain.
-		s.m.mu.Lock()
-		if !resuming && (s.m.transcodeFullLocked(s.encoder.multiviewGroup, s.id) || s.m.slotViewers.Len() > 0) {
-			s.m.mu.Unlock()
-			return core.ErrStreamLimit
+		if !resuming {
+			if err := s.reserveAdaptiveRunLocked(ctx, sequence, seg, demand); err != nil {
+				return err
+			}
 		}
-		s.encoder.encoding.Store(true)
-		s.m.mu.Unlock()
 		defer func() {
 			s.encoder.encoding.Store(false)
 			if s.encoder.runs.Load() == 0 {
@@ -858,11 +859,17 @@ func (s *Session) startRunWithDemandLocked(seg int, bigProbe, demand bool) error
 			if !validArchiveInput(spec.Input) {
 				err = core.ErrEncoderInputUnverified
 			}
-		} else if errors.Is(openErr, core.ErrStreamLimit) {
-			err = core.ErrStreamLimit
 		} else {
-			// Preserve status without forwarding upstream error details.
-			err = errInputExhausted
+			var provider *core.ProviderConnectionCapError
+			switch {
+			case errors.As(openErr, &provider):
+				err = fmt.Errorf("archive input admission: %w", provider)
+			case errors.Is(openErr, core.ErrStreamLimit):
+				err = fmt.Errorf("archive input admission: %w", core.ErrStreamLimit)
+			default:
+				// Keep upstream URLs and credentials out of startup diagnostics.
+				err = errInputExhausted
+			}
 		}
 	}
 	if err == nil {
@@ -879,7 +886,7 @@ func (s *Session) startRunWithDemandLocked(seg int, bigProbe, demand bool) error
 		if spec.vaapiToneDecision != nil && spec.vaapiToneDecision.Route == "unavailable" {
 			s.m.recordVAAPITone(spec.vaapiToneDecision, s.log, &s.vaapiToneLogged)
 			if spec.vaapiToneDecision.contended {
-				err = core.ErrStreamLimit
+				err = ErrVAAPIToneCapacity
 			} else {
 				err = graphFailure(spec)
 			}

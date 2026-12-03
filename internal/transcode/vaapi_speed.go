@@ -317,6 +317,10 @@ func (m *Manager) vaapiToneMapCap(info core.MediaInfo, d core.Decision) int {
 	return targetH
 }
 
+// ErrVAAPIToneCapacity indicates that a measured tone-map path can keep up
+// on an idle host but cannot sustain real-time output under the current load.
+var ErrVAAPIToneCapacity = fmt.Errorf("VAAPI tone-mapping capacity in use: %w", core.ErrStreamLimit)
+
 // checkVAAPITone inspects cached VAAPI tone-map speed measurements and active
 // load without starting a calibration or reserving a slot. It rejects routes
 // already known to fall below real-time admission.
@@ -346,7 +350,7 @@ func (m *Manager) checkVAAPITone(s runSpec) error {
 		return nil
 	}
 	if choice.contended {
-		return core.ErrStreamLimit
+		return ErrVAAPIToneCapacity
 	}
 	return &GraphError{Message: slowVAAPIToneMapMessage()}
 }
