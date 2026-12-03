@@ -545,7 +545,7 @@ func TestSeasonSourceFileDecidesTheEpisode(t *testing.T) {
 			}
 		}
 	}
-	var fileE02, bare string
+	var fileE02, bare, packFile string
 	for g := range where {
 		_, file, ok := strings.Cut(g, ":file:")
 		if !ok {
@@ -554,6 +554,8 @@ func TestSeasonSourceFileDecidesTheEpisode(t *testing.T) {
 		switch filepath.Base(file) {
 		case "Boundary.Bay.S01E02.mkv":
 			fileE02 = g
+		case "Boundary.Bay.S01E02.PCK.mkv":
+			packFile = g
 		case "S01E03.mkv":
 			bare = g
 		case "Harbour.Lights.S01E02.mkv", "Harbour.Lights.S01E03.mkv", "Boundary.Bay.S01E03.720p.mkv":
@@ -595,13 +597,7 @@ func TestSeasonSourceFileDecidesTheEpisode(t *testing.T) {
 		t.Fatalf("E02 rows from E03-named streams = %v, want the file and the link", labelled)
 	}
 	// An E02 file under a pack's name is an E02 row, not a pack.
-	var packFile string
-	for g := range where {
-		if strings.HasSuffix(g, "/Boundary.Bay.S01E02.PCK.mkv") {
-			packFile = g
-		}
-	}
-	if packFile == "" || !slices.Contains(where[packFile], 2) {
+	if !slices.Equal(where[packFile], []int{2}) {
 		t.Fatalf("the E02 file under a pack name lands on %v, want E02; rows %v", where[packFile], where)
 	}
 	// A name that is not the media file does not relabel a release.
