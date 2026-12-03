@@ -1210,9 +1210,8 @@ func (f *Fetcher) ReadAheadConnections() int {
 // PrefetchConnections reports how many PriorityPrefetch connections usable
 // top-tier primary providers can serve concurrently on this node. Each
 // top-tier primary pool contributes its semaphore's current prefetch limit
-// (which scales up to ~85% of the pool when no playback/interactive requests
-// are active or waiting, and immediately pares back to PrefetchFraction when
-// playback is active, while reflecting cluster shares and learned server caps).
+// after applying the configured background share, cluster shares, and learned
+// server caps.
 // Lower-priority backup tiers are excluded because validation STAT passes
 // always hit the primary tier first. Backfill (block) accounts and
 // unreachable/disabled pools contribute 0.

@@ -694,8 +694,8 @@ func TestStatManyScalesWorkersAndStepsDown64To16To1(t *testing.T) {
 		ids[i] = id
 		addSeg(t, s, id, []byte("ok"))
 	}
-	f := newFetcher(t, []config.UsenetProvider{s.Provider("primary", 10)}, Options{CommandTimeout: 2 * time.Second})
-	// Idle 10-conn pool has PrefetchConnections() == 8 -> 512/64 = 8 workers.
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("primary", 10)}, Options{CommandTimeout: 2 * time.Second, PrefetchFraction: 0.8})
+	// The configured share allows eight workers for eight 64-article batches.
 	bgCtx := core.WithBackgroundBudget(context.Background(), func(context.Context, string, string, int64) error { return nil })
 	got, err := f.StatMany(bgCtx, ids)
 	if err != nil {
