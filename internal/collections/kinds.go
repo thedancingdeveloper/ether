@@ -346,7 +346,7 @@ func builtinSourceKinds() []SourceKind {
 				return s.fetchLetterboxd(ctx, src.URL)
 			}},
 		externalKind{id: "mdblist", order: 130, label: extend.T("MDBList"), hint: extend.T("A public MDBList URL"), icon: "list-video", placeholder: "https://mdblist.com/lists/…",
-			validateURL: func(u string) error { _, err := parseMDBListURL(u); return err },
+			validateURL: func(u string) error { _, _, err := parseMDBListURL(u); return err },
 			fetch: func(s *Service, ctx context.Context, src core.CollectionSource) ([]extRef, error) {
 				return s.fetchMDBList(ctx, src.URL)
 			}},

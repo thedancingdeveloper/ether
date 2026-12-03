@@ -296,17 +296,24 @@ func parseLetterboxdURL(raw string) (string, error) {
 	return "/" + m[1] + "/list/" + m[2] + "/", nil
 }
 
-// parseMDBListURL returns the path of an MDBList list.
-func parseMDBListURL(raw string) (string, error) {
+// parseMDBListURL returns the list path and its explicit ordering options.
+func parseMDBListURL(raw string) (string, url.Values, error) {
 	u, err := parseListURL(raw, "mdblist.com")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	m := mdbList.FindStringSubmatch(u.Path)
 	if m == nil || m[2] == "json" {
-		return "", fmt.Errorf("use a list URL like https://mdblist.com/lists/<user>/<list>")
+		return "", nil, fmt.Errorf("use a list URL like https://mdblist.com/lists/<user>/<list>")
 	}
-	return "/lists/" + m[1] + "/" + m[2], nil
+	query := u.Query()
+	order := url.Values{}
+	for _, key := range []string{"sort", "sortorder"} {
+		if query.Has(key) {
+			order.Set(key, query.Get(key))
+		}
+	}
+	return "/lists/" + url.PathEscape(m[1]) + "/" + url.PathEscape(m[2]), order, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -597,7 +604,7 @@ func mdbListRefKey(r extRef) string {
 }
 
 func (s *Service) fetchMDBList(ctx context.Context, rawURL string) ([]extRef, error) {
-	path, err := parseMDBListURL(rawURL)
+	path, query, err := parseMDBListURL(rawURL)
 	if err != nil {
 		return nil, err
 	}
@@ -617,8 +624,10 @@ func (s *Service) fetchMDBList(ctx context.Context, rawURL string) ([]extRef, er
 	var out []extRef
 	seen := make(map[string]struct{})
 	offset := 0
+	query.Set("limit", strconv.Itoa(pageSize))
 	for page := 1; ; page++ {
-		pageURL := fmt.Sprintf("%s%s/json?limit=%d&offset=%d", s.bases.MDBList, path, pageSize, offset)
+		query.Set("offset", strconv.Itoa(offset))
+		pageURL := s.bases.MDBList + path + "/json?" + query.Encode()
 		body, _, err := s.web.get(ctx, pageURL, hdr)
 		if err != nil {
 			if page == 1 || ctx.Err() != nil {

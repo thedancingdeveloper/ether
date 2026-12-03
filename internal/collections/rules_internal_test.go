@@ -203,14 +203,18 @@ func TestMergeDiscoverParams(t *testing.T) {
 }
 
 func TestParseListURLs(t *testing.T) {
+	mdbPath := func(raw string) (string, error) {
+		path, _, err := parseMDBListURL(raw)
+		return path, err
+	}
 	good := map[string]func(string) (string, error){
 		"https://trakt.tv/users/alice/lists/my-list":           parseTraktURL,
 		"trakt.tv/users/alice/lists/123?sort=rank":             parseTraktURL,
 		"https://app.trakt.tv/lists/987":                       parseTraktURL,
 		"https://letterboxd.com/someone/list/best-of/":         parseLetterboxdURL,
 		"https://www.letterboxd.com/someone/list/best-of/by/x": parseLetterboxdURL,
-		"https://mdblist.com/lists/bob/top-picks":              parseMDBListURL,
-		"https://mdblist.com/lists/bob/top/json":               parseMDBListURL,
+		"https://mdblist.com/lists/bob/top-picks":              mdbPath,
+		"https://mdblist.com/lists/bob/top/json":               mdbPath,
 	}
 	for u, fn := range good {
 		if _, err := fn(u); err != nil {
@@ -224,7 +228,7 @@ func TestParseListURLs(t *testing.T) {
 		"https://evil.example/users/a/lists/b": parseTraktURL,
 		"ftp://trakt.tv/users/a/lists/b":       parseTraktURL,
 		"https://letterboxd.com/film/heat/":    parseLetterboxdURL,
-		"":                                     parseMDBListURL,
+		"":                                     mdbPath,
 	}
 	for u, fn := range bad {
 		if _, err := fn(u); err == nil {
