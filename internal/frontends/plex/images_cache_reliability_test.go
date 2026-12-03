@@ -183,3 +183,57 @@ func TestStampedArtworkFreshnessAndOwnerFallback(t *testing.T) {
 		})
 	}
 }
+
+// originalImages serves a w500 PNG for every URL except the TMDB original,
+// which fails unless larger is set.
+type originalImages struct {
+	immutableImages
+	large []byte
+}
+
+func (c originalImages) Get(ctx context.Context, u string, now time.Time) (*frontend.ArtworkRemoteImage, error) {
+	if strings.Contains(u, "/t/p/original/") {
+		if c.large == nil {
+			return nil, errors.New("original unavailable")
+		}
+		return &frontend.ArtworkRemoteImage{Data: c.large, ContentType: "image/png"}, nil
+	}
+	return c.immutableImages.Get(ctx, u, now)
+}
+
+// When the sharper /original/ fetch fails and the smaller image is served, a
+// valid stamped request must revalidate rather than pin the smaller image for
+// seven days. With the original available the stamp keeps its 7-day freshness.
+func TestStampedArtworkSmallerFallbackRevalidates(t *testing.T) {
+	enc := func(w, h int) []byte {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, w, h))); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	small, large := enc(500, 600), enc(1000, 1500)
+	cases := []struct {
+		name string
+		imgs originalImages
+		want string
+	}{
+		{"original fetched", originalImages{immutableImages{png: small}, large}, stampedArtworkCacheControl},
+		{"original fetch fails", originalImages{immutableImages{png: small}, nil}, "private, no-cache"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			defer f.srv.Close()
+			f.srv.setImages(tc.imgs)
+			title := fightClub
+			rec := f.get(t, f.srv.thumbURL(&title)+"?width=500&height=700&minSize=1&upscale=1")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			if got := rec.Header().Get("Cache-Control"); got != tc.want {
+				t.Fatalf("Cache-Control = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

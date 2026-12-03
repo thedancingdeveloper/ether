@@ -307,9 +307,16 @@ func (s *Server) writeRemoteImage(w http.ResponseWriter, r *http.Request, u stri
 	if err != nil {
 		return err
 	}
+	// When the sharper original was wanted but could not be fetched, the
+	// smaller image is a stand-in: it must keep revalidating, whatever
+	// freshness the URL or stamp would otherwise earn, so the sharper image
+	// shows up on a later request.
+	smallerFallback := false
 	if original := largerPhotoSource(r, u, img.Data); original != "" {
 		if larger, fetchErr := s.svc().images.Get(r.Context(), original, s.now()); fetchErr == nil {
 			img = larger
+		} else {
+			smallerFallback = true
 		}
 	}
 	data, ct, err := s.transformPhoto(r, img.Data, img.ContentType)
@@ -320,7 +327,9 @@ func (s *Server) writeRemoteImage(w http.ResponseWriter, r *http.Request, u stri
 	h.Add("Vary", "X-Plex-Product")
 	h.Add("Vary", "X-Plex-Token")
 	cacheControl := kitimages.Revalidate
-	if explicit, _ := r.Context().Value(explicitPhotoURLKey{}).(bool); explicit {
+	if smallerFallback {
+		// keep revalidating
+	} else if explicit, _ := r.Context().Value(explicitPhotoURLKey{}).(bool); explicit {
 		if cache, ok := s.svc().images.(frontend.ArtworkImmutableURLCache); ok && cache.IsImmutableURL(u) {
 			cacheControl = kitimages.Immutable
 		}
