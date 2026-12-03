@@ -1,7 +1,6 @@
 package frontend
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"time"
@@ -33,29 +32,6 @@ var ErrRowViewStale = errors.New("frontend: row view snapshot expired or changed
 
 // ErrLiveGuideStale asks the caller to restart a changed guide snapshot.
 var ErrLiveGuideStale = errors.New("frontend: live guide snapshot changed")
-
-// ErrPageScanBudget reports that a deep library page needs more work than one
-// request may do. The progress is kept: the walk stored its checkpoint before
-// returning, so retrying the same request continues from there and a bounded
-// number of retries reaches the page. It is not a failure of the library; a
-// frontend answers it with its retryable "try again" status.
-var ErrPageScanBudget = errors.New("frontend: page scan budget spent, retry to continue")
-
-type pageScanRetryKey struct{}
-
-// WithPageScanRetry marks a request from a frontend that answers
-// ErrPageScanBudget with a retryable status its clients follow. Only such
-// requests have a deep-page walk bounded by a per-request budget; others keep
-// walking to the offset in one request.
-func WithPageScanRetry(ctx context.Context) context.Context {
-	return context.WithValue(ctx, pageScanRetryKey{}, true)
-}
-
-// PageScanRetry reports whether WithPageScanRetry marked ctx.
-func PageScanRetry(ctx context.Context) bool {
-	v, _ := ctx.Value(pageScanRetryKey{}).(bool)
-	return v
-}
 
 // ErrStreamLimit identifies exhausted playback admission.
 var ErrStreamLimit = core.ErrStreamLimit

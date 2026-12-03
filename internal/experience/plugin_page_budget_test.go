@@ -22,8 +22,9 @@ type virtualLibrary struct {
 	// onBrowse, when set, runs before each Browse and may fail it.
 	onBrowse func() error
 
-	skipped int
-	loaded  int
+	skipped   int
+	skipCalls int
+	loaded    int
 }
 
 func (v *virtualLibrary) Browse(_ context.Context, _ core.Library, _ frontend.ItemQuery, cursor string, limit int) (PluginBrowsePage, error) {
@@ -47,6 +48,7 @@ func (v *virtualLibrary) Browse(_ context.Context, _ core.Library, _ frontend.It
 }
 
 func (v *virtualLibrary) SkipBrowse(_ context.Context, _ core.Library, _ frontend.ItemQuery, cursor string, n int) (string, int, bool, error) {
+	v.skipCalls++
 	if v.decline {
 		return "", 0, false, nil
 	}
@@ -72,7 +74,7 @@ func newVirtualService(t *testing.T, v *virtualLibrary) *Service {
 func readDeepPage(s *Service, offset int) (core.Page, error) {
 	lib := core.Library{ID: 7, Source: core.LibraryPlugin}
 	q := frontend.ItemQuery{Level: "album", Limit: 20, Offset: offset}
-	return s.readPluginLibraryItems(frontend.WithPageScanRetry(context.Background()), &core.User{ID: 5}, lib, q, nil)
+	return s.readPluginLibraryItems(context.Background(), &core.User{ID: 5}, lib, q, nil)
 }
 
 // A frontend that does not retry a spent budget keeps the unbounded walk:
@@ -117,130 +119,33 @@ func TestDeepPageKeyOnlySkipFinishesInOneRequest(t *testing.T) {
 	}
 }
 
-// A key-only skip past its budget stops with the retryable error, keeps its
-// checkpoint, and the next request finishes from it.
-func TestDeepPageKeyOnlySkipStopsAtBudgetAndResumes(t *testing.T) {
-	size := pluginSkipRowBudget + 40_000
-	offset := pluginSkipRowBudget + 20_000
-	v := &virtualLibrary{size: size, rev: 1}
+// An offset beyond the former scan budget must land at the exact page
+// in the first HTTP request, even with an empty checkpoint cache.
+func TestDeepPagePastFormerBudgetReturnsExactPage(t *testing.T) {
+	const offset = 270_000
+	v := &virtualLibrary{size: 290_000, rev: 1}
 	s := newVirtualService(t, v)
-	_, err := readDeepPage(s, offset)
-	if !errors.Is(err, frontend.ErrPageScanBudget) {
-		t.Fatalf("first request err = %v, want ErrPageScanBudget", err)
-	}
-	if v.skipped != pluginSkipRowBudget {
-		t.Fatalf("first request skipped %d rows, want the budget %d", v.skipped, pluginSkipRowBudget)
-	}
 	page, err := readDeepPage(s, offset)
 	if err != nil {
-		t.Fatalf("retry: %v", err)
+		t.Fatal(err)
 	}
 	wantDeepPage(t, page, offset)
-	if v.skipped != offset {
-		t.Fatalf("both requests skipped %d rows in total, want %d (the retry resumed)", v.skipped, offset)
+	if v.skipped != offset || v.skipCalls != 1 || v.loaded != 20 {
+		t.Fatalf("skipped %d keys in %d calls and loaded %d full rows, want %d keys in one call and 20 full rows", v.skipped, v.skipCalls, v.loaded, offset)
 	}
 }
 
-// The Browse fallback (a skip declined) stops at its budget with the error;
-// the retry resumes from the checkpoint and finishes.
-func TestDeepPageFallbackWalkStopsAtBudgetAndResumes(t *testing.T) {
-	const offset = 12_000
-	v := &virtualLibrary{size: 30_000, rev: 1, decline: true}
-	s := newVirtualService(t, v)
-	_, err := readDeepPage(s, offset)
-	if !errors.Is(err, frontend.ErrPageScanBudget) {
-		t.Fatalf("first request err = %v, want ErrPageScanBudget", err)
-	}
-	if v.loaded != pluginFallbackRowBudget {
-		t.Fatalf("first request loaded %d rows, want the budget %d", v.loaded, pluginFallbackRowBudget)
-	}
-	loaded := v.loaded
-	if _, err = readDeepPage(s, offset); !errors.Is(err, frontend.ErrPageScanBudget) {
-		t.Fatalf("second request err = %v, want ErrPageScanBudget", err)
-	}
-	if v.loaded-loaded != pluginFallbackRowBudget {
-		t.Fatalf("second request loaded %d rows, want %d: it did not resume from the checkpoint", v.loaded-loaded, pluginFallbackRowBudget)
-	}
-	loaded = v.loaded
-	page, err := readDeepPage(s, offset)
-	if err != nil {
-		t.Fatalf("third request: %v", err)
-	}
-	wantDeepPage(t, page, offset)
-	if got := v.loaded - loaded; got != offset-2*pluginFallbackRowBudget+20 {
-		t.Fatalf("third request loaded %d rows, want %d", got, offset-2*pluginFallbackRowBudget+20)
-	}
-}
-
-// A request that has to walk at most one budget of rows never errors, at the
-// exact edge too.
-func TestDeepPageFallbackWalkAtBudgetEdgeSucceeds(t *testing.T) {
-	v := &virtualLibrary{size: 30_000, rev: 1, decline: true}
-	s := newVirtualService(t, v)
-	page, err := readDeepPage(s, pluginFallbackRowBudget)
-	if err != nil {
-		t.Fatalf("offset equal to the budget: %v", err)
-	}
-	wantDeepPage(t, page, pluginFallbackRowBudget)
-}
-
-// A cold deep request converges within ceil(offset/budget) requests, and when
-// the catalogue changes once between retries it restarts and still converges:
-// within the requests spent before the change plus a full cold walk.
-func TestDeepPageConvergesWithinBoundedRetries(t *testing.T) {
-	const offset = 21_600
-	budget := pluginFallbackRowBudget
-	cold := (offset + budget - 1) / budget // requests a cold walk needs: 5
-	for _, changeAfter := range []int{0, 1, 3, cold - 1} {
-		v := &virtualLibrary{size: 30_000, rev: 1, decline: true}
-		s := newVirtualService(t, v)
-		maxLoad := 0
-		attempts := 0
-		changed := changeAfter == 0 // 0: the catalogue never changes
-		var page core.Page
-		for {
-			attempts++
-			if attempts > changeAfter+cold {
-				t.Fatalf("changeAfter=%d: still no page after %d requests, bound is %d", changeAfter, attempts-1, changeAfter+cold)
-			}
-			before := v.loaded
-			p, err := readDeepPage(s, offset)
-			maxLoad = max(maxLoad, v.loaded-before)
-			if err == nil {
-				page = p
-				break
-			}
-			if !errors.Is(err, frontend.ErrPageScanBudget) {
-				t.Fatalf("changeAfter=%d: %v", changeAfter, err)
-			}
-			if !changed && attempts == changeAfter {
-				v.rev++ // the catalogue changed between two retries
-				changed = true
-			}
-		}
-		wantDeepPage(t, page, offset)
-		if maxLoad > budget+20 {
-			t.Fatalf("changeAfter=%d: a request loaded %d rows, over the budget %d (+ the 20-row page)", changeAfter, maxLoad, budget)
-		}
-		t.Logf("changeAfter=%d: converged in %d requests (bound %d)", changeAfter, attempts, changeAfter+cold)
-		if changeAfter == 0 && attempts != cold {
-			t.Fatalf("no change: converged in %d requests, want %d", attempts, cold)
-		}
-	}
-}
-
-// A cancelled request returns the context error, never the budget error.
 func TestDeepPageContextCancelStillReturnsContextError(t *testing.T) {
 	v := &virtualLibrary{size: 30_000, rev: 1, decline: true}
 	s := newVirtualService(t, v)
-	ctx, cancel := context.WithCancel(frontend.WithPageScanRetry(context.Background()))
+	ctx, cancel := context.WithCancel(context.Background())
 	v.onBrowse = func() error {
 		cancel()
 		return ctx.Err()
 	}
 	lib := core.Library{ID: 7, Source: core.LibraryPlugin}
 	_, err := s.readPluginLibraryItems(ctx, &core.User{ID: 5}, lib, frontend.ItemQuery{Level: "album", Limit: 20, Offset: 12_000}, nil)
-	if !errors.Is(err, context.Canceled) || errors.Is(err, frontend.ErrPageScanBudget) {
+	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }

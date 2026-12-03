@@ -186,26 +186,22 @@ func TestDeepPageSkipDeclinedFallsBack(t *testing.T) {
 	}
 }
 
-// A skip that fails leaves the page to Browse, as before the capability existed.
+// A failed boundary query must not turn into a full-row walk.
 type failSkipper struct{ *skipFake }
 
 func (d failSkipper) SkipBrowse(context.Context, core.Library, frontend.ItemQuery, string, int) (string, int, bool, error) {
 	return "", 0, false, errors.New("skip failed")
 }
 
-func TestDeepPageSkipErrorFallsBack(t *testing.T) {
+func TestDeepPageSkipErrorDoesNotWalkFullRows(t *testing.T) {
 	lib := core.Library{ID: 7, Source: core.LibraryPlugin}
 	f := newSkipFake()
 	s := newSkipService(t, f, false)
 	s.d.PluginLibraries = failSkipper{f}
-	page, err := s.readPluginLibraryItems(context.Background(), &core.User{ID: 5}, lib,
+	_, err := s.readPluginLibraryItems(context.Background(), &core.User{ID: 5}, lib,
 		frontend.ItemQuery{Level: "album", Limit: 20, Offset: 600}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	all := f.levels["album"]
-	if !gateEqualKeys(gateKeysOf(page.Items), gateKeysOf(all[600:620])) || f.loaded != 620 {
-		t.Fatalf("items = %v loaded = %d", gateKeysOf(page.Items), f.loaded)
+	if err == nil || err.Error() != "skip failed" || f.loaded != 0 {
+		t.Fatalf("skip error = %v, loaded %d full rows", err, f.loaded)
 	}
 }
 

@@ -256,8 +256,6 @@ func (s *Server) parse(next http.Handler) http.Handler {
 		}
 		ctx := withRequest(r.Context(), pr)
 		ctx = frontend.WithBrowseScope(ctx, browseScope(r, pr))
-		// Plex answers a spent deep-page budget with 503 and Retry-After.
-		ctx = frontend.WithPageScanRetry(ctx)
 		if s.plexMetaOn() {
 			ctx = frontend.WithPlexSaferRating(ctx)
 		}
@@ -702,11 +700,6 @@ func (s *Server) writeEmpty(w http.ResponseWriter, r *http.Request) {
 // title that cannot play right now.
 const notAvailableRetryAfter = "30"
 
-// pageScanBudgetRetryAfter is the Retry-After (seconds) sent with a 503 for a
-// deep library page that needs more than one request to reach. The retry
-// resumes from a checkpoint, so it need not wait.
-const pageScanBudgetRetryAfter = "1"
-
 // writeErr maps a component error to an HTTP status.
 func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	if frontend.WritePlaybackSourceProblem(w, err, notificationLanguage(r)) {
@@ -741,12 +734,6 @@ func (s *Server) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, frontend.ErrReleaseRejected), errors.Is(err, frontend.ErrArticleMissing), errors.Is(err, frontend.ErrArticleCorrupt):
 		s.log.Warn("source incomplete or cannot be played", "path", r.URL.Path, "err", err)
 		http.Error(w, "The source is incomplete or cannot be played.", http.StatusUnprocessableEntity)
-	case errors.Is(err, frontend.ErrPageScanBudget):
-		// A deep library page took more than one request's work. The walk
-		// kept its checkpoint, so the retry continues instead of restarting.
-		w.Header().Set("Retry-After", pageScanBudgetRetryAfter)
-		w.Header().Set("Cache-Control", "no-store")
-		writeHTTPError(w, http.StatusServiceUnavailable)
 	case errors.Is(err, frontend.ErrJobsBusy):
 		w.Header().Set("Retry-After", strconv.Itoa(frontend.JobsBusyRetrySeconds(err, 5)))
 		w.Header().Set("X-Ether-Media-Error", "jobs_busy")
