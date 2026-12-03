@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/vault"
 )
 
 // PlaybackAlternates ranks candidates already known for this title. A warm
@@ -109,7 +110,7 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 	if betterOnly && !found {
 		return nil
 	}
-	var alternates []core.Release
+	var alternates []candidate
 	for _, c := range ranked {
 		if c.rel.ID == primary.Release.ID {
 			if betterOnly {
@@ -140,9 +141,33 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 			c.policy.Fallback > baseline.policy.Fallback || !c.langOK && baseline.langOK || c.trackPreference < baseline.trackPreference {
 			continue
 		}
-		alternates = append(alternates, c.rel)
+		alternates = append(alternates, c)
 	}
-	return alternates
+	// The prepared-source path consumes these without the resolver's
+	// normal parallel validation. Promote a ready peer ahead of a cold
+	// torrent without changing the preferred compatibility or policy tier.
+	for i, c := range alternates {
+		if protocolOf(c.rel) != core.ProtocolTorrent || c.verified || s.candidateKnownCached(c) {
+			continue
+		}
+		next := slices.IndexFunc(alternates[i+1:], func(peer candidate) bool {
+			ready := peer.localFirst || peer.verified || s.candidateKnownCached(peer) ||
+				(protocolOf(peer.rel) == core.ProtocolUsenet && vault.KeyOf(peer.rel) != "")
+			return ready && sameQuality(c, peer) && peer.bandwidth >= c.bandwidth &&
+				peer.identityWeak == c.identityWeak && peer.identityConflict == c.identityConflict
+		})
+		if next >= 0 {
+			j := i + 1 + next
+			ready := alternates[j]
+			copy(alternates[i+1:j+1], alternates[i:j])
+			alternates[i] = ready
+		}
+	}
+	out := make([]core.Release, 0, len(alternates))
+	for _, c := range alternates {
+		out = append(out, c.rel)
+	}
+	return out
 }
 
 type preparedAutoKey struct{}

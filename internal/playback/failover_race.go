@@ -18,6 +18,8 @@ import (
 // alternate.
 const failoverRaceWidth = 3
 
+type tentativeStartupProbeKey struct{}
+
 type raceResult struct {
 	alt   core.Release
 	g     *generation
@@ -32,6 +34,10 @@ type raceResult struct {
 // (core.Release.OpensOnDemand) never race: each open makes the add-on fetch
 // a release, so the sequential failover tries them one after another.
 func (m *Manager) raceAlternates(ctx context.Context, s *session, tried []string, alternates []core.Release, fallback func(int64) core.MediaInfo, width int, accept func(*generation) error, prefer func(*generation) bool) (*generation, []string, error) {
+	return m.raceGenerations(ctx, s, tried, alternates, fallback, width, accept, prefer, true)
+}
+
+func (m *Manager) raceGenerations(ctx context.Context, s *session, tried []string, alternates []core.Release, fallback func(int64) core.MediaInfo, width int, accept func(*generation) error, prefer func(*generation) bool, swap bool) (*generation, []string, error) {
 	var cands []core.Release
 	gate := m.preferenceGate(s, tried)
 	for _, alt := range alternates {
@@ -43,6 +49,9 @@ func (m *Manager) raceAlternates(ctx context.Context, s *session, tried []string
 		return nil, nil, nil
 	}
 	rctx, cancel := context.WithCancel(ctx)
+	if !swap {
+		rctx = context.WithValue(rctx, tentativeStartupProbeKey{}, true)
+	}
 	results := make(chan raceResult, len(cands))
 	altSel, altFallback := s.alternateMeta()
 	next, running := 0, 0
@@ -57,8 +66,12 @@ func (m *Manager) raceAlternates(ctx context.Context, s *session, tried []string
 				return
 			}
 			res := &core.Resolution{VersionSelector: altSel, QualityFallback: altFallback, Title: s.ident.key, Release: alt, NZB: nzb, ResolvedAt: m.now()}
-			g, err := m.openGeneration(rctx, s, res, fallback)
-			if err == nil {
+			var persisted *probeCache
+			if !swap {
+				persisted = m.persistedProbe(rctx, s.ident.userID, s.ident.key, alt.ID, nzb)
+			}
+			g, err := m.openGeneration(rctx, s, res, fallback, persisted)
+			if err == nil && swap {
 				if perr := m.preflightSwap(rctx, s, g); perr != nil {
 					m.dropGeneration(g)
 					g, err = nil, perr
@@ -147,7 +160,11 @@ func (m *Manager) raceAlternates(ctx context.Context, s *session, tried []string
 				Detail:  OwnerError(r.err),
 			})
 		}
-		m.log.Warn("failover candidate failed", "session", s.id, "release", r.alt.Name, "err", r.err)
+		stage := "startup"
+		if swap {
+			stage = "failover"
+		}
+		m.log.Warn("alternate candidate failed", "stage", stage, "session", s.id, "release", r.alt.Name, "err", r.err)
 		if next < len(cands) && (held == nil || m.attemptAllowed(next)) {
 			launch()
 		}

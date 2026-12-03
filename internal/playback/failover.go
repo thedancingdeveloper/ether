@@ -267,12 +267,15 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			}
 			if better := ranker.BetterPreparedReleases(ctx, req, profile, res, facts); len(better) > 0 {
 				var attempted []string
-				tryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				tryCtx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 				limit := 1
 				if s.caps.PreferredSourceHeight >= 720 {
 					limit = min(4, len(better))
 				}
 				next, searchErr := m.nextResolutionTracking(tryCtx, s, &attempted, nil, better[:limit], searchKnownAlternates)
+				if errors.Is(tryCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+					m.log.Warn("prepared source upgrade exhausted startup budget", "session", s.id, "candidates", limit)
+				}
 				cancel()
 				if searchErr == nil && next != nil {
 					preparedFallback, preparedFacts, preparedResume = res, cached, fromResume
@@ -1361,8 +1364,15 @@ func (m *Manager) probeGeneration(ctx context.Context, s *session, res *core.Res
 		mismatch := releaseRuntimeMismatch(effTitle, res.Release, mi.Duration) ||
 			(m.namesakeRequest(ctx, effTitle) && effTitle.Type != core.TypeEpisode &&
 				namesakeDurationMismatch(effTitle.Runtime, mi.Duration))
+		tentative, _ := ctx.Value(tentativeStartupProbeKey{}).(bool)
+		if tentative && mismatch {
+			// This optional race already has a playable primary. A late
+			// loser cannot add a held fallback or reject the title's cut.
+			m.dropGeneration(g)
+			return nil, fmt.Errorf("probe %s: %w: alternate runtime differs from this title", res.Release.Name, errRuntimeMismatchDeferred)
+		}
 		if !mismatch {
-			if rt != nil && mi.Duration > 0 {
+			if rt != nil && !tentative && mi.Duration > 0 {
 				rt.observeMatch(res.Release, mi.Duration)
 			}
 		} else if rt != nil {
