@@ -191,11 +191,6 @@ func (s *Service) newRelayProducer(ss *session, info core.MediaInfo, caps core.C
 		tl.startSegs, tl.startAheadSegs = 1, 0
 		tl.startBurstSegments = browserOpeningSegments
 	}
-	if browserRelayStartup(caps) {
-		tl.requireStartSegments = true
-		tl.startSegs, tl.startAheadSegs = browserOpeningSegments, 0
-		tl.startMinMedia, tl.startMedia = 0, 0
-	}
 	p := &relayProducer{s: s, tl: tl, log: log, caps: caps, info: info, dec: dec, cut: cut}
 	p.bind(ss)
 	// The timeline reads only these flags under its lock; input health is

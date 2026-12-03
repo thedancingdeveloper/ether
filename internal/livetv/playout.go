@@ -1351,12 +1351,12 @@ func (s *Service) takeEarlyProbe(ctx context.Context, ss *session, ch <-chan pro
 // outer budget expires while at least one segment is already pending, it lets
 // the timeline's bounded startup depth wait finish rather than failing a
 // live stream that is about to publish.
-func waitOwnedRelayStart(parent, deadlineCtx context.Context, lease *ownedLease) error {
-	err := lease.tl.waitStarted(deadlineCtx)
+func waitOwnedRelayStart(parent, deadlineCtx context.Context, lease *ownedLease, segments int) error {
+	err := lease.tl.waitStartedSegments(deadlineCtx, segments)
 	if errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil && lease.tl.hasPending() {
 		gctx, cancel := context.WithTimeout(parent, lease.tl.startWaitRemaining()+2*ownedTick)
 		defer cancel()
-		err = lease.tl.waitStarted(gctx)
+		err = lease.tl.waitStartedSegments(gctx, segments)
 	}
 	return err
 }
@@ -1379,18 +1379,18 @@ func (s *Service) awaitOwnedStart(ctx context.Context, ss *session) error {
 		ctx, cancel = context.WithDeadline(ctx, deadline)
 		defer cancel()
 	}
+	segments := 1
+	if browserRelayStartup(ss.caps) {
+		segments = browserOpeningSegments
+	}
 	var err error
 	if lease.relay != nil {
-		err = waitOwnedRelayStart(parentCtx, ctx, lease)
+		err = waitOwnedRelayStart(parentCtx, ctx, lease, segments)
 	} else {
-		segments := 1
-		if browserRelayStartup(ss.caps) {
-			segments = browserOpeningSegments
-		}
 		err = lease.tl.waitStartedSegments(ctx, segments)
 		if errors.Is(err, errNeedsRelay) {
 			if lease, err = s.passthroughToRelay(ctx, ss); err == nil {
-				err = waitOwnedRelayStart(parentCtx, ctx, lease)
+				err = waitOwnedRelayStart(parentCtx, ctx, lease, segments)
 			}
 		}
 	}
