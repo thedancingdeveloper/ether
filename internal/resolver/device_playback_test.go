@@ -2,10 +2,30 @@ package resolver
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/braedonsaunders/ether/internal/core"
 )
+
+func TestRequestedSourceHeightFavorsVideoCopyBeforeOpening(t *testing.T) {
+	release := func(id, codec string, height int) candidate {
+		return candidate{
+			rel:    core.Release{ID: id, Info: core.ReleaseInfo{VideoCodec: codec, Height: height}},
+			langOK: true,
+		}
+	}
+	candidates := []candidate{
+		release("uhd", "hevc", 2160),
+		release("hd-hevc", "hevc", 1080),
+		release("hd-avc", "h264", 1080),
+	}
+	favorRequestedSource(candidates, core.ClientCaps{PreferredSourceHeight: 1080, VideoCodecs: []string{"h264"}})
+	got := []string{candidates[0].rel.ID, candidates[1].rel.ID, candidates[2].rel.ID}
+	if want := []string{"hd-avc", "hd-hevc", "uhd"}; !slices.Equal(got, want) {
+		t.Fatalf("ranked releases = %v, want %v", got, want)
+	}
+}
 
 func TestAutoDevicePlaybackPreference(t *testing.T) {
 	for _, tc := range []struct {

@@ -29,7 +29,17 @@ func favorRequestedSource(cands []candidate, caps core.ClientCaps) {
 		suitable := func(c candidate) bool {
 			return c.rel.Info.Height >= 720 && c.rel.Info.Height <= caps.PreferredSourceHeight && !c.identityWeak && !c.identityConflict && !c.audioUnverified && !c.starved && !c.belowScore && c.langOK
 		}
-		sort.SliceStable(cands, func(i, j int) bool { return suitable(cands[i]) && !suitable(cands[j]) })
+		copyCaps, _ := devicePlaybackCaps(caps, 0, false)
+		rank := func(c candidate) int {
+			if !suitable(c) {
+				return 2
+			}
+			if releaseNeedsVideoTranscode(c.rel, nil, copyCaps, 0) {
+				return 1
+			}
+			return 0
+		}
+		sort.SliceStable(cands, func(i, j int) bool { return rank(cands[i]) < rank(cands[j]) })
 	}
 	if caps.MaxBitrateKbps > 0 && !caps.DefaultRemoteBitrate {
 		cleanHD := func(c candidate) bool {

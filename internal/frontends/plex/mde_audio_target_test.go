@@ -131,6 +131,17 @@ func TestRokuHLSMDEAppendedAV1KeepsH264VideoCopy(t *testing.T) {
 	if rec := f.get(t, "/video/:/transcode/universal/decision?"+common+"&hasMDE=1", append(jsonAccept, hdr...)...); rec.Code != 200 {
 		t.Fatalf("decision: %d %s", rec.Code, rec.Body.String())
 	}
+	partHeaders := make(map[string]string)
+	for i := 0; i < len(hdr); i += 2 {
+		partHeaders[hdr[i]] = hdr[i+1]
+	}
+	partSelect := "/library/parts/" + fightClub.Key.String() + "?subtitleStreamID=0"
+	if rec := f.request(t, "PUT", partSelect, partHeaders); rec.Code != 200 {
+		t.Fatalf("startup subtitle confirmation: %d %s", rec.Code, rec.Body.String())
+	}
+	if f.srv.selections.get(ownerUser.ID, int64(fightClub.Key)).subtitleSet {
+		t.Fatal("startup confirmation persisted a manual subtitle change")
+	}
 	start := f.get(t, "/video/:/transcode/universal/start.m3u8?"+common, hdr...)
 	if start.Code != 200 {
 		t.Fatalf("start.m3u8: %d %s", start.Code, start.Body.String())

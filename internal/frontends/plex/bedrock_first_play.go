@@ -65,9 +65,8 @@ type activePrepareObserver interface {
 // (and concurrent free-source non-Auto version header probes) for an explicit
 // play-intent request (POST /playQueues, play-queue re-centering/takeover, or
 // a pre-play /library/metadata fetch for an item in the client's active queue).
-// It applies to every Plex playback client (excluding library tools) so
-// direct-play clients that keep pre-play PlayQueue/metadata tracks (desktop,
-// HTPC, Web, Apple TV, Roku, mobile, smart TVs, etc.) receive real probed
+// It serves direct-play clients that keep pre-play PlayQueue/metadata tracks (desktop,
+// HTPC, Web, Apple TV, mobile, smart TVs, etc.) receive real probed
 // streams and the viewer's rule-selected audio/subtitle tracks on first play
 // (#618, #670, #715, #728, #758).
 //
@@ -77,6 +76,11 @@ type activePrepareObserver interface {
 func (s *Server) probePlayIntent(ctx context.Context, pr *Request, t *frontend.Title, itemID int64) bool {
 	if pr == nil || pr.User == nil || t == nil || !isPlayable(t.Type) || t.Key.IsPluginKey() || s.playback() == nil || libraryToolClient(pr) {
 		return false
+	}
+	// Roku sends its HLS limits on /decision. Probing a queue item first
+	// can wait a full source search with a different capability profile.
+	if isRokuClient(pr.Platform, pr.Product) {
+		return true
 	}
 	_, _, exact := s.mediaInfoWithSource(ctx, pr, t)
 	prober, ok := s.playback().(frontend.PlayMetadataProber)

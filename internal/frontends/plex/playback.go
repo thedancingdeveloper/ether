@@ -974,7 +974,10 @@ func (p *playRequest) sourceSelectionCaps() frontend.ClientCaps {
 		caps.MaxBitrateKbps = p.caps.MaxBitrateKbps
 		caps.DefaultRemoteBitrate = p.caps.DefaultRemoteBitrate
 	}
-	if p.opts.MaxHeight >= 720 && !p.opts.DirectPlay && !p.opts.DirectStream {
+	// Roku's HLS decision allows Direct Stream even when the requested
+	// resolution requires video conversion. Carry that preference into Auto.
+	if p.opts.MaxHeight >= 720 && !p.opts.DirectPlay &&
+		(!p.opts.DirectStream || (p.protocol == "hls" && isRokuClient(caps.Platform, caps.Product))) {
 		caps.PreferredSourceHeight = p.opts.MaxHeight
 	}
 	return caps
@@ -2364,8 +2367,12 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 	s.writeMasterPlaylist(w, r, p.sessionID, hs, ps.Info, dec)
 }
 
+func isRokuClient(platform, product string) bool {
+	return strings.EqualFold(platform, "Roku") || strings.Contains(strings.ToLower(product), "roku")
+}
+
 func rokuVODStartupSegments(pr *Request) int {
-	if pr != nil && (strings.EqualFold(pr.Platform, "Roku") || strings.Contains(strings.ToLower(pr.Product), "roku")) {
+	if pr != nil && isRokuClient(pr.Platform, pr.Product) {
 		// Roku 9.22 requests the opening segments in a tight burst and cancels
 		// each request within milliseconds if it is not already complete.
 		return 4
@@ -2374,8 +2381,7 @@ func rokuVODStartupSegments(pr *Request) int {
 }
 
 func rokuCopyNeedsContinuousHLS(pr *Request, dec frontend.Decision) bool {
-	return dec.VideoCopy && pr != nil &&
-		(strings.EqualFold(pr.Platform, "Roku") || strings.Contains(strings.ToLower(pr.Product), "roku"))
+	return dec.VideoCopy && pr != nil && isRokuClient(pr.Platform, pr.Product)
 }
 
 // singleRungHLSClient reports smart-TV HTML apps (Plex for LG / webOS and
@@ -3847,6 +3853,17 @@ func (s *Server) handlePartSelect(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Roku confirms the decision's Off selection before opening HLS.
+	// Treat that acknowledgement as idempotent so it cannot turn Auto into
+	// an exact-release restart or persist an unsolicited subtitle veto.
+	if subErr == nil && subID == 0 && !q.Has("audioStreamID") && pr.SessionID != "" && rawID == int64(key) &&
+		isRokuClient(pr.Platform, pr.Product) {
+		if entry, ok := s.sessionEntryForStart(pr, "", key); ok && entry.playbackID == pr.SessionID &&
+			!entry.started && entry.subtitle < 0 && entry.requested.mediaIndex == 0 && entry.requested.partReleaseID == "" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+	}
 	if q.Has("subtitleStreamID") {
 		if err := s.recordManualSubtitle(r.Context(), pr.User.ID, key, !subDefault); err != nil {
 			writeHTTPError(w, http.StatusServiceUnavailable)
@@ -4018,7 +4035,7 @@ func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) rokuSubtitleExplicitlyOff(pr *Request, key frontend.RatingKey) bool {
 	if pr == nil || pr.User == nil ||
-		!(strings.EqualFold(pr.Platform, "Roku") || strings.Contains(strings.ToLower(pr.Product), "roku")) {
+		!isRokuClient(pr.Platform, pr.Product) {
 		return false
 	}
 	for _, id := range s.transcodes.forClient(pr.User.ID, pr.ClientID, key) {
