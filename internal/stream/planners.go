@@ -17,7 +17,9 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/archive"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
 	discapi "github.com/braedonsaunders/ether/internal/disc"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/par2"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
@@ -67,39 +69,20 @@ func (b *builder) pickNonVideoMember(ctx context.Context, vols []*postedFile, me
 			return nil, p, nil
 		}
 	}
-	b.logNonVideoMiss(vols[0].Name(), members, hint, merr)
+	b.logNonVideoMiss(ctx, len(members), hint, merr)
 	return nil, nil, merr
 }
 
-func (b *builder) logNonVideoMiss(archiveName string, members []archive.Member, hint nzb.NonVideoHint, err error) {
-	if b == nil || b.e == nil || b.e.log == nil {
+func (b *builder) logNonVideoMiss(ctx context.Context, members int, hint nzb.NonVideoHint, err error) {
+	if !debuggate.Enabled(ctx, b.e.log) {
 		return
 	}
-	var sample []string
-	for _, m := range members {
-		if m.Dir {
-			continue
-		}
-		sample = append(sample, m.Name)
-		if len(sample) >= 5 {
-			break
-		}
-	}
-	var disc, num int
-	var title string
+	var disc, number int
 	if hint.Track != nil {
-		disc, num, title = hint.Track.Disc, hint.Track.Number, hint.Track.Title
+		disc, number = hint.Track.Disc, hint.Track.Number
 	}
-	b.e.log.Debug("non-video member miss",
-		"archive", archiveName,
-		"members", len(members),
-		"sample", sample,
-		"member", hint.Member,
-		"disc", disc,
-		"number", num,
-		"title", title,
-		"err", err,
-	)
+	b.e.log.Debug("non-video member miss", "members", members, "disc", disc,
+		"number", number, "outcome", logredact.ErrorKind(err))
 }
 
 // nonVideoArchiveHint returns the NZB's non-video hint when archive member
@@ -1004,7 +987,9 @@ func (b *builder) planRAROrdered(ctx context.Context, vols []*postedFile) (*plan
 	p.member = main.Name
 	if err := p.init(); err != nil {
 		// The uniform model does not add up: learn every volume.
-		b.e.log.Debug("rar uniform layout rejected; reading all volume headers", "name", main.Name, "err", err)
+		if debuggate.Enabled(ctx, b.e.log) {
+			b.e.log.Debug("rar uniform layout rejected; reading all volume headers", "outcome", logredact.ErrorKind(err))
+		}
 		if err := p.rebuildExact(ctx, verifier{e: b.e, prio: b.prio, fo: b.fo}); err != nil {
 			return nil, err
 		}
@@ -1356,7 +1341,9 @@ func (b *builder) plan7z(ctx context.Context, vols []*postedFile) (*plan, error)
 	}
 	total := sizes()
 	if total != want {
-		b.e.log.Debug("7z uniform volume sizes rejected; learning every volume", "name", vols[0].Name(), "total", total, "want", want)
+		if debuggate.Enabled(ctx, b.e.log) {
+			b.e.log.Debug("7z uniform volume sizes rejected; learning every volume", "total", total, "want", want)
+		}
 		if err := b.heads(ctx, vols); err != nil {
 			return nil, err
 		}

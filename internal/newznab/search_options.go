@@ -818,7 +818,7 @@ func (m *Manager) recordSlotsAfterWait(ctx context.Context, req core.SearchReque
 		shareKey := s.name + "|" + purpose
 		if s.err != nil {
 			if !errors.Is(s.err, errSpeculativeShare) || m.shouldLogSpeculativeShare(shareKey, day) {
-				m.logSearchFailure(ctx, s.client, s.name, req, s.err)
+				m.logSearchFailure(ctx, s.client, req, s.err)
 			}
 		} else {
 			m.clearSpeculativeShareLog(shareKey)

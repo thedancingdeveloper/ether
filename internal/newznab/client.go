@@ -26,8 +26,6 @@ import (
 	"time"
 	"unicode"
 
-	"golang.org/x/text/unicode/norm"
-
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
@@ -38,6 +36,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 	"github.com/braedonsaunders/ether/internal/safefetch"
 	"github.com/braedonsaunders/ether/internal/vault"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -414,7 +413,7 @@ func averageReleaseAge(results []core.Release, now time.Time) time.Duration {
 	return age
 }
 
-func (c *Client) emitGrab(ctx context.Context, name string, started time.Time, reserved bool, err error, logWarn bool) {
+func (c *Client) emitGrab(ctx context.Context, started time.Time, reserved bool, err error, logWarn bool) {
 	if err != nil && (errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled) {
 		return
 	}
@@ -425,7 +424,7 @@ func (c *Client) emitGrab(ctx context.Context, name string, started time.Time, r
 	hostBusy := errors.Is(err, core.ErrIndexerHostBusy)
 	err = logredact.SourceError(err)
 	if err != nil && logWarn && !localBudget {
-		c.log.Warn("indexer NZB fetch failed", "indexer", c.Name(), "release", logredact.Source(name), "err", err)
+		c.log.Warn("indexer NZB fetch failed", "outcome", logredact.ErrorKind(err))
 	}
 	if hostBusy {
 		return
@@ -1542,8 +1541,12 @@ type freshSearchKey struct{}
 
 type httpStatusKey struct{}
 
-func withHTTPStatus(ctx context.Context, dst *int) context.Context {
-	return context.WithValue(ctx, httpStatusKey{}, dst)
+func (c *Client) trackHTTPStatus(ctx context.Context) (context.Context, *int) {
+	if !debuggate.Enabled(ctx, c.logger()) {
+		return ctx, nil
+	}
+	status := new(int)
+	return context.WithValue(ctx, httpStatusKey{}, status), status
 }
 
 func recordHTTPStatus(ctx context.Context, status int) {
@@ -1559,43 +1562,19 @@ func (c *Client) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// safeSearchLogAttrs extracts non-credential query parameters for Debug logs.
+// safeSearchLogAttrs reports query shape without logging query values.
 func safeSearchLogAttrs(params url.Values) []any {
-	keys := []string{"t", "q", "imdbid", "tmdbid", "tvdbid", "rid", "tvmazeid", "season", "ep", "cat"}
-	attrs := make([]any, 0, len(keys)*2)
-	for _, k := range keys {
-		if v := params.Get(k); v != "" {
-			attrs = append(attrs, k, v)
-		}
+	mode := params.Get("t")
+	switch mode {
+	case "search", "movie", "tvsearch":
+	default:
+		mode = "other"
 	}
-	return attrs
+	return []any{"t", mode, "query_fields", len(params)}
 }
 
-// safeRequestLogAttrs extracts non-credential search request identifiers for Debug logs.
 func safeRequestLogAttrs(req core.SearchRequest) []any {
-	attrs := make([]any, 0, 12)
-	if req.Title != "" {
-		attrs = append(attrs, "title", req.Title)
-	}
-	if req.IDs.IMDB != "" {
-		attrs = append(attrs, "imdbid", req.IDs.IMDB)
-	}
-	if req.IDs.TMDB > 0 {
-		attrs = append(attrs, "tmdbid", req.IDs.TMDB)
-	}
-	if req.IDs.TVDB > 0 {
-		attrs = append(attrs, "tvdbid", req.IDs.TVDB)
-	}
-	if req.Season > 0 {
-		attrs = append(attrs, "season", req.Season)
-	}
-	if req.Episode > 0 {
-		attrs = append(attrs, "ep", req.Episode)
-	}
-	if req.Category != "" {
-		attrs = append(attrs, "category", req.Category)
-	}
-	return attrs
+	return []any{"tmdbid", req.IDs.TMDB, "tvdbid", req.IDs.TVDB, "season", req.Season, "ep", req.Episode}
 }
 
 func budgetSkipReason(err error) string {
@@ -1641,7 +1620,7 @@ func (c *Client) doSearch(ctx context.Context, params url.Values, id config.Iden
 			if cached, ok := c.cacheGet(ctx, key); ok {
 				core.NotePrivate(ctx, cached)
 				if debuggate.Enabled(ctx, c.logger()) {
-					c.logger().Debug("newznab query cache hit", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "results", len(cached)}, safeSearchLogAttrs(params)...)...)
+					c.logger().Debug("newznab query cache hit", append([]any{"purpose", usagePurpose(ctx), "results", len(cached)}, safeSearchLogAttrs(params)...)...)
 				}
 				if emit != nil && len(cached) > 0 {
 					emit(slices.Clone(cached))
@@ -1663,7 +1642,7 @@ func (c *Client) doSearch(ctx context.Context, params url.Values, id config.Iden
 func (c *Client) requestSearch(ctx context.Context, params url.Values, id config.Identity, media config.IdentityMediaType) ([]core.Release, error) {
 	if err := c.searchPaused(ctx); err != nil {
 		if debuggate.Enabled(ctx, c.logger()) {
-			c.logger().Debug("newznab search skipped", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "reason", "paused", "err", err}, safeSearchLogAttrs(params)...)...)
+			c.logger().Debug("newznab search skipped", append([]any{"purpose", usagePurpose(ctx), "reason", "paused"}, safeSearchLogAttrs(params)...)...)
 		}
 		return nil, err
 	}
@@ -1682,8 +1661,7 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 	started := time.Now()
 	admitted := false
 	reserved := false
-	var httpStatus int
-	gctx := withHTTPStatus(ctx, &httpStatus)
+	gctx, httpStatus := c.trackHTTPStatus(ctx)
 	results, err := c.guardSearch(gctx, u, true, c.requestTimeout(), func(ctx context.Context) ([]core.Release, error) {
 		admitted = true
 		started = time.Now()
@@ -1772,27 +1750,26 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 		})
 	}
 	c.noteQuery(ctx, params.Get("t"), params.Get("q"), params, len(out), err)
-	logAttrs := []any{
-		"indexer", c.Name(),
-		"purpose", usagePurpose(ctx),
-		"admitted", admitted,
-		"reserved", reserved,
-		"results", len(out),
-		"duration_ms", time.Since(started).Milliseconds(),
-	}
-	if httpStatus > 0 {
-		logAttrs = append(logAttrs, "http_status", httpStatus)
-	}
-	if err != nil {
-		if reason := budgetSkipReason(err); reason != "" {
-			logAttrs = append(logAttrs, "skip_reason", reason)
-		} else if !admitted {
-			logAttrs = append(logAttrs, "skip_reason", "breaker_or_host")
+	if httpStatus != nil {
+		logAttrs := []any{
+			"purpose", usagePurpose(ctx),
+			"admitted", admitted,
+			"reserved", reserved,
+			"results", len(out),
+			"duration_ms", time.Since(started).Milliseconds(),
 		}
-		logAttrs = append(logAttrs, "err", err)
-	}
-	logAttrs = append(logAttrs, safeSearchLogAttrs(params)...)
-	if debuggate.Enabled(ctx, c.logger()) {
+		if *httpStatus > 0 {
+			logAttrs = append(logAttrs, "http_status", *httpStatus)
+		}
+		if err != nil {
+			if reason := budgetSkipReason(err); reason != "" {
+				logAttrs = append(logAttrs, "skip_reason", reason)
+			} else if !admitted {
+				logAttrs = append(logAttrs, "skip_reason", "breaker_or_host")
+			}
+			logAttrs = append(logAttrs, "outcome", logredact.ErrorKind(err))
+		}
+		logAttrs = append(logAttrs, safeSearchLogAttrs(params)...)
 		c.logger().Debug("newznab search request", logAttrs...)
 	}
 	return out, err
@@ -1818,13 +1795,13 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 	}
 	if err := c.checkSearchCategory(ctx, cfg, req.Category, cats); err != nil {
 		if debuggate.Enabled(ctx, c.logger()) {
-			c.logger().Debug("newznab search skipped", "indexer", c.Name(), "reason", "unsupported_category", "category", req.Category)
+			c.logger().Debug("newznab search skipped", "reason", "unsupported_category")
 		}
 		return nil, fmt.Errorf("indexer %q: %w", c.Name(), err)
 	}
 	if !cfg.Enabled {
 		if debuggate.Enabled(ctx, c.logger()) {
-			c.logger().Debug("newznab search skipped", "indexer", c.Name(), "reason", "disabled")
+			c.logger().Debug("newznab search skipped", "reason", "disabled")
 		}
 		return nil, fmt.Errorf("indexer %q is disabled", c.Name())
 	}
@@ -1845,7 +1822,7 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 	} else {
 		if cached, ok := c.cacheGet(ctx, key); ok {
 			if debuggate.Enabled(ctx, c.logger()) {
-				c.logger().Debug("newznab search cache hit", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "results", len(cached)}, safeRequestLogAttrs(req)...)...)
+				c.logger().Debug("newznab search cache hit", append([]any{"purpose", usagePurpose(ctx), "results", len(cached)}, safeRequestLogAttrs(req)...)...)
 			}
 			c.emit(Event{Kind: "cache", Purpose: usagePurpose(ctx), Success: true, Cached: true, Results: len(cached)})
 			c.noteQuery(ctx, "cache", req.Title, nil, len(cached), nil)
@@ -1855,7 +1832,7 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 			// A primary query that already missed for speculative work.
 			if cached, ok := c.cacheGet(ctx, key+primaryMissKey); ok {
 				if debuggate.Enabled(ctx, c.logger()) {
-					c.logger().Debug("newznab search cache hit", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "primary_miss", true, "results", len(cached)}, safeRequestLogAttrs(req)...)...)
+					c.logger().Debug("newznab search cache hit", append([]any{"purpose", usagePurpose(ctx), "primary_miss", true, "results", len(cached)}, safeRequestLogAttrs(req)...)...)
 				}
 				c.emit(Event{Kind: "cache", Purpose: usagePurpose(ctx), Success: true, Cached: true, Results: len(cached)})
 				return cached, nil
@@ -1864,7 +1841,7 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 	}
 	if cacheOnlySearch(ctx, c, req) {
 		if debuggate.Enabled(ctx, c.logger()) {
-			c.logger().Debug("newznab search skipped", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "reason", "foreground_only"}, safeRequestLogAttrs(req)...)...)
+			c.logger().Debug("newznab search skipped", append([]any{"purpose", usagePurpose(ctx), "reason", "foreground_only"}, safeRequestLogAttrs(req)...)...)
 		}
 		return nil, core.ErrForegroundOnly
 	}
@@ -1875,7 +1852,7 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 	seasonRow := c.readsSeason(ctx, req)
 	if !seasonRow && c.searchExhausted(ctx) {
 		if debuggate.Enabled(ctx, c.logger()) {
-			c.logger().Debug("newznab search skipped", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "reason", "budget_exhausted"}, safeRequestLogAttrs(req)...)...)
+			c.logger().Debug("newznab search skipped", append([]any{"purpose", usagePurpose(ctx), "reason", "budget_exhausted"}, safeRequestLogAttrs(req)...)...)
 		}
 		c.emit(Event{Kind: "search", Purpose: usagePurpose(ctx), BudgetExhausted: true})
 		return nil, fmt.Errorf("indexer %q: %w: %w", c.Name(), errLocalBudget, core.ErrBudgetExhausted)
@@ -1883,16 +1860,16 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 	if !seasonRow {
 		if err := c.searchPaused(ctx); err != nil {
 			if debuggate.Enabled(ctx, c.logger()) {
-				c.logger().Debug("newznab search skipped", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "reason", "rate_limit_or_paused", "err", err}, safeRequestLogAttrs(req)...)...)
+				c.logger().Debug("newznab search skipped", append([]any{"purpose", usagePurpose(ctx), "reason", "rate_limit_or_paused"}, safeRequestLogAttrs(req)...)...)
 			}
 			return nil, err
 		}
 	}
 	if c.Config().UsesBackend() {
-		started := time.Now()
+		started := debuggate.Start(ctx, c.logger())
 		results, incomplete, err := c.backendSearch(ctx, req)
-		if debuggate.Enabled(ctx, c.logger()) {
-			c.logger().Debug("newznab backend search", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "results", len(results), "incomplete", incomplete, "duration_ms", time.Since(started).Milliseconds(), "err", err}, safeRequestLogAttrs(req)...)...)
+		if !started.IsZero() {
+			c.logger().Debug("newznab backend search", append([]any{"purpose", usagePurpose(ctx), "results", len(results), "incomplete", incomplete, "duration_ms", time.Since(started).Milliseconds(), "outcome", logredact.ErrorKind(err)}, safeRequestLogAttrs(req)...)...)
 		}
 		if err != nil {
 			return nil, err
@@ -1952,7 +1929,9 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 			return nil, err
 		}
 		firstErr = err
-		c.log.Debug("newznab search attempt failed", "indexer", c.Name(), "t", attempts[0].Get("t"), "err", err)
+		if debuggate.Enabled(ctx, c.log) {
+			c.log.Debug("newznab search attempt failed", "outcome", logredact.ErrorKind(err))
+		}
 		if transientFailure(err) {
 			// The indexer did not answer at all (timeout, outage, 5xx):
 			// the fallback queries would each wait out the same failure.
@@ -2063,7 +2042,9 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 					if firstErr == nil {
 						firstErr = err
 					}
-					c.log.Debug("newznab search attempt failed", "indexer", c.Name(), "t", params.Get("t"), "err", err)
+					if debuggate.Enabled(ctx, c.log) {
+						c.log.Debug("newznab search attempt failed", "outcome", logredact.ErrorKind(err))
+					}
 					if transientFailure(err) {
 						return nil, err
 					}
@@ -2334,7 +2315,7 @@ func (c *Client) SearchRescue(ctx context.Context, req core.SearchRequest) ([]co
 		ctx = context.WithValue(ctx, freshSearchKey{}, true)
 	} else if cached, ok := c.cacheGet(ctx, key); ok {
 		if debuggate.Enabled(ctx, c.logger()) {
-			c.logger().Debug("newznab rescue cache hit", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "results", len(cached)}, safeRequestLogAttrs(req)...)...)
+			c.logger().Debug("newznab rescue cache hit", append([]any{"purpose", usagePurpose(ctx), "results", len(cached)}, safeRequestLogAttrs(req)...)...)
 		}
 		c.emit(Event{Kind: "cache", Purpose: usagePurpose(ctx), Success: true, Cached: true, Results: len(cached)})
 		c.noteQuery(ctx, "cache", req.Title, nil, len(cached), nil)
@@ -2347,7 +2328,7 @@ func (c *Client) SearchRescue(ctx context.Context, req core.SearchRequest) ([]co
 	seasonRow := c.readsSeason(ctx, pack)
 	if !seasonRow && c.searchExhausted(ctx) {
 		if debuggate.Enabled(ctx, c.logger()) {
-			c.logger().Debug("newznab rescue skipped", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "reason", "budget_exhausted"}, safeRequestLogAttrs(req)...)...)
+			c.logger().Debug("newznab rescue skipped", append([]any{"purpose", usagePurpose(ctx), "reason", "budget_exhausted"}, safeRequestLogAttrs(req)...)...)
 		}
 		c.emit(Event{Kind: "search", Purpose: usagePurpose(ctx), BudgetExhausted: true})
 		return nil, fmt.Errorf("indexer %q: %w: %w", c.Name(), errLocalBudget, core.ErrBudgetExhausted)
@@ -2355,7 +2336,7 @@ func (c *Client) SearchRescue(ctx context.Context, req core.SearchRequest) ([]co
 	if !seasonRow {
 		if err := c.searchPaused(ctx); err != nil {
 			if debuggate.Enabled(ctx, c.logger()) {
-				c.logger().Debug("newznab rescue skipped", append([]any{"indexer", c.Name(), "purpose", usagePurpose(ctx), "reason", "rate_limit_or_paused", "err", err}, safeRequestLogAttrs(req)...)...)
+				c.logger().Debug("newznab rescue skipped", append([]any{"purpose", usagePurpose(ctx), "reason", "rate_limit_or_paused"}, safeRequestLogAttrs(req)...)...)
 			}
 			return nil, err
 		}
@@ -2606,7 +2587,7 @@ func (c *Client) fetchNZBReporting(ctx context.Context, r core.Release) ([]byte,
 	if flightKey == "" {
 		started := time.Now()
 		body, reserved, err := c.fetchNZB(ctx, r)
-		c.emitGrab(ctx, r.Name, started, reserved, err, true)
+		c.emitGrab(ctx, started, reserved, err, true)
 		return body, true, err
 	}
 	for {
@@ -2742,7 +2723,7 @@ func (c *Client) joinNZBFlight(ctx context.Context, id string, r core.Release) (
 			return
 		}
 		f.body, reserved, f.err = c.fetchNZB(fctx, r)
-		c.emitGrab(fctx, r.Name, started, reserved, f.err, true)
+		c.emitGrab(fctx, started, reserved, f.err, true)
 		now := c.now()
 		refusal := ClassifyGrabRefusal(f.err, now)
 		var apiErr *APIError
@@ -3291,7 +3272,7 @@ func (c *Client) keepNZB(ctx context.Context, r core.Release, body []byte) {
 			c.nzbStoreFailures[id] = until
 		}
 		c.nzbFlightMu.Unlock()
-		c.log.Warn("could not store indexer release in vault", "indexer", r.IndexerID)
+		c.log.Warn("could not store indexer release in vault", "outcome", "failed")
 	}
 }
 

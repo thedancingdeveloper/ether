@@ -11,6 +11,7 @@ import (
 	"context"
 	"log/slog"
 	"sync/atomic"
+	"time"
 )
 
 var gate atomic.Pointer[func(context.Context) bool]
@@ -30,5 +31,13 @@ func Enabled(ctx context.Context, log *slog.Logger) bool {
 	if g := gate.Load(); g != nil && !(*g)(ctx) {
 		return false
 	}
-	return log.Enabled(ctx, slog.LevelDebug)
+	return log != nil && log.Enabled(ctx, slog.LevelDebug)
+}
+
+// Start samples the clock only for an operation that will emit a debug record.
+func Start(ctx context.Context, log *slog.Logger) time.Time {
+	if Enabled(ctx, log) {
+		return time.Now()
+	}
+	return time.Time{}
 }

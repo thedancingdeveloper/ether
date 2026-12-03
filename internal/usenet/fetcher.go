@@ -26,6 +26,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/events"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/yenc"
 )
 
@@ -377,7 +378,9 @@ func (f *Fetcher) finishUpdate(retired []*pool, enabled int) {
 	for _, p := range retired {
 		p.closeMode(false)
 	}
-	f.log.Debug("usenet: providers updated", "enabled", enabled)
+	if debuggate.Enabled(context.Background(), f.log) {
+		f.log.Debug("usenet: providers updated", "enabled", enabled)
+	}
 	if f.o.OnStateChange != nil {
 		f.o.OnStateChange()
 	}
@@ -546,19 +549,22 @@ func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, pri
 		start := time.Now()
 		var wire int64
 		part, wire, e = p.body(ctx, id, groups, prio)
-		d := time.Since(start)
 		settle(wire)
 		if e == nil {
 			e = validateArticleSlot(ctx, part)
 		}
 		if e == nil {
+			debug := debuggate.Enabled(ctx, f.log)
+			var d time.Duration
+			if prio == core.PriorityLive || debug {
+				d = time.Since(start)
+			}
 			if prio == core.PriorityLive {
 				p.noteLiveFetch(d)
 			}
-			if debuggate.Enabled(ctx, f.log) {
+			if debug {
 				if n := f.bodyLogSeq.Add(1); n%50 == 1 || d >= 500*time.Millisecond {
 					f.log.Debug("usenet: body fetched",
-						"provider", providerLabel(p.cfg),
 						"prio", prio,
 						"wire_bytes", wire,
 						"decoded_bytes", len(part.Data),
@@ -995,7 +1001,6 @@ func (f *Fetcher) each(ctx context.Context, id, kind string, req routeReq, op fu
 			}
 			if debuggate.Enabled(ctx, f.log) {
 				f.log.Debug("usenet: breaker recovery wait",
-					"provider", providerLabel(candidate.cfg),
 					"pass", pass+1,
 					"delay", soonest,
 				)
@@ -1037,10 +1042,10 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 		// (430 vs the 451 takedown some providers answer): both map to
 		// ErrNoSuchArticle for the retry/failover decision, but the code
 		// must stay observable in errors/logs/health reasons.
-		lastMissing  error
-		prevProvider string
-		prevReason   string
+		lastMissing error
+		prevReason  string
 	)
+	debug := debuggate.Enabled(ctx, f.log)
 	for _, p := range pools {
 		if slices.Contains(known, p.key) {
 			answered++
@@ -1049,20 +1054,14 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 		}
 		if err := p.brk.allow(); errors.Is(err, ErrProviderDisabled) {
 			lastErr = fmt.Errorf("%s: %w", providerLabel(p.cfg), err)
-			prevProvider = providerLabel(p.cfg)
-			prevReason = "disabled"
+			if debug {
+				prevReason = "disabled"
+			}
 			continue
 		}
-		if prevProvider != "" {
-			if debuggate.Enabled(ctx, f.log) {
-				f.log.Debug("usenet: provider failover",
-					"kind", kind,
-					"from", prevProvider,
-					"to", providerLabel(p.cfg),
-					"reason", prevReason,
-				)
-			}
-			prevProvider = ""
+		if prevReason != "" {
+			f.log.Debug("usenet: provider failover", "kind", kind, "reason", prevReason)
+			prevReason = ""
 		}
 		answered++
 	attempts:
@@ -1094,8 +1093,9 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 				// memoize this as a provider-wide miss for the message ID.
 				missing++
 				lastMissing = err
-				prevProvider = providerLabel(p.cfg)
-				prevReason = "slot_mismatch"
+				if debug {
+					prevReason = "slot_mismatch"
+				}
 				break attempts
 			case errors.Is(err, ErrNoSuchArticle):
 				directMisses++
@@ -1110,40 +1110,46 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 						hint.Miss(k)
 					}
 				}
-				prevProvider = providerLabel(p.cfg)
-				prevReason = "missing"
+				if debug {
+					prevReason = "missing"
+				}
 				break attempts
 			case errors.Is(err, ErrInvalidMessageID):
 				return err
 			case errors.Is(err, ErrCorrupt):
 				corrupt = fmt.Errorf("%s: %w", providerLabel(p.cfg), err)
-				prevProvider = providerLabel(p.cfg)
-				prevReason = "corrupt"
+				if debug {
+					prevReason = "corrupt"
+				}
 				break attempts
 			case errors.Is(err, ErrProviderDisabled), errors.Is(err, ErrAuthFailed):
 				// Locked out mid-request (bad credentials): cannot answer.
 				answered--
 				lastErr = fmt.Errorf("%s: %w", providerLabel(p.cfg), err)
-				prevProvider = providerLabel(p.cfg)
-				prevReason = "auth_disabled"
+				if debug {
+					prevReason = "auth_disabled"
+				}
 				break attempts
 			case errors.Is(err, ErrPoolClosed):
 				*swapped = true
 				lastErr = fmt.Errorf("%s: %w", providerLabel(p.cfg), err)
-				prevProvider = providerLabel(p.cfg)
-				prevReason = "pool_closed"
+				if debug {
+					prevReason = "pool_closed"
+				}
 				break attempts
 			case errors.Is(err, ErrProviderBackoff):
 				lastErr = fmt.Errorf("%s: %w", providerLabel(p.cfg), err)
-				prevProvider = providerLabel(p.cfg)
-				prevReason = "backoff"
+				if debug {
+					prevReason = "backoff"
+				}
 				break attempts
 			default:
 				lastErr = fmt.Errorf("%s: %w", providerLabel(p.cfg), err)
 				var ne net.Error
 				if errors.As(err, &ne) && ne.Timeout() {
-					prevProvider = providerLabel(p.cfg)
-					prevReason = "timeout"
+					if debug {
+						prevReason = "timeout"
+					}
 					break attempts
 				}
 				// This failure may have just opened the breaker. Observe that
@@ -1152,13 +1158,15 @@ func (f *Fetcher) eachOnce(ctx context.Context, id, kind string, req routeReq, o
 				// fixed recovery budget early.
 				if aerr := p.brk.allow(); errors.Is(aerr, ErrProviderBackoff) {
 					lastErr = fmt.Errorf("%s: %w", providerLabel(p.cfg), aerr)
-					prevProvider = providerLabel(p.cfg)
-					prevReason = "backoff"
+					if debug {
+						prevReason = "backoff"
+					}
 					break attempts
 				}
-				f.log.Debug("usenet: transient error; retrying", "provider", providerLabel(p.cfg), "msgid", id, "attempt", attempt+1, "err", err)
-				prevProvider = providerLabel(p.cfg)
-				prevReason = "error"
+				if debug {
+					f.log.Debug("usenet: transient error; retrying", "attempt", attempt+1, "outcome", logredact.ErrorKind(err))
+					prevReason = "error"
+				}
 			}
 		}
 	}

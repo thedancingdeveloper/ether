@@ -10,6 +10,8 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/store"
 )
 
@@ -399,7 +401,9 @@ func (c *Client) cachePut(ctx context.Context, key string, results []core.Releas
 		`INSERT INTO newznab_cache(cache_key, indexer_id, results, expires_at) VALUES (?,?,?,?)
 		 ON CONFLICT(cache_key) DO UPDATE SET results=excluded.results, expires_at=excluded.expires_at`,
 		key, c.indexerID(), raw, exp.Unix()); err != nil {
-		c.log.Debug("newznab cache save failed", "indexer", c.Name(), "err", err)
+		if debuggate.Enabled(context.Background(), c.log) {
+			c.log.Debug("newznab cache save failed", "outcome", logredact.ErrorKind(err))
+		}
 	}
 }
 
@@ -436,6 +440,8 @@ func (c *Client) capsToDB(ctx context.Context, caps *Caps, endpoint string) {
 		`INSERT INTO newznab_caps(indexer_id, caps, fetched_at, endpoint) VALUES (?,?,?,?)
 		 ON CONFLICT(indexer_id) DO UPDATE SET caps=excluded.caps, fetched_at=excluded.fetched_at, endpoint=excluded.endpoint`,
 		c.indexerID(), string(raw), c.now().Unix(), endpoint); err != nil {
-		c.log.Debug("newznab caps save failed", "indexer", c.Name(), "err", err)
+		if debuggate.Enabled(context.Background(), c.log) {
+			c.log.Debug("newznab caps save failed", "outcome", logredact.ErrorKind(err))
+		}
 	}
 }

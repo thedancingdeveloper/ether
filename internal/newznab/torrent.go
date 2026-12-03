@@ -542,7 +542,7 @@ func (c *Client) resolveTorrentCached(ctx context.Context, r core.Release) (out 
 	if err == nil && out.InfoHash != "" {
 		c.torrents.put(key, out.InfoHash, out.MagnetURL, out.Private, out.TorrentFiles, c.now())
 	}
-	c.emitGrab(ctx, r.Name, started, reserved, err, false)
+	c.emitGrab(ctx, started, reserved, err, false)
 	return out, false, err
 }
 

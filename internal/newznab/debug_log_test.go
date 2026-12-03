@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -108,16 +110,13 @@ func TestSearchDebugLoggingAndNoAPIKeyLeak(t *testing.T) {
 			t.Fatalf("API key leaked in log message: %q", rec.msg)
 		}
 		for k, v := range rec.attrs {
-			if strings.Contains(strings.ToLower(k), "apikey") || strings.Contains(fmt.Sprint(v), secretKey) {
+			if strings.Contains(strings.ToLower(k), "apikey") || (strings.Contains(fmt.Sprint(v), secretKey) || strings.Contains(fmt.Sprint(v), "TestIndexer") || strings.Contains(fmt.Sprint(v), srv.server.URL)) {
 				t.Fatalf("API key or credential attr leaked: %s=%v", k, v)
 			}
 		}
 		switch rec.msg {
 		case "newznab search request":
 			sawRequest = true
-			if rec.attrs["indexer"] != "TestIndexer" {
-				t.Errorf("unexpected indexer attr: %v", rec.attrs["indexer"])
-			}
 			if rec.attrs["t"] != "movie" {
 				t.Errorf("unexpected t attr: %v", rec.attrs["t"])
 			}
@@ -129,9 +128,6 @@ func TestSearchDebugLoggingAndNoAPIKeyLeak(t *testing.T) {
 			}
 		case "newznab search cache hit":
 			sawCacheHit = true
-			if rec.attrs["indexer"] != "TestIndexer" {
-				t.Errorf("unexpected cache hit indexer: %v", rec.attrs["indexer"])
-			}
 		case "newznab search skipped":
 			if rec.attrs["reason"] == "budget_exhausted" {
 				sawBudgetSkip = true
@@ -180,5 +176,58 @@ func TestSearchDebugLoggingFollowsConfiguredLevelGate(t *testing.T) {
 	}
 	if len(*records) == 0 {
 		t.Fatal("expected debug records once the configured level allows Debug")
+	}
+}
+
+func TestSearchDebugOmitsUpstreamErrorText(t *testing.T) {
+	const upstream = "private-provider posted-file.nzb https://private.example/download?apikey=canary"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `<error code="100" description="%s"/>`, upstream)
+	}))
+	defer srv.Close()
+	handler, records := newCaptureHandler()
+	c := New(config.Indexer{Name: "private-indexer", URL: srv.URL, Enabled: true},
+		nil, Options{Logger: slog.New(handler)})
+	_, err := c.Search(context.Background(), core.SearchRequest{Type: core.MediaMovie, Title: "Sample", IDs: core.IDs{IMDB: "tt0133093"}})
+	if err == nil {
+		t.Fatal("expected an upstream error")
+	}
+	var sawOutcome bool
+	for _, r := range *records {
+		record := fmt.Sprint(r.msg, r.attrs)
+		for _, secret := range []string{"private-provider", "posted-file.nzb", "private.example", "private-indexer", "canary"} {
+			if strings.Contains(record, secret) {
+				t.Errorf("log contains %q: %s", secret, record)
+			}
+		}
+		if r.msg == "newznab search request" && r.attrs["outcome"] == "failed" {
+			sawOutcome = true
+		}
+	}
+	if !sawOutcome {
+		t.Fatal("expected classified request outcome")
+	}
+}
+
+func TestSearchDebugOffStatusTrackingAllocations(t *testing.T) {
+	handler, _ := newCaptureHandler()
+	c := &Client{log: slog.New(handler)}
+	ctx := context.Background()
+	t.Cleanup(func() { debuggate.Set(nil) })
+
+	debuggate.Set(func(context.Context) bool { return false })
+	if allocs := testing.AllocsPerRun(1000, func() {
+		got, status := c.trackHTTPStatus(ctx)
+		if got != ctx || status != nil {
+			t.Fatal("configured Info must leave the request context untouched")
+		}
+	}); allocs != 0 {
+		t.Fatalf("disabled HTTP status tracking allocated %.1f times per request", allocs)
+	}
+	debuggate.Set(func(context.Context) bool { return true })
+	got, status := c.trackHTTPStatus(ctx)
+	recordHTTPStatus(got, http.StatusAccepted)
+	if status == nil || *status != http.StatusAccepted {
+		t.Fatal("configured Debug must preserve status tracking")
 	}
 }

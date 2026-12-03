@@ -2,13 +2,16 @@ package resolver
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 type capturedLog struct {
@@ -59,14 +62,14 @@ func TestResolverDebugLoggingLifecycle(t *testing.T) {
 			{
 				ID:      "rel-bad-quality",
 				Name:    "The.Matrix.1999.2160p.BluRay.x265-TOO_HIGH",
-				Indexer: "idx",
+				Indexer: "private-indexer-canary",
 				Size:    20 * 1024 * 1024 * 1024,
 				Info:    core.ReleaseInfo{Title: "The Matrix", Year: 1999, Height: 2160, VideoCodec: "hevc"},
 			},
 			{
 				ID:      "rel-winner",
 				Name:    "The.Matrix.1999.1080p.BluRay.x264-GOOD",
-				Indexer: "idx",
+				Indexer: "private-indexer-canary",
 				Size:    10 * 1024 * 1024 * 1024,
 				Info:    core.ReleaseInfo{Title: "The Matrix", Year: 1999, Height: 1080, VideoCodec: "x264"},
 			},
@@ -103,8 +106,10 @@ func TestResolverDebugLoggingLifecycle(t *testing.T) {
 
 	var sawStart, sawEnd bool
 	for _, rec := range *records {
-		if _, hasName := rec.attrs["chosen_name"]; hasName {
-			t.Errorf("release name leaked into debug log: %+v", rec.attrs)
+		for _, secret := range []string{"private-indexer-canary", "rel-winner", "TOO_HIGH", "x264-GOOD"} {
+			if strings.Contains(fmt.Sprint(rec.attrs), secret) {
+				t.Errorf("source identifier %q leaked into debug log: %+v", secret, rec.attrs)
+			}
 		}
 		switch rec.msg {
 		case "resolver: resolve start":
@@ -117,8 +122,8 @@ func TestResolverDebugLoggingLifecycle(t *testing.T) {
 			if rec.attrs["title_key"] != core.RatingKey(42) {
 				t.Errorf("unexpected title_key in resolve end: %v", rec.attrs["title_key"])
 			}
-			if rec.attrs["chosen"] != "rel-winner" {
-				t.Errorf("expected chosen=rel-winner, got %v", rec.attrs["chosen"])
+			if rec.attrs["chosen_ref"] != logredact.Fingerprint("rel-winner") {
+				t.Errorf("expected opaque winner reference, got %v", rec.attrs["chosen_ref"])
 			}
 			if _, ok := rec.attrs["chosen_score"]; !ok {
 				t.Error("expected chosen_score in resolve end")
@@ -146,7 +151,7 @@ func TestResolverDebugLoggingFollowsConfiguredLevelGate(t *testing.T) {
 	defer debuggate.Set(nil)
 	handler, records := newCaptureHandler()
 	idx := &fakeIndexer{releases: []core.Release{{
-		ID: "rel-winner", Name: "The.Matrix.1999.1080p.BluRay.x264-GOOD", Indexer: "idx", Size: 10 << 30,
+		ID: "rel-winner", Name: "The.Matrix.1999.1080p.BluRay.x264-GOOD", Indexer: "private-indexer-canary", Size: 10 << 30,
 		Info: core.ReleaseInfo{Title: "The Matrix", Year: 1999, Height: 1080, VideoCodec: "x264"},
 	}}}
 	svc := New(idx, fakeHealth{}, nil, testCfg(), Options{

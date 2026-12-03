@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/vault"
 )
 
@@ -74,7 +75,7 @@ func (s *Service) resolvePreferred(ctx context.Context, req core.ResolveRequest,
 		if req.PreferredOnly {
 			return out, core.ErrNotAvailable
 		}
-		s.log.Info("preferred release not among candidates; using normal ranking", "title", req.Title.Key, "prefer", prefer)
+		s.log.Info("preferred release not among candidates; using normal ranking", "title", req.Title.Key, "preferred_ref", logredact.Fingerprint(prefer))
 		return out, nil
 	}
 	out.attempted = true
@@ -117,7 +118,7 @@ func (s *Service) resolvePreferred(ctx context.Context, req core.ResolveRequest,
 	if req.PreferredOnly {
 		return out, core.ErrNotAvailable
 	}
-	s.log.Info("preferred release unavailable; falling back to normal ranking", "title", req.Title.Key, "prefer", prefer, "err", err)
+	s.log.Info("preferred release unavailable; falling back to normal ranking", "title", req.Title.Key, "preferred_ref", logredact.Fingerprint(prefer), "outcome", logredact.ErrorKind(err))
 	out.candidates = append(candidates[:index], candidates[index+1:]...)
 	if len(out.candidates) == 0 {
 		trace.Err = "preferred release unhealthy and no other candidates"

@@ -11,6 +11,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/nzb"
 )
 
@@ -494,7 +495,9 @@ func (e *Engine) run(ctx context.Context, fl *flight, key flightKey, rel *releas
 	persist := func() {
 		if err == nil && !fromCache && fo.cacheID != "" && e.cache != nil {
 			if perr := e.cache.Put(fo.cacheID, key.seg, encodeSegment(seg)); perr != nil {
-				e.log.Debug("segment cache put failed", "release", fo.cacheID, "segment", key.seg, "err", perr)
+				if debuggate.Enabled(ctx, e.log) {
+					e.log.Debug("segment cache put failed", "release_ref", logredact.Fingerprint(fo.cacheID), "segment", key.seg, "outcome", logredact.ErrorKind(perr))
+				}
 			}
 		}
 	}
@@ -597,7 +600,9 @@ func (e *Engine) loadFlight(ctx context.Context, fl *flight, pf *postedFile, i i
 			return nil, false, ctx.Err()
 		}
 		lastErr = err
-		e.log.Debug("article fetch failed", "file", pf.Name(), "part", i+1, "attempt", attempt+1, "err", err)
+		if debuggate.Enabled(ctx, e.log) {
+			e.log.Debug("article fetch failed", "part", i+1, "attempt", attempt+1, "outcome", logredact.ErrorKind(err))
+		}
 	}
 	return nil, false, fmt.Errorf("stream: %s part %d: %w", pf.Name(), i+1, lastErr)
 }
@@ -665,10 +670,14 @@ func (e *Engine) loadAlternate(ctx context.Context, pf *postedFile, i int, prio 
 		}
 		seg, err := e.normalize(pf, i, data, part)
 		if err != nil || !pf.fitsSlot(i, seg) {
-			e.log.Debug("repost article does not match its part", "file", pf.Name(), "part", i+1, "id", alt, "err", err)
+			if debuggate.Enabled(ctx, e.log) {
+				e.log.Debug("repost article does not match its part", "part", i+1, "outcome", logredact.ErrorKind(err))
+			}
 			continue
 		}
-		e.log.Debug("served part from repost", "file", pf.Name(), "part", i+1, "id", alt)
+		if debuggate.Enabled(ctx, e.log) {
+			e.log.Debug("served part from repost", "part", i+1)
+		}
 		return seg, nil
 	}
 	return nil, nil

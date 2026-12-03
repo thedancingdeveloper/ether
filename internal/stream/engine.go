@@ -34,6 +34,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
 	disccache "github.com/braedonsaunders/ether/internal/disc/cache"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/vault"
 )
@@ -434,7 +435,7 @@ func (e *Engine) OpenForProbe(ctx context.Context, releaseID string, data []byte
 }
 
 func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, rel *release) (core.MediaSource, error) {
-	openStart := time.Now()
+	openStart := debuggate.Start(ctx, e.log)
 	liveStart, missingStart := rel.liveArticles.Load(), rel.missingEpoch.Load()
 	// The plan probe is the cold-start head of line: its reads are one stream.
 	priority := core.PriorityLive
@@ -475,9 +476,9 @@ func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, 
 		})
 	}
 	if p.kind == kindArchiveRaw {
-		if debuggate.Enabled(ctx, e.log) {
+		if !openStart.IsZero() {
 			e.log.Debug("stream: release opened",
-				"release", releaseID,
+				"release_ref", logredact.Fingerprint(releaseID),
 				"kind", p.kind,
 				"size", p.size,
 				"restored", p.restored,
@@ -488,9 +489,9 @@ func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, 
 	}
 	src := newSource(e, rel, p, releaseID)
 	src.liveStart, src.missingStart = liveStart, missingStart
-	if debuggate.Enabled(ctx, e.log) {
+	if !openStart.IsZero() {
 		e.log.Debug("stream: release opened",
-			"release", releaseID,
+			"release_ref", logredact.Fingerprint(releaseID),
 			"kind", p.kind,
 			"size", p.size,
 			"restored", p.restored,

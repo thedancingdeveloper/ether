@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // Playback read-ahead keeps minutes of the title being played downloaded into
@@ -147,7 +149,9 @@ func (s *source) playAheadLoop() {
 				return
 			}
 			if err != nil {
-				s.e.log.Debug("playback read-ahead failed", "name", s.plan.name, "err", err)
+				if debuggate.Enabled(s.ctx, s.e.log) {
+					s.e.log.Debug("playback read-ahead failed", "outcome", logredact.ErrorKind(err))
+				}
 				t := time.NewTimer(playBackoff)
 				select {
 				case <-s.ctx.Done():

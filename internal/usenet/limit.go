@@ -8,6 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // Server-side connection limits are learned, never configured. A refusal
@@ -341,7 +344,9 @@ func (p *pool) refused(err error, live int) bool {
 	p.mu.Unlock()
 	if teardown {
 		p.teardownRefusals.Add(1)
-		p.log.Debug("usenet: connection refused while the server tears down a closed one; retrying", "err", err)
+		if debuggate.Enabled(context.Background(), p.log) {
+			p.log.Debug("usenet: connection refused while the server tears down a closed one; retrying", "outcome", logredact.ErrorKind(err))
+		}
 		return true
 	}
 	p.limitRefusals.Add(1)

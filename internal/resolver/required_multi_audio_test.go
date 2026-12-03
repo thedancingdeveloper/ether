@@ -13,10 +13,13 @@ import (
 
 func TestLogPlayDecisionMarksUnverifiedAudio(t *testing.T) {
 	var logs bytes.Buffer
-	svc := Service{log: slog.New(slog.NewTextHandler(&logs, nil))}
-	svc.logPlayDecision(Trace{Winner: "multi", Candidates: []CandidateTrace{
-		{ReleaseID: "multi", HealthChecked: true, Healthy: true, AudioUnverified: true},
+	svc := Service{log: slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	svc.logPlayDecision(context.Background(), &Trace{Winner: "multi", Candidates: []CandidateTrace{
+		{ReleaseID: "multi", HealthChecked: true, Healthy: true, AudioUnverified: true, Route: "add-on order #1 from private-indexer-canary"},
 	}})
+	if strings.Contains(logs.String(), "private-indexer-canary") {
+		t.Fatalf("decision log exposed a source in routing detail: %s", &logs)
+	}
 	if !strings.Contains(logs.String(), "State:audio_unverified") {
 		t.Fatalf("decision log did not mark the selected release as audio-unverified: %s", &logs)
 	}

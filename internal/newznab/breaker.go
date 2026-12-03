@@ -12,6 +12,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/events"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // An indexer that stops answering (hung, down, behind a challenge it cannot
@@ -373,7 +374,7 @@ func (c *Client) settleBreaker(ctx context.Context, br *breaker, tk breakerTicke
 		return
 	}
 	if pause > 0 {
-		c.log.Warn("indexer paused after repeated failures; will try again automatically", "indexer", c.Name(), "pause", pause, "err", err)
+		c.log.Warn("indexer paused after repeated failures; will try again automatically", "pause", pause, "outcome", logredact.ErrorKind(err))
 		failures, _ := c.br.outageSnapshot(now)
 		c.publishDomainEvent(events.EventIndexerServiceOutage, events.IndexerServiceOutagePayload{
 			IndexerID:           c.indexerID(),
@@ -383,7 +384,7 @@ func (c *Client) settleBreaker(ctx context.Context, br *breaker, tk breakerTicke
 			Error:               classifyIndexerError(err),
 		})
 	} else if tk.probe && !failed {
-		c.log.Info("indexer is answering again", "indexer", c.Name())
+		c.log.Info("indexer is answering again")
 		outageDur := c.br.clearOutage(now)
 		c.publishDomainEvent(events.EventIndexerServiceRecovered, events.IndexerServiceRecoveredPayload{
 			IndexerID:        c.indexerID(),

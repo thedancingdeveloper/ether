@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // Check implements core.HealthChecker. It parses the NZB, inspects the
@@ -65,10 +67,12 @@ func (e *Engine) CheckRelease(ctx context.Context, releaseID string, nzbData []b
 		e.healthMu.Lock()
 		e.healthTrace = trace
 		e.healthMu.Unlock()
-		e.log.Debug("release health completed", "release", releaseID, "healthy", healthy, "err", err,
-			"total", time.Since(started), "parse", trace.Parse, "plan", trace.Plan,
-			"sample", trace.STAT, "body", trace.Body, "samples", trace.Samples,
-			"bodyProbes", trace.BodyProbes, "bodyOK", trace.BodyOK, "failReason", trace.FailReason)
+		if debuggate.Enabled(ctx, e.log) {
+			e.log.Debug("release health completed", "release_ref", logredact.Fingerprint(releaseID), "healthy", healthy, "outcome", logredact.ErrorKind(err),
+				"total", time.Since(started), "parse", trace.Parse, "plan", trace.Plan,
+				"sample", trace.STAT, "body", trace.Body, "samples", trace.Samples,
+				"bodyProbes", trace.BodyProbes, "bodyOK", trace.BodyOK)
+		}
 	}()
 	if err := e.ctx.Err(); err != nil {
 		return false, ErrClosed

@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 type warmSearchKey struct{}
@@ -62,7 +64,9 @@ func (m *Manager) reuseWarmSearch(ctx context.Context, req core.SearchRequest, c
 }
 
 func (m *Manager) logNoLiveBackgroundSearch(ctx context.Context, reason string) {
-	m.log.DebugContext(ctx, "background search admitted no live indexer requests", "purpose", usagePurpose(ctx), "reason", reason)
+	if debuggate.Enabled(ctx, m.log) {
+		m.log.DebugContext(ctx, "background search admitted no live indexer requests", "purpose", usagePurpose(ctx), "reason", reason)
+	}
 }
 
 func cacheOnlySearch(ctx context.Context, c *Client, req core.SearchRequest) bool {
@@ -73,7 +77,9 @@ func cacheOnlySearch(ctx context.Context, c *Client, req core.SearchRequest) boo
 	return ok && core.IsUnattendedSearch(ctx) && !allowed[c]
 }
 
-func (m *Manager) logSearchFailure(ctx context.Context, c *Client, name string, req core.SearchRequest, err error) {
-	m.log.DebugContext(ctx, "indexer search failed", "indexer", name, "purpose", core.IndexerPurpose(ctx),
-		"cacheOnly", cacheOnlySearch(ctx, c, req), "err", err)
+func (m *Manager) logSearchFailure(ctx context.Context, c *Client, req core.SearchRequest, err error) {
+	if debuggate.Enabled(ctx, m.log) {
+		m.log.DebugContext(ctx, "indexer search failed", "purpose", core.IndexerPurpose(ctx),
+			"cache_only", cacheOnlySearch(ctx, c, req), "outcome", logredact.ErrorKind(err))
+	}
 }

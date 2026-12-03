@@ -15,6 +15,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/vault"
 )
 
@@ -465,7 +466,7 @@ func (m *Manager) SearchWith(ctx context.Context, req core.SearchRequest, arrive
 		outcomes[i] = searchOutcome{results: s.results, err: s.err, skipped: s.skipped}
 		if s.err != nil {
 			if !errors.Is(s.err, errSpeculativeShare) || m.shouldLogSpeculativeShare(shareKey, day) {
-				m.logSearchFailure(ctx, clients[i], clients[i].Name(), req, s.err)
+				m.logSearchFailure(ctx, clients[i], req, s.err)
 			}
 		} else if !s.skipped {
 			m.clearSpeculativeShareLog(shareKey)
@@ -474,7 +475,7 @@ func (m *Manager) SearchWith(ctx context.Context, req core.SearchRequest, arrive
 	out, err := classifySearchOutcomes(ctx, outcomes)
 	if m.log != nil {
 		if debuggate.Enabled(ctx, m.log) {
-			m.log.Debug("newznab manager search", append([]any{"indexers", len(clients), "results", len(out), "duration_ms", time.Since(searchStart).Milliseconds(), "err", err}, safeRequestLogAttrs(req)...)...)
+			m.log.Debug("newznab manager search", append([]any{"indexers", len(clients), "results", len(out), "duration_ms", time.Since(searchStart).Milliseconds(), "outcome", logredact.ErrorKind(err)}, safeRequestLogAttrs(req)...)...)
 		}
 	}
 	return out, err

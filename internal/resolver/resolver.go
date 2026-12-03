@@ -26,6 +26,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/events"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/releasehealth"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
@@ -1003,7 +1004,7 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 		if f, ok := s.flights[key]; ok {
 			s.flightMu.Unlock()
 			if debuggate.Enabled(ctx, s.logger()) {
-				s.logger().Debug("resolver: joined inflight", "title_key", req.Title.Key, "profile", profile.Name, "playback", playback)
+				s.logger().Debug("resolver: joined inflight", "title_key", req.Title.Key, "playback", playback)
 			}
 			if core.ExplicitPlay(ctx) {
 				f.play() // a Play joined: what the search prepares from now on is for a Play
@@ -1121,11 +1122,9 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 	if debuggate.Enabled(ctx, s.logger()) {
 		s.logger().Debug("resolver: resolve start",
 			"title_key", t.Key,
-			"title", trace.TitleName,
-			"profile", profile.Name,
 			"speculative", trace.Speculative,
 			"failover", hasExclude,
-			"prefer", req.Prefer,
+			"has_preference", req.Prefer != "",
 			"preferred_only", req.PreferredOnly,
 		)
 	}
@@ -1151,14 +1150,14 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			}
 		}
 		if !core.IsSpeculative(ctx) && !channelAvailabilityCheck(ctx) {
-			s.logPlayDecision(trace)
+			s.logPlayDecision(ctx, &trace)
 		}
 		trace.Ceiling = s.explainCeiling(&trace, profile, req)
 		noteChooser(&trace, req)
-		if trace.Ceiling != "" {
-			s.log.Info("resolver: below 4K", "title", trace.TitleName, "profile", profile.Name, "why", trace.Ceiling)
+		if trace.Ceiling != "" && debuggate.Enabled(ctx, s.logger()) {
+			s.logger().Debug("resolver: below 4K", "title_key", trace.TitleKey)
 		}
-		s.logResolveEnd(trace, resolved, resolveErr)
+		s.logResolveEnd(ctx, &trace, resolved, resolveErr)
 		s.addTrace(trace)
 		s.queueHistory(trace, nil)
 		s.emitResolveOutcome(req, profile, trace, resolved, resolveErr)
@@ -1444,7 +1443,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			"cached", cached,
 			"results", len(results),
 			"search_ms", time.Since(searchStart).Milliseconds(),
-			"err", searchErr,
+			"outcome", logredact.ErrorKind(searchErr),
 		)
 	}
 	path := "live-complete"
@@ -1463,7 +1462,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			"path", path,
 			"results", len(results),
 			"duration_ms", trace.SearchDuration.Milliseconds(),
-			"err", searchErr,
+			"outcome", logredact.ErrorKind(searchErr),
 		)
 	}
 	if searchErr != nil {
@@ -1902,7 +1901,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		index, nzb, verr := s.validateCandidates(ctx, downgrades, &trace, rcfg.HealthRace)
 		if verr == nil && index >= 0 {
 			trace.Downgrade = downgradeNote(reference, downgrades[index].rel, len(primary) > 0)
-			s.log.Info("resolver: playing a lower quality", "title", t.Title, "release", downgrades[index].rel.Name, "reason", trace.Downgrade)
+			s.log.Info("resolver: playing a lower quality", "title", t.Title, "release_ref", logredact.Fingerprint(downgrades[index].rel.ID), "reason", trace.Downgrade)
 			return s.acceptResolution(ctx, t.Key, downgrades, index, nzb, &trace), nil
 		}
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 const (
@@ -140,14 +141,20 @@ func ceilingRejection(reason string) bool {
 }
 
 // logPlayDecision emits one structured decision record, without payload URLs.
-func (s *Service) logPlayDecision(tr Trace) {
+func (s *Service) logPlayDecision(ctx context.Context, tr *Trace) {
+	if !debuggate.Enabled(ctx, s.logger()) {
+		return
+	}
 	type readiness struct {
 		ID     string `json:"id"`
 		State  string `json:"readiness"`
 		Reason string `json:"reason,omitempty"`
 	}
 	candidates := make([]readiness, 0, len(tr.Candidates))
-	why := tr.Err
+	why := ""
+	if tr.Err != "" {
+		why = "failed"
+	}
 	var devicePreference string
 	videoEncodeRejected := false
 	for _, c := range tr.Candidates {
@@ -162,13 +169,17 @@ func (s *Service) logPlayDecision(tr Trace) {
 		case c.Attempted:
 			state = "checking"
 		}
-		candidates = append(candidates, readiness{c.ReleaseID, state, c.Reason})
+		reason := ""
+		if c.Reason != "" {
+			reason = rejectionBucket(c)
+		}
+		candidates = append(candidates, readiness{logredact.Fingerprint(c.ReleaseID), state, reason})
 		videoEncodeRejected = videoEncodeRejected || (c.Rejected && c.Reason == ReasonNeedsVideoTranscode)
 		if c.ReleaseID == tr.Winner {
 			devicePreference = c.DevicePreference
-			why = c.Route
-			if why == "" {
-				why = c.Reason
+			why = reason
+			if c.Route != "" {
+				why = "routing_preference"
 			}
 			if why == "" && c.AudioUnverified {
 				why = audioUnverifiedReadiness
@@ -181,7 +192,11 @@ func (s *Service) logPlayDecision(tr Trace) {
 	if devicePreference == "" && tr.Winner != "" && videoEncodeRejected {
 		devicePreference = "video-encode candidates were ineligible"
 	}
-	s.log.Info("resolver: play decision", "key", tr.TitleKey, "considered", len(candidates), "candidates", candidates, "chosen", tr.Winner, "why", why, "device_preference", devicePreference, "time_to_decision", tr.TotalDuration, "failover", tr.Failover)
+	var chosen string
+	if tr.Winner != "" {
+		chosen = logredact.Fingerprint(tr.Winner)
+	}
+	s.logger().DebugContext(ctx, "resolver: play decision", "key", tr.TitleKey, "considered", len(candidates), "candidates", candidates, "chosen_ref", chosen, "why", why, "device_preference", devicePreference, "time_to_decision", tr.TotalDuration, "failover", tr.Failover)
 }
 
 // sourceSelectionDetail is scoped to the result of this request, including
@@ -313,15 +328,14 @@ func summarizeRejections(candidates []CandidateTrace) (int, map[string]int) {
 	return rejected, summary
 }
 
-func (s *Service) logResolveEnd(tr Trace, resolved *core.Resolution, resolveErr error) {
+func (s *Service) logResolveEnd(ctx context.Context, tr *Trace, resolved *core.Resolution, resolveErr error) {
 	log := s.logger()
-	if !debuggate.Enabled(context.Background(), log) {
+	if !debuggate.Enabled(ctx, log) {
 		return
 	}
 	rejected, summary := summarizeRejections(tr.Candidates)
 	attrs := []any{
 		"title_key", tr.TitleKey,
-		"profile", tr.Profile,
 		"speculative", tr.Speculative,
 		"failover", tr.Failover,
 		"candidates_total", len(tr.Candidates),
@@ -337,10 +351,7 @@ func (s *Service) logResolveEnd(tr Trace, resolved *core.Resolution, resolveErr 
 		attrs = append(attrs, "rejection_summary", summary)
 	}
 	if resolved != nil {
-		attrs = append(attrs,
-			"chosen", resolved.Release.ID,
-			"chosen_indexer", resolved.Release.Indexer,
-		)
+		attrs = append(attrs, "chosen_ref", logredact.Fingerprint(resolved.Release.ID))
 		for _, c := range tr.Candidates {
 			if c.ReleaseID == resolved.Release.ID {
 				attrs = append(attrs, "chosen_score", c.Score)
@@ -352,9 +363,9 @@ func (s *Service) logResolveEnd(tr Trace, resolved *core.Resolution, resolveErr 
 		attrs = append(attrs, "unverified", true)
 	}
 	if resolveErr != nil {
-		attrs = append(attrs, "err", resolveErr)
+		attrs = append(attrs, "outcome", logredact.ErrorKind(resolveErr))
 	} else if tr.Err != "" && resolved == nil {
-		attrs = append(attrs, "err", tr.Err)
+		attrs = append(attrs, "outcome", "failed")
 	}
 	log.Debug("resolver: resolve end", attrs...)
 }

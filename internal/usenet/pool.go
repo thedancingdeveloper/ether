@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // pool holds the connections of one provider. At most target() connections
@@ -157,7 +159,7 @@ func newPool(key string, cfg config.UsenetProvider, o *Options, log *slog.Logger
 		cfg:           cfg,
 		o:             o,
 		addrs:         newAddrPlan(cfg.Host, cfg.Port, cfg.TLS),
-		log:           log.With("provider", providerLabel(cfg)),
+		log:           log,
 		sem:           newPrioSem(size, prefetchSlots(size, o.PrefetchFraction)),
 		brk:           newBreaker(o.BackoffMin, o.BackoffMax, o.FailThreshold, time.Now),
 		statTrust:     newStatTrust(time.Now),
@@ -214,22 +216,14 @@ func providerLabel(cfg config.UsenetProvider) string {
 
 type dialAttempt struct {
 	tcp, tls, greeting, auth time.Duration
-	ipv4Fallback             bool
 }
 
-func (p *pool) dialOptions() DialOptions {
-	opts, _ := p.dialOptionsTracked()
-	return opts
-}
-
-func (p *pool) dialOptionsTracked() (DialOptions, *dialAttempt) {
-	connID := p.connSeq.Add(1)
+func (p *pool) dialOptions(attempt *dialAttempt) DialOptions {
 	dial := p.o.DialContext
 	if dial == nil && p.addrs != nil {
 		dial = p.addrs.dialContext
 	}
-	attempt := &dialAttempt{}
-	return DialOptions{
+	opts := DialOptions{
 		Host:            p.cfg.Host,
 		Port:            p.cfg.Port,
 		TLS:             p.cfg.TLS,
@@ -244,38 +238,58 @@ func (p *pool) dialOptionsTracked() (DialOptions, *dialAttempt) {
 		OnPhase: func(phase string, d time.Duration) {
 			switch phase {
 			case "tcp":
-				attempt.tcp = d
 				p.tcpTime.Add(int64(d))
+				if attempt != nil {
+					attempt.tcp = d
+				}
 			case "tls":
-				attempt.tls = d
 				p.tlsTime.Add(int64(d))
+				if attempt != nil {
+					attempt.tls = d
+				}
 			case "greeting":
-				attempt.greeting = d
 				p.greetingTime.Add(int64(d))
+				if attempt != nil {
+					attempt.greeting = d
+				}
 			case "auth":
-				attempt.auth = d
 				p.authTime.Add(int64(d))
+				if attempt != nil {
+					attempt.auth = d
+				}
 			}
 		},
-		OnIPv4Fallback: func(err error) {
-			attempt.ipv4Fallback = true
-			if debuggate.Enabled(context.Background(), p.log) {
-				p.log.Debug("usenet: ipv4 dial fallback", "err", err)
-			}
-		},
-		OnStatus: func(line string) {
-			if p.o.TraceProtocol && debuggate.Enabled(context.Background(), p.log) {
-				code, _, _ := strings.Cut(strings.TrimSpace(line), " ")
+	}
+	if p.o.TraceProtocol {
+		connID := p.connSeq.Add(1)
+		opts.traceEnabled = func() bool { return debuggate.Enabled(context.Background(), p.log) }
+		opts.OnStatus = func(line string) {
+			token, _, _ := strings.Cut(line, " ")
+			if code, err := strconv.Atoi(token); err == nil && code >= 100 && code <= 599 {
 				p.log.Debug("nntp status", "connection", connID, "code", code)
 			}
-		},
-		OnCommand: func(line string) {
-			if p.o.TraceProtocol && debuggate.Enabled(context.Background(), p.log) {
-				verb, _, _ := strings.Cut(strings.TrimSpace(line), " ")
-				p.log.Debug("nntp command", "connection", connID, "verb", strings.ToUpper(verb))
-			}
-		},
-	}, attempt
+		}
+		opts.OnCommand = func(line string) {
+			verb, _, _ := strings.Cut(line, " ")
+			p.log.Debug("nntp command", "connection", connID, "verb", verb)
+		}
+	}
+	return opts
+}
+
+func (p *pool) dialWithDiagnostics(ctx context.Context, message string, probe bool) (*Conn, error) {
+	start := debuggate.Start(ctx, p.log)
+	var attempt *dialAttempt
+	if !start.IsZero() {
+		attempt = new(dialAttempt)
+	}
+	c, err := Dial(ctx, p.dialOptions(attempt))
+	if err == nil && attempt != nil {
+		p.log.Debug(message, "tcp", attempt.tcp, "tls", attempt.tls,
+			"greeting", attempt.greeting, "auth", attempt.auth,
+			"total", time.Since(start), "probe", probe)
+	}
+	return c, err
 }
 
 // noteBodyTransfer records a warm BODY transfer on c for address-level
@@ -296,10 +310,12 @@ func (p *pool) get(ctx context.Context, prio core.Priority) (*Conn, error) {
 		if err := p.brk.idleAllowed(); err != nil {
 			return nil, err
 		}
-		waitStart := time.Now()
+		waitStart := debuggate.Start(ctx, p.log)
 		err := p.sem.Acquire(ctx, prio)
-		if wait := time.Since(waitStart); wait >= 10*time.Millisecond && debuggate.Enabled(ctx, p.log) {
-			p.log.Debug("usenet: pool acquire wait", "prio", prio, "wait", wait, "err", err)
+		if !waitStart.IsZero() {
+			if wait := time.Since(waitStart); wait >= 10*time.Millisecond {
+				p.log.Debug("usenet: pool acquire wait", "prio", prio, "wait", wait, "outcome", logredact.ErrorKind(err))
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -339,7 +355,7 @@ func (p *pool) checkout(ctx context.Context) (*Conn, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		if probe && debuggate.Enabled(ctx, p.log) {
+		if probe != 0 && debuggate.Enabled(ctx, p.log) {
 			p.log.Debug("usenet: breaker admitting recovery probe")
 		}
 		c, err = p.dialConn(ctx, probe, false, true)
@@ -381,9 +397,9 @@ func (p *pool) limitUnusable(err error, probe uint64) {
 	p.errs.Add(1)
 	p.dialFailed()
 	if d := p.brk.connLimitFailure(probe, al.err); d > 0 {
-		p.log.Warn("usenet: connect failed; backing off", "err", al.err, "backoff", d)
+		p.log.Warn("usenet: connect failed; backing off", "outcome", logredact.ErrorKind(al.err), "backoff", d)
 	} else {
-		p.log.Warn("usenet: connect failed", "err", al.err)
+		p.log.Warn("usenet: connect failed", "outcome", logredact.ErrorKind(al.err))
 	}
 }
 
@@ -542,9 +558,7 @@ func (p *pool) dialConn(ctx context.Context, probe uint64, hedge, wakeIdle bool)
 		p.mu.Unlock()
 		return nil, err
 	}
-	dialStart := time.Now()
-	dialOpts, attempt := p.dialOptionsTracked()
-	c, err := Dial(ctx, dialOpts)
+	c, err := p.dialWithDiagnostics(ctx, "usenet: connection dialed", probe != 0)
 	p.mu.Lock()
 	p.limit.dialing--
 	if err != nil {
@@ -565,7 +579,7 @@ func (p *pool) dialConn(ctx context.Context, probe uint64, hedge, wakeIdle bool)
 		case errors.Is(err, ErrAuthFailed):
 			p.errs.Add(1)
 			d := p.brk.authFailureProbe(probe, err)
-			p.log.Error("usenet: provider rejected credentials; disabled until a login probe succeeds or its settings change", "err", err, "retry_in", d)
+			p.log.Error("usenet: provider rejected credentials; disabled until a login probe succeeds or its settings change", "outcome", logredact.ErrorKind(err), "retry_in", d)
 		case errors.Is(err, ErrServiceUnavailable) && !isDialOutageReply(err) &&
 			(!hedge || statedConnLimit(err) > 0 || isHedgeCapacityReply(err)) &&
 			p.refused(err, p.establishedCount()):
@@ -581,26 +595,16 @@ func (p *pool) dialConn(ctx context.Context, probe uint64, hedge, wakeIdle bool)
 				p.dialFailed()
 			}
 			if d := p.brk.connFailureProbe(probe, err); d > 0 {
-				p.log.Warn("usenet: connect failed; backing off", "err", err, "backoff", d)
+				p.log.Warn("usenet: connect failed; backing off", "outcome", logredact.ErrorKind(err), "backoff", d)
 			} else {
-				p.log.Warn("usenet: connect failed", "err", err)
+				p.log.Warn("usenet: connect failed", "outcome", logredact.ErrorKind(err))
 			}
 		}
 		return nil, err
 	}
 	p.dials.Add(1)
 	p.dialSucceeded()
-	if debuggate.Enabled(ctx, p.log) {
-		p.log.Debug("usenet: connection dialed",
-			"tcp", attempt.tcp,
-			"tls", attempt.tls,
-			"greeting", attempt.greeting,
-			"auth", attempt.auth,
-			"total", time.Since(dialStart),
-			"ipv4_fallback", attempt.ipv4Fallback,
-			"probe", probe,
-		)
-	}
+
 	return c, nil
 }
 
@@ -833,7 +837,9 @@ func (p *pool) warmLoop() {
 			}
 			// A cooldown-setting failure has already released its probe.
 			p.brk.releaseProbe(probe)
-			p.log.Debug("usenet: background warm redial failed; backing off", "err", err)
+			if debuggate.Enabled(context.Background(), p.log) {
+				p.log.Debug("usenet: background warm redial failed; backing off", "outcome", logredact.ErrorKind(err))
+			}
 			return
 		}
 		if probe != 0 {
@@ -943,7 +949,9 @@ func (p *pool) keepAliveOne(now time.Time) bool {
 		err = nil // DATE unsupported; the round trip still kept it alive
 	}
 	if err != nil {
-		p.log.Debug("usenet: keepalive failed; closing idle connection", "err", err)
+		if debuggate.Enabled(context.Background(), p.log) {
+			p.log.Debug("usenet: keepalive failed; closing idle connection", "outcome", logredact.ErrorKind(err))
+		}
 		p.discard(c)
 		return true
 	}
@@ -1162,9 +1170,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 	if len(ids) == 0 {
 		return result, nil
 	}
-	statStart := time.Now()
-	var batches int
-	var usedPipeline, usedSequential bool
+	statStart := debuggate.Start(ctx, p.log)
 	prio := commandPriority(ctx)
 	var rtt time.Duration
 	remaining := ids
@@ -1174,8 +1180,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 		}
 		limit := max(1, int(p.statPipeLimit.Load()))
 		if limit == 1 {
-			batches++
-			usedSequential = true
+
 			n := min(statSequentialBatchSize, len(remaining))
 			var err error
 			rtt, err = p.statSequential(ctx, prio, remaining[:n], result)
@@ -1193,8 +1198,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 		err := p.withConn(ctx, prio, func(c *Conn) error {
 			started := time.Now()
 			if c.recoveryProbe != 0 {
-				batches++
-				usedSequential = true
+
 				// Try one STAT before pipelining on an unproven connection.
 				present, err := c.Stat(ctx, sub[0])
 				p.statBatches.Add(1)
@@ -1206,8 +1210,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 				}
 				return err
 			}
-			batches++
-			usedPipeline = true
+
 			partial, e := c.StatMany(ctx, sub)
 			p.statBatches.Add(1)
 			p.statBatchTime.Add(int64(time.Since(started)))
@@ -1251,14 +1254,13 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 					"to", nextLimit,
 					"received", len(partial),
 					"batch_size", len(sub),
-					"err", e.Error(),
+					"outcome", logredact.ErrorKind(e),
 				)
 			}
 			return nil
 		})
 		if err == errRetryStatSequential {
-			batches++
-			usedSequential = true
+
 			rtt, err = p.statSequential(ctx, prio, sub, result)
 		}
 		if err != nil {
@@ -1268,32 +1270,20 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			remaining = rest
 		}
 	}
-	var found, missing int
+	var missing int
 	for id, ok := range result {
 		if !ok {
-			missing++
+			if !statStart.IsZero() {
+				missing++
+			}
 			p.misses.Add(1)
 		} else {
-			found++
 			p.statTrust.noteStatPresent(id)
 		}
 	}
-	mode := "pipelined"
-	switch {
-	case usedSequential && usedPipeline:
-		mode = "mixed"
-	case usedSequential:
-		mode = "sequential"
-	}
-	if debuggate.Enabled(ctx, p.log) {
-		p.log.Debug("usenet: stat batch",
-			"mode", mode,
-			"batch_size", len(ids),
-			"batches", batches,
-			"found", found,
-			"missing", missing,
-			"duration", time.Since(statStart),
-		)
+	if !statStart.IsZero() {
+		p.log.Debug("usenet: stat batch", "batch_size", len(ids),
+			"found", len(result)-missing, "missing", missing, "duration", time.Since(statStart))
 	}
 	p.latMu.Lock()
 	p.latency.add(rtt)
@@ -1318,34 +1308,25 @@ func (p *pool) authProbe() {
 		case <-ctx.Done():
 		}
 	}()
-	dialStart := time.Now()
-	dialOpts, attempt := p.dialOptionsTracked()
-	c, err := Dial(ctx, dialOpts)
+	c, err := p.dialWithDiagnostics(ctx, "usenet: auth recovery probe dialed", true)
 	switch {
 	case err == nil:
 		p.dials.Add(1)
 		p.brk.authRecovered()
 		p.log.Info("usenet: provider accepted credentials again; re-enabled")
-		if debuggate.Enabled(ctx, p.log) {
-			p.log.Debug("usenet: auth recovery probe dialed",
-				"tcp", attempt.tcp,
-				"tls", attempt.tls,
-				"greeting", attempt.greeting,
-				"auth", attempt.auth,
-				"total", time.Since(dialStart),
-				"ipv4_fallback", attempt.ipv4Fallback,
-			)
-		}
+
 		go c.Quit()
 	case ctx.Err() != nil:
 		p.brk.authProbeInconclusive(err)
 	case errors.Is(err, ErrAuthFailed):
 		p.errs.Add(1)
 		d := p.brk.authFailure(err)
-		p.log.Warn("usenet: provider still rejects credentials", "err", err, "retry_in", d)
+		p.log.Warn("usenet: provider still rejects credentials", "outcome", logredact.ErrorKind(err), "retry_in", d)
 	default:
 		p.brk.authProbeInconclusive(err)
-		p.log.Debug("usenet: auth probe could not reach provider", "err", err)
+		if debuggate.Enabled(context.Background(), p.log) {
+			p.log.Debug("usenet: auth probe could not reach provider", "outcome", logredact.ErrorKind(err))
+		}
 	}
 }
 
@@ -1458,7 +1439,9 @@ func (p *pool) failed(err error, reused bool, ctx context.Context) error {
 		// counts on the command ladder, so idle siblings wait with it,
 		// without being closed and redialed on every stall.
 		if reused && isNetworkError(err) && !isTimeoutError(err) {
-			p.log.Debug("usenet: idle connection was dropped by the server; discarding idle connections", "err", err)
+			if debuggate.Enabled(context.Background(), p.log) {
+				p.log.Debug("usenet: idle connection was dropped by the server; discarding idle connections", "outcome", logredact.ErrorKind(err))
+			}
 			p.discardIdle()
 			return fmt.Errorf("%w: %w", errStaleReuse, err)
 		}
@@ -1471,7 +1454,7 @@ func (p *pool) failed(err error, reused bool, ctx context.Context) error {
 			p.brk.noteError(err)
 		}
 		if errors.Is(err, ErrCorrupt) {
-			p.log.Warn("usenet: corrupt article", "err", err)
+			p.log.Warn("usenet: corrupt article", "outcome", logredact.ErrorKind(err))
 		}
 	}
 	return err

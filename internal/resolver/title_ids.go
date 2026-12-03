@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 )
 
@@ -139,7 +141,9 @@ func (s *Service) prepareTitleIDVerifications(ctx context.Context, t *core.Title
 		verdict, err := s.verifyTitleIDs(lctx, kind, seenKeys[key], sreq.IDs)
 		cancel()
 		if err != nil {
-			s.log.Debug("title ID verification failed; keeping ID mismatch rejection", "reported", seenKeys[key], "expected", sreq.IDs, "err", err)
+			if debuggate.Enabled(ctx, s.log) {
+				s.log.Debug("title ID verification failed; keeping ID mismatch rejection", "outcome", logredact.ErrorKind(err))
+			}
 			continue
 		}
 		s.storeTitleIDVerdict(key, verdict, now)

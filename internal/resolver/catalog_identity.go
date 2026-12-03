@@ -12,6 +12,8 @@ import (
 	"unicode"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 )
 
@@ -54,7 +56,9 @@ func (s *Service) localEpisodeIdentity(ctx context.Context, t *core.Title, req c
 	}
 	facts, err := s.episodeIdentity(ctx, t.ShowKey, req.Season, req.Episode, names)
 	if err != nil {
-		s.log.Debug("local episode identity unavailable", "show", t.ShowKey, "err", err)
+		if debuggate.Enabled(ctx, s.log) {
+			s.log.Debug("local episode identity unavailable", "show", t.ShowKey, "outcome", logredact.ErrorKind(err))
+		}
 		return localIdentity{}
 	}
 	return localIdentity{facts}

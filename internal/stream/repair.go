@@ -10,6 +10,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/par2"
 )
@@ -383,8 +384,8 @@ func (e *Engine) repairArticle(parent context.Context, r *release, pf *postedFil
 	e.repairAttempts.Add(1)
 	if debuggate.Enabled(ctx, e.log) {
 		e.log.Debug("stream: repair triggered",
-			"release", fo.cacheID,
-			"file", pf.Name(),
+			"release_ref", logredact.Fingerprint(fo.cacheID),
+
 			"slot", slot,
 			"prio", prio,
 		)
@@ -582,7 +583,9 @@ func (e *Engine) repairArticle(parent context.Context, r *release, pf *postedFil
 		if err != nil {
 			reason := err.Error()
 			e.repairLast.Store(&reason)
-			e.log.Debug("repair did not finish", "reason", err)
+			if debuggate.Enabled(ctx, e.log) {
+				e.log.Debug("repair did not finish", "outcome", logredact.ErrorKind(err))
+			}
 			return nil, false
 		}
 		if s.fixedLimit > 0 {
@@ -622,8 +625,8 @@ func (e *Engine) repairArticle(parent context.Context, r *release, pf *postedFil
 	e.repairSuccesses.Add(1)
 	if debuggate.Enabled(ctx, e.log) {
 		e.log.Debug("stream: repair succeeded",
-			"release", fo.cacheID,
-			"file", pf.Name(),
+			"release_ref", logredact.Fingerprint(fo.cacheID),
+
 			"slot", slot,
 			"span_first", first,
 			"span_last", last,
@@ -662,12 +665,16 @@ func (e *Engine) persistRepair(cacheID string, pf *postedFile, first, last int, 
 		// Store the span once; the other slots it covers reference it.
 		target := pf.cacheSlot(first)
 		if err := e.cache.Put(cacheID, target, encodeSegment(seg)); err != nil {
-			e.log.Debug("repair cache write failed", "err", err)
+			if debuggate.Enabled(context.Background(), e.log) {
+				e.log.Debug("repair cache write failed", "outcome", logredact.ErrorKind(err))
+			}
 			return
 		}
 		for j := first + 1; j <= last; j++ {
 			if err := e.cache.Put(cacheID, pf.cacheSlot(j), encodeSpanRef(target, seg)); err != nil {
-				e.log.Debug("repair cache write failed", "err", err)
+				if debuggate.Enabled(context.Background(), e.log) {
+					e.log.Debug("repair cache write failed", "outcome", logredact.ErrorKind(err))
+				}
 			}
 		}
 	}()

@@ -13,6 +13,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 	"github.com/braedonsaunders/ether/internal/vault"
 )
@@ -1173,7 +1174,7 @@ func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (
 			winner := bucket[index]
 			fulfill("", false)
 			note := slotFallbackNote(p.slot, matcher.targetH, winner.rel, triedSlot)
-			s.log.Info("resolver: playing a lower quality", "title", t.Title, "release", winner.rel.Name, "reason", note)
+			s.log.Info("resolver: playing a lower quality", "title", t.Title, "release_ref", logredact.Fingerprint(winner.rel.ID), "reason", note)
 			res := s.acceptResolution(ctx, t.Key, bucket, index, nzb, p.trace)
 			res.QualityFallback = note
 			p.trace.Downgrade = note

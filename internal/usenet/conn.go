@@ -57,14 +57,12 @@ type DialOptions struct {
 	BytesRead *atomic.Int64
 	// OnPhase receives durations for tcp, tls, greeting, and auth setup phases.
 	OnPhase func(string, time.Duration)
-	// OnIPv4Fallback is called when a dual-stack tcp dial fails and falls back
-	// to tcp4, receiving the initial dial error.
-	OnIPv4Fallback func(error)
 	// OnStatus receives the raw server status line for trace diagnostics.
 	OnStatus func(string)
 	// OnCommand receives a protocol command before it is sent. AUTHINFO
 	// credentials are redacted so trace logging cannot expose them.
-	OnCommand func(string)
+	OnCommand    func(string)
+	traceEnabled func() bool
 }
 
 // Conn is one NNTP client connection. It is not safe for concurrent use;
@@ -79,6 +77,7 @@ type Conn struct {
 	onPhase         func(string, time.Duration)
 	onStatus        func(string)
 	onCommand       func(string)
+	traceEnabled    func() bool
 
 	recoveryProbe uint64 // pool-owned half-open breaker lease: the probe ID, 0 when none
 	bodyStarted   bool   // current command or pipeline reply accepted BODY (222)
@@ -259,6 +258,7 @@ func Dial(ctx context.Context, o DialOptions) (*Conn, error) {
 		onPhase:         o.OnPhase,
 		onStatus:        o.OnStatus,
 		onCommand:       o.OnCommand,
+		traceEnabled:    o.traceEnabled,
 		remoteIP:        remoteIP,
 
 		used:     now,
@@ -406,7 +406,7 @@ func (c *Conn) cmdTimeout(ctx context.Context, verb, line string, timeout time.D
 }
 
 func (c *Conn) roundTrip(line string) (int, string, error) {
-	if c.onCommand != nil {
+	if c.onCommand != nil && (c.traceEnabled == nil || c.traceEnabled()) {
 		if strings.HasPrefix(line, "AUTHINFO USER ") {
 			c.onCommand("AUTHINFO USER [redacted]")
 		} else if strings.HasPrefix(line, "AUTHINFO PASS ") {
@@ -440,7 +440,7 @@ func (c *Conn) readStatus() (int, string, error) {
 		}
 		return 0, "", err
 	}
-	if c.onStatus != nil {
+	if c.onStatus != nil && (c.traceEnabled == nil || c.traceEnabled()) {
 		c.onStatus(strings.TrimRight(string(line), "\r\n"))
 	}
 	s := strings.TrimRight(string(line), "\r\n")
@@ -551,7 +551,7 @@ func (c *Conn) StatMany(ctx context.Context, messageIDs []string) (map[string]bo
 	}
 	start := time.Now()
 	for _, id := range ids {
-		if c.onCommand != nil {
+		if c.onCommand != nil && (c.traceEnabled == nil || c.traceEnabled()) {
 			c.onCommand("STAT " + id)
 		}
 		if _, err = c.w.WriteString("STAT " + id + "\r\n"); err != nil {

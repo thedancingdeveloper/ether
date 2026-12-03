@@ -13,6 +13,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/archive"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/nzb"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
 	"github.com/braedonsaunders/ether/internal/vault"
@@ -146,11 +147,13 @@ func (r *release) ensurePlanWithCandidate(ctx context.Context, prio core.Priorit
 			if !isRestoredDiscCandidate(p) {
 				r.plan = p
 				if debuggate.Enabled(ctx, r.e.log) {
-					r.e.log.Debug("stream: restored saved plan", "release", cacheID, "kind", p.kind, "size", p.size, "volumes", len(p.vols))
+					r.e.log.Debug("stream: restored saved plan", "release_ref", logredact.Fingerprint(cacheID), "kind", p.kind, "size", p.size, "volumes", len(p.vols))
 				}
 				return p, nil
 			}
-			b.e.log.Debug("replanning legacy vault disc layout", "name", p.member, "kind", p.kind)
+			if debuggate.Enabled(ctx, b.e.log) {
+				b.e.log.Debug("replanning legacy vault disc layout", "kind", p.kind)
+			}
 		}
 		r.saved = nil
 	}
@@ -198,7 +201,7 @@ type candidate struct {
 }
 
 func (b *builder) build(ctx context.Context) (*plan, error) {
-	buildStart := time.Now()
+	buildStart := debuggate.Start(ctx, b.e.log)
 	menuNavigation := core.DiscNavigation(ctx)
 	// A menu may need PAR2 descriptions to recover authored paths, while an
 	// archive planner independently reads the RAR directory. Start the small
@@ -220,7 +223,7 @@ func (b *builder) build(ctx context.Context) (*plan, error) {
 	cands := b.candidates(b.rel.files)
 	if !hint.ExplicitFile && b.shouldProbe(cands) {
 		if debuggate.Enabled(ctx, b.e.log) {
-			b.e.log.Debug("stream: probing obfuscated release", "release", b.fo.cacheID, "files", len(b.rel.files), "candidates", len(cands))
+			b.e.log.Debug("stream: probing obfuscated release", "release_ref", logredact.Fingerprint(b.fo.cacheID), "files", len(b.rel.files), "candidates", len(cands))
 		}
 		if err := b.identifyObfuscated(ctx); err != nil {
 			return nil, err
@@ -279,9 +282,9 @@ func (b *builder) build(ctx context.Context) (*plan, error) {
 					return nil, err
 				}
 			}
-			if debuggate.Enabled(ctx, b.e.log) {
+			if !buildStart.IsZero() {
 				b.e.log.Debug("stream plan",
-					"release", b.fo.cacheID,
+					"release_ref", logredact.Fingerprint(b.fo.cacheID),
 					"kind", p.kind,
 					"size", p.size,
 					"volumes", len(p.vols),
@@ -326,7 +329,7 @@ func (b *builder) build(ctx context.Context) (*plan, error) {
 				firstErr = err
 			}
 			if debuggate.Enabled(ctx, b.e.log) {
-				b.e.log.Debug("stream: candidate rejected; trying next", "release", b.fo.cacheID, "candidate_index", i, "kind", c.kind, "err", err)
+				b.e.log.Debug("stream: candidate rejected; trying next", "release_ref", logredact.Fingerprint(b.fo.cacheID), "candidate_index", i, "kind", c.kind, "outcome", logredact.ErrorKind(err))
 			}
 			continue
 		}

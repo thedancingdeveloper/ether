@@ -12,6 +12,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // maxCursors is how many independent sequential readers a source tracks
@@ -185,7 +186,7 @@ func (s *source) Close() error {
 	s.raWG.Wait()
 	if debuggate.Enabled(context.Background(), s.e.log) {
 		s.e.log.Debug("stream: source closed",
-			"release", s.fo.cacheID,
+			"release_ref", logredact.Fingerprint(s.fo.cacheID),
 			"size", s.plan.size,
 			"buffered_ahead", s.BufferedAhead(),
 			"hot_hits", s.e.hotHits.Load(),
@@ -719,7 +720,9 @@ func (s *source) scheduleCursor(from, to int64, c *cursor) int64 {
 						c.frontier = min(c.frontier, inner)
 						s.mu.Unlock()
 					} else if s.ctx.Err() == nil && !isMissing(err) {
-						s.e.log.Debug("read-ahead fetch failed", "name", s.plan.name, "part", i+1, "err", err)
+						if debuggate.Enabled(s.ctx, s.e.log) {
+							s.e.log.Debug("read-ahead fetch failed", "part", i+1, "outcome", logredact.ErrorKind(err))
+						}
 					}
 				}
 				return err == nil
@@ -865,7 +868,9 @@ func (e *Engine) prefetchRangeN(ctx context.Context, rel *release, p *plan, rele
 			global := j.pf.cacheSlot(j.i)
 			if fo.noHot && hc != nil && !hc.Has(releaseID, global) {
 				if perr := e.cache.Put(releaseID, global, encodeSegment(seg)); perr != nil {
-					e.log.Debug("prefetch cache put failed", "release", releaseID, "segment", global, "err", perr)
+					if debuggate.Enabled(rctx, e.log) {
+						e.log.Debug("prefetch cache put failed", "release_ref", logredact.Fingerprint(releaseID), "segment", global, "outcome", logredact.ErrorKind(perr))
+					}
 				}
 			}
 		}(j)
