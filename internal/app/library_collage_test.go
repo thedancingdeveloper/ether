@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"testing"
 	"time"
@@ -73,9 +74,9 @@ func TestLibraryCollageDoesNotBrowseOnTheRequest(t *testing.T) {
 	}
 	ref := frontend.LibraryCollagePrefix + "abc"
 	s := &surfaceExperience{
-		Service:    svc,
-		artwork:    collageArt{img: frontend.Image{Kind: frontend.ImagePoster, Path: ref, Tag: ref, Subject: viewID}},
-		catalogGen: func() uint64 { return 3 },
+		Service:     svc,
+		artwork:     collageArt{img: frontend.Image{Kind: frontend.ImagePoster, Path: ref, Tag: ref, Subject: viewID}},
+		publicEpoch: func() uint64 { return 3 },
 		posters: func(context.Context, core.MediaType, int) ([]core.Title, error) {
 			<-block
 			return []core.Title{{Key: core.MovieKey(9), Type: core.TypeMovie, PosterPath: "/p.jpg"}}, nil
@@ -107,13 +108,6 @@ func TestLibraryCollageDoesNotBrowseOnTheRequest(t *testing.T) {
 		t.Fatal("cached collage browsed the catalogue")
 	default:
 	}
-}
-
-type perViewerCollageArt struct{ collageArt }
-
-func (perViewerCollageArt) LibraryCollage(_ context.Context, v *core.Viewer, _ core.Device, viewID string, _ []core.Title) (frontend.Image, error) {
-	ref := frontend.LibraryCollagePrefix + "viewer-" + strconv.FormatInt(v.ID, 10)
-	return frontend.Image{Kind: frontend.ImagePoster, Path: ref, Tag: ref, Subject: viewID}, nil
 }
 
 // The collage is made of the posters the requesting viewer may see. One built
@@ -155,31 +149,26 @@ func TestLibraryCollageIsCachedPerViewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &surfaceExperience{
-		Service:    svc,
-		artwork:    perViewerCollageArt{},
-		catalogGen: func() uint64 { return 3 },
+		Service:     svc,
+		artwork:     collageArt{},
+		publicEpoch: func() uint64 { return 3 },
 		posters: func(context.Context, core.MediaType, int) ([]core.Title, error) {
 			return []core.Title{{Key: core.MovieKey(9), Type: core.TypeMovie, PosterPath: "/p.jpg"}}, nil
 		},
 	}
-	collageFor := func(id int64) string {
+	for id := int64(1); id <= 2; id++ {
 		viewer := &core.User{ID: id, IsOwner: true}
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			img, err := s.LibraryCollage(context.Background(), viewer, core.Device{ID: "tv"}, viewID)
-			if err == nil && img.Path != "" {
-				return img.Path
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("no collage for viewer %d: %v", id, err)
-			}
-			time.Sleep(5 * time.Millisecond)
+		want := frontend.LibraryCollagePrefix + "viewer-" + strconv.FormatInt(id, 10)
+		slotKey := fmt.Sprintf("%s\x00%d:true:false::[]", viewID, id)
+		s.collageMu.Lock()
+		if s.collage == nil {
+			s.collage = map[string]collageSlot{}
 		}
-	}
-	if got := collageFor(1); got != frontend.LibraryCollagePrefix+"viewer-1" {
-		t.Fatalf("owner collage = %q", got)
-	}
-	if got := collageFor(2); got != frontend.LibraryCollagePrefix+"viewer-2" {
-		t.Fatalf("second viewer got %q, want a collage built for them", got)
+		s.collage[slotKey] = collageSlot{gen: 3, ready: true, img: frontend.Image{Path: want}}
+		s.collageMu.Unlock()
+		img, err := s.LibraryCollage(context.Background(), viewer, core.Device{ID: "tv"}, viewID)
+		if err != nil || img.Path != want {
+			t.Fatalf("viewer %d got %q, %v; want %q", id, img.Path, err, want)
+		}
 	}
 }

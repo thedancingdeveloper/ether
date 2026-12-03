@@ -534,10 +534,11 @@ func (s *ImageGrantService) writeGrantedImage(w http.ResponseWriter, r *http.Req
 	}
 	// Direct sources retain their immutable descriptor contract. Shared
 	// artwork descriptors authorize a selection and can resolve to new pixels
-	// after a provider refresh. Collage URLs include their source identity.
+	// after a provider refresh. Collage grants must revalidate because their
+	// selection can become unauthorized when the viewer's policy changes.
 	immutable := (s.artwork == nil && !strings.HasPrefix(img.Path, frontend.LibraryLiveThumbPrefix) &&
-		!strings.HasPrefix(img.Path, frontend.PluginImagePrefix)) ||
-		strings.HasPrefix(img.Path, frontend.ImmutableArtworkPrefix) || strings.HasPrefix(img.Path, frontend.LibraryCollagePrefix)
+		!strings.HasPrefix(img.Path, frontend.PluginImagePrefix) && !strings.HasPrefix(img.Path, frontend.LibraryCollagePrefix)) ||
+		strings.HasPrefix(img.Path, frontend.ImmutableArtworkPrefix)
 	var etag string
 	if immutable {
 		etag = imageETag(img, width, height, format+strconv.Itoa(quality), blur)
