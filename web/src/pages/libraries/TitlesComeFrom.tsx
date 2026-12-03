@@ -5,6 +5,7 @@ import {
   Checkbox,
   SettingsSection,
   buttonVariants,
+  toast,
 } from "@braedonsaunders/appkit-ui";
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -12,7 +13,8 @@ import { Drawer } from "../../components/Drawer";
 import { SettingsRow } from "../../components/SettingsRow";
 import { ErrorPanel } from "../../components/feedback";
 import { t } from "../../i18n";
-import { useAsync } from "../../lib/hooks";
+import { errorMessage } from "../../lib/api";
+import { useAsync, useInterval } from "../../lib/hooks";
 import { librariesApi, type Library } from "./api";
 import { SourceIcon, catalogueCapNote, catalogueCountLabel, sourceOwner } from "./CatalogueSources";
 export function TitlesComeFrom({
@@ -29,6 +31,7 @@ export function TitlesComeFrom({
   const registry = useAsync((signal) => librariesApi.catalogueSources(signal), []);
   const [draft, setDraft] = useState<string[] | null>(null);
   const busy = false;
+  const [syncing, setSyncing] = useState(false);
   const ids = sources;
   const attached = registry.data?.filter((source) => ids.includes(source.id)) ?? [];
   const failedAttached = attached.filter((source) => Boolean(source.lastError));
@@ -37,11 +40,29 @@ export function TitlesComeFrom({
     (source) => !source.lastError && Boolean(catalogueCapNote(source)),
   );
   const plugin = ids.length === 1 ? attached[0] : undefined;
-  const manageHref = plugin?.pluginId
-    ? `/plugins/installed?plugin=${encodeURIComponent(plugin.pluginId)}&tab=setup`
-    : ids.length > 0 && ids.every((id) => id === "tmdb-movies" || id === "tmdb-tv")
-      ? "/services/tmdb"
-      : "/services/overview";
+  const arr = ids.some((id) => id.startsWith("arr:"));
+  const arrSource = arr ? attached[0] : undefined;
+  const arrPending = arrSource?.health === "unknown";
+  useInterval(() => void registry.reload(), arrPending ? 3000 : null);
+  const syncArr = async () => {
+    setSyncing(true);
+    try {
+      await librariesApi.sync(library.id);
+      await registry.reload();
+      toast.success(t("Sync started in the background."));
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setSyncing(false);
+    }
+  };
+  const manageHref = arrSource?.integrationId
+    ? `/services/overview?arr=${encodeURIComponent(arrSource.integrationId)}`
+    : plugin?.pluginId
+      ? `/plugins/installed?plugin=${encodeURIComponent(plugin.pluginId)}&tab=setup`
+      : ids.length > 0 && ids.every((id) => id === "tmdb-movies" || id === "tmdb-tv")
+        ? "/services/tmdb"
+        : "/services/overview";
   const manageLabel = plugin?.pluginId
     ? t("Manage {app}", { app: plugin.owner })
     : t("Manage in Integrations");
@@ -68,7 +89,9 @@ export function TitlesComeFrom({
                 ? t("Comes from the {plugin} plugin.", {
                     plugin: attached[0]?.owner ?? library.pluginName ?? t("Plugin"),
                   })
-                : t("Choose sources for this library.")
+                : arr
+                  ? undefined
+                  : t("Choose sources for this library.")
           }
           control={
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -80,7 +103,17 @@ export function TitlesComeFrom({
                   </Badge>
                 );
               })}
-              {library.source !== "builtin" && library.source !== "plugin" ? (
+              {arrSource ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={syncing}
+                  onClick={() => void syncArr()}
+                >
+                  {syncing ? t("Syncing…") : t("Sync now")}
+                </Button>
+              ) : null}
+              {!arr && library.source !== "builtin" && library.source !== "plugin" ? (
                 <Button size="sm" variant="outline" onClick={() => setDraft([...ids])}>
                   {t("Change")}
                 </Button>
@@ -145,7 +178,10 @@ export function TitlesComeFrom({
             ) : null}
             {registry.data
               ?.filter(
-                (source) => source.group !== "plugin" && source.mediaTypes.includes(mediaType),
+                (source) =>
+                  source.group !== "plugin" &&
+                  source.group !== "arr" &&
+                  source.mediaTypes.includes(mediaType),
               )
               .map((source) => (
                 <label

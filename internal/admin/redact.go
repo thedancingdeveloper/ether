@@ -99,6 +99,7 @@ func RedactConfig(cfg config.Config) config.Config {
 	out.LLM = redactLLM(out.LLM)
 	out.Outbound.Password = redact(out.Outbound.Password)
 	out.Prowlarr.APIKey = redact(out.Prowlarr.APIKey)
+	out.ArrIntegrations = nil // The dedicated integrations API exposes masked connection details.
 	out.ClientIdentity.Rules = redactIdentityRules(cfg.ClientIdentity.Rules)
 	out.Database = out.Database.Redacted()
 	if cfg.Usenet.Providers != nil {

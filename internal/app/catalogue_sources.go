@@ -10,14 +10,15 @@ import (
 )
 
 type catalogueSource struct {
-	ID         string   `json:"id"`
-	Logo       string   `json:"logo,omitempty"`
-	LastError  string   `json:"lastError,omitempty"`
-	Name       string   `json:"name"`
-	Owner      string   `json:"owner"`
-	Group      string   `json:"group"`
-	MediaTypes []string `json:"mediaTypes"`
-	ItemCount  *int     `json:"itemCount,omitempty"`
+	IntegrationID string   `json:"integrationId,omitempty"`
+	ID            string   `json:"id"`
+	Logo          string   `json:"logo,omitempty"`
+	LastError     string   `json:"lastError,omitempty"`
+	Name          string   `json:"name"`
+	Owner         string   `json:"owner"`
+	Group         string   `json:"group"`
+	MediaTypes    []string `json:"mediaTypes"`
+	ItemCount     *int     `json:"itemCount,omitempty"`
 	// Listed is how many items the last sync read from the list and
 	// Limit the most it could read; Listed reaching Limit means the list
 	// was cut off at the plugin's "Titles per list" limit.
@@ -37,12 +38,20 @@ type catalogueLibrary struct {
 // Registry enumeration reads library and plugin declarations only. It never
 // fetches remote catalogues or counts title rows on the owner request path.
 func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http.Request) {
-	cfg := c.app.cfg.Get().Catalog
+	config := c.app.cfg.Read()
+	cfg := config.Catalog
 	out := []catalogueSource{
 		{ID: "tmdb-movies", Name: "TMDB Movies", Owner: "Built in", Group: "builtin", MediaTypes: []string{"movie"}, Enabled: !cfg.TMDBDisabled, Health: "ok", Libraries: []catalogueLibrary{}},
 		{ID: "tmdb-tv", Name: "TMDB TV shows", Owner: "Built in", Group: "builtin", MediaTypes: []string{"show"}, Enabled: !cfg.TMDBDisabled, Health: "ok", Libraries: []catalogueLibrary{}},
 		{ID: "manual", Name: "Manual titles", Owner: "Built in", Group: "builtin", MediaTypes: []string{"movie"}, Enabled: true, Health: "ok", Libraries: []catalogueLibrary{}},
 		{ID: "tvdb", Name: "TheTVDB", Owner: "TheTVDB", Group: "builtin", MediaTypes: []string{"show"}, Enabled: tvdb.ResolveKey(cfg.TVDBKey) != "", Health: "unknown", Libraries: []catalogueLibrary{}},
+	}
+	for _, connection := range config.ArrIntegrations {
+		out = append(out, catalogueSource{
+			ID: core.ArrCatalogueSourcePrefix + connection.ID, IntegrationID: connection.ID,
+			Name: connection.Brand() + " — " + connection.Name, Owner: connection.Brand(), Group: "arr",
+			MediaTypes: []string{connection.MediaType()}, Enabled: true, Health: "unknown", Libraries: []catalogueLibrary{},
+		})
 	}
 	if c.app.catalog != nil {
 		if stats, err := c.app.catalog.Stats(r.Context()); err == nil {
@@ -158,6 +167,10 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 
 func (c *librariesConsole) handleCatalogueSourceSync(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("source")
+	if core.IsArrCatalogueSource(id) {
+		c.app.requestArrSync(w, r, id)
+		return
+	}
 	if !materializedCatalogueSource(id) {
 		libError(w, 400, "This catalogue source cannot be refreshed")
 		return

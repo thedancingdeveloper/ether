@@ -48,6 +48,7 @@ type librariesConsole struct {
 func (a *App) libraryHandlers(m map[string]http.Handler) {
 	c := &librariesConsole{app: a}
 	m["libraries"] = c.handler()
+	m["arr-integrations"] = c.arrIntegrationsHandler()
 	m["plugins-setup"] = c.setupHandler()
 }
 
@@ -294,7 +295,7 @@ func libraryScopeFilter(lib core.Library, req core.Filter) core.Filter {
 	f := req
 	f.LocalOnly = true
 	f.CatalogueSources = lib.Sources
-	if lib.Source == core.LibraryCatalog {
+	if lib.Source == core.LibraryCatalog && !lib.ArrBacked() {
 		f.ManualLibraryID = lib.ID
 	}
 	if lib.MediaType != "" {
@@ -504,19 +505,32 @@ func (c *librariesConsole) handler() http.Handler {
 				return
 			}
 		}
-		option := libraries.WithMetadataSource(source)
+		options := []libraries.CreateOption{libraries.WithMetadataSource(source)}
+		arr := slices.ContainsFunc(body.Sources, core.IsArrCatalogueSource)
+		if arr {
+			if body.CollectionID > 0 {
+				libError(w, 400, "Choose one library source")
+				return
+			}
+			candidate := core.Library{MediaType: media, Source: core.LibraryCatalog}
+			if err := c.app.validateCatalogueSources(r.Context(), candidate, body.Sources); err != nil {
+				libError(w, 400, err.Error())
+				return
+			}
+			options = append(options, libraries.WithCatalogueSources(body.Sources))
+		}
 		var lib core.Library
 		var err error
 		if body.CollectionID > 0 {
-			lib, err = c.app.libraries.CreateCollection(r.Context(), body.Name, body.CollectionID, body.MediaType, present, option)
+			lib, err = c.app.libraries.CreateCollection(r.Context(), body.Name, body.CollectionID, body.MediaType, present, options...)
 		} else {
-			lib, err = c.app.libraries.Create(r.Context(), body.Name, body.MediaType, body.Rules, body.VisibilityDefault, present, option)
+			lib, err = c.app.libraries.Create(r.Context(), body.Name, body.MediaType, body.Rules, body.VisibilityDefault, present, options...)
 		}
 		if err != nil {
 			libError(w, libErrStatus(err), "Could not create the library")
 			return
 		}
-		if len(body.Sources) > 0 && lib.Source != core.LibraryCollection {
+		if !arr && len(body.Sources) > 0 && lib.Source != core.LibraryCollection {
 			if err = c.app.validateCatalogueSources(r.Context(), lib, body.Sources); err != nil {
 				_ = c.app.libraries.Delete(r.Context(), lib.ID)
 				libError(w, 400, err.Error())
@@ -543,6 +557,9 @@ func (c *librariesConsole) handler() http.Handler {
 				return
 			}
 			lib, _ = c.app.libraries.Get(r.Context(), lib.ID)
+		}
+		if arr {
+			c.app.wakeArrSync()
 		}
 		c.app.publishLibrarySections()
 		libJSON(w, http.StatusCreated, c.decorate(r.Context(), lib))
@@ -592,6 +609,10 @@ func (c *librariesConsole) handler() http.Handler {
 			}
 		}
 		if body.Sources != nil {
+			if slices.ContainsFunc(lib.Sources, core.IsArrCatalogueSource) || slices.ContainsFunc(*body.Sources, core.IsArrCatalogueSource) {
+				libError(w, 400, "This library keeps its original integration source")
+				return
+			}
 			if err := c.app.validateCatalogueSources(ctx, lib, *body.Sources); err != nil {
 				libError(w, 400, err.Error())
 				return
@@ -1341,6 +1362,10 @@ func (c *librariesConsole) handleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if lib.Source != core.LibraryPlugin {
+		if lib.ArrBacked() {
+			c.app.requestArrSync(w, r, lib.Sources[0])
+			return
+		}
 		if len(lib.Sources) > 0 && c.app.catalog != nil {
 			for _, id := range lib.Sources {
 				if _, err := c.app.db.ExecContext(r.Context(), `UPDATE libraries_catalogue_state SET refreshed=0 WHERE source_id=?`, id); err != nil {

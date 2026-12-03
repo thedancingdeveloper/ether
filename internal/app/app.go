@@ -189,6 +189,8 @@ type App struct {
 	cfg            *config.Store
 	proxyMu        sync.Mutex
 	pluginLiveTVMu sync.Mutex
+	arrMu          sync.Mutex
+	arrWake        chan struct{}
 	prowlarrMu     sync.Mutex
 	apiKeysMu      sync.Mutex
 	apiKeys        *identity.APIKeys
@@ -1069,6 +1071,7 @@ func (a *App) Run(ctx context.Context) error {
 	background.start(func() { a.runUpdates(ctx) })
 	background.start(func() { a.runClusterSync(ctx) })
 	background.start(func() { a.runBudgets(ctx) })
+	background.start(func() { a.cluster.RunAsLeader(ctx, "Arr catalogue sync", a.runArrSync) })
 	background.start(func() { a.cluster.RunAsLeader(ctx, "prowlarr indexer sync", a.runProwlarrSync) })
 	background.start(func() { a.runEgress(ctx) })
 	background.start(func() { a.runSystemEvents(ctx) })

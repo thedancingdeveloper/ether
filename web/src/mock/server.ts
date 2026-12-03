@@ -2495,6 +2495,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
   const booksIcon = `data:image/svg+xml,${encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#6d28d9"/><path d="M14 17h9a9 9 0 0 1 9 9v23a9 9 0 0 0-9-9h-9zm36 0h-9a9 9 0 0 0-9 9v23a9 9 0 0 1 9-9h9z" fill="none" stroke="#f5f3ff" stroke-width="3.5" stroke-linejoin="round"/></svg>',
   )}`;
+  const mockArr: { id: string; kind: string; name: string; url: string; apiKey: string }[] = [];
   const mockLibs: Record<string, unknown>[] = [
     {
       id: 1,
@@ -3076,9 +3077,58 @@ export function createFakeServer(opts: FakeOptions = {}) {
           })),
       });
     }
+    if (seg[0] === "arr-integrations") {
+      const id = seg[1];
+      const stored = mockArr.find((row) => row.id === id);
+      if (method === "GET") return json(mockArr);
+      if (method === "DELETE" && stored) {
+        mockArr.splice(mockArr.indexOf(stored), 1);
+        return new Response(null, { status: 204 });
+      }
+      const kind = b.kind === "sonarr" ? "sonarr" : "radarr";
+      const brand = kind === "sonarr" ? "Sonarr" : "Radarr";
+      if (id === "test") {
+        if (b.apiKey === "bad-key")
+          return err(502, "library", `${brand} didn't accept that API key`);
+        if (String(b.url).includes("unreachable"))
+          return err(502, "library", `Couldn't reach ${brand} at that address`);
+        return json({ count: kind === "sonarr" ? 187 : 1204 });
+      }
+      if (method === "POST" || stored) {
+        const row = {
+          id: stored?.id ?? globalThis.crypto.randomUUID(),
+          kind,
+          name: String(b.name),
+          url: String(b.url),
+          apiKey: "••••",
+        };
+        if (stored) Object.assign(stored, row);
+        else mockArr.push(row);
+        return json(row);
+      }
+      return err(404, "not_found", "Connection not found");
+    }
+    if (seg[1] === "catalogue-sources" && seg[3] === "sync" && seg[2]?.startsWith("arr:"))
+      return json({ running: true }, 202);
     if (seg[1] === "catalogue-sources")
       return json({
         sources: [
+          ...mockArr.map((row) => {
+            const show = row.kind === "sonarr";
+            const owner = show ? "Sonarr" : "Radarr";
+            return {
+              id: `arr:${row.id}`,
+              integrationId: row.id,
+              name: `${owner} — ${row.name}`,
+              owner,
+              group: "arr",
+              mediaTypes: [show ? "show" : "movie"],
+              health: "ok",
+              itemCount: show ? 187 : 1204,
+              pluginId: undefined,
+              libraries: [],
+            };
+          }),
           {
             id: "tmdb-movies",
             name: "TMDB Movies",
@@ -3372,7 +3422,11 @@ export function createFakeServer(opts: FakeOptions = {}) {
         ),
       );
     }
-    if (seg[2] === "sync") return json({ upserted: 1, deleted: 0, skipped: 0 });
+    if (seg[2] === "sync") {
+      if ((lib.sources as string[] | undefined)?.some((id) => id.startsWith("arr:")))
+        return json({ running: true }, 202);
+      return json({ upserted: 1, deleted: 0, skipped: 0 });
+    }
     if (seg[2] === "cache") {
       if (seg[3])
         return json({ libraryId: lib.id, used: 0, blobs: 0, maxBytes: 2147483648, ttlSeconds: 0 });
@@ -3650,7 +3704,11 @@ export function createFakeServer(opts: FakeOptions = {}) {
     }
 
     const route = `${method} /${seg.join("/")}`;
-    if ((seg[0] === "libraries" && seg[1] !== "preview") || seg[0] === "plugins-setup") {
+    if (
+      (seg[0] === "libraries" && seg[1] !== "preview") ||
+      seg[0] === "plugins-setup" ||
+      seg[0] === "arr-integrations"
+    ) {
       return mockLibraries(method, seg, url, body);
     }
     if (seg[0] === "cluster" && seg[1] === "nodes" && seg[3] === "role-preflight") {

@@ -68,6 +68,7 @@ func (h *Handler) saveConfig(prepare func(config.Config) (config.Config, []Field
 		if err != nil {
 			return err
 		}
+		next.ArrIntegrations = prev.ArrIntegrations // Saved only through the integrations API.
 		if envErrs := h.validateEnvironmentLocks(next, prev); len(envErrs) > 0 {
 			errs = envErrs
 		} else {

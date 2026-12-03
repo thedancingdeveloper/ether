@@ -17,6 +17,17 @@ const (
 	LibraryShows  LibraryID = 2
 )
 
+// ArrCatalogueSourcePrefix identifies catalogue membership from an integration.
+const ArrCatalogueSourcePrefix = "arr:"
+
+func IsArrCatalogueSource(id string) bool { return strings.HasPrefix(id, ArrCatalogueSourcePrefix) }
+
+// ArrBacked reports whether the library takes its membership from a named
+// Radarr or Sonarr connection.
+func (l Library) ArrBacked() bool {
+	return len(l.Sources) == 1 && IsArrCatalogueSource(l.Sources[0])
+}
+
 // LibrarySource says where a library's items come from.
 type LibrarySource string
 

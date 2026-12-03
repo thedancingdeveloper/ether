@@ -471,6 +471,7 @@ func clone(c Config) Config {
 		locks := *c.sourceFileLocks
 		locks.Usenet = slices.Clone(locks.Usenet)
 		locks.Debrid = slices.Clone(locks.Debrid)
+		locks.ArrIntegrations = slices.Clone(locks.ArrIntegrations)
 		locks.Indexers = slices.Clone(locks.Indexers)
 		out.sourceFileLocks = &locks
 	}

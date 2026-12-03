@@ -102,6 +102,11 @@ func (s *Service) SetCollection(ctx context.Context, id core.LibraryID, collecti
 // CreateOption sets an optional property on a newly created catalogue library.
 type CreateOption func(*core.Library)
 
+// WithCatalogueSources attaches previously validated source IDs at creation.
+func WithCatalogueSources(ids []string) CreateOption {
+	return func(lib *core.Library) { lib.Sources = ids }
+}
+
 // WithMetadataSource persists the selected source as part of library creation.
 func WithMetadataSource(source string) CreateOption {
 	return func(lib *core.Library) { lib.MetadataSource = source }

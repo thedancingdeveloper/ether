@@ -108,7 +108,7 @@ export function sourceName(source: CatalogueSource) {
 }
 export function sourceLabel(source: CatalogueSource) {
   const name = sourceName(source);
-  return source.group === "builtin"
+  return source.group === "builtin" || source.group === "arr"
     ? name
     : source.group === "plugin" && source.owner.toLowerCase().includes(name.toLowerCase())
       ? source.owner

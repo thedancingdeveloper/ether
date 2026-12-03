@@ -68,6 +68,9 @@ type Config struct {
 	OpenSubtitles OpenSubtitles `json:"openSubtitles"`
 	SubDL         SubDL         `json:"subdl"`
 	SubSource     SubSource     `json:"subsource"`
+
+	ArrIntegrations []ArrIntegration `json:"arrIntegrations,omitempty"`
+
 	// Subtitles is the ordered subtitle provider list (OpenSubtitles and
 	// Stremio subtitle add-ons). Empty means OpenSubtitles alone, as before.
 	Subtitles Subtitles `json:"subtitles,omitempty"`
@@ -1402,6 +1405,9 @@ func openStore(dataDir string, restored bool) (*Store, error) {
 		if s.cfg, dropped, err = decodeStartupConfig(s.cfg, plain); err != nil {
 			return nil, fmt.Errorf("parse %s: %w", s.path, err)
 		}
+		if err := normalizeArrIntegrations(s.cfg.ArrIntegrations); err != nil {
+			return nil, err
+		}
 		upgraded := false
 		if notes := normalizeQuality(&s.cfg.Quality); len(notes) > 0 {
 			upgraded = true
@@ -1484,6 +1490,9 @@ func Read(dataDir string) (Config, error) {
 	cfg, _, err := decodeOverDefaults(Defaults(dataDir), plain)
 	if err != nil {
 		return Config{}, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if err := normalizeArrIntegrations(cfg.ArrIntegrations); err != nil {
+		return Config{}, err
 	}
 	return (&Store{sources: sources, operatorPolicy: policy, settingLocks: locks}).effectiveConfig(cfg), nil
 }

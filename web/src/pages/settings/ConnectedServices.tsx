@@ -9,27 +9,19 @@ import {
 import { useStreamEvent } from "../../lib/stream";
 import { isPluginDescriptor, setPluginEnabled, textOf, useRegistry } from "../../lib/extend";
 import { InstalledPluginDrawer } from "../plugins/InstalledPluginDrawer";
+import { ArrIntegrations } from "./ArrIntegrations";
 import { AddSubtitleProvider } from "./AddSubtitleProvider";
 import { SubtitleCheck } from "./SubtitleCheck";
 import { IntegrationSetupFooter } from "../../components/IntegrationSetupFooter";
 import { Badge, Button, SettingsSection, Spinner, toast } from "@braedonsaunders/appkit-ui";
-import {
-  Children,
-  Fragment,
-  isValidElement,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useApp } from "../../app-context";
 import { IntegrationTab } from "../../components/IntegrationTab";
 import { Drawer } from "../../components/Drawer";
 import { ErrorPanel, MutationError } from "../../components/feedback";
 import { TestButton, type TestState } from "../../components/fields";
+import { IntegrationGroup } from "../../components/IntegrationGroup";
 import { IntegrationAppCard } from "../../components/IntegrationAppCard";
 import { secretConfigured } from "../../components/IntegrationAccount";
 import { MDBListMark, SimklMark, TraktMark } from "../../components/integration-brands";
@@ -1645,6 +1637,7 @@ function ServiceOverview({
       {checkingSubtitles ? (
         <SubtitleCheck provider={checkingSubtitles} onClose={() => setCheckingSubtitles(null)} />
       ) : null}
+      <ArrIntegrations />
       <IntegrationGroup title={t("Playback extras")}>
         <IntegrationAppCard
           identity={{ id: "introdb", name: "TheIntroDB" }}
@@ -1695,51 +1688,4 @@ function ratingsStatus(ratings: RatingSettings | undefined) {
   if (!ratings.enabled) return <Badge variant="secondary">{t("Off")}</Badge>;
   if (!ratings.apiKey.trim()) return <Badge variant="warning">{t("Needs an API key")}</Badge>;
   return <Badge variant="success">{t("Configured")}</Badge>;
-}
-
-function flattenCards(children: ReactNode): ReactNode[] {
-  const out: ReactNode[] = [];
-  Children.forEach(children, (child) => {
-    if (isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment)
-      out.push(...flattenCards(child.props.children));
-    else out.push(child);
-  });
-  return out;
-}
-
-function IntegrationGroup({
-  title,
-  children,
-  footer,
-  setting,
-}: {
-  title: string;
-  children: ReactNode;
-  footer?: ReactNode;
-  /** Stable key a link elsewhere in the console can point at (`settingHref`). */
-  setting?: string;
-}) {
-  const cards = flattenCards(children).filter(isValidElement);
-  return (
-    <section aria-label={title} data-setting={setting} className="space-y-3 pt-6 first:pt-0">
-      <h2 className="text-sm font-semibold text-fg">{title}</h2>
-      <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {cards.map((child, index) => {
-          const name = isValidElement<{ identity?: { name?: string } }>(child)
-            ? child.props.identity?.name
-            : undefined;
-          return (
-            <li
-              key={isValidElement(child) ? (child.key ?? name ?? index) : index}
-              aria-label={name}
-              className="h-full"
-            >
-              {child}
-            </li>
-          );
-        })}
-      </ul>
-      {footer}
-    </section>
-  );
 }

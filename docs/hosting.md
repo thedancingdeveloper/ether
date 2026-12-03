@@ -335,6 +335,32 @@ the priority of its rows. Leave gaps between file priorities if you want to
 move other rows between them in the console. Keep Prowlarr sync configured
 in the console. The `prowlarr-` and `plugin:` indexer ID prefixes are reserved.
 
+## Provision Radarr and Sonarr connections
+
+Declare named connections under `arrIntegrations` in the mounted sources
+file. Each connection can back a library created in the console.
+
+```json
+{
+  "arrIntegrations": [
+    {
+      "id": "radarr-4k",
+      "kind": "radarr",
+      "name": "4K movies",
+      "url": "http://radarr-4k:7878",
+      "apiKeyFile": "secrets/radarr-4k.key"
+    }
+  ]
+}
+```
+
+Use `kind: "sonarr"` for a TV connection. You can also set
+`ETHER_ARR_INTEGRATIONS` to the JSON array itself, using `apiKey` or an
+absolute `apiKeyFile` for the credential. Give each connection a unique,
+stable ID using letters, digits, dashes or underscores. The console shows
+these connections as read-only under **Integrations › Library sources**.
+On a cluster, supply the same declarations on each eligible leader.
+
 ## Usenet streaming speed
 
 Open **Sources › Usenet › Streaming speed** to choose a profile or tune

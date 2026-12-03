@@ -273,6 +273,7 @@ func (s *Store) effectiveConfig(raw Config) Config {
 	effective.sourceFileLocks = s.sources.sourceFileLocks
 	effective.Usenet.Providers = overlaySourceRows(effective.Usenet.Providers, s.sources.Usenet.Providers, usenetSourceID)
 	effective.Debrid.Providers = overlaySourceRows(effective.Debrid.Providers, s.sources.Debrid.Providers, debridSourceID)
+	effective.ArrIntegrations = overlaySourceRows(effective.ArrIntegrations, s.sources.ArrIntegrations, arrSourceID)
 	effective.Indexers = overlaySourceRows(effective.Indexers, s.sources.Indexers, indexerSourceID)
 	for _, lock := range s.settingLocks {
 		lock.set(&effective, lock.value)

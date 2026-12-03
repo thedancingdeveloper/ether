@@ -92,6 +92,9 @@ func adminDispatchRequests(collide, draft string) []adminDispatchRequest {
 		return req
 	}
 	return []adminDispatchRequest{
+		r("GET", "/arr-integrations"), r("HEAD", "/arr-integrations/"),
+		r("POST", "/arr-integrations/test", `{}`), r("GET", "/arr-integrations/test"),
+		r("DELETE", "/arr-integrations/missing"),
 		// Collection pages are previewed from the originating Home row draft.
 		r("GET", "/pages/collection"), r("GET", "/pages/collection/sources"),
 		r("POST", "/pages/collection/preview", `{}`),

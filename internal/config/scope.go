@@ -55,6 +55,8 @@ var sectionScopes = map[string]Scope{
 	"subtitles":      Shared,
 	"liveTV":         Shared,
 	"plugins":        Shared,
+	// Radarr and Sonarr connections provide library membership on all nodes.
+	"arrIntegrations": Shared,
 	// Spike serves files from this node's disk.
 	"spike": Local,
 	// Each node holds its own connection settings; the URL is sealed.

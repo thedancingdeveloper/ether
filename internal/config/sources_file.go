@@ -20,8 +20,14 @@ const SourcesFileEnv = "ETHER_SOURCES_FILE"
 type sourceFileUsenetProvider UsenetProvider
 type sourceFileDebridProvider DebridProvider
 
+type arrSourceEntry struct {
+	ArrIntegration
+	APIKeyFile *string `json:"apiKeyFile"`
+}
+
 type sourcesFile struct {
-	Usenet struct {
+	ArrIntegrations []arrSourceEntry `json:"arrIntegrations"`
+	Usenet          struct {
 		Providers []struct {
 			sourceFileUsenetProvider
 			Enabled      *bool   `json:"enabled"`
@@ -56,9 +62,10 @@ type sourcesFile struct {
 
 // SourceFileLocks identifies effective rows by ID, independently of list order.
 type SourceFileLocks struct {
-	Usenet   []string `json:"usenet,omitempty"`
-	Debrid   []string `json:"debrid,omitempty"`
-	Indexers []string `json:"indexers,omitempty"`
+	ArrIntegrations []string `json:"arrIntegrations,omitempty"`
+	Usenet          []string `json:"usenet,omitempty"`
+	Debrid          []string `json:"debrid,omitempty"`
+	Indexers        []string `json:"indexers,omitempty"`
 }
 
 var secretEnvPattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
@@ -101,12 +108,35 @@ func sourceSecret(value string, fromFile *string, dir string) (string, error) {
 
 func loadSourcesFile(locks []settingLock) (Config, error) {
 	path := strings.TrimSpace(os.Getenv(SourcesFileEnv))
-	if path == "" {
-		return Config{}, nil
+	var cfg Config
+	if path != "" {
+		var err error
+		cfg, err = readSourcesFile(path)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", SourcesFileEnv, err)
+		}
 	}
-	cfg, err := readSourcesFile(path)
-	if err != nil {
-		return Config{}, fmt.Errorf("%s: %w", SourcesFileEnv, err)
+	if raw := strings.TrimSpace(os.Getenv(ArrIntegrationsEnv)); raw != "" {
+		var entries []arrSourceEntry
+		dec := json.NewDecoder(strings.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&entries) != nil || dec.Decode(new(json.RawMessage)) != io.EOF || entries == nil {
+			return Config{}, fmt.Errorf("%s: expected a JSON array of connections", ArrIntegrationsEnv)
+		}
+		rows, err := readArrSourceEntries(entries, "")
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", ArrIntegrationsEnv, err)
+		}
+		if cfg.sourceFileLocks == nil {
+			cfg.sourceFileLocks = &SourceFileLocks{}
+		}
+		cfg.ArrIntegrations = append(cfg.ArrIntegrations, rows...)
+		if err := normalizeArrIntegrations(cfg.ArrIntegrations); err != nil {
+			return Config{}, err
+		}
+		for _, row := range rows {
+			cfg.sourceFileLocks.ArrIntegrations = append(cfg.sourceFileLocks.ArrIntegrations, row.ID)
+		}
 	}
 	for _, lock := range locks {
 		if (lock.path == "usenet.providers" && len(cfg.Usenet.Providers) > 0) ||
@@ -171,7 +201,14 @@ func readSourcesFile(path string) (Config, error) {
 			TimeoutSeconds: p.TimeoutSeconds,
 		})
 	}
+	cfg.ArrIntegrations, err = readArrSourceEntries(file.ArrIntegrations, dir)
+	if err != nil {
+		return Config{}, err
+	}
 	cfg.sourceFileLocks = &SourceFileLocks{}
+	for _, row := range cfg.ArrIntegrations {
+		cfg.sourceFileLocks.ArrIntegrations = append(cfg.sourceFileLocks.ArrIntegrations, row.ID)
+	}
 	for _, p := range cfg.Usenet.Providers {
 		cfg.sourceFileLocks.Usenet = append(cfg.sourceFileLocks.Usenet, p.ID)
 	}
@@ -284,8 +321,28 @@ func usenetSourceID(p UsenetProvider) string { return p.ID }
 func debridSourceID(p DebridProvider) string { return p.ID }
 func indexerSourceID(p Indexer) string       { return p.ID }
 
+func readArrSourceEntries(entries []arrSourceEntry, dir string) ([]ArrIntegration, error) {
+	var rows []ArrIntegration
+	for i, entry := range entries {
+		row := entry.ArrIntegration
+		key, err := sourceSecret(row.APIKey, entry.APIKeyFile, dir)
+		if err != nil {
+			return nil, fmt.Errorf("arrIntegrations[%d].apiKey: %w", i, err)
+		}
+		row.APIKey = key
+		rows = append(rows, row)
+	}
+	return rows, normalizeArrIntegrations(rows)
+}
+
+func arrSourceID(a ArrIntegration) string { return a.ID }
+
 func (s *Store) restoreSources(next *Config, raw Config) error {
 	var err error
+	next.ArrIntegrations, err = restoreSourceRows(next.ArrIntegrations, raw.ArrIntegrations, s.sources.ArrIntegrations, arrSourceID, "arrIntegrations")
+	if err != nil {
+		return err
+	}
 	next.Usenet.Providers, err = restoreSourceRows(next.Usenet.Providers, raw.Usenet.Providers, s.sources.Usenet.Providers, usenetSourceID, "usenet.providers")
 	if err != nil {
 		return err

@@ -298,7 +298,8 @@ export interface CatalogueSource {
   id: string;
   name: string;
   owner: string;
-  group: "builtin" | "plugin" | "stremio";
+  group: "builtin" | "plugin" | "stremio" | "arr";
+  integrationId?: string;
   mediaTypes: string[];
   health: string;
   enabled: boolean;

@@ -12,7 +12,7 @@ import { Segmented } from "../../components/fields";
 import { t, tn } from "../../i18n";
 import { errorMessage } from "../../lib/api";
 import { useAsync } from "../../lib/hooks";
-import { librariesApi, type CollectionSource, type Library } from "./api";
+import { librariesApi, type CatalogueSource, type CollectionSource, type Library } from "./api";
 import { RulesPanel, type VisibilityRule } from "./browser/LibraryVisibility";
 import { AddCatalogueSource, SourceIcon, sourceOwner } from "./CatalogueSources";
 import { useStreamEvent } from "../../lib/stream";
@@ -99,6 +99,7 @@ export function NewLibraryDrawer({
   const [step, setStep] = useState<
     "source" | "narrow" | "tmdb" | "all" | "collection" | { pluginId: string; libId?: number }
   >("source");
+  const [arrSource, setArrSource] = useState<CatalogueSource | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -107,6 +108,19 @@ export function NewLibraryDrawer({
     void registry.reload();
   });
   const chosen = registry.data?.filter((source) => selected.includes(source.id)) ?? [];
+  if (arrSource)
+    return (
+      <LibraryEditor
+        initialName={arrSource.name}
+        sources={[arrSource.id]}
+        sourceNames={[sourceLabel(arrSource)]}
+        allTitles
+        seed={new URLSearchParams({ type: arrSource.mediaTypes[0] ?? "movie" })}
+        onBack={() => setArrSource(null)}
+        onClose={onClose}
+        onCreated={onCreated}
+      />
+    );
   if (adding)
     return (
       <AddCatalogueSource onClose={() => setAdding(false)} onAdded={() => void registry.reload()} />
@@ -239,23 +253,31 @@ export function NewLibraryDrawer({
           {registry.error ? (
             <ErrorPanel error={registry.error} onRetry={() => void registry.reload()} />
           ) : null}
-          {[
-            ...new Set(
-              (registry.data ?? []).map((source) =>
-                source.group === "builtin" ? "builtin" : "plugin",
-              ),
-            ),
-          ].map((group) => (
-            <div key={group} className="space-y-2">
-              <h3 className="pt-2 text-sm text-fg-muted">
-                {group === "builtin" ? t("Included with Ether") : t("Plugins")}
-              </h3>
-              {registry.data
-                ?.filter(
-                  (source) =>
-                    (source.group === "builtin" ? "builtin" : "plugin") === group,
-                )
-                .map((source) => {
+          {(["arr", "builtin", "plugin"] as const).map((group) => {
+            const rows = registry.data?.filter(
+              (source) => (source.group === "stremio" ? "plugin" : source.group) === group,
+            );
+            if (!rows?.length) return null;
+            return (
+              <div key={group} className="space-y-2">
+                <h3 className="pt-2 text-sm text-fg-muted">
+                  {group === "arr"
+                    ? t("Integrations")
+                    : group === "builtin"
+                      ? t("Included with Ether")
+                      : t("Plugins")}
+                </h3>
+                {rows.map((source) => {
+                  if (source.group === "arr")
+                    return (
+                      <LibrarySourceRow
+                        key={source.id}
+                        icon={<SourceIcon source={source} />}
+                        title={sourceName(source)}
+                        description={source.mediaTypes[0] === "show" ? t("TV shows") : t("Movies")}
+                        onClick={() => setArrSource(source)}
+                      />
+                    );
                   const incompatible =
                     chosen.length > 0 &&
                     !selected.includes(source.id) &&
@@ -288,8 +310,9 @@ export function NewLibraryDrawer({
                     />
                   );
                 })}
-            </div>
-          ))}
+              </div>
+            );
+          })}
           <LibrarySourceRow
             icon={<Plus size={18} />}
             title={t("Add catalogue source")}
@@ -304,6 +327,7 @@ export function NewLibraryDrawer({
 
 /** Create a source library with the same visible rules editor used on its Rules tab. */
 export function LibraryEditor({
+  initialName,
   allTitles,
   sourceNames,
   sources,
@@ -312,6 +336,7 @@ export function LibraryEditor({
   onClose,
   onCreated,
 }: {
+  initialName?: string;
   sourceNames?: string[];
   allTitles?: boolean;
   sources?: string[];
@@ -345,7 +370,7 @@ export function LibraryEditor({
   });
   const [rules, setRules] = useState(seededRules);
   const [fallback, setFallback] = useState(seededRules.length ? "hide" : "show");
-  const [name, setName] = useState("");
+  const [name, setName] = useState(initialName ?? "");
   const [type, setType] = useState(seed?.get("type") === "show" ? "show" : "movie");
   const [saving, setSaving] = useState(false);
   const [metadataSource, setMetadataSource] = useState("");
@@ -413,15 +438,17 @@ export function LibraryEditor({
             aria-label={t("Library name")}
           />
         </label>
-        <label className="library-field">
-          <span>{t("Details from")}</span>
-          <LibraryMetadataSource
-            mediaType={type}
-            value={metadataSource}
-            onChange={setMetadataSource}
-            disabled={saving}
-          />
-        </label>
+        {initialName === undefined ? (
+          <label className="library-field">
+            <span>{t("Details from")}</span>
+            <LibraryMetadataSource
+              mediaType={type}
+              value={metadataSource}
+              onChange={setMetadataSource}
+              disabled={saving}
+            />
+          </label>
+        ) : null}
         {allTitles && sourceNames?.length ? (
           <p className="text-sm text-fg-muted">
             {t("Titles from: {sources}", { sources: sourceNames.join(", ") })}
