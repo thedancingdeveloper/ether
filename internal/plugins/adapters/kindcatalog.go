@@ -879,11 +879,11 @@ func (c *KindCatalog) browseQuery(ctx context.Context, lib core.Library, q front
 var _ experience.PluginCatalogRevision = (*KindCatalog)(nil)
 
 // CatalogRevision returns the revision published after item transactions commit.
-func (c *KindCatalog) CatalogRevision(context.Context) (uint64, bool) {
+func (c *KindCatalog) CatalogRevision(ctx context.Context) (uint64, bool) {
 	if c == nil || c.items == nil {
 		return 0, false
 	}
-	return c.items.CommittedCatalogueRevision()
+	return c.items.CommittedCatalogueRevision(ctx)
 }
 
 var _ experience.PluginBrowseSkipper = (*KindCatalog)(nil)

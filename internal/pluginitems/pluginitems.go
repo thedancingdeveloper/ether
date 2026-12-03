@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,13 @@ var pluginItemsRestoreGen atomic.Uint64
 func init() {
 	store.Register("pluginitems", 26, `ALTER TABLE plugin_sync_state ADD COLUMN failure_json TEXT NOT NULL DEFAULT '';`)
 	store.Register("pluginitems", 27, `SELECT 1;`)
+	store.Register("pluginitems", 31, `
+CREATE TABLE plugin_catalogue_revision (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    revision BIGINT NOT NULL
+);
+INSERT INTO plugin_catalogue_revision (id, revision) VALUES (1, 0);
+`)
 	// search_tsv exists only on PostgreSQL (SQLite searches plugin_item_fts),
 	// so a cluster's dump restored on a standalone server skips it.
 	store.RegisterLocalColumn("plugin_items", "search_tsv")
@@ -41,6 +49,9 @@ func init() {
 	store.RegisterRestore("pluginitems_search", func(ctx context.Context, tx *sql.Tx) (func(context.Context, *sql.Tx) error, error) {
 		return func(ctx context.Context, tx *sql.Tx) error {
 			pluginItemsRestoreGen.Add(1)
+			if err := advanceCatalogueRevision(ctx, tx); err != nil {
+				return err
+			}
 			if store.RestoreDialect(ctx) == store.Postgres {
 				_, err := tx.ExecContext(ctx, `
 UPDATE plugin_kinds
@@ -539,9 +550,6 @@ type Service struct {
 	syncGen  atomic.Uint64
 	writeGen atomic.Uint64
 
-	catalogueRevision atomic.Uint64
-	catalogueCommits  atomic.Int64
-
 	kindCacheMu  sync.RWMutex
 	kindCacheGen uint64
 	kindByLib    map[core.LibraryID]KindRecord
@@ -914,25 +922,27 @@ func (s *Service) WriteGen() uint64 {
 	return s.writeGen.Load()
 }
 
-// CommittedCatalogueRevision identifies the committed item view for offset
-// checkpoints. A committing writer can make rows visible before it publishes
-// the new revision, so readers cannot use a checkpoint during that window.
-func (s *Service) CommittedCatalogueRevision() (uint64, bool) {
-	if s.catalogueCommits.Load() != 0 {
-		return 0, false
-	}
-	revision := s.catalogueRevision.Load()
-	return revision, s.catalogueCommits.Load() == 0 && s.catalogueRevision.Load() == revision
+// CommittedCatalogueRevision reads the same committed database state as the
+// surrounding page queries, including writes by other service instances.
+func (s *Service) CommittedCatalogueRevision(ctx context.Context) (uint64, bool) {
+	var revision uint64
+	err := s.db.QueryRowContext(ctx, "SELECT revision FROM plugin_catalogue_revision WHERE id = 1").Scan(&revision)
+	return revision, err == nil
 }
 
-func (s *Service) commitCatalogueWrite(tx *sql.Tx) error {
-	s.catalogueCommits.Add(1)
-	defer s.catalogueCommits.Add(-1)
-	if err := tx.Commit(); err != nil {
+func advanceCatalogueRevision(ctx context.Context, tx *sql.Tx) error {
+	// A restore can replace the revision row with an earlier database
+	// image. Publish a fresh value so no previously cached scope is reused.
+	_, err := tx.ExecContext(ctx, `INSERT INTO plugin_catalogue_revision (id, revision) VALUES (1, ?)
+ON CONFLICT(id) DO UPDATE SET revision = excluded.revision`, rand.Int64())
+	return err
+}
+
+func (s *Service) commitCatalogueWrite(ctx context.Context, tx *sql.Tx) error {
+	if err := advanceCatalogueRevision(ctx, tx); err != nil {
 		return err
 	}
-	s.catalogueRevision.Add(1)
-	return nil
+	return tx.Commit()
 }
 
 func (s *Service) noteWrite() {

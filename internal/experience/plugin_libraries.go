@@ -1033,9 +1033,14 @@ func (s *Service) readCommittedPluginPage(ctx context.Context, scope string, q f
 		if revisionScope != "" {
 			prefix = pluginCursorPrefix(revisionScope, q)
 		}
+		type checkpointEntry struct {
+			offset int
+			cursor string
+		}
+		var older, latest checkpointEntry
 		checkpoint := func(offset int, cursor string) {
-			if prefix != "" && s.pluginCursorScope(ctx, scope) == revisionScope {
-				s.pluginCursors.put(prefix, offset, cursor)
+			if cursor != "" {
+				older, latest = latest, checkpointEntry{offset, cursor}
 			}
 		}
 		page, err := read(prefix, checkpoint)
@@ -1043,6 +1048,8 @@ func (s *Service) readCommittedPluginPage(ctx context.Context, scope string, q f
 			return core.Page{}, err
 		}
 		if revisionScope != "" && s.pluginCursorScope(ctx, scope) == revisionScope {
+			s.pluginCursors.put(prefix, older.offset, older.cursor)
+			s.pluginCursors.put(prefix, latest.offset, latest.cursor)
 			return page, nil
 		}
 		if err := ctx.Err(); err != nil {

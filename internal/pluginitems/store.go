@@ -361,7 +361,7 @@ func (s *Service) upsertKindLocked(ctx context.Context, pluginID string, library
 		}
 	}
 
-	if err := s.commitCatalogueWrite(tx); err != nil {
+	if err := s.commitCatalogueWrite(ctx, tx); err != nil {
 		return KindRecord{}, err
 	}
 	rec := KindRecord{
@@ -1336,7 +1336,7 @@ WHERE item_ref = ?
 			}
 		}
 	}
-	if err := s.commitCatalogueWrite(tx); err != nil {
+	if err := s.commitCatalogueWrite(ctx, tx); err != nil {
 		return cursor, false, false, err
 	}
 	s.noteWrite()
@@ -1549,7 +1549,7 @@ WHERE item_ref = ?
 				}
 			}
 		}
-		if err := s.commitCatalogueWrite(tx); err != nil {
+		if err := s.commitCatalogueWrite(ctx, tx); err != nil {
 			return err
 		}
 		s.noteWrite()
@@ -1829,7 +1829,7 @@ func (s *Service) reindexKindChunked(ctx context.Context, isPG bool, pluginID, k
 		currentFTSVersion, pluginID, kindKey); err != nil {
 		return err
 	}
-	if err := s.commitCatalogueWrite(tx); err != nil {
+	if err := s.commitCatalogueWrite(ctx, tx); err != nil {
 		return err
 	}
 	s.syncGen.Add(1)
@@ -2156,7 +2156,7 @@ WHERE item_ref = ?
 			}
 		}
 	}
-	if err := s.commitCatalogueWrite(tx); err != nil {
+	if err := s.commitCatalogueWrite(ctx, tx); err != nil {
 		return 0, cursor, false, false, err
 	}
 	s.invalidateKindCache(pluginID, kindKey, fallbackLibID)
@@ -3484,7 +3484,7 @@ func (s *Service) PurgeKind(ctx context.Context, pluginID, kindKey string) error
 	if err := s.purgeKindTx(ctx, tx, pluginID, kindKey, core.LibraryID(libID)); err != nil {
 		return err
 	}
-	if err := s.commitCatalogueWrite(tx); err != nil {
+	if err := s.commitCatalogueWrite(ctx, tx); err != nil {
 		return err
 	}
 	s.invalidateKindCache(pluginID, kindKey, core.LibraryID(libID))
@@ -3531,7 +3531,7 @@ func (s *Service) PurgePlugin(ctx context.Context, pluginID string) error {
 		return err
 	}
 
-	if err := s.commitCatalogueWrite(tx); err != nil {
+	if err := s.commitCatalogueWrite(ctx, tx); err != nil {
 		return err
 	}
 	s.invalidatePluginKindCache(pluginID)

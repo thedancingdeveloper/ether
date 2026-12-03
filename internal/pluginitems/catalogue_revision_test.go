@@ -23,6 +23,11 @@ func TestCatalogueRevisionStaysWithCommittedRowsDuringWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	reader, err := New(ctx, db, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
 	const libraryID = 83
 	const pluginID = "test.catalogue-revision"
 	decl := sampleBookDecl()
@@ -36,7 +41,7 @@ func TestCatalogueRevisionStaysWithCommittedRowsDuringWrite(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	before, ok := s.CommittedCatalogueRevision()
+	before, ok := reader.CommittedCatalogueRevision(ctx)
 	if !ok {
 		t.Fatal("initial revision unavailable")
 	}
@@ -53,20 +58,20 @@ func TestCatalogueRevisionStaysWithCommittedRowsDuringWrite(t *testing.T) {
 	}
 	readFirst := func(want string) {
 		t.Helper()
-		page, err := s.Browse(ctx, BrowseQuery{LibraryID: libraryID, Level: "book", NoTotal: true, Limit: 1})
+		page, err := reader.Browse(ctx, BrowseQuery{LibraryID: libraryID, Level: "book", NoTotal: true, Limit: 1})
 		if err != nil || len(page.Items) != 1 || page.Items[0].ID != want {
 			t.Fatalf("first item = %v, err = %v, want %q", browseSkipIDs(page.Items), err, want)
 		}
 	}
 	readFirst("a")
-	if during, ok := s.CommittedCatalogueRevision(); !ok || during != before {
+	if during, ok := reader.CommittedCatalogueRevision(ctx); !ok || during != before {
 		t.Fatalf("overlapping reader saw revision %d (available %t), want committed revision %d", during, ok, before)
 	}
-	if err := s.commitCatalogueWrite(tx); err != nil {
+	if err := s.commitCatalogueWrite(ctx, tx); err != nil {
 		t.Fatal(err)
 	}
 	readFirst("b")
-	if after, ok := s.CommittedCatalogueRevision(); !ok || after <= before {
-		t.Fatalf("committed reader saw revision %d (available %t), want a revision after %d", after, ok, before)
+	if after, ok := reader.CommittedCatalogueRevision(ctx); !ok || after == before {
+		t.Fatalf("committed reader saw revision %d (available %t), want a revision different from %d", after, ok, before)
 	}
 }
