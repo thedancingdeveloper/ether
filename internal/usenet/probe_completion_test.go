@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -153,6 +154,87 @@ func TestFailedRequestProbeDiscardsSocketAndRenewsCooldown(t *testing.T) {
 			expireConnectBackoff(p)
 			if _, err := p.stat(context.Background(), "a@x"); err != nil {
 				t.Fatalf("next probe could not recover: %v", err)
+			}
+		})
+	}
+}
+
+func TestFailedWarmDialPublishesCooldownAndReleaseTogether(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		err             error
+		warmFails       int
+		useAuthCooldown bool
+	}{
+		{name: "transport", err: errors.New("warm dial failed")},
+		{name: "auth", err: &ProtocolError{Code: 481, Msg: "bad credentials"}, useAuthCooldown: true},
+		{name: "capacity", err: &ProtocolError{Code: 502, Msg: "too many connections"}, warmFails: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := nntptest.Start(t, nntptest.Options{})
+			p := newRecoveryTestPool(t, s)
+			p.o.DialContext = func(context.Context, string, string) (net.Conn, error) {
+				return nil, tc.err
+			}
+			p.mu.Lock()
+			p.warmFails = tc.warmFails
+			p.mu.Unlock()
+			openConnectBackoff(p)
+			expireConnectBackoff(p)
+
+			sawProbe, gap := false, false
+			p.brk.mu.Lock()
+			p.brk.now = func() time.Time {
+				now := time.Now()
+				if p.brk.networkProbe != 0 {
+					sawProbe = true
+				} else if sawProbe && !p.brk.blockedUntil().After(now) && !p.brk.authUntil.After(now) {
+					gap = true
+				}
+				return now
+			}
+			p.brk.mu.Unlock()
+
+			type transition struct {
+				probe uint64
+				until time.Time
+			}
+			published := make(chan transition, 1)
+			p.brk.onChange = func() {
+				p.brk.mu.Lock()
+				defer p.brk.mu.Unlock()
+				until := p.brk.connectUntil
+				if tc.useAuthCooldown {
+					until = p.brk.authUntil
+				}
+				select {
+				case published <- transition{p.brk.networkProbe, until}:
+				default:
+				}
+			}
+
+			p.minIdle.Store(1)
+			p.maintainFloor()
+			waitWarmIdle(t, p)
+			p.brk.mu.Lock()
+			sawGap := gap
+			p.brk.mu.Unlock()
+			if sawGap {
+				t.Fatal("warm dial released the probe before recording its cooldown")
+			}
+			if tc.warmFails > 0 {
+				if st := p.stats(); !st.BackoffUntil.After(time.Now()) || probeReserved(p) {
+					t.Fatalf("failed warm dial left cooldown=%v reserved=%t", st.BackoffUntil, probeReserved(p))
+				}
+				return
+			}
+			select {
+			case change := <-published:
+				if change.probe != 0 || !change.until.After(time.Now()) {
+					t.Fatalf("warm dial published cooldown=%v with reservation=%d", change.until, change.probe)
+				}
+			default:
+				t.Fatal("warm dial failure did not publish a new cooldown")
 			}
 		})
 	}

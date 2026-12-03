@@ -297,13 +297,13 @@ func cappedDouble(d, lo, hi time.Duration) time.Duration {
 // refusals open the connect window immediately rather than spending a second
 // login handshake against an IP-locked account.
 func (b *breaker) connFailure(err error) time.Duration {
-	return b.open(&b.connectFailures, &b.connectUntil, tripConnect, err, isIPLimitErr(err), 0)
+	return b.connFailureProbe(0, err)
 }
 
 // connLimitFailure records a connection-limit refusal after retries left zero
 // established sockets on the pool, opening connect backoff immediately.
-func (b *breaker) connLimitFailure(err error) time.Duration {
-	return b.open(&b.connectFailures, &b.connectUntil, tripConnect, err, true, 0)
+func (b *breaker) connLimitFailure(probeID uint64, err error) time.Duration {
+	return b.open(&b.connectFailures, &b.connectUntil, tripConnect, err, true, probeID)
 }
 
 // commandFailure records a failure of a command on a socket that was
@@ -370,6 +370,10 @@ func (b *breaker) open(failures *int, until *time.Time, cause tripCause, err err
 // not probing (concurrent dials racing the first one) do not grow the
 // backoff.
 func (b *breaker) authFailure(err error) time.Duration {
+	return b.authFailureProbe(0, err)
+}
+
+func (b *breaker) authFailureProbe(probeID uint64, err error) time.Duration {
 	var notify bool
 	var trans bool
 	var prevState, curState string
@@ -384,6 +388,10 @@ func (b *breaker) authFailure(err error) time.Duration {
 	}()
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if probeID != 0 && b.networkProbe != probeID {
+		return 0
+	}
+	defer b.releaseProbeLocked(probeID)
 	var prevErr string
 	prevState, prevErr = b.reportedLocked()
 	defer func() {

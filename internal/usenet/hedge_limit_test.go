@@ -235,7 +235,7 @@ func TestClosingSocketsStayCountedDuringHeldQuit(t *testing.T) {
 	// dialNew waits through the close window instead of over-dialing into a 502.
 	waitCtx, waitCancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
 	defer waitCancel()
-	if _, err := p.dialNew(waitCtx, false); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := p.dialNew(waitCtx, 0); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("dialNew during held QUIT = %v, want context.DeadlineExceeded", err)
 	}
 	if got := statsFor(f, "p").LimitRefusals; got != 0 {
@@ -246,7 +246,7 @@ func TestClosingSocketsStayCountedDuringHeldQuit(t *testing.T) {
 	// it must wake immediately and succeed with zero server rejections.
 	dialRes := make(chan error, 1)
 	go func() {
-		c, err := p.dialNew(context.Background(), false)
+		c, err := p.dialNew(context.Background(), 0)
 		if err == nil {
 			p.discard(c)
 		}
