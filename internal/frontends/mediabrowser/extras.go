@@ -241,17 +241,54 @@ func (i *instance) extraPlayback(w http.ResponseWriter, r *http.Request, viewer 
 		return true
 	}
 	source := sources[0].(map[string]any)
-	if playback {
-		container, rawURL, _, err := i.host.ExtraStreams.Open(r.Context(), key)
-		if err != nil || !publicExtraURL(rawURL) {
-			http.Error(w, "Playback unavailable", http.StatusServiceUnavailable)
-			return true
-		}
-		if container != "" {
-			source["Container"] = container
-		}
+	if playback && !i.prepareExtraPlayback(r.Context(), key, clip, source) {
+		http.Error(w, "Playback unavailable", http.StatusServiceUnavailable)
+		return true
 	}
 	jsonReply(w, map[string]any{"MediaSources": []any{source}, "PlaySessionId": ""})
+	return true
+}
+
+// prepareExtraPlayback makes a trailer/clip ready for Jellyfin/Emby clients.
+// YouTube (and similar) often resolve to separate video+audio URLs; Open alone
+// rejects those, so prefer Resolve which muxes into the durable MP4 cache the
+// same way /Videos/{id}/stream does. Fall back to a single public Open URL for
+// providers that only implement Open.
+func (i *instance) prepareExtraPlayback(ctx context.Context, key frontend.RatingKey, clip frontend.Extra, source map[string]any) bool {
+	if i == nil || i.host.ExtraStreams == nil || source == nil {
+		return false
+	}
+	extraClip, ok := i.host.ExtraStreams.Clip(key)
+	if !ok {
+		extraClip = frontend.ExtraClip{
+			Key: clip.Key, ParentKey: clip.ParentKey, Title: clip.Title, Subtype: clip.Kind,
+			Site: clip.Source, SiteKey: clip.SourceID, Language: clip.Language, Official: clip.Official,
+			PublishedAt: clip.PublishedAt, Duration: clip.Duration, Size: clip.Height,
+		}
+	}
+	if resolved, err := i.host.ExtraStreams.Resolve(ctx, extraClip); err == nil {
+		switch {
+		case resolved.LocalPath != "":
+			container := resolved.Container
+			if container == "" {
+				container = "mp4"
+			}
+			source["Container"] = container
+			return true
+		case resolved.URL != "" && publicExtraURL(resolved.URL):
+			if resolved.Container != "" {
+				source["Container"] = resolved.Container
+			}
+			return true
+		}
+	}
+	container, rawURL, _, err := i.host.ExtraStreams.Open(ctx, key)
+	if err != nil || !publicExtraURL(rawURL) {
+		return false
+	}
+	if container != "" {
+		source["Container"] = container
+	}
 	return true
 }
 

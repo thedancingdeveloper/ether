@@ -176,6 +176,102 @@ func TestLocalTrailersAndFeaturesFollowAuthorizedExtras(t *testing.T) {
 	}
 }
 
+// splitAVExtras mimics yt-dlp's separate video+audio URLs: Open cannot return a
+// single public progressive URL, but Resolve prepares a local muxed MP4.
+type splitAVExtras struct {
+	extraCatalog
+	resolves int
+}
+
+func (c *splitAVExtras) Open(context.Context, core.RatingKey) (string, string, map[string]string, error) {
+	c.opens++
+	return "", "", nil, core.ErrNotAvailable
+}
+
+func (c *splitAVExtras) Clip(key core.RatingKey) (frontend.ExtraClip, bool) {
+	e, ok := c.Lookup(key)
+	if !ok {
+		return frontend.ExtraClip{}, false
+	}
+	return frontend.ExtraClip{
+		Key: e.Key, ParentKey: e.ParentKey, Title: e.Title, Subtype: e.Kind,
+		Site: "YouTube", SiteKey: "gN7LkRfbfh4", Source: "command",
+	}, true
+}
+
+func (c *splitAVExtras) Resolve(context.Context, frontend.ExtraClip) (frontend.ResolvedExtra, error) {
+	c.resolves++
+	return frontend.ResolvedExtra{LocalPath: "/tmp/trailer-cache.mp4", Container: "mp4"}, nil
+}
+
+func TestExtraPlaybackInfoUsesCachedMuxForSplitAudioVideo(t *testing.T) {
+	viewer := &frontend.Viewer{ID: 1}
+	identity := frontendtest.Identity{ResolveFunc: func(context.Context, string) (*frontend.Viewer, error) { return viewer, nil }}
+	experience := frontendtest.Experience{ItemFunc: func(_ context.Context, req frontend.ItemRequest) (frontend.ItemDetail, error) {
+		if req.Key != core.MovieKey(9) {
+			return frontend.ItemDetail{}, frontend.ErrNotFound
+		}
+		return frontend.ItemDetail{Title: frontend.Title{Key: req.Key}}, nil
+	}}
+	streams := &splitAVExtras{}
+	for _, tc := range []struct {
+		name  string
+		front frontend.Frontend
+	}{{"jellyfin", Jellyfin{MachineID: "test"}}, {"emby", Emby{MachineID: "test"}}} {
+		streams.opens, streams.resolves = 0, 0
+		inst, err := tc.front.Mount(context.Background(), frontend.Host{
+			Identity: identity, Experience: experience, ExtraStreams: streams,
+			Sessions: frontendtest.Sessions{}, Capabilities: frontendtest.Capabilities{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := "/Items/" + ids.RatingKeyGUID(core.ExtraKey(4)) + "/PlaybackInfo"
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"IsPlayback":true}`))
+		r.Header.Set("X-Emby-Token", "valid")
+		w := httptest.NewRecorder()
+		inst.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s PlaybackInfo = %d %s", tc.name, w.Code, w.Body.String())
+		}
+		if streams.resolves != 1 {
+			t.Fatalf("%s Resolve calls = %d, want 1", tc.name, streams.resolves)
+		}
+		if streams.opens != 0 {
+			t.Fatalf("%s Open should not run after Resolve succeeds; opens=%d", tc.name, streams.opens)
+		}
+		if !strings.Contains(w.Body.String(), `"Container":"mp4"`) || !strings.Contains(w.Body.String(), `"SupportsDirectPlay":true`) {
+			t.Fatalf("%s body %s", tc.name, w.Body.String())
+		}
+	}
+}
+
+func TestExtraPlaybackInfoFallsBackToOpenWhenResolveUnavailable(t *testing.T) {
+	viewer := &frontend.Viewer{ID: 1}
+	identity := frontendtest.Identity{ResolveFunc: func(context.Context, string) (*frontend.Viewer, error) { return viewer, nil }}
+	experience := frontendtest.Experience{ItemFunc: func(_ context.Context, req frontend.ItemRequest) (frontend.ItemDetail, error) {
+		if req.Key != core.MovieKey(9) {
+			return frontend.ItemDetail{}, frontend.ErrNotFound
+		}
+		return frontend.ItemDetail{Title: frontend.Title{Key: req.Key}}, nil
+	}}
+	streams := &extraCatalog{url: "https://cdn.example/trailer.mp4"}
+	inst, err := (Jellyfin{MachineID: "test"}).Mount(context.Background(), frontend.Host{
+		Identity: identity, Experience: experience, ExtraStreams: streams,
+		Sessions: frontendtest.Sessions{}, Capabilities: frontendtest.Capabilities{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/Items/"+ids.RatingKeyGUID(core.ExtraKey(4))+"/PlaybackInfo", strings.NewReader(`{"IsPlayback":true}`))
+	r.Header.Set("X-Emby-Token", "valid")
+	w := httptest.NewRecorder()
+	inst.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK || streams.opens != 1 {
+		t.Fatalf("PlaybackInfo = %d opens=%d %s", w.Code, streams.opens, w.Body.String())
+	}
+}
+
 func TestExtraStreamRefusesPrivateTargetsAndHiddenParents(t *testing.T) {
 	viewer := &frontend.Viewer{ID: 1}
 	allowParent := true
