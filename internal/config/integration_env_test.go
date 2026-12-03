@@ -32,17 +32,18 @@ func TestIntegrationEnvironmentLocksKeepConsoleSettings(t *testing.T) {
 	}
 	t.Setenv(PublishedAddressesEnv, "jellyfin=https://JF.example.com/,vela=https://vela.example.com")
 	t.Setenv("ETHER_PORT", "32566")
+	t.Setenv("ETHER_SEEK_PREVIEWS", "off")
 	store, err = Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := store.Get()
-	if got.Server.Port != 32566 || !got.Trakt.Enabled || !got.Simkl.Enabled ||
+	if got.Transcode.SeekPreviews || store.EnvironmentLock("transcode.seekPreviews") != "ETHER_SEEK_PREVIEWS" || got.Server.Port != 32566 || !got.Trakt.Enabled || !got.Simkl.Enabled ||
 		got.Trakt.ClientSecret != "override-value" || got.Markers.SkipDBAPIKey != "override-value" ||
 		got.Frontends["jellyfin"].EffectivePublishedAddresses()[0] != "https://jf.example.com" {
 		t.Fatalf("missing effective environment values")
 	}
-	if got := len(store.EnvironmentLocks()); got != len(integrationEnvironment)+5 {
+	if got := len(store.EnvironmentLocks()); got != len(integrationEnvironment)+6 {
 		t.Fatalf("reported %d environment locks", got)
 	}
 	err = store.Update(func(c *Config) error {
@@ -76,7 +77,7 @@ func TestIntegrationEnvironmentLocksKeepConsoleSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = reopened.Get()
-	if got.Server.Port != 32499 || got.Prowlarr.URL != "https://saved.example.com" || got.Trakt.Enabled ||
+	if !got.Transcode.SeekPreviews || got.Server.Port != 32499 || got.Prowlarr.URL != "https://saved.example.com" || got.Trakt.Enabled ||
 		got.Trakt.ClientSecret != "saved-secret" || got.Server.FriendlyName != "Saved name" ||
 		got.Frontends["jellyfin"].EffectivePublishedAddresses()[0] != "https://saved-jf.example.com" {
 		t.Fatalf("saved values did not return after removing overrides")

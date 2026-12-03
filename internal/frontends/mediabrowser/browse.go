@@ -789,10 +789,9 @@ func (i *instance) browseRoutes() error {
 				i.attachUnplayedCount(r, v, dto, d.Title)
 				i.attachCumulativeRuntime(r, v, dto, d.Title)
 			}
-			if !mbDeclaredNonVideo(d.Title) {
-				i.attachTrickplay(r, v, key, dto)
-			}
-
+		}
+		if !mbDeclaredNonVideo(d.Title) {
+			i.attachTrickplay(r, v, key, dto)
 		}
 		if i.protocol == "emby" {
 			i.setVideoCanDownload(v, dto, d.Title)

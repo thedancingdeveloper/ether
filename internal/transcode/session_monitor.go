@@ -139,6 +139,9 @@ func (s *Session) watch(r *run) {
 	s.mu.Unlock()
 	var watchdog runWatchdog
 	collect := func(exited bool) {
+		if r.previewTap != nil && r.previewTap.collect(exited) {
+			r.previewTap = nil
+		}
 		s.collectTextSubtitles(r)
 		switch {
 		case r.dash != nil:

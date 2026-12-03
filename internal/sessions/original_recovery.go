@@ -113,7 +113,7 @@ func (b *Broker) recoverOriginal(ctx context.Context, observed *brokerSession, v
 		return
 	}
 	hold := live.trickplay
-	live.trickplay, live.trickplayStarted = nil, false
+	live.trickplay = nil
 	live.audio = nil
 	live.grant, live.sourceETag = grant, sourceRevision(ps)
 	live.exactRelease = ps.Resolution.Release.ID

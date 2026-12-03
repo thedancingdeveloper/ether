@@ -1265,10 +1265,11 @@ func (i *instance) playbackRoutes() error {
 		return err
 	}
 	for _, method := range []string{"GET", "HEAD"} {
-		if i.protocol == "jellyfin" {
-			if err := i.router.Handle(method, "/Videos/{id}/Trickplay/{width}/{name}", http.HandlerFunc(i.trickplayImage)); err != nil {
-				return err
-			}
+		if err := i.router.Handle(method, "/Videos/{id}/index.bif", http.HandlerFunc(i.trickplayBIF)); err != nil {
+			return err
+		}
+		if err := i.router.Handle(method, "/Videos/{id}/Trickplay/{width}/{name}", http.HandlerFunc(i.trickplayImage)); err != nil {
+			return err
 		}
 		if err := i.router.Handle(method, "/Videos/{id}/CatchUp/{session}/{file}", http.HandlerFunc(i.catchUpStream)); err != nil {
 			return err

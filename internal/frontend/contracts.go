@@ -1741,3 +1741,33 @@ type DeliveredRowRecorder interface {
 type BackgroundSubtitlePick interface {
 	BackgroundSubtitlePick(id int64) bool
 }
+
+const (
+	TrickplayCoarseInterval = core.TrickplayCoarseInterval
+	TrickplayMaxJPEGBytes   = core.TrickplayMaxJPEGBytes
+	TrickplayMaxDuration    = 24 * time.Hour
+	TrickplayRows           = 2
+	TrickplayColumns        = 5
+)
+
+// DescribeTrickplay gives clients a sheet shape before any JPEG has arrived.
+func DescribeTrickplay(duration, interval time.Duration, width int) (TrickplayOffer, bool) {
+	if duration <= 0 || duration > TrickplayMaxDuration || interval <= 0 || width <= 0 {
+		return TrickplayOffer{}, false
+	}
+	return TrickplayOffer{
+		Width: width, Height: core.TrickplayPreviewHeight,
+		Columns: TrickplayColumns, Rows: TrickplayRows,
+		Count: int((duration + interval - 1) / interval), Interval: interval,
+	}, true
+}
+
+// SourceTrickplay uses a part's already authorized playback source.
+type SourceTrickplay interface {
+	SourceTrickplay(context.Context, *PlaySession, bool, *time.Duration) bool
+}
+
+// ItemTrickplayBIF serves a coarse index for the authorized playing item.
+type ItemTrickplayBIF interface {
+	ItemTrickplayBIF(context.Context, SessionAccess, RatingKey, int) ([]byte, error)
+}

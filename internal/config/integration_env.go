@@ -62,6 +62,22 @@ func integrationEnvironmentLocks() (map[string]settingLock, error) {
 			return nil, err
 		}
 	}
+	const seekPreviews = "ETHER_SEEK_PREVIEWS"
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv(seekPreviews))); raw != "" {
+		enabled, err := strconv.ParseBool(raw)
+		switch raw {
+		case "on":
+			enabled, err = true, nil
+		case "off":
+			enabled, err = false, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: expected true or false", seekPreviews)
+		}
+		if err := add("transcode.seekPreviews", seekPreviews, enabled); err != nil {
+			return nil, err
+		}
+	}
 	for path, variable := range integrationEnvironment {
 		value := strings.TrimSpace(os.Getenv(variable))
 		if value == "" {

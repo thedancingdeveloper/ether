@@ -511,6 +511,13 @@ export const RELEASE_BLOCKS: FieldGroup[] = localized(() => [
 ]);
 
 export const TRANSCODE: FieldGroup[] = localized(() => {
+  const SEEK_PREVIEWS = {
+    key: "seekPreviews",
+    label: t("Seek previews"),
+    kind: "bool" as const,
+    help: t("Show thumbnails when scrubbing."),
+  };
+
   const VIDEO_TRANSCODING = {
     key: "videoTranscoding",
     label: t("Video transcoding"),
@@ -618,7 +625,7 @@ export const TRANSCODE: FieldGroup[] = localized(() => {
       description: t(
         "Ether plays the file directly when the app can. It converts the video on this computer only when it has to.",
       ),
-      fields: [VIDEO_TRANSCODING, HW_ACCEL],
+      fields: [SEEK_PREVIEWS, VIDEO_TRANSCODING, HW_ACCEL],
       more: [
         {
           key: "vaapiDevice",

@@ -198,7 +198,6 @@ type brokerSession struct {
 	distributed, restored bool
 	distributedSaved      time.Time
 	trickplay             *trickplay.Holder
-	trickplayStarted      bool
 	public                frontend.Session
 	grant                 string
 	playID                string
@@ -1869,7 +1868,6 @@ func (b *Broker) Report(ctx context.Context, a frontend.SessionAccess, id string
 		return err
 	}
 	if s.public.Protocol != "vela" {
-		b.ensureTrickplay(ctx, s, t.Position)
 		if t.State == "playing" {
 			b.enqueueSubtitleWork(s)
 		}

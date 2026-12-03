@@ -300,6 +300,7 @@ type mkvDelivery struct {
 
 // run is one ffmpeg process producing segments from startSeg on.
 type run struct {
+	previewTap          *previewTap
 	archivePrepared     bool // written by the output watcher before publishing segment zero
 	textSubtitles       map[int]*textSubtitleRead
 	releaseArchiveInput func()

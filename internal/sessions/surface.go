@@ -988,3 +988,18 @@ func (s surface) DeleteMultiviewGroup(ctx context.Context, a frontend.SessionAcc
 	}
 	return mv.DeleteMultiviewGroup(ctx, a, groupID)
 }
+
+func (s surface) SourceTrickplay(ctx context.Context, ps *core.PlaySession, request bool, frame *time.Duration) bool {
+	provider, ok := s.broker.(frontend.SourceTrickplay)
+	return ok && provider.SourceTrickplay(ctx, ps, request, frame)
+}
+
+func (s surface) ItemTrickplayBIF(ctx context.Context, a frontend.SessionAccess, item core.RatingKey, width int) ([]byte, error) {
+	if a.Protocol != s.protocol {
+		return nil, core.ErrUnauthorized
+	}
+	if provider, ok := s.broker.(frontend.ItemTrickplayBIF); ok {
+		return provider.ItemTrickplayBIF(ctx, a, item, width)
+	}
+	return nil, core.ErrNotFound
+}

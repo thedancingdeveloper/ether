@@ -956,6 +956,7 @@ func (s *Session) startRunWithDemandLocked(ctx context.Context, seg int, bigProb
 		proc, args, err = s.m.startArchiveRun(ctx, spec, runDir, stdout, stderr)
 		cancel()
 	} else if err == nil && proc == nil {
+		args, r.previewTap = s.m.appendPreviewTap(spec, args, sequence)
 		proc, err = s.m.runner.Start(Command{Path: s.m.ffmpeg, Args: args, Dir: runDir, Stdout: stdout,
 			Stderr: spec.Features.vaapiVulkan.watch(args, stderr), Background: !s.liveInput && !spec.Decision.EncodesVideo(s.info)})
 	}
@@ -977,6 +978,9 @@ func (s *Session) startRunWithDemandLocked(ctx context.Context, seg int, bigProb
 		s.encoder.markStarted()
 	}
 	if err != nil || ownershipErr != nil || proc == nil {
+		if r.previewTap != nil {
+			r.previewTap.finish(nil)
+		}
 		if proc != nil {
 			s.reapUnpublishedLocked(r, proc)
 		} else {

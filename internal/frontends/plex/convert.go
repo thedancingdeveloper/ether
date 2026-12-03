@@ -1040,7 +1040,8 @@ func (s *Server) mediaForWithInfo(ctx context.Context, pr *Request, t *frontend.
 			m.Part[0].Key = s.playIDs.partKey(ik, m.ID, m.Part[0].Key, s.now())
 		}
 	}
-	if ps != nil && ps.Resolution != nil && s.trickplayAvailable(frontend.TrickplayCacheKey(ps)) {
+	if ps != nil && ps.Resolution != nil && s.trickplayAvailable(frontend.TrickplayCacheKey(ps)) ||
+		s.canAdvertisePreview(ctx, pr, info, ps) {
 		m.Part[0].Indexes = "sd"
 	}
 	if withStreams || probedSource {

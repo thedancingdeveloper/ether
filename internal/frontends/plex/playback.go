@@ -1809,7 +1809,7 @@ func (s *Server) decisionMedia(t *frontend.Title, ps *frontend.PlaySession, dec 
 	if ps.OriginalRevision != "" {
 		m.Part[0].Key += "?sourceRevision=" + ps.OriginalRevision
 	}
-	if ps.Resolution != nil && s.trickplayAvailable(frontend.TrickplayCacheKey(ps)) {
+	if ps.Resolution != nil && (s.previewSource(context.Background(), ps, false, nil) || s.trickplayAvailable(frontend.TrickplayCacheKey(ps))) {
 		m.Part[0].Indexes = "sd"
 	}
 	m.Selected = model.Ptr(true)

@@ -921,6 +921,11 @@ func (m *Manager) serveLoopback(w http.ResponseWriter, r *http.Request) {
 		contentType: contentTypeForInfo(g.infoSnapshot(), g.src.Name(), sourceMIME(g.src)),
 	}
 	background := r.URL.Query().Get("background") == "1"
+	preview, valid := m.previewRead(r)
+	if !valid {
+		http.Error(w, "expired preview input", http.StatusGone)
+		return
+	}
 	readCtx := context.WithValue(r.Context(), encoderRangeKey{}, true)
 	if r.URL.Query().Get("probe") == "1" {
 		readCtx = core.WithPlaybackProbe(readCtx)
@@ -938,6 +943,22 @@ func (m *Manager) serveLoopback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rep.body = func(w io.Writer, start, length int64) error {
+		if preview != nil {
+			var release func()
+			length, release = preview.reserve(length)
+			defer release()
+			if length == 0 {
+				return io.EOF
+			}
+			ctx, cancel := context.WithCancel(readCtx)
+			defer cancel()
+			stop := context.AfterFunc(preview.ctx, cancel)
+			defer stop()
+			// Quantities reserved for this read are refunded for bytes not sent.
+			n, rerr, werr := m.copyFrom(ctx, w, g, start, length, count, true)
+			preview.remaining.Add(-n)
+			return errors.Join(rerr, werr)
+		}
 		began, first := time.Now(), true
 		timed := func(n int) {
 			if first {

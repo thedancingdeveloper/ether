@@ -544,3 +544,15 @@ func (s scorecardSessionWrapper) LiveWindow(ctx context.Context, id string) (fro
 	}
 	return frontend.LiveWindow{}, core.ErrNotAvailable
 }
+
+func (s scorecardSessionWrapper) SourceTrickplay(ctx context.Context, ps *core.PlaySession, request bool, frame *time.Duration) bool {
+	provider, ok := s.embeddedScorecardSessions.(frontend.SourceTrickplay)
+	return ok && provider.SourceTrickplay(ctx, ps, request, frame)
+}
+
+func (s scorecardSessionWrapper) ItemTrickplayBIF(ctx context.Context, a frontend.SessionAccess, item core.RatingKey, width int) ([]byte, error) {
+	if provider, ok := s.embeddedScorecardSessions.(frontend.ItemTrickplayBIF); ok {
+		return provider.ItemTrickplayBIF(ctx, a, item, width)
+	}
+	return nil, core.ErrNotFound
+}

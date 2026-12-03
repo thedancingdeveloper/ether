@@ -270,7 +270,7 @@ func (s *Server) mediaForVariants(ctx context.Context, pr *Request, t *frontend.
 		variant.Info = variantInfoForClient(variant.Info, caps)
 		m := buildMediaVariant(t, variant, stamp, s.variantMediaID(t, variant, ids))
 		m.Part[0].Key = s.playIDs.partKey(ik, m.ID, m.Part[0].Key, now)
-		if s.previewAvailable(pr, t.Key, v.Release.ID) {
+		if s.previewAvailable(pr, t.Key, v.Release.ID) || s.canAdvertisePreview(ctx, pr, variant.Info, nil) {
 			m.Part[0].Indexes = "sd"
 		}
 		// Every version carries a stream list, as on PMS; versions not yet

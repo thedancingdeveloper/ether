@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -76,7 +77,17 @@ func (a *App) buildIntegrations(ctx context.Context, cfg config.Config) error {
 		if a.subtitles != nil {
 			a.subtitles.SetFFmpeg(a.transcoder.FFmpegPath())
 		}
-		a.trickplay = trickplay.New(transcode.NewThumbnails(transcode.ThumbOptions{FFmpeg: a.transcoder.FFmpegPath(), Logger: a.log.With("component", "thumbnails")}))
+		previews := transcode.NewThumbnails(transcode.ThumbOptions{
+			FFmpeg: a.transcoder.FFmpegPath(), Logger: a.log,
+			CacheDir: filepath.Join(a.opts.DataDir, "seek-previews-v1"),
+			OnDemand: true, Disabled: !cfg.Transcode.SeekPreviews,
+			WaitForPlayback: a.waitForPreviewCapacity,
+			PreviewInput:    a.previewInput,
+			Hardware:        a.transcoder.PreviewHardware,
+		})
+		a.transcoder.SetSeekPreviewTap(previews)
+		a.cfg.Subscribe(func(c config.Config) { previews.SetPreviewEnabled(c.Transcode.SeekPreviews) })
+		a.trickplay = trickplay.New(previews)
 		a.closers = append(a.closers, func() { _ = a.trickplay.Close() })
 	}
 	a.frontendClients = newFrontendClients(a.db, a.log.With("component", "frontend-clients"), nil)

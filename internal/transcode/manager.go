@@ -301,6 +301,7 @@ type Manager struct {
 	// client retry, including a retry that creates a new session.
 	httpHWFailedUntil atomic.Int64
 	activeTranscodes  atomic.Int32
+	seekPreviews      atomic.Pointer[Thumbnails]
 	remoteDelivery    atomic.Pointer[func(RemoteDeliveryEvent)]
 	feat              features
 	tempDir           string
