@@ -3,6 +3,7 @@ package transcode
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -830,6 +831,13 @@ func (s *Session) serveInit(w http.ResponseWriter, r *http.Request, t int) {
 		}
 		superseded = superseded || (waitingRun != 0 && waitingRun != s.runSeq)
 		if name := s.initFileLocked(t); name != "" {
+			work, err := s.encoder.reserve(1)
+			if err != nil {
+				s.mu.Unlock()
+				s.writeFileDeliveryError(w, "init", t, InitSegment, err)
+				return
+			}
+			defer work[0].finish()
 			// Open under the lock: a newer run's init may replace (and
 			// delete) this one as soon as the lock is released, and the
 			// open handle keeps serving the bytes the lookup chose.
@@ -964,6 +972,15 @@ func (s *Session) tailSettledLocked(n int) bool {
 
 // serveFiles writes one segment made of one or more files.
 func (s *Session) serveFiles(w http.ResponseWriter, r *http.Request, paths []string, t, n int) bool {
+	// Retirement can delete the output directory only after the response
+	// closes its file handles. On Windows an open segment otherwise turns
+	// routine retirement into a terminal sharing violation.
+	work, err := s.encoder.reserve(1)
+	if err != nil {
+		s.writeFileDeliveryError(w, "segment", t, n, err)
+		return true
+	}
+	defer work[0].finish()
 	if len(paths) == 1 {
 		return s.serveFile(w, r, paths[0], t, n)
 	}
@@ -979,11 +996,19 @@ func (s *Session) serveFiles(w http.ResponseWriter, r *http.Request, paths []str
 			mod = st.ModTime()
 		}
 	}
+	work[0].finish() // all files are closed; the response now uses memory
 	s.setSegmentHeaders(w)
 	armSegmentDeadline(w)
 	content := io.ReadSeeker(bytes.NewReader(buf.Bytes()))
 	s.serveCounted(w, r, filepath.Base(paths[0]), mod, content, t, n)
 	return true
+}
+
+func (s *Session) writeFileDeliveryError(w http.ResponseWriter, resource string, track, segment int, err error) {
+	if !errors.Is(err, ErrEncoderCapacity) {
+		err = errSessionStopped
+	}
+	s.writeMediaStartError(w, resource, track, segment, err)
 }
 
 // serveCounted is http.ServeContent with delivery goodput measured over

@@ -389,7 +389,11 @@ type warmBudgetKey struct {
 // activeFlightLocked returns an in-flight Prepare for id, if any.
 func (m *Manager) activeFlightLocked(id identity) *flight {
 	for k, f := range m.flights {
-		if k.id == id && !k.detail {
+		match := k.id
+		if !id.replacement {
+			match.replacement = false
+		}
+		if match == id && !k.detail {
 			return f
 		}
 	}
@@ -1008,6 +1012,7 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 	arrived, play := m.now(), !deferSupersession || playRequested
 	recordRefusal := play || core.ExplicitPlay(ctx) || core.IsPlaybackDelivery(ctx)
 	for {
+		id.replacement = false
 		m.mu.Lock()
 		if m.closed {
 			m.mu.Unlock()
@@ -1048,6 +1053,27 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		}
 		m.lastCaps[user.ID] = caps
 		s := m.byIdent[id]
+		if id.variant == "" && !id.exact && !id.discNavigation && id.clientID != "" && m.channelGroups[id] == "" &&
+			isAutoVersionSelector(prefer) && !m.sessionFitsSelection(s, caps, prefer, exact) {
+			staged := id
+			staged.replacement = true
+			candidate := m.byIdent[staged]
+			stage := candidate != nil || m.hasFlightLocked(staged)
+			if s != nil {
+				s.mu.Lock()
+				stage = stage || !s.preparedOnly
+				s.mu.Unlock()
+			}
+			if deferSupersession && stage {
+				// An Auto re-decision can reject the current source on a tighter
+				// cap. Keep that source addressable until the replacement is
+				// admitted, including when the new search fails or is canceled.
+				id, s = staged, candidate
+			} else if !deferSupersession && m.sessionFitsSelection(candidate, caps, prefer, exact) {
+				promotedReplaced = append(promotedReplaced, m.promotePreparedLocked(id, staged, candidate, caps.Protocol != "plex")...)
+				s = candidate
+			}
+		}
 		if s == nil && deferSupersession && !isAutoVersionSelector(prefer) && !exact {
 			autoID := id
 			autoID.variant = ""
@@ -1820,16 +1846,29 @@ func (m *Manager) MarkSurfacePrepared(id string) bool {
 }
 
 func (m *Manager) setSurfacePrepared(id string, prepared bool) bool {
-	s := m.lookup(id)
+	m.mu.Lock()
+	s := m.sessions[id]
 	if s == nil {
+		m.mu.Unlock()
 		return false
 	}
 	now := m.now()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		m.mu.Unlock()
 		return false
 	}
+	if !prepared && s.ident.replacement && m.byIdent[s.ident] == s {
+		// The broker has taken ownership. Leave disposal of the old source
+		// to its session lease, which may still be serving a handover.
+		current := s.ident
+		current.replacement = false
+		delete(m.byIdent, s.ident)
+		m.byIdent[current] = s
+		s.alias, s.hasAlias = current, true
+	}
+	m.mu.Unlock()
 	changed := s.preparedOnly != prepared
 	s.preparedOnly = prepared
 	if prepared {

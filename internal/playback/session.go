@@ -27,6 +27,7 @@ type identity struct {
 	variant        string
 	exact          bool
 	discNavigation bool
+	replacement    bool // staged Auto source while the current delivery is still open
 }
 
 // generation is one opened source of a session. A failover creates a new

@@ -1640,7 +1640,9 @@ func (b *Broker) Report(ctx context.Context, a frontend.SessionAccess, id string
 	if _, handled, err := b.forwardNeutralControl(ctx, a, id, "report", t, frontend.StreamRequest{}); handled {
 		return err
 	}
-	s, _, err := b.accessSession(ctx, a, id, t.State != "stopped")
+	// Resolve ownership first. Reconfirm playback policy under the owner
+	// gate only if this report will actually apply session effects.
+	s, _, err := b.accessSession(ctx, a, id, false)
 	if errors.Is(err, core.ErrNotFound) {
 		item, retired, retiredErr := b.retiredAccess(ctx, a, id)
 		if retiredErr != nil {
@@ -1664,9 +1666,22 @@ func (b *Broker) Report(ctx context.Context, a frontend.SessionAccess, id string
 	if err != nil {
 		return err
 	}
-	unlock, err := b.gates.Acquire(ctx, fmt.Sprintf("broker/owner/%d/%s", s.public.ViewerID, s.clientID))
-	if err != nil {
-		return err
+	gate := ownerGateKey(s.public.ViewerID, s.clientID)
+	var unlock func()
+	if t.State == "buffering" && frontend.TimelineStored(ctx) && t.Sequence == 0 && ctx.Value(sampleReportKey{}) == nil {
+		// The adapter already committed this unsequenced buffering report.
+		// Avoid waiting for a source transition to report its liveness. The next
+		// heartbeat observes whichever session won the transition.
+		var acquired bool
+		unlock, acquired = b.gates.TryAcquire(gate)
+		if !acquired {
+			return ctx.Err()
+		}
+	} else {
+		unlock, err = b.gates.Acquire(ctx, gate)
+		if err != nil {
+			return err
+		}
 	}
 	defer unlock()
 	s, v, err := b.accessSession(ctx, a, id, t.State != "stopped")

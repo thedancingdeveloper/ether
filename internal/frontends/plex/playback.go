@@ -486,6 +486,28 @@ func (p playRequest) sameSettings(other playRequest) bool {
 	return reflect.DeepEqual(p, other)
 }
 
+// sameHLSStartSettings accepts a loader declining direct play when the
+// admitted decision already requires HLS remux. All other controls still
+// have to match, including the right to direct-stream and the chosen tracks.
+func (p playRequest) sameHLSStartSettings(expected playRequest, entry *transcodeEntry, pr *Request, rebound bool) bool {
+	if entry != nil && entry.decision.Kind == frontend.DecisionRemux &&
+		p.protocol == "hls" && !p.opts.DirectPlay && expected.opts.DirectPlay && p.opts.DirectStream &&
+		!p.caps.OwnerPlayback.Active() && reflect.DeepEqual(p.sourceSelectionCaps(), expected.sourceSelectionCaps()) {
+		// A named profile or profile-extra target can apply constraints only
+		// after the loader declines Direct Play. Honor those restrictions.
+		_, namedProfile := deviceProfile(pr)
+		if !entry.opts.DirectPlay || (!namedProfile && pr.ProfileExtra == "") {
+			proposed := expected
+			proposed.opts.DirectPlay = false
+			return p.sameReboundSettings(proposed)
+		}
+	}
+	if rebound {
+		return p.sameReboundSettings(expected)
+	}
+	return p.sameSettings(expected)
+}
+
 // sameReboundSettings applies the stricter match needed when a start uses a
 // fresh transcode session id. Profile fields omitted by the loader have
 // already been filled from the prior entry by parsePlayRequest, so a remaining
@@ -1373,6 +1395,13 @@ func (s *Server) handleDecision(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), playbackAdmissionTimeout)
 	defer cancel()
 	r = r.WithContext(ctx)
+	phase := "request"
+	var key frontend.RatingKey
+	defer func() {
+		if err := ctx.Err(); err != nil {
+			s.log.Warn("decision interrupted", "key", key, "phase", phase, "err", err)
+		}
+	}()
 	if s.refuseCapability(w, r) {
 		return
 	}
@@ -1384,6 +1413,7 @@ func (s *Server) handleDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	pr := FromContext(ctx)
 	if arm, err := s.parsePlayRequest(r); err == nil {
+		key = arm.key
 		owner := decisionOwner(pr)
 		owner.Generation = arm.sessionID
 		s.decisionArms.Arm(owner, arm.key)
@@ -1394,6 +1424,7 @@ func (s *Server) handleDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	// A slow source search must not hold the owner gates (timeline and stop
 	// share them) or outlast the client's request timeout.
+	phase = "source wait"
 	preparedCtx, t, err := s.awaitSource(ctx, r, pr)
 	if playbackAdmissionInterrupted(w, r, ctx) {
 		return
@@ -1412,6 +1443,7 @@ func (s *Server) handleDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx = preparedCtx
 	r = r.WithContext(ctx)
+	phase = "owner gate"
 	unlockOwner, locked := s.lockPlaybackRequest(w, r)
 	if !locked {
 		if pr.User != nil {
@@ -1430,6 +1462,7 @@ func (s *Server) handleDecision(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, http.StatusBadRequest)
 		return
 	}
+	phase = "encoder gate"
 	unlockEncoder, lockErr := s.lockEncoder(ctx, p.sessionID)
 	if lockErr != nil {
 		playbackAdmissionInterrupted(w, r, ctx)
@@ -1437,6 +1470,7 @@ func (s *Server) handleDecision(w http.ResponseWriter, r *http.Request) {
 	}
 	defer unlockEncoder()
 
+	phase = "admission"
 	t, ps, dec, err := s.prepare(ctx, pr, &p)
 	if playbackAdmissionInterrupted(w, r, ctx) {
 		return
@@ -1466,6 +1500,7 @@ func (s *Server) handleDecision(w http.ResponseWriter, r *http.Request) {
 		s.write(w, r, s.decisionError(ctx, pr, t, err, p))
 		return
 	}
+	phase = "response rendering"
 	renderStarted := time.Now()
 	mc := s.decisionContainer(ctx, pr, t, ps, dec, p)
 	renderTime := time.Since(renderStarted)
@@ -2289,10 +2324,7 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 	if reboundPrior {
 		expected.sessionID = p.sessionID
 	}
-	settingsMatch := p.sameSettings(expected)
-	if reboundPrior {
-		settingsMatch = p.sameReboundSettings(expected)
-	}
+	settingsMatch := p.sameHLSStartSettings(expected, entry, startPR, reboundPrior)
 	if !ok || ps == nil || !settingsMatch {
 		var diff []string
 		if ok && entry != nil {
@@ -2302,7 +2334,12 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 				diff = p.settingsDiff(expected)
 			}
 		}
-		s.log.Info("start re-preparing", "key", p.key, "session", p.sessionID, "hasEntry", ok, "hasSession", ps != nil, "reboundPrior", reboundPrior, "diff", diff)
+		s.log.Info("start re-preparing", "key", p.key, "session", p.sessionID, "hasEntry", ok, "hasSession", ps != nil, "reboundPrior", reboundPrior, "diff", diff,
+			"directPlay", p.opts.DirectPlay, "priorDirectPlay", expected.opts.DirectPlay,
+			"directStream", p.opts.DirectStream, "priorDirectStream", expected.opts.DirectStream,
+			"maxBitrateKbps", p.opts.MaxBitrateKbps, "priorMaxBitrateKbps", expected.opts.MaxBitrateKbps,
+			"maxHeight", p.opts.MaxHeight, "priorMaxHeight", expected.opts.MaxHeight,
+			"burnSubtitles", p.opts.BurnSubtitles, "priorBurnSubtitles", expected.opts.BurnSubtitles)
 		// A client can change quality or tracks in start itself, without a
 		// preceding decision request. Reapply the normal policy and decision
 		// path before deciding whether a running encoder can be reused.
@@ -2329,8 +2366,6 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 		entry.decision = dec
 		startPR = mergeSessionProfile(pr, entry)
 	}
-	cancel()
-	ctx = r.Context()
 	s.playbackOwners.Bind(pr.User.ID, pr.ClientID, p.key, pr.SessionID, ps.ID, true, s.now())
 	preserveStartIdentity(entry, pr, priorEntry)
 	s.transcodes.put(entry)
@@ -2384,7 +2419,12 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 			s.writeMasterPlaylist(w, r, p.sessionID, existing, ps.Info, dec)
 			return
 		}
-		s.stopPlexHLS(p.sessionID)
+		if err := s.retirePlexHLSForRestart(ctx, p.sessionID, existing); err != nil {
+			if !playbackAdmissionInterrupted(w, r, ctx) {
+				s.writeStartErr(w, r, pr, err)
+			}
+			return
+		}
 	}
 	var resumeHint time.Duration
 	if dec.VideoCopy {
@@ -2420,6 +2460,10 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 		SegmentDuration:     segmentDuration,
 		Continuous:          segmentDuration > 0 || rokuCopyNeedsContinuousHLS(startPR, dec),
 	})
+	if err != nil && playbackAdmissionInterrupted(w, r, ctx) {
+		s.log.Warn("HLS start interrupted", "key", p.key, "session", p.sessionID, "phase", "encoder start", "err", ctx.Err())
+		return
+	}
 	if err != nil {
 		s.writeStartErr(w, r, pr, err)
 		return

@@ -1086,6 +1086,18 @@ type SegmentedEncoder interface {
 	StopSegmentedHLS(id string) bool
 }
 
+// EncoderRetirer begins retirement of a specific output instance. A successful
+// call seals the output for retirement without waiting for its resources.
+type EncoderRetirer interface {
+	RetireEncoder() error
+}
+
+// ContextEncoderRetirer allows hosts with remote encoders to honor the
+// caller's deadline while sealing the exact output.
+type ContextEncoderRetirer interface {
+	RetireEncoderContext(context.Context) error
+}
+
 // EncodedMediaForwarder forwards media requests to a distributed encoder owner.
 type EncodedMediaForwarder interface {
 	ForwardEncodedMedia(w http.ResponseWriter, r *http.Request, id string) bool

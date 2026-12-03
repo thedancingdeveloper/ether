@@ -70,6 +70,23 @@ func (v *VersionFlows) Call(ctx context.Context, k VersionFlowKey, vs []core.Rel
 	if k.UserID == 0 || k.Key == 0 {
 		return VersionSnapshot{}, errors.New("invalid version flow identity")
 	}
+	// Touch extends an already published lease. Its caller needs neither
+	// the snapshot nor a commit barrier, and can renew on the next report
+	// if the worker is busy.
+	if mode == VersionTouch {
+		select {
+		case <-ctx.Done():
+			return VersionSnapshot{}, ctx.Err()
+		case <-v.ctx.Done():
+			return VersionSnapshot{}, v.ctx.Err()
+		default:
+		}
+		select {
+		case v.commands <- versionFlowCommand{key: k, mode: mode, now: now}:
+		default:
+		}
+		return VersionSnapshot{}, nil
+	}
 	if len(vs) > core.MaxVariants {
 		return VersionSnapshot{}, errors.New("too many versions")
 	}
@@ -147,8 +164,10 @@ func (v *VersionFlows) Run() {
 		}
 		cancel()
 		for i, c := range batch {
-			results[i].err = err
-			c.reply <- results[i]
+			if c.reply != nil {
+				results[i].err = err
+				c.reply <- results[i]
+			}
 		}
 	}
 }

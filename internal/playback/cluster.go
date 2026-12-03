@@ -195,6 +195,9 @@ func (r *registry) warn(what string, err error) {
 
 func pendingID(node string, id identity) string {
 	base := fmt.Sprintf("pending/%s/%d/%s/%d", node, id.userID, clusterClientID(id), id.key)
+	if id.replacement {
+		base += "/replacement"
+	}
 	if id.variant != "" || id.exact {
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%t:%s", id.exact, id.variant)))
 		return fmt.Sprintf("%s/%x", base, hash)
