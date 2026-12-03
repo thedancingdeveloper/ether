@@ -814,8 +814,8 @@ func buildCodecArgs(s runSpec) []string {
 				// counts from the run's first frame).
 				args = append(args, "-force_key_frames", strings.Join(keys, ","))
 			} else if s.LiveKeyframeOpening && segDur >= time.Second {
-				step := secs(min(500*time.Millisecond, segDur/4))
-				expr := fmt.Sprintf("expr:if(lt(n_forced,3),gte(t,n_forced*%s),gte(t,(n_forced-2)*%s))", step, secs(segDur))
+				step := secs(min(250*time.Millisecond, segDur/8))
+				expr := fmt.Sprintf("expr:if(lt(n_forced,4),gte(t,n_forced*%s),gte(t,(n_forced-3)*%s))", step, secs(segDur))
 				args = append(args, "-force_key_frames", expr)
 			} else {
 				args = append(args, "-force_key_frames", "expr:gte(t,n_forced*"+secs(segDur)+")")
@@ -1351,7 +1351,7 @@ func hlsMuxArgs(s runSpec) []string {
 		// FFmpeg still cuts exclusively at video keyframes.
 		openingCut := 250 * time.Millisecond
 		if !s.Decision.VideoCopy {
-			openingCut = min(openingCut, segDur/8)
+			openingCut = min(125*time.Millisecond, segDur/16)
 		}
 		args = append(args, "-hls_list_size", "12", "-hls_init_time", secs(openingCut))
 	} else {
