@@ -201,19 +201,29 @@ func (ap *addrPlan) dialContext(ctx context.Context, network, _ string) (net.Con
 	if network == "tcp4" || network == "tcp6" {
 		wantV4 := network == "tcp4"
 		cands = ap.filterFamily(cands, wantV4)
+		if wantV4 {
+			cands = slices.DeleteFunc(cands, func(ip netip.Addr) bool { return wasTriedIPv4(ctx, ip) })
+		}
 		if len(cands) == 0 {
 			return nil, &net.DNSError{Err: "no suitable address found", Name: ap.host, IsNotFound: true}
 		}
 	}
 	portStr := strconv.Itoa(ap.port)
 	if len(cands) == 1 {
-		c, derr := ap.dial(ctx, network, net.JoinHostPort(cands[0].String(), portStr))
+		c, derr := ap.dialAddr(ctx, network, cands[0], portStr)
 		if derr != nil && !errors.Is(ctx.Err(), context.Canceled) {
 			ap.noteFamilyFailure(cands)
 		}
 		return c, derr
 	}
 	return ap.race(ctx, network, cands, portStr)
+}
+
+// dialAddr dials one address and records IPv4 attempts for the Dial that owns
+// ctx, so its tcp4 fallback skips them.
+func (ap *addrPlan) dialAddr(ctx context.Context, network string, ip netip.Addr, portStr string) (net.Conn, error) {
+	noteTriedIPv4(ctx, ip)
+	return ap.dial(ctx, network, net.JoinHostPort(ip.String(), portStr))
 }
 
 func (ap *addrPlan) filterFamily(cands []netip.Addr, wantV4 bool) []netip.Addr {
@@ -251,7 +261,7 @@ func (ap *addrPlan) race(ctx context.Context, network string, cands []netip.Addr
 	ch := make(chan res, len(cands))
 	launch := func(ip netip.Addr) {
 		go func() {
-			c, err := ap.dial(rctx, network, net.JoinHostPort(ip.String(), portStr))
+			c, err := ap.dialAddr(rctx, network, ip, portStr)
 			ch <- res{ip: ip, conn: c, err: err}
 		}()
 	}

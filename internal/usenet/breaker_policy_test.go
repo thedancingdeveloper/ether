@@ -3,7 +3,9 @@ package usenet
 import (
 	"context"
 	"errors"
+	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -338,18 +340,19 @@ func TestWarmRecoveryProbeHeldUntilFirstCommandSucceeds(t *testing.T) {
 			default:
 			}
 			<-releaseDate
-			return nntptest.Fault{Code: 502, Text: "unavailable"}
+			return nntptest.Fault{Drop: true}
 		}
 		return nntptest.Fault{}
 	})
 
 	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{
 		BackoffMin: 20 * time.Millisecond, BackoffMax: 20 * time.Millisecond,
-		FailThreshold: 2, MinIdle: 2, Retries: -1,
+		FailThreshold: 2, MinIdle: -1, Retries: -1,
 	})
 	p := f.pools[0]
 	p.brk.connFailure(errors.New("dial 1"))
 	p.brk.connFailure(errors.New("dial 2"))
+	p.minIdle.Store(2) // enabled only now so no startup warm leaves idle sockets
 	time.Sleep(30 * time.Millisecond)
 
 	// Trigger background warm recovery; greeting/login succeeds, then DATE stalls.
@@ -382,5 +385,173 @@ func TestWarmRecoveryProbeHeldUntilFirstCommandSucceeds(t *testing.T) {
 	}
 	if st := statsFor(f, "p"); st.State != StateBackoff {
 		t.Fatalf("state after failed warm recovery command = %q, want %q", st.State, StateBackoff)
+	}
+}
+
+func waitWarmIdle(t *testing.T, p *pool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		p.mu.Lock()
+		active := p.warmActive
+		p.mu.Unlock()
+		if !active {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("warmLoop did not finish")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func probeReserved(p *pool) bool {
+	p.brk.mu.Lock()
+	defer p.brk.mu.Unlock()
+	return p.brk.networkProbe
+}
+
+func openConnectBackoff(p *pool) {
+	p.brk.connFailure(errors.New("dial 1"))
+	p.brk.connFailure(errors.New("dial 2"))
+}
+
+func TestFailedWarmProbeReleasesReservation(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(s *nntptest.Server, p *pool)
+	}{
+		{"failed first DATE", func(s *nntptest.Server, p *pool) {
+			s.SetFault(func(cmd, _ string) nntptest.Fault {
+				if cmd == "DATE" {
+					return nntptest.Fault{Drop: true}
+				}
+				return nntptest.Fault{}
+			})
+		}},
+		{"dial failure", func(s *nntptest.Server, p *pool) {
+			p.o.DialContext = func(context.Context, string, string) (net.Conn, error) {
+				return nil, errors.New("connection refused")
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := nntptest.Start(t, nntptest.Options{})
+			addSeg(t, s, "a@x", []byte("alpha"))
+			f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{
+				BackoffMin: 20 * time.Millisecond, BackoffMax: 20 * time.Millisecond,
+				FailThreshold: 2, MinIdle: -1, Retries: -1,
+			})
+			p := f.pools[0]
+			openConnectBackoff(p)
+			p.minIdle.Store(2)
+			time.Sleep(30 * time.Millisecond)
+			tc.setup(s, p)
+			p.maintainFloor()
+			waitWarmIdle(t, p)
+			if probeReserved(p) {
+				t.Fatal("failed warm probe left networkProbe reserved")
+			}
+
+			// Heal the provider: after the cooldown the next probe must run and succeed.
+			p.o.DialContext = nil
+			s.SetFault(nil)
+			time.Sleep(80 * time.Millisecond)
+			if _, err := f.Stat(context.Background(), "a@x"); err != nil {
+				t.Fatalf("next probe after failed warm probe: %v", err)
+			}
+			if st := statsFor(f, "p"); st.State == StateBackoff {
+				t.Fatalf("state = %q after successful recovery", st.State)
+			}
+		})
+	}
+}
+
+func TestWarmProbeToleratesProviderRejectingDate(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	s.SetFault(func(cmd, _ string) nntptest.Fault {
+		if cmd == "DATE" {
+			return nntptest.Fault{Code: 500, Text: "what?"}
+		}
+		return nntptest.Fault{}
+	})
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{
+		BackoffMin: 20 * time.Millisecond, BackoffMax: 20 * time.Millisecond,
+		FailThreshold: 2, MinIdle: -1, Retries: -1,
+	})
+	p := f.pools[0]
+	openConnectBackoff(p)
+	p.minIdle.Store(2)
+	time.Sleep(30 * time.Millisecond)
+	p.maintainFloor()
+	waitWarmIdle(t, p)
+	if probeReserved(p) {
+		t.Fatal("probe still reserved")
+	}
+	if st := statsFor(f, "p"); st.State == StateBackoff {
+		t.Fatalf("state = %q; a DATE rejection must not fail recovery", st.State)
+	}
+	p.mu.Lock()
+	live := p.live
+	p.mu.Unlock()
+	if live < 2 {
+		t.Fatalf("live = %d, want warm floor reached", live)
+	}
+}
+
+func TestExplicitWarmHoldsRecoveryProbeUntilFirstCommand(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	addSeg(t, s, "a@x", []byte("alpha"))
+	dateEntered := make(chan struct{}, 1)
+	releaseDate := make(chan struct{})
+	var failDate atomic.Bool
+	failDate.Store(true)
+	s.SetFault(func(cmd, _ string) nntptest.Fault {
+		if cmd == "DATE" && failDate.Load() {
+			select {
+			case dateEntered <- struct{}{}:
+			default:
+			}
+			<-releaseDate
+			return nntptest.Fault{Drop: true}
+		}
+		return nntptest.Fault{}
+	})
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{
+		BackoffMin: 20 * time.Millisecond, BackoffMax: 20 * time.Millisecond,
+		FailThreshold: 2, MinIdle: -1, Retries: -1,
+	})
+	p := f.pools[0]
+	openConnectBackoff(p)
+	p.minIdle.Store(2)
+	time.Sleep(30 * time.Millisecond)
+
+	warmErr := make(chan error, 1)
+	go func() { warmErr <- f.Warm(context.Background(), 2) }()
+	select {
+	case <-dateEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("explicit warm never reached its first command")
+	}
+	// The warmed socket is logged in but has run no command: no second probe.
+	if _, err := f.Stat(context.Background(), "a@x"); !errors.Is(err, ErrProviderBackoff) {
+		t.Fatalf("concurrent caller during explicit warm probe got %v, want ErrProviderBackoff", err)
+	}
+	close(releaseDate)
+	if err := <-warmErr; err == nil {
+		t.Fatal("Warm succeeded although its first command failed")
+	}
+	if probeReserved(p) {
+		t.Fatal("failed explicit warm left the probe reserved")
+	}
+
+	// Next probe, after the cooldown, succeeds.
+	failDate.Store(false)
+	time.Sleep(80 * time.Millisecond)
+	if err := f.Warm(context.Background(), 1); err != nil {
+		t.Fatalf("Warm after recovery: %v", err)
+	}
+	if st := statsFor(f, "p"); st.State == StateBackoff {
+		t.Fatalf("state = %q after successful warm", st.State)
 	}
 }

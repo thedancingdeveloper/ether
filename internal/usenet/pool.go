@@ -773,7 +773,9 @@ func (p *pool) warmLoop() {
 		}
 		c, err := p.dialNew(p.ctx, probe)
 		if err != nil {
-			if probe && p.ctx.Err() != nil {
+			// Every exit releases the reservation; connFailure has already
+			// re-armed the cooldown, so the next probe waits it out.
+			if probe {
 				p.brk.releaseProbe()
 			}
 			p.sem.Release(core.PriorityPrefetch)
@@ -798,11 +800,11 @@ func (p *pool) warmLoop() {
 		if probe {
 			// A recovery probe must complete an NNTP command before clearing
 			// connect backoff; greeting/login alone is not sufficient.
-			if _, cmdErr := c.Date(p.ctx); cmdErr != nil {
+			if cmdErr := p.firstCommand(p.ctx, c); cmdErr != nil {
 				p.discard(c)
 				p.sem.Release(core.PriorityPrefetch)
+				p.brk.releaseProbe()
 				if p.ctx.Err() != nil {
-					p.brk.releaseProbe()
 					return
 				}
 				p.errs.Add(1)
@@ -823,6 +825,21 @@ func (p *pool) warmLoop() {
 		p.mu.Unlock()
 		p.put(c, core.PriorityPrefetch)
 	}
+}
+
+// firstCommand runs the NNTP command that proves a freshly logged-in socket
+// usable during a recovery probe. A provider that rejects DATE with a status
+// line still completed a round trip, so that is accepted, as keepAliveOne
+// does; only a failed or stalled socket is an error.
+func (p *pool) firstCommand(ctx context.Context, c *Conn) error {
+	cctx, cancel := context.WithTimeout(ctx, p.o.CommandTimeout)
+	defer cancel()
+	_, err := c.Date(cctx)
+	var pe *ProtocolError
+	if err != nil && errors.As(err, &pe) && !c.Broken() {
+		return nil
+	}
+	return err
 }
 
 // warmBackoff is the delay before the next background redial after fails
@@ -1100,6 +1117,21 @@ func (p *pool) warm(ctx context.Context, n int) error {
 		go func() {
 			defer wg.Done()
 			c, err := p.get(ctx, prio)
+			if c != nil && c.recoveryProbe {
+				// put would release the recovery probe on a socket that has
+				// not run a command yet; hold it until one succeeds.
+				if cmdErr := p.firstCommand(ctx, c); cmdErr != nil {
+					_ = c.Close()
+					p.put(c, prio) // discards the socket and releases the probe
+					if ctxErr(ctx) == nil {
+						p.errs.Add(1)
+						p.brk.connFailure(cmdErr)
+					}
+					ready <- acquired{err: cmdErr}
+					return
+				}
+				p.brk.connectOK()
+			}
 			ready <- acquired{c: c, err: err}
 			if c != nil {
 				<-release

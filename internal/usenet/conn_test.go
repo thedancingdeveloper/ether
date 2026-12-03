@@ -7,6 +7,8 @@ import (
 	"io"
 	"math/rand"
 	"net"
+	"net/netip"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -417,5 +419,43 @@ func TestDialNoIPv4FallbackForIPv6Literal(t *testing.T) {
 	}
 	if len(networks) != 1 || networks[0] != "tcp" {
 		t.Fatalf("networks = %v, want [tcp]", networks)
+	}
+}
+
+// A dual-stack hostname whose IPv4 address the address planner already tried
+// during the "tcp" dial must not be dialed again by the tcp4 fallback.
+func TestDialIPv4FallbackSkipsAddressesAlreadyTried(t *testing.T) {
+	v4 := netip.MustParseAddr("192.0.2.10")
+	v6 := netip.MustParseAddr("2001:db8::10")
+	var mu sync.Mutex
+	attempts := map[string]int{}
+	ap := &addrPlan{
+		host: "news.example.net",
+		port: 563,
+		lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{v6, v4}, nil
+		},
+		dial: func(_ context.Context, _, addr string) (net.Conn, error) {
+			mu.Lock()
+			attempts[addr]++
+			mu.Unlock()
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connect: network is unreachable")}
+		},
+		now:   time.Now,
+		rates: make(map[netip.Addr]addrRateStat),
+	}
+	_, err := Dial(context.Background(), DialOptions{
+		Host:        "news.example.net",
+		Port:        563,
+		Timeout:     time.Second,
+		DialContext: ap.dialContext,
+	})
+	if err == nil {
+		t.Fatal("expected dial error")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if n := attempts[net.JoinHostPort(v4.String(), "563")]; n != 1 {
+		t.Fatalf("IPv4 address dialed %d times, want 1 (attempts: %v)", n, attempts)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -115,6 +116,37 @@ func shouldFallbackIPv4(dialCtx context.Context, host string, err error) bool {
 		strings.Contains(msg, "address family not supported")
 }
 
+type triedIPv4Key struct{}
+
+// triedIPv4 records the IPv4 addresses one Dial has attempted.
+type triedIPv4 struct {
+	mu  sync.Mutex
+	set map[netip.Addr]struct{}
+}
+
+func withTriedIPv4(ctx context.Context) context.Context {
+	return context.WithValue(ctx, triedIPv4Key{}, &triedIPv4{set: make(map[netip.Addr]struct{})})
+}
+
+func noteTriedIPv4(ctx context.Context, ip netip.Addr) {
+	if t, ok := ctx.Value(triedIPv4Key{}).(*triedIPv4); ok && ip.Is4() {
+		t.mu.Lock()
+		t.set[ip] = struct{}{}
+		t.mu.Unlock()
+	}
+}
+
+func wasTriedIPv4(ctx context.Context, ip netip.Addr) bool {
+	t, ok := ctx.Value(triedIPv4Key{}).(*triedIPv4)
+	if !ok {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, tried := t.set[ip]
+	return tried
+}
+
 // Dial connects, reads the greeting and authenticates if credentials are
 // given. Errors wrap ErrAuthFailed, ErrServiceUnavailable, a *tls error or a
 // network error so callers can tell bad credentials from an unreachable
@@ -142,6 +174,10 @@ func Dial(ctx context.Context, o DialOptions) (*Conn, error) {
 		d := &net.Dialer{KeepAlive: 30 * time.Second}
 		dial = d.DialContext
 	}
+	// The address planner behind DialContext may already have tried IPv4
+	// addresses during the "tcp" dial; remember them so the fallback does
+	// not dial the same address twice.
+	dctx = withTriedIPv4(dctx)
 	phaseStart := time.Now()
 	raw, err := dial(dctx, "tcp", addr)
 	if err != nil && shouldFallbackIPv4(dctx, o.Host, err) {
