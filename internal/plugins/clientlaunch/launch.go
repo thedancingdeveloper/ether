@@ -228,7 +228,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		source := grant.base + Prefix
 		websocketOrigin := "ws" + strings.TrimPrefix(source, "http")
 		// A raw navigation is sandboxed even outside the client's iframe.
-		h.Set("Content-Security-Policy", fmt.Sprintf("sandbox allow-scripts; default-src 'none'; script-src 'nonce-%s' %s blob: 'wasm-unsafe-eval'; connect-src %s %s; style-src %s 'unsafe-inline'; img-src %s blob: data:; worker-src blob: %s; base-uri 'none'; form-action 'none'; frame-ancestors %s", nonce, source, source, websocketOrigin, source, source, source, ancestor))
+		h.Set("Content-Security-Policy", fmt.Sprintf("sandbox allow-scripts; default-src 'none'; script-src 'nonce-%s' %s blob: 'wasm-unsafe-eval'; connect-src %s %s blob:; style-src %s 'unsafe-inline'; img-src %s blob: data:; worker-src blob: %s; base-uri 'none'; form-action 'none'; frame-ancestors %s", nonce, source, source, websocketOrigin, source, source, source, ancestor))
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		if r.Method == http.MethodGet {
 			_ = player.Execute(w, struct {

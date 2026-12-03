@@ -75,6 +75,7 @@ func TestScopedPlayerAndStorage(t *testing.T) {
 	require(w, 200)
 	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox allow-scripts") ||
 		!strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors https://vela.example") ||
+		!strings.Contains(w.Header().Get("Content-Security-Policy"), "wss://ether.example/proxy/vela/v0/launch/ blob:") ||
 		!strings.Contains(w.Body.String(), `window.ETHER_LAUNCH = {"expiresAt"`) ||
 		strings.Contains(w.Body.String(), "<script>alert") {
 		t.Fatalf("unsafe player shell: %s", w.Body.String())
