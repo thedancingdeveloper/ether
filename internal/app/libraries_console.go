@@ -134,7 +134,7 @@ type libraryAdapterApp struct {
 	Visible bool   `json:"visible"`
 }
 
-func libraryAdapterApps(cfg config.Config, rec plugins.Record, lib core.Library) []libraryAdapterApp {
+func libraryAdapterApps(cfg *config.Config, rec plugins.Record, lib core.Library) []libraryAdapterApp {
 	if lib.Source != core.LibraryPlugin || lib.PluginID != rec.ID {
 		return nil
 	}
