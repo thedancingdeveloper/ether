@@ -9,23 +9,29 @@ import (
 	"unicode"
 )
 
+var launchMemberExtension = regexp.MustCompile(`^[a-z0-9]{1,10}$`)
 var launchInfoHash = regexp.MustCompile(`^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$`)
 
 // ReleaseSpec identifies one exact payload file or archive member. Indexer
 // references are opaque, and the client never receives this declaration.
 type ReleaseSpec struct {
-	NZBRef     string `json:"nzbRef,omitempty"`
-	TorrentRef string `json:"torrentRef,omitempty"`
-	InfoHash   string `json:"infoHash,omitempty"`
-	File       string `json:"file"`
-	Member     string `json:"member,omitempty"`
-	FileCount  int    `json:"fileCount,omitempty"`
-	MaxBytes   int64  `json:"maxBytes"`
+	NZBRef             string `json:"nzbRef,omitempty"`
+	TorrentRef         string `json:"torrentRef,omitempty"`
+	InfoHash           string `json:"infoHash,omitempty"`
+	File               string `json:"file"`
+	Member             string `json:"member,omitempty"`
+	FileCount          int    `json:"fileCount,omitempty"`
+	MaxBytes           int64  `json:"maxBytes"`
+	ZIPMemberExtension string `json:"zipMemberExtension,omitempty"`
 }
 
 func (s ReleaseSpec) Valid() bool {
 	if s.MaxBytes <= 0 || s.FileCount < 0 || s.FileCount > 65535 ||
 		!validReleasePath(s.File) || s.Member != "" && !validReleasePath(s.Member) {
+		return false
+	}
+	if s.ZIPMemberExtension != "" && (s.Member != "" || s.NZBRef != "" ||
+		!strings.HasSuffix(strings.ToLower(s.File), ".zip") || !launchMemberExtension.MatchString(s.ZIPMemberExtension)) {
 		return false
 	}
 	if s.NZBRef != "" {

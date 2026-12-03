@@ -2050,7 +2050,9 @@ plugin can declare a resource with a single `release` source. Use
 Pass the vault reference returned by `nzb_request` or the torrent reference
 or info hash from the host source resolver. `file` is the exact selected
 payload file listed by `release_files`. For an archived payload, pass the
-exact `member` too. Set a positive `maxBytes` within the plugin's download
+exact `member` too. If the provider lists a ZIP without its member names,
+`zipMemberExtension` can select the single member with that lowercase file
+extension; zero or multiple matches fail. Set a positive `maxBytes` within the plugin's download
 and member limits. Ether uses its ordinary owner-configured release opener
 and archive readers. Provider URLs and credentials remain on the server.
 
