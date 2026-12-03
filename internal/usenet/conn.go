@@ -73,8 +73,8 @@ type Conn struct {
 	onStatus       func(string)
 	onCommand      func(string)
 
-	recoveryProbe bool // pool-owned half-open breaker lease
-	bodyStarted   bool // current command or pipeline reply accepted BODY (222)
+	recoveryProbe uint64 // pool-owned half-open breaker lease: the probe ID, 0 when none
+	bodyStarted   bool   // current command or pipeline reply accepted BODY (222)
 	broken        bool
 	inBody        bool
 	group         string

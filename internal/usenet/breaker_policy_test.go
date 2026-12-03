@@ -3,6 +3,7 @@ package usenet
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -408,7 +409,7 @@ func waitWarmIdle(t *testing.T, p *pool) {
 func probeReserved(p *pool) bool {
 	p.brk.mu.Lock()
 	defer p.brk.mu.Unlock()
-	return p.brk.networkProbe
+	return p.brk.networkProbe != 0
 }
 
 func openConnectBackoff(p *pool) {
@@ -553,5 +554,165 @@ func TestExplicitWarmHoldsRecoveryProbeUntilFirstCommand(t *testing.T) {
 	}
 	if st := statsFor(f, "p"); st.State == StateBackoff {
 		t.Fatalf("state = %q after successful warm", st.State)
+	}
+}
+
+func TestBreakerProbeOwnership(t *testing.T) {
+	now := time.Unix(1, 0)
+	b := newBreaker(time.Second, time.Minute, 1, func() time.Time { return now })
+	b.connFailure(io.EOF)
+	now = now.Add(time.Second)
+	old, err := b.admit()
+	if old == 0 || err != nil {
+		t.Fatalf("first probe %v %v", old, err)
+	}
+	b.connectOK() // the first probe proved the path and cleared its reservation
+	b.connFailure(io.EOF)
+	now = now.Add(time.Minute)
+	cur, err := b.admit()
+	if cur == 0 || cur == old || err != nil {
+		t.Fatalf("second probe %v (first %v) %v", cur, old, err)
+	}
+	b.releaseProbe(old) // the older socket finishing late must not free the newer probe
+	if _, err := b.admit(); !errors.Is(err, ErrProviderBackoff) {
+		t.Fatalf("stale release admitted a second probe: %v", err)
+	}
+	b.releaseProbe(cur)
+	if id, err := b.admit(); id == 0 || err != nil {
+		t.Fatalf("owner release did not free the probe: %v %v", id, err)
+	}
+}
+
+func TestBreakerFailedProbeRecordsCooldownBeforeRelease(t *testing.T) {
+	now := time.Unix(1, 0)
+	b := newBreaker(time.Second, time.Minute, 1, func() time.Time { return now })
+	b.connFailure(io.EOF)
+	now = now.Add(time.Second)
+	id, err := b.admit()
+	if id == 0 || err != nil {
+		t.Fatal(id, err)
+	}
+	b.connFailureProbe(id, errors.New("DATE failed"))
+	// Released and cooling down in the same step: the very next admission is
+	// refused for the new cooldown rather than granting a second probe.
+	b.mu.Lock()
+	reserved, until := b.networkProbe, b.connectUntil
+	b.mu.Unlock()
+	if reserved != 0 {
+		t.Fatal("failed probe left its reservation")
+	}
+	if !until.After(now) {
+		t.Fatalf("cooldown not recorded: until=%v now=%v", until, now)
+	}
+	if id, err := b.admit(); id != 0 || !errors.Is(err, ErrProviderBackoff) {
+		t.Fatalf("dial admitted right after failed probe: %v %v", id, err)
+	}
+	now = until
+	if id, err := b.admit(); id == 0 || err != nil {
+		t.Fatalf("no probe after cooldown: %v %v", id, err)
+	}
+}
+
+// An older warm socket that finishes after its probe was cleared must not
+// release a newer probe's reservation.
+func TestOlderSocketPutDoesNotReleaseNewerProbe(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{
+		BackoffMin: 20 * time.Millisecond, BackoffMax: 20 * time.Millisecond,
+		FailThreshold: 2, MinIdle: -1, Retries: -1,
+	})
+	p := f.pools[0]
+	openConnectBackoff(p)
+	time.Sleep(30 * time.Millisecond)
+	c1, err := p.get(context.Background(), core.PriorityLive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c1.recoveryProbe == 0 {
+		t.Fatal("expected a probe socket")
+	}
+	p.brk.connectOK() // probe 1 succeeded; its socket still carries the token
+	openConnectBackoff(p)
+	time.Sleep(30 * time.Millisecond)
+	id2, err := p.brk.admit()
+	if id2 == 0 || err != nil {
+		t.Fatalf("second probe %v %v", id2, err)
+	}
+	p.put(c1, core.PriorityLive)
+	if !probeReserved(p) {
+		t.Fatal("older socket's put released the newer probe")
+	}
+}
+
+func TestFailedWarmProbeCooldownRecordedBeforeNextAdmission(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	s.SetFault(func(cmd, _ string) nntptest.Fault {
+		if cmd == "DATE" {
+			return nntptest.Fault{Drop: true}
+		}
+		return nntptest.Fault{}
+	})
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{
+		BackoffMin: time.Hour, BackoffMax: time.Hour,
+		FailThreshold: 2, MinIdle: -1, Retries: -1,
+	})
+	p := f.pools[0]
+	// Expire the window by hand so the long backoff proves the new cooldown
+	// comes from the failed probe itself.
+	openConnectBackoff(p)
+	p.brk.mu.Lock()
+	p.brk.connectUntil = time.Now().Add(-time.Second)
+	p.brk.mu.Unlock()
+	p.minIdle.Store(2)
+	p.maintainFloor()
+	waitWarmIdle(t, p)
+	if probeReserved(p) {
+		t.Fatal("failed probe left its reservation")
+	}
+	if id, err := p.brk.admit(); id != 0 || !errors.Is(err, ErrProviderBackoff) {
+		t.Fatalf("a dial was admitted after the failed probe released: %v %v", id, err)
+	}
+}
+
+func TestProbeDateServiceAndAuthRepliesFailProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code int
+	}{
+		{"502 service unavailable", 502},
+		{"503 service unavailable", 503},
+		{"480 auth required", 480},
+		{"481 auth failed", 481},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := nntptest.Start(t, nntptest.Options{})
+			s.SetFault(func(cmd, _ string) nntptest.Fault {
+				if cmd == "DATE" {
+					return nntptest.Fault{Code: tc.code, Text: "nope"}
+				}
+				return nntptest.Fault{}
+			})
+			f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{
+				BackoffMin: time.Hour, BackoffMax: time.Hour,
+				FailThreshold: 2, MinIdle: -1, Retries: -1,
+			})
+			p := f.pools[0]
+			openConnectBackoff(p)
+			p.brk.mu.Lock()
+			p.brk.connectUntil = time.Now().Add(-time.Second)
+			p.brk.mu.Unlock()
+			p.minIdle.Store(2)
+			p.maintainFloor()
+			waitWarmIdle(t, p)
+			if st := statsFor(f, "p"); st.State != StateBackoff {
+				t.Fatalf("state = %q, want backoff: DATE %d must fail the probe", st.State, tc.code)
+			}
+			p.mu.Lock()
+			idle := len(p.idle)
+			p.mu.Unlock()
+			if idle != 0 {
+				t.Fatalf("%d idle sockets stocked after a failed probe", idle)
+			}
+		})
 	}
 }

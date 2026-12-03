@@ -209,7 +209,7 @@ func (p *pool) bodyWorker(prio core.Priority) {
 		}
 		batch := []*bodyFlight{f}
 		depth := p.o.BodyPipelineDepth
-		if prio == core.PriorityPrefetch || c.recoveryProbe || f.retrySolo {
+		if prio == core.PriorityPrefetch || c.recoveryProbe != 0 || f.retrySolo {
 			depth = 1
 		}
 		// Never add speculative work to an occupied socket while more urgent work

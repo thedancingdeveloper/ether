@@ -277,21 +277,23 @@ func TestBreakerSingleRecoveryCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Second)
-	if probe, err := b.admit(); !probe || err != nil {
-		t.Fatalf("probe %v %v", probe, err)
+	id, err := b.admit()
+	if id == 0 || err != nil {
+		t.Fatalf("probe %v %v", id, err)
 	}
 	for i := 0; i < 20; i++ {
 		if _, err := b.admit(); !errors.Is(err, ErrProviderBackoff) {
 			t.Fatal("recovery herd admitted")
 		}
 	}
-	b.releaseProbe() // A canceled request must not wedge half-open recovery.
-	if probe, err := b.admit(); !probe || err != nil {
-		t.Fatalf("retry %v %v", probe, err)
+	b.releaseProbe(id) // A canceled request must not wedge half-open recovery.
+	id, err = b.admit()
+	if id == 0 || err != nil {
+		t.Fatalf("retry %v %v", id, err)
 	}
 	b.success()
-	b.releaseProbe()
-	if probe, err := b.admit(); probe || err != nil {
+	b.releaseProbe(id)
+	if probe, err := b.admit(); probe != 0 || err != nil {
 		t.Fatalf("healthy %v %v", probe, err)
 	}
 }

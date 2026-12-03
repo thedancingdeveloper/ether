@@ -52,7 +52,8 @@ type breaker struct {
 	hasHealthy       func() bool
 
 	changed      chan struct{}
-	networkProbe bool // at most one dial tests an expired connect backoff
+	networkProbe uint64 // ID of the one dial testing an expired connect backoff; 0 when none
+	probeSeq     uint64 // last probe ID handed out; IDs are never reused
 	cause        tripCause
 
 	connectFailures int
@@ -137,30 +138,51 @@ func (b *breaker) allow() error {
 	return nil
 }
 
-// admit reserves a single half-open dial after a connect backoff. Command
-// failures do not serialize dials once their window has passed: a STAT
-// health check must be able to fan out. allow remains a read-only check.
-func (b *breaker) admit() (bool, error) {
+// admit reserves a single half-open dial after a connect backoff and returns
+// its non-zero probe ID; 0 means no probe is needed. Only the holder of that
+// ID may finish the reservation (releaseProbe, connFailureProbe), so a socket
+// from an earlier probe can never release a newer one. Command failures do
+// not serialize dials once their window has passed: a STAT health check must
+// be able to fan out. allow remains a read-only check.
+func (b *breaker) admit() (uint64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.authErr != nil {
-		return false, fmt.Errorf("%w: %v", ErrProviderDisabled, b.authErr)
+		return 0, fmt.Errorf("%w: %v", ErrProviderDisabled, b.authErr)
 	}
-	if b.now().Before(b.blockedUntil()) || b.networkProbe {
-		return false, ErrProviderBackoff
+	if b.now().Before(b.blockedUntil()) || b.networkProbe != 0 {
+		return 0, ErrProviderBackoff
 	}
 	if b.connectFailures >= b.failThreshold {
-		b.networkProbe = true
-		return true, nil
+		b.probeSeq++
+		b.networkProbe = b.probeSeq
+		return b.networkProbe, nil
 	}
-	return false, nil
+	return 0, nil
 }
 
-func (b *breaker) releaseProbe() {
+// releaseProbe ends the reservation id. It is a no-op when id is not the
+// current reservation (already cleared by connectOK, or superseded).
+func (b *breaker) releaseProbe(id uint64) {
+	if id == 0 {
+		return
+	}
 	b.mu.Lock()
-	b.networkProbe = false
-	b.signalLocked()
+	b.releaseProbeLocked(id)
 	b.mu.Unlock()
+}
+
+func (b *breaker) releaseProbeLocked(id uint64) {
+	if id != 0 && b.networkProbe == id {
+		b.networkProbe = 0
+		b.signalLocked()
+	}
+}
+
+// connFailureProbe records a failed probe and releases its reservation under
+// one lock hold, cooldown first, so no other dial is admitted between them.
+func (b *breaker) connFailureProbe(id uint64, err error) time.Duration {
+	return b.open(&b.connectFailures, &b.connectUntil, tripConnect, err, isIPLimitErr(err), id)
 }
 
 // connectOK resets the connect ladder. A completed command (STAT, including
@@ -185,7 +207,7 @@ func (b *breaker) connectOK() {
 	prevState, prevErr = b.reportedLocked()
 	b.connectFailures = 0
 	b.connectUntil = time.Time{}
-	b.networkProbe = false
+	b.networkProbe = 0
 	if b.cause == tripConnect {
 		b.cause = tripNone
 	}
@@ -230,7 +252,7 @@ func (b *breaker) success() {
 	b.commandUntil = time.Time{}
 	b.connectFailures = 0
 	b.connectUntil = time.Time{}
-	b.networkProbe = false
+	b.networkProbe = 0
 	b.cause = tripNone
 	b.signalLocked()
 	if b.commandFailures == 0 && b.authErr == nil {
@@ -263,22 +285,22 @@ func cappedDouble(d, lo, hi time.Duration) time.Duration {
 // refusals open the connect window immediately rather than spending a second
 // login handshake against an IP-locked account.
 func (b *breaker) connFailure(err error) time.Duration {
-	return b.open(&b.connectFailures, &b.connectUntil, tripConnect, err, isIPLimitErr(err))
+	return b.open(&b.connectFailures, &b.connectUntil, tripConnect, err, isIPLimitErr(err), 0)
 }
 
 // connLimitFailure records a connection-limit refusal after retries left zero
 // established sockets on the pool, opening connect backoff immediately.
 func (b *breaker) connLimitFailure(err error) time.Duration {
-	return b.open(&b.connectFailures, &b.connectUntil, tripConnect, err, true)
+	return b.open(&b.connectFailures, &b.connectUntil, tripConnect, err, true, 0)
 }
 
 // commandFailure records a failure of a command on a socket that was
 // already up: BODY 502, a reset, or a timeout.
 func (b *breaker) commandFailure(err error) time.Duration {
-	return b.open(&b.commandFailures, &b.commandUntil, tripCommand, err, false)
+	return b.open(&b.commandFailures, &b.commandUntil, tripCommand, err, false, 0)
 }
 
-func (b *breaker) open(failures *int, until *time.Time, cause tripCause, err error, immediate bool) time.Duration {
+func (b *breaker) open(failures *int, until *time.Time, cause tripCause, err error, immediate bool, probeID uint64) time.Duration {
 	var notify bool
 	var trans bool
 	var prevState, curState string
@@ -295,6 +317,8 @@ func (b *breaker) open(failures *int, until *time.Time, cause tripCause, err err
 	defer b.mu.Unlock()
 	var prevErr string
 	prevState, prevErr = b.reportedLocked()
+	// Runs under the same lock hold, after the cooldown is recorded below.
+	defer b.releaseProbeLocked(probeID)
 	defer func() {
 		var curErr string
 		curState, curErr = b.reportedLocked()
@@ -503,7 +527,7 @@ func (b *breaker) backoffWait(hasIdle bool) (ready, disabled, hasTimer bool, wai
 	if now.Before(b.connectUntil) {
 		return false, false, true, b.connectUntil.Sub(now), b.changed
 	}
-	if b.networkProbe {
+	if b.networkProbe != 0 {
 		return false, false, false, 0, b.changed
 	}
 	return true, false, false, 0, nil

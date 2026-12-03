@@ -3,6 +3,7 @@ package usenet
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"sync/atomic"
@@ -158,22 +159,19 @@ func TestAddrPlanBodyRateRepinning(t *testing.T) {
 
 func TestAddrPlanBalancesIPv4AndIPv6Candidates(t *testing.T) {
 	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	v6s := []netip.Addr{
-		netip.MustParseAddr("2607:bc40:102::1"),
-		netip.MustParseAddr("2607:bc40:102::2"),
-		netip.MustParseAddr("2607:bc40:102::3"),
-		netip.MustParseAddr("2607:bc40:102::4"),
-		netip.MustParseAddr("2607:bc40:102::5"),
-		netip.MustParseAddr("2607:bc40:102::6"),
-		netip.MustParseAddr("2607:bc40:102::7"),
+	// Seven IPv4 records and one IPv6 record: without family balancing the
+	// first six candidates are all IPv4 and IPv6 is starved, so the mix
+	// assertion below fails if the balancing is removed.
+	v6 := netip.MustParseAddr("2607:bc40:102::1")
+	var v4s []netip.Addr
+	for i := 20; i < 27; i++ {
+		v4s = append(v4s, netip.MustParseAddr(fmt.Sprintf("192.0.2.%d", i)))
 	}
-	v4a := netip.MustParseAddr("192.0.2.20")
-	v4b := netip.MustParseAddr("192.0.2.21")
 
 	ap := newAddrPlan("aunews.example.com", 563, true)
 	ap.now = func() time.Time { return now }
 	ap.lookup = func(context.Context, string) ([]netip.Addr, error) {
-		return append(append([]netip.Addr{}, v6s...), v4a, v4b), nil
+		return append(append([]netip.Addr{}, v4s...), v6), nil
 	}
 
 	cands, err := ap.candidates(context.Background())
@@ -191,8 +189,8 @@ func TestAddrPlanBalancesIPv4AndIPv6Candidates(t *testing.T) {
 			gotV6++
 		}
 	}
-	if gotV4 != 2 || gotV6 != 4 {
-		t.Fatalf("family mix = %d v4 / %d v6, want 2 v4 / 4 v6 (%v)", gotV4, gotV6, cands)
+	if gotV4 != 5 || gotV6 != 1 {
+		t.Fatalf("family mix = %d v4 / %d v6, want 5 v4 / 1 v6 (%v)", gotV4, gotV6, cands)
 	}
 
 	// Simulate IPv6 hanging (blackholed in IPv4-only pod) while IPv4 connects immediately.

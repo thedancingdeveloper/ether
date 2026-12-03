@@ -404,10 +404,8 @@ func (p *pool) reserveHedge(minSamples int) bool {
 	if queued > 0 || !p.sem.tryAcquireSpare() {
 		return false
 	}
-	if probe, err := p.brk.admit(); err != nil || probe {
-		if probe {
-			p.brk.releaseProbe()
-		}
+	if probe, err := p.brk.admit(); err != nil || probe != 0 {
+		p.brk.releaseProbe(probe)
 		p.sem.Release(core.PriorityLive)
 		return false
 	}

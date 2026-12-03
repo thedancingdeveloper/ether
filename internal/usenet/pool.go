@@ -306,20 +306,16 @@ func (p *pool) checkout(ctx context.Context) (*Conn, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		c, err = p.dialConn(ctx, probe, false, true)
+		c, err = p.dialConn(ctx, probe != 0, false, true)
 		if errors.Is(err, errIdleAvailable) {
-			if probe {
-				p.brk.releaseProbe()
-			}
+			p.brk.releaseProbe(probe)
 			if err := ctxErr(ctx); err != nil {
 				return nil, false, err
 			}
 			continue
 		}
 		if err != nil {
-			if probe {
-				p.brk.releaseProbe()
-			}
+			p.brk.releaseProbe(probe)
 			return nil, false, err
 		}
 		c.recoveryProbe = probe
@@ -569,7 +565,7 @@ func (p *pool) establishedCount() int {
 // put returns a connection and its slot. Broken connections are closed.
 func (p *pool) put(c *Conn, prio core.Priority) {
 	probe := c.recoveryProbe
-	c.recoveryProbe = false
+	c.recoveryProbe = 0
 	widened := false
 	if c.Broken() {
 		p.discard(c)
@@ -595,9 +591,9 @@ func (p *pool) put(c *Conn, prio core.Priority) {
 			p.mu.Unlock()
 		}
 	}
-	if probe {
-		p.brk.releaseProbe()
-	}
+	// Releases only this socket's own reservation; a no-op if connectOK
+	// already cleared it or a newer probe holds the breaker.
+	p.brk.releaseProbe(probe)
 	p.sem.Release(prio)
 	if widened {
 		if n, changed := p.applySize(); changed {
@@ -760,24 +756,18 @@ func (p *pool) warmLoop() {
 		done := p.closed || p.live >= floor || time.Now().Before(p.warmNext)
 		p.mu.Unlock()
 		if done {
-			if probe {
-				p.brk.releaseProbe()
-			}
+			p.brk.releaseProbe(probe)
 			return
 		}
 		if !p.sem.TryAcquire(core.PriorityPrefetch) {
-			if probe {
-				p.brk.releaseProbe()
-			}
+			p.brk.releaseProbe(probe)
 			return
 		}
-		c, err := p.dialNew(p.ctx, probe)
+		c, err := p.dialNew(p.ctx, probe != 0)
 		if err != nil {
 			// Every exit releases the reservation; connFailure has already
 			// re-armed the cooldown, so the next probe waits it out.
-			if probe {
-				p.brk.releaseProbe()
-			}
+			p.brk.releaseProbe(probe)
 			p.sem.Release(core.PriorityPrefetch)
 			if p.ctx.Err() != nil {
 				return
@@ -797,18 +787,19 @@ func (p *pool) warmLoop() {
 			p.log.Debug("usenet: background warm redial failed; backing off", "err", err)
 			return
 		}
-		if probe {
+		if probe != 0 {
 			// A recovery probe must complete an NNTP command before clearing
 			// connect backoff; greeting/login alone is not sufficient.
 			if cmdErr := p.firstCommand(p.ctx, c); cmdErr != nil {
 				p.discard(c)
 				p.sem.Release(core.PriorityPrefetch)
-				p.brk.releaseProbe()
 				if p.ctx.Err() != nil {
+					p.brk.releaseProbe(probe)
 					return
 				}
 				p.errs.Add(1)
-				p.brk.connFailure(cmdErr)
+				// Cooldown recorded and reservation released in one lock hold.
+				p.brk.connFailureProbe(probe, cmdErr)
 				p.redialFails.Add(1)
 				p.mu.Lock()
 				p.warmFails++
@@ -818,6 +809,7 @@ func (p *pool) warmLoop() {
 			}
 			p.brk.connectOK()
 		}
+		c.recoveryProbe = 0 // proven; put must not release a later reservation
 		p.bgRedials.Add(1)
 		p.mu.Lock()
 		p.warmFails = 0
@@ -828,18 +820,30 @@ func (p *pool) warmLoop() {
 }
 
 // firstCommand runs the NNTP command that proves a freshly logged-in socket
-// usable during a recovery probe. A provider that rejects DATE with a status
-// line still completed a round trip, so that is accepted, as keepAliveOne
-// does; only a failed or stalled socket is an error.
+// usable during a recovery probe. A provider that rejects DATE as unsupported
+// (500, 501) still completed a round trip, so that is accepted, as keepAliveOne
+// does. Service (400, 502, 503) and authentication (480-483) replies mean the
+// provider is not usable, and a failed or stalled socket is an error too.
 func (p *pool) firstCommand(ctx context.Context, c *Conn) error {
 	cctx, cancel := context.WithTimeout(ctx, p.o.CommandTimeout)
 	defer cancel()
 	_, err := c.Date(cctx)
 	var pe *ProtocolError
-	if err != nil && errors.As(err, &pe) && !c.Broken() {
+	if err != nil && errors.As(err, &pe) && !c.Broken() && !probeRejecting(pe) {
 		return nil
 	}
 	return err
+}
+
+// probeRejecting reports whether a DATE reply says the provider cannot serve
+// us (service unavailable or authentication), as opposed to not knowing DATE.
+func probeRejecting(pe *ProtocolError) bool {
+	switch pe.Code {
+	case 400, 502, 503, 480, 481, 482, 483:
+		return true
+	}
+	return errors.Is(pe, ErrServiceUnavailable) || errors.Is(pe, ErrAuthRequired) ||
+		errors.Is(pe, ErrAuthFailed) || errors.Is(pe, ErrConnectionLimit)
 }
 
 // warmBackoff is the delay before the next background redial after fails
@@ -982,6 +986,7 @@ func (p *pool) withConn(ctx context.Context, prio core.Priority, fn func(*Conn) 
 		// a 430, is what re-opens concurrent dials; the dial alone does not.
 		if err == nil || errors.Is(err, ErrNoSuchArticle) {
 			p.brk.connectOK()
+			c.recoveryProbe = 0
 		}
 		p.put(c, prio)
 		if err == nil {
@@ -1117,20 +1122,23 @@ func (p *pool) warm(ctx context.Context, n int) error {
 		go func() {
 			defer wg.Done()
 			c, err := p.get(ctx, prio)
-			if c != nil && c.recoveryProbe {
+			if c != nil && c.recoveryProbe != 0 {
 				// put would release the recovery probe on a socket that has
 				// not run a command yet; hold it until one succeeds.
 				if cmdErr := p.firstCommand(ctx, c); cmdErr != nil {
 					_ = c.Close()
-					p.put(c, prio) // discards the socket and releases the probe
 					if ctxErr(ctx) == nil {
 						p.errs.Add(1)
-						p.brk.connFailure(cmdErr)
+						// Cooldown recorded and reservation released atomically,
+						// before put frees the slot for another dial.
+						p.brk.connFailureProbe(c.recoveryProbe, cmdErr)
 					}
+					p.put(c, prio) // discards the socket; releases the probe if still held
 					ready <- acquired{err: cmdErr}
 					return
 				}
 				p.brk.connectOK()
+				c.recoveryProbe = 0
 			}
 			ready <- acquired{c: c, err: err}
 			if c != nil {
