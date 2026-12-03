@@ -1929,6 +1929,14 @@ id?, payload?}`. Receivers accept only the message types for their direction.
 - A player may emit `controls` with `{keyboard: [{code, key, label}]}`.
   Each `code` is a DOM KeyboardEvent code. The short plain-text `key` and
   `label` describe that input for the embedder's controls help.
+- `init` may carry `reserved`: up to five `{x, y, width, height}` rectangles
+  in CSS pixels from the player frame's top-left, with finite nonnegative
+  values. They cover the screen's safe-area edges and embedder controls such
+  as its menu button. The player keeps its on-screen controls outside every
+  reserved rectangle. After a resize or rotation, the embedder sends a
+  nonce-bound `layout` message without an `id` and with `{reserved}`, which
+  replaces the list. An empty list clears it, and the player does not
+  acknowledge it. A player that ignores `reserved` keeps its normal layout.
 - Commands carry a string `id` for correlation. The player replies with
   `ack` or `error` and the same ID after processing the command. Commands
   include `init` (optional `{muted}`), `pause`, `resume`, `renew` (the
