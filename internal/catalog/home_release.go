@@ -256,7 +256,7 @@ func (c *Catalog) checkExactSearchMovieHomeRelease(ctx context.Context, q search
 // Recently reached dates are rechecked daily; settled dates are revisited
 // after 90 days to pick up later corrections.
 func (c *Catalog) BackfillHomeReleases(ctx context.Context, limit int) (int, error) {
-	if !c.TMDBConfigured() || limit <= 0 {
+	if !c.TMDBConfigured() || limit <= 0 || !c.demanded(false) {
 		return 0, nil
 	}
 	now := c.now().Unix()

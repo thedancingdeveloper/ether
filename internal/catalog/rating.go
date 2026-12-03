@@ -406,23 +406,60 @@ func tvCertifications(cr *tmdb.ContentRatings) []contentrating.Certification {
 // RefreshRatings re-selects the stored rating of up to limit detailed
 // movies and shows from TMDB, walking the catalogue by key until the
 // current rating model has covered every title. It is a no-op once done.
+// Progress is kept per type, and only types with a TMDB library are walked,
+// so a type brought back later resumes where its own sweep stopped.
 // It returns how many titles it checked.
 func (c *Catalog) RefreshRatings(ctx context.Context, limit int) (int, error) {
-	src, ok := c.tmdb().(ratingsTMDB)
-	if !ok || !c.TMDBConfigured() || limit <= 0 || c.getMeta(ctx, ratingModelKey) == ratingModel {
+	if _, ok := c.tmdb().(ratingsTMDB); !ok || !c.TMDBConfigured() || limit <= 0 {
 		return 0, nil
 	}
+	total := 0
+	demand := c.tmdbDemand()
+	for _, tv := range []bool{false, true} {
+		if total >= limit || !demand.of(tv) || c.ratingsDone(ctx, tv) {
+			continue
+		}
+		n, err := c.refreshTypeRatings(ctx, tv, limit-total)
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func ratingModelTypeKey(tv bool) string { return ratingModelKey + "_" + demandKey(tv) }
+func ratingSweepTypeKey(tv bool) string { return ratingSweepKey + "_" + demandKey(tv) }
+
+// ratingsDone reports whether the current rating model has covered one
+// type. The shared flag older versions kept covers both.
+func (c *Catalog) ratingsDone(ctx context.Context, tv bool) bool {
+	return c.getMeta(ctx, ratingModelKey) == ratingModel || c.getMeta(ctx, ratingModelTypeKey(tv)) == ratingModel
+}
+
+// ratingsPending reports whether any type still has a sweep to run.
+func (c *Catalog) ratingsPending(ctx context.Context) bool {
+	return !c.ratingsDone(ctx, false) || !c.ratingsDone(ctx, true)
+}
+
+func (c *Catalog) refreshTypeRatings(ctx context.Context, tv bool, limit int) (int, error) {
+	src, _ := c.tmdb().(ratingsTMDB)
 	if err := c.rankRatings(ctx); err != nil {
 		return 0, err
 	}
 	// The cursor is "model:key", so a new model starts from the beginning.
+	// A type with no cursor of its own starts from the shared one, which
+	// covered both types.
 	var cursor int64
-	if m, key, ok := strings.Cut(c.getMeta(ctx, ratingSweepKey), ":"); ok && m == ratingModel {
-		cursor, _ = strconv.ParseInt(key, 10, 64)
+	for _, k := range []string{ratingSweepTypeKey(tv), ratingSweepKey} {
+		if m, key, ok := strings.Cut(c.getMeta(ctx, k), ":"); ok && m == ratingModel {
+			cursor, _ = strconv.ParseInt(key, 10, 64)
+			break
+		}
 	}
 	rows, err := c.db.QueryContext(ctx, `SELECT key,type,tmdb_id FROM catalog_titles
-		WHERE key>? AND type IN ('movie','show') AND detail=1 AND tmdb_id>0 AND manual_type=''
-		ORDER BY key ASC LIMIT ?`, cursor, limit)
+		WHERE key>? AND type=? AND detail=1 AND tmdb_id>0 AND manual_type=''
+		ORDER BY key ASC LIMIT ?`, cursor, demandMediaType(tv), limit)
 	if err != nil {
 		return 0, err
 	}
@@ -445,7 +482,7 @@ func (c *Catalog) RefreshRatings(ctx context.Context, limit int) (int, error) {
 		return 0, err
 	}
 	if len(items) == 0 {
-		return 0, c.setMeta(ctx, ratingModelKey, ratingModel)
+		return 0, c.setMeta(ctx, ratingModelTypeKey(tv), ratingModel)
 	}
 	region := c.config().Region
 	type result struct {
@@ -503,13 +540,13 @@ func (c *Catalog) RefreshRatings(ctx context.Context, limit int) (int, error) {
 	if done == 0 {
 		return 0, nil
 	}
-	return done, c.setMeta(ctx, ratingSweepKey, ratingModel+":"+strconv.FormatInt(cursor, 10))
+	return done, c.setMeta(ctx, ratingSweepTypeKey(tv), ratingModel+":"+strconv.FormatInt(cursor, 10))
 }
 
 // refreshRatingsLoop runs RefreshRatings every 90 seconds until the current
 // rating model has covered the catalogue.
 func (c *Catalog) refreshRatingsLoop(ctx context.Context) {
-	for ctx.Err() == nil && c.getMeta(ctx, ratingModelKey) != ratingModel {
+	for ctx.Err() == nil && c.ratingsPending(ctx) {
 		if _, err := c.RefreshRatings(ctx, ratingSweepPerTick); err != nil && ctx.Err() == nil {
 			c.log.Warn("catalog: content rating refresh", "err", err)
 		}

@@ -60,6 +60,7 @@ func (a *App) buildCatalogue(ctx context.Context, cfg config.Config) error {
 	opts := append(a.catalogOptions(),
 		catalog.WithStartupContext(ctx),
 		catalog.WithLibraryPolicies(a.loadLibraryPolicies(ctx)),
+		catalog.WithTMDBDemand(a.tmdbLibraryDemand),
 	)
 	opts = append(opts, parityCatalogueOptions()...)
 	if len(parityTMDBOptions()) == 0 {
@@ -88,4 +89,15 @@ func (a *App) buildCatalogue(ctx context.Context, cfg config.Config) error {
 	a.catalog.SetSourceIdentityRekey(a.rekeyTitleBindings)
 
 	return nil
+}
+
+// tmdbLibraryDemand reports which media types have a live library drawing on
+// the TMDB catalogue. Background TMDB work follows it, so deleting the last
+// Movies library stops movie indexing and adding one back starts it again.
+func (a *App) tmdbLibraryDemand() catalog.TMDBDemand {
+	if a.libraries == nil {
+		return catalog.TMDBDemand{Movies: true, Shows: true}
+	}
+	movies, shows := a.libraries.TMDBDemand(context.Background())
+	return catalog.TMDBDemand{Movies: movies, Shows: shows}
 }

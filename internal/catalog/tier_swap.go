@@ -84,6 +84,8 @@ var tierPinnedIndexes = func() map[string]bool {
 		"catalog_titles_episode_aired":               true,
 		"catalog_titles_episode_recent":              true,
 		"catalog_titles_warm_stale":                  true,
+		"catalog_titles_warm_queue_movie":            true,
+		"catalog_titles_warm_queue_show":             true,
 	}
 	for _, swap := range titleIndexSwaps {
 		indexes[swap.old] = true

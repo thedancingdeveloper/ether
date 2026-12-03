@@ -317,6 +317,7 @@ type Catalog struct {
 
 	yearMu         sync.RWMutex
 	yearRunning    atomic.Bool
+	demandFn       atomic.Pointer[tmdbDemandSource]
 	yearState      MovieYearProgress
 	yearGap        time.Duration
 	yearAhead      chan core.RatingKey

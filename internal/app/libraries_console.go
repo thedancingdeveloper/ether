@@ -521,7 +521,19 @@ func (c *librariesConsole) handler() http.Handler {
 		}
 		var lib core.Library
 		var err error
-		if body.CollectionID > 0 {
+		if restore, ok := c.builtinToRestore(r.Context(), body.Sources, body.Rules, body.CollectionID); ok {
+			// The owner is adding back a built-in Movies or TV Shows
+			// library they deleted: the original returns and its
+			// tombstone is cleared, not a second copy.
+			lib, err = c.app.libraries.RestoreBuiltin(r.Context(), restore)
+			if err == nil {
+				// Its rules apply to browsing again.
+				if err = c.app.refreshLibraryPolicies(r.Context()); err != nil {
+					libError(w, http.StatusInternalServerError, "Could not save visibility rules")
+					return
+				}
+			}
+		} else if body.CollectionID > 0 {
 			lib, err = c.app.libraries.CreateCollection(r.Context(), body.Name, body.CollectionID, body.MediaType, present, options...)
 		} else {
 			lib, err = c.app.libraries.Create(r.Context(), body.Name, body.MediaType, body.Rules, body.VisibilityDefault, present, options...)
@@ -1920,4 +1932,27 @@ func resolveSchemaText(v any, resolve func(string) string) any {
 	default:
 		return v
 	}
+}
+
+// builtinToRestore reports the media type of a deleted built-in library that
+// a create request is asking for: the plain TMDB source on its own, with no
+// rules and no collection. A request that narrows the source with rules is a
+// new library of its own.
+func (c *librariesConsole) builtinToRestore(ctx context.Context, sources []string, rules []core.LibraryExclusion, collectionID int64) (core.MediaType, bool) {
+	if collectionID > 0 || len(rules) > 0 || len(sources) != 1 {
+		return "", false
+	}
+	var mt core.MediaType
+	switch sources[0] {
+	case libraries.TMDBMoviesSource:
+		mt = core.TypeMovie
+	case libraries.TMDBShowsSource:
+		mt = core.TypeShow
+	default:
+		return "", false
+	}
+	if _, deleted, err := c.app.libraries.DeletedBuiltin(ctx, mt); err != nil || !deleted {
+		return "", false
+	}
+	return mt, true
 }

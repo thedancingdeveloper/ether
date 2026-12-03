@@ -793,7 +793,8 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
           {cache.error ? (
             <ErrorPanel error={cache.error} onRetry={() => void cache.reload()} />
           ) : null}
-          {library.source === "catalogue" ||
+          {library.source === "builtin" ||
+          library.source === "catalogue" ||
           library.source === "collection" ||
           library.source === "plugin" ? (
             <SettingsSection title={t("Remove")}>

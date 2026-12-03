@@ -3430,8 +3430,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
         return json(hydrateLib(lib));
       }
       if (method === "DELETE") {
-        if (lib.source === "builtin" || lib.source === "plugin")
-          return err(409, "conflict", "Cannot delete");
+        if (lib.source === "plugin") return err(409, "conflict", "Cannot delete");
         mockLibs.splice(mockLibs.indexOf(lib), 1);
         return new Response(null, { status: 204 });
       }

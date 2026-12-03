@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CatalogueResults } from "../pages/libraries/browser/CatalogueResults";
 import { calls, renderApp, settleUi } from "./harness";
 import { renderAppWith } from "./routes";
@@ -132,6 +132,18 @@ describe("Libraries workspace", () => {
     expect(within(nav).getByText("Rules")).toBeInTheDocument();
     expect(within(nav).getByText("Settings")).toBeInTheDocument();
     expect(within(nav).queryByText("Collections")).not.toBeInTheDocument();
+  });
+
+  it("deletes the built-in Movies library like any other library", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { fake } = renderApp("/libraries/1/settings");
+    await screen.findByText("Delete this library", {}, { timeout: 15000 });
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await settleUi(() => {
+      expect(calls(fake, "DELETE", "/libraries/1")).toHaveLength(1);
+    });
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Delete the library"));
+    confirm.mockRestore();
   });
 
   it("picks TMDB from the New library source drawer to create a library with rules", async () => {
