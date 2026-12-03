@@ -72,7 +72,9 @@ func (e *Engine) PreviewPage(ctx context.Context, viewer *core.User, key core.Pa
 	for _, r := range rows {
 		switch {
 		case !r.Hidden:
-			r.Present = presentationFor(r, libs, int(library))
+			if r.Source != core.RowSourcePrecomposed || key != core.PageHome {
+				r.Present = presentationFor(r, libs, int(library))
+			}
 			r = e.withAccessFlags(ctx, r, user)
 			r.Kind = e.previewSourceKind(r.HubID, r.Kind)
 			out.Rows = append(out.Rows, r)
@@ -259,6 +261,15 @@ func (e *Engine) previewRows(ctx context.Context, user *core.User, hc core.HubCo
 		return nil, err
 	}
 	if key == core.PageHome {
+		if e.opts.HomePageRows != nil {
+			served, available, err := e.opts.HomePageRows(ctx, user, hc, count)
+			if err != nil {
+				return nil, err
+			}
+			if available {
+				return e.describeServedHome(ctx, user, served, p.Rows), nil
+			}
+		}
 		pl := e.planFor(ctx, user.ID, surfHome)
 		var visible []core.HomeRow
 		for _, r := range p.Rows {
@@ -279,6 +290,43 @@ func (e *Engine) previewRows(ctx context.Context, user *core.User, hc core.HubCo
 		return append(withStubs, hidden...), nil
 	}
 	return p.Rows, nil
+}
+
+// describeServedHome adds the Designer's placement explanations to the
+// runtime rows. Candidate diagnostics never add a visible row to the visit.
+func (e *Engine) describeServedHome(ctx context.Context, user *core.User, served, preview []core.HomeRow) []core.HomeRow {
+	byHub := make(map[string]core.HomeRow, len(preview))
+	for _, row := range preview {
+		byHub[row.HubID] = row
+	}
+	pl := e.planFor(ctx, user.ID, surfHome)
+	shown := make(map[string]bool, len(served))
+	for i := range served {
+		row := &served[i]
+		previous := byHub[row.HubID]
+		row.Why, row.Note, row.ItemReasons = previous.Why, previous.Note, previous.ItemReasons
+		if rule := pl.byRow[row.RowID]; rule != nil {
+			row.Look, row.Mode = rule.Look, rule.Mode
+		}
+		row.Slot = i + 1
+		shown[row.HubID] = true
+		if row.RowID != "" {
+			shown[row.RowID] = true
+		}
+	}
+	for _, row := range preview {
+		if shown[row.HubID] || row.RowID != "" && shown[row.RowID] {
+			continue
+		}
+		if !row.Hidden {
+			if row.RowID == "" {
+				continue
+			}
+			row.Hidden, row.HiddenCode, row.HiddenReason = true, "empty", "No titles right now"
+		}
+		served = append(served, row)
+	}
+	return served
 }
 
 func sectionOfKey(key core.PageKey) string {

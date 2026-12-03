@@ -257,7 +257,7 @@ func TestHomeRowOrderStableAcrossSessionAndCount(t *testing.T) {
 	}
 }
 
-func TestIOSHomeOmitsColdAndArtlessHero(t *testing.T) {
+func TestIOSHomeKeepsArtlessRowsInDesignerOrder(t *testing.T) {
 	f := newFixture()
 	defer f.srv.Close()
 	f.srv.setRecommender(&fakeRecommender{home: []core.Hub{
@@ -268,19 +268,13 @@ func TestIOSHomeOmitsColdAndArtlessHero(t *testing.T) {
 
 	for _, path := range []string{"/hubs", "/hubs/promoted"} {
 		rows := paintedHomeHubs(t, f.get(t, path, iosHomeHeaders()...).Body.Bytes())
-		if len(rows) == 0 || rows[0].ID != "home.because" || rows[0].Style != "hero" || rows[0].Size == 0 {
-			t.Fatalf("%s: cold/artless lead = %+v", path, rows)
+		if len(rows) != 3 || rows[0].ID != "home.trending" || rows[1].ID != "home.because" || rows[2].ID != "home.shortontime" {
+			t.Fatalf("%s: rows moved or omitted: %+v", path, rows)
 		}
 		for _, row := range rows {
-			if row.ID == "home.continue" || row.ID == "home.trending" || row.Style == "hero" && row.ID != "home.because" {
-				t.Fatalf("%s: reserved empty hero: %+v", path, rows)
+			if row.Size != 1 || row.Style != "shelf" {
+				t.Fatalf("%s: shelf lost a card or was made a hero: %+v", path, rows)
 			}
-			if row.Size == 0 {
-				t.Fatalf("%s: empty hub %s", path, row.ID)
-			}
-		}
-		if rows[0].Art[0] == "" {
-			t.Fatalf("%s: promoted hero has no art: %+v", path, rows[0])
 		}
 	}
 }

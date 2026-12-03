@@ -25,6 +25,9 @@ func limit(r *http.Request) int {
 	n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if n <= 0 {
 		n = 50
+		if strings.HasSuffix(r.URL.Path, "/bootstrap") {
+			n = 100
+		}
 	}
 	if n > 100 {
 		n = 100
@@ -971,14 +974,14 @@ func (i *instance) buildBootstrap(r *http.Request, v *frontend.Viewer, t string,
 	if e != nil {
 		return nil, e
 	}
-	heroes, shelves := heroesFromRows(rows, sources)
+	heroes := heroesFromRows(rows, sources)
 	if len(heroes) < 6 {
 		fill, err := i.heroFallback(r, v, t, heroes, sources)
 		if err != nil {
 			return nil, err
 		}
 		if len(fill) > 0 {
-			heroes, shelves = heroesFromRows(append(rows, fill...), sources)
+			heroes = heroesFromRows(append(rows, fill...), sources)
 		}
 	}
 	viewer, err := i.viewerPolicyWire(r, v, requestDevice(r), avatar)
@@ -1006,46 +1009,9 @@ func (i *instance) buildBootstrap(r *http.Request, v *frontend.Viewer, t string,
 		"packs":         appDoc.packs,
 		"documents":     appDoc.documents,
 		"appearance":    json.RawMessage(appDoc.payload),
-		"rows":          shelves,
+		"rows":          rows,
 	}
 	if len(heroes) > 0 {
-		ids := make([]string, 0, len(heroes))
-		for _, hero := range heroes {
-			ids = append(ids, heroFamily(hero["title"].(object)))
-		}
-		kept := shelves[:0]
-		for _, shelf := range shelves {
-			if token, ok := shelf["nextCursor"].(string); ok && token != "" {
-				id, _ := shelf["id"].(string)
-				cursor, err := i.readRowToken(r, v, token)
-				if err != nil {
-					return nil, err
-				}
-				cursor.Exclude = ids
-				next := i.sealRowCursor(cursor)
-				if next == "" {
-					logDroppedHomeRow(r, id, "hero cursor", errors.New("cursor encryption failed"))
-					continue
-				}
-				shelf["nextCursor"] = next
-			}
-			kept = append(kept, shelf)
-		}
-		backfillErrs := i.backfillShelves(r, v, t, kept, rowItemLimit(r))
-		shelves = kept[:0]
-		for n, shelf := range kept {
-			err := backfillErrs[n]
-			if err == nil {
-				shelves = append(shelves, shelf)
-				continue
-			}
-			if r.Context().Err() != nil || retryBootstrap(err) {
-				return nil, err
-			}
-			id, _ := shelf["id"].(string)
-			logDroppedHomeRow(r, id, "hero backfill", err)
-		}
-		out["rows"] = shelves
 		out["heroes"] = heroes
 	}
 	return out, nil

@@ -823,25 +823,13 @@ describe("Settings", () => {
     });
   });
 
-  it("sets how many Home rows Jellyfin shows; the rows themselves come from Recommendations", async () => {
-    const { fake } = renderApp("/apps/jellyfin", {}, (f) => {
-      f.state.config.frontends = { jellyfin: { enabled: true } };
+  it.each(["jellyfin", "emby"])("leaves %s Home row settings to Recommendations", async (app) => {
+    renderApp(`/apps/${app}`, {}, (f) => {
+      f.state.config.frontends = { [app]: { enabled: true } };
     });
+    await screen.findByRole("button", { name: "More options: Find this server" }, WAIT);
     expect(screen.queryByRole("switch", { name: "Personalized rows" })).toBeNull();
-    fireEvent.change(await screen.findByRole("spinbutton", { name: "Home rows shown" }, WAIT), {
-      target: { value: "2" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /Save changes/ }));
-    await waitFor(
-      () => expect(calls(fake, "PUT", "/frontends/jellyfin/settings")).toHaveLength(1),
-      WAIT,
-    );
-    const body = calls(fake, "PUT", "/frontends/jellyfin/settings")[0]!.body as Record<
-      string,
-      unknown
-    >;
-    expect(body).toMatchObject({ homeRowCount: 2 });
-    expect(body).not.toHaveProperty("homeRows");
+    expect(screen.queryByRole("spinbutton", { name: "Home rows shown" })).toBeNull();
   });
 
   it("does not keep the old Connectivity URL", async () => {

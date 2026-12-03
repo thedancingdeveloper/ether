@@ -1690,7 +1690,7 @@ func (s *surfaceExperience) rowCacheKey(req frontend.RowRequest) (string, uint64
 	if limit <= 0 {
 		limit = 50
 	}
-	key := fmt.Sprintf("%s\n%d\n%s\n%s\n%s\n%s\n%s\n%d\n%t", s.protocol, viewer, req.Device.ID, req.Device.Language, req.Placement, req.ViewID, req.Purpose, limit, ready)
+	key := fmt.Sprintf("%s\n%d\n%q\n%q\n%q\n%s\n%s\n%s\n%d\n%t", s.protocol, viewer, req.Device.ID, req.Device.Language, situationFor(req).Device, req.Placement, req.ViewID, req.Purpose, limit, ready)
 	// Home stays cached for the TTL. Catalogue write generation is not part of
 	// the key: a background title refresh bumps it on every provider hydrate
 	// and was forcing the next Home to rebuild. Step-aside revision is rare and

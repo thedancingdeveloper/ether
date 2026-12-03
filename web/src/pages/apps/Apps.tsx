@@ -18,7 +18,7 @@ import { MoreOptions } from "../../components/ConfigSection";
 import { DomainPage, useRouteTab } from "../../components/layout";
 import { SaveBar, useDraft } from "../../components/SaveBar";
 import { SettingsRow } from "../../components/SettingsRow";
-import { t, tx } from "../../i18n";
+import { t } from "../../i18n";
 import { useOwnerViewerPath } from "../../components/pickers";
 import { api, apiBlob, apiFetch, imageNeedsFetch } from "../../lib/api";
 import { usePageTitle } from "../../lib/document-title";
@@ -76,7 +76,6 @@ type Settings = {
   livePreview?: VelaLivePreviewMode;
   trailerPlayback?: "server" | "clientWhenPossible";
   appIcon?: VelaAppIcon | null;
-  homeRowCount?: number;
   offerPlaylists?: boolean;
   offerFavorites?: boolean;
   offerCalendar?: boolean;
@@ -1084,39 +1083,6 @@ function ProtocolSettings({
               app: info.descriptor.name || id,
             })}
           />
-        ) : null}
-        {id === "jellyfin" || id === "emby" ? (
-          <SettingsSection
-            title={t("Home")}
-            description={t("{app} apps show the first rows of Home.", { app: protocolName(id) })}
-          >
-            <SettingsRow
-              title={<label htmlFor={`${id}-home-rows`}>{t("Home rows shown")}</label>}
-              description={tx(
-                "About four is enough for a home screen. Set 0 to show only the app's own sections. Choose the rows in {link}.",
-                {
-                  link: (
-                    <Link to="/recommendations?page=home" className="text-primary hover:underline">
-                      {t("Recommendations")}
-                    </Link>
-                  ),
-                },
-              )}
-              control={
-                <Input
-                  id={`${id}-home-rows`}
-                  aria-label={t("Home rows shown")}
-                  type="number"
-                  min={0}
-                  max={12}
-                  value={draft.homeRowCount ?? 4}
-                  onChange={(e) =>
-                    setDraft({ ...draft, homeRowCount: Number(e.currentTarget.value) })
-                  }
-                />
-              }
-            />
-          </SettingsSection>
         ) : null}
         {lanViewer && id !== "dlna" ? (
           <SettingsSection title={t("Browse as")}>

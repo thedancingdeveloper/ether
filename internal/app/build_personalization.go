@@ -199,6 +199,7 @@ func (a *App) buildPersonalization(ctx context.Context, cfg config.Config) error
 		PageLibraries:   a.pageLibraries,
 		Surfaces:        a.recommendationSurfaces,
 		PageCandidates:  a.pluginPageCandidates,
+		HomePageRows:    a.recommendationHomeRows,
 		UserPolicy:      a.safety.UserPolicy, Allowed: a.safety.Allowed,
 		LLM: a.llm, Trakt: a.trakt, Playlists: a.playlists, Favorites: a.favoriteSignals, FavoriteShowsFor: a.favorites.HasTitles, NotInterested: a.notInterestedSignals, NotInterestedSnapshot: a.notInterestedSnapshot,
 		ExtraHomeRows: a.extraHomeRows,

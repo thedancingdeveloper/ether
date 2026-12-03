@@ -45,7 +45,7 @@ func queryInt(r *http.Request, name string, def int) int {
 	case "StartIndex":
 		return min(n, maxPageOffset)
 	case "CategoryLimit":
-		return min(n, personalRowMax)
+		return min(n, recommendationCategoryMax)
 	default:
 		return min(n, maxPageSize)
 	}

@@ -123,9 +123,7 @@ func TestRecommendationRowParityAcrossFrontends(t *testing.T) {
 			return viewer, fixed.Add(time.Hour), nil
 		},
 	}
-	host := frontend.Host{Identity: identity, Experience: exp, Sessions: frontendtest.Sessions{}, Config: func() frontend.Settings {
-		return frontend.Settings{"homeRowCount": float64(20)}
-	}}
+	host := frontend.Host{Identity: identity, Experience: exp, Sessions: frontendtest.Sessions{}}
 	mount := func(frontend frontend.Frontend) frontend.Instance {
 		t.Helper()
 		instance, err := frontend.Mount(ctx, host)

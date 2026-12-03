@@ -168,6 +168,19 @@ func (f *frontendControl) Settings(_ context.Context, id frontend.Protocol) (fro
 	for k, v := range cfg.Frontends[string(id)].Settings {
 		settings[k] = v
 	}
+	if id == "jellyfin" || id == "emby" {
+		// Return only supported adapter settings so the console can round-trip
+		// the current schema after a setting is removed.
+		current := frontend.Settings{}
+		for _, section := range frontend.MediaBrowserSchema(id == "jellyfin").Sections {
+			for _, field := range section.Fields {
+				if value, exists := settings[field.Key]; exists {
+					current[field.Key] = value
+				}
+			}
+		}
+		settings = current
+	}
 	if id == "vela" {
 		settings = vela.NormalizeSettings(settings)
 	}

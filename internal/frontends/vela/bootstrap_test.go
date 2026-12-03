@@ -193,7 +193,7 @@ func TestVelaBootstrapRevalidatesCachedRowIDs(t *testing.T) {
 	now = now.Add(15 * time.Minute)
 	rejected(id)
 	id, tag = home(tag, id)
-	if _, err := views.ListRowViews(ctx, frontend.RowViewRequest{Viewer: &core.User{ID: 1}, Device: core.Device{ID: "device"}, Protocol: "vela", Placement: frontend.PlacementHome, Refresh: true}); err != nil {
+	if _, err := views.ListRowViews(ctx, frontend.RowViewRequest{Viewer: &core.User{ID: 1}, Device: core.Device{ID: "device", Client: "Vela", Product: "Vela"}, Protocol: "vela", Placement: frontend.PlacementHome, Refresh: true}); err != nil {
 		t.Fatal(err)
 	}
 	rejected(id)
@@ -299,11 +299,11 @@ func TestVelaIdleBootstrap(t *testing.T) {
 	if err = db.QueryRow(`SELECT COUNT(*) FROM experience_receipts`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 49 {
-		t.Fatalf("idle receipt count=%d, want 21 before stale backfill + 28 on rebuilt visit", count)
+	if count != 21 {
+		t.Fatalf("idle receipt count=%d, want 21 for the three visits", count)
 	}
-	if builds != 3 {
-		t.Fatalf("manifest builds=%d want seed, stale replacement, backfill replacement", builds)
+	if builds != 2 {
+		t.Fatalf("manifest builds=%d want seed and policy-invalidated replacements", builds)
 	}
 	// A durable policy change must invalidate even an otherwise live wire body.
 	valid = false
