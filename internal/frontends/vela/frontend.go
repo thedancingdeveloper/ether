@@ -853,7 +853,12 @@ func (i *instance) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	idemKey := *envelope.IdempotencyKey
-	public := strings.HasPrefix(r.URL.Path, "/vela/v0/auth/") && !strings.HasSuffix(r.URL.Path, "/approve") && r.URL.Path != "/vela/v0/auth/web-code" && r.URL.Path != "/vela/v0/auth/plex/profiles/challenge"
+	authPath, authRoute := strings.CutPrefix(r.URL.Path, "/vela/v0/auth/")
+	public := authRoute && !strings.HasSuffix(authPath, "/approve")
+	switch authPath {
+	case "web-code", plexProfileChallengeRoute, plexProfileEnrollRoute:
+		public = false
+	}
 	public = public || r.URL.Path == "/vela/v0/negotiate"
 	scope := ""
 	var replayDevice device
@@ -1070,7 +1075,7 @@ func (i *instance) routes() {
 	i.route("GET", "/capabilities", func(w http.ResponseWriter, r *http.Request) { cache(w, r, i.requestCapabilities(r)) })
 	i.route("POST", "/negotiate", i.negotiate)
 	i.route("POST", "/auth/revoke", i.revoke)
-	for _, p := range []string{"sign-in", "plex", "plex/profile", "plex/profiles/challenge", "refresh", "web-code", "web-code/redeem", "device", "device/poll", "device/approve", "quick-connect", "quick-connect/poll", "quick-connect/approve"} {
+	for _, p := range []string{"sign-in", "plex", "plex/profile", plexProfileChallengeRoute, plexProfileEnrollRoute, "refresh", "web-code", "web-code/redeem", "device", "device/poll", "device/approve", "quick-connect", "quick-connect/poll", "quick-connect/approve"} {
 		i.route("POST", "/auth/"+p, i.auth)
 	}
 	i.route("GET", "/bootstrap", i.bootstrap)
@@ -1244,6 +1249,7 @@ func (i *instance) capabilitiesForLive(live bool) object {
 	if plexAvail && auth.HouseholdProfiles {
 		if _, ok := i.host.Identity.(frontend.HouseholdProfileAuth); ok {
 			caps["plexHomeProfiles"] = true
+			caps[plexProfileEnrollFeature] = true
 		}
 	}
 	if _, ok := i.liveGuideWindowReader(); ok {
@@ -1320,6 +1326,7 @@ func (i *instance) requestCapabilitiesFor(r *http.Request, v *frontend.Viewer, p
 	c := i.capabilitiesForLive(live)
 	if !plexHomeSwitchAllowed {
 		delete(c, "plexHomeProfiles")
+		delete(c, plexProfileEnrollFeature)
 	}
 	c["features"].(object)["liveCatchUp"] = i.catchUpFeature(r, v, live)
 	downloads, ok := r.Context().Value(downloadCapabilityKey{}).(downloadCapability)
