@@ -19,6 +19,13 @@ export function installMockBackend(): void {
   setMockAgentPace(Number(params.get("agentPace") ?? 70));
   const fake = createFakeServer({
     latencyMs: 120,
+    bootstrap: params.has("ownerSignIn")
+      ? {
+          authenticated: false,
+          authRequired: true,
+          ownerResetAvailable: params.get("ownerSignIn") === "reset",
+        }
+      : undefined,
     manualTitles: params.has("manualTitles"),
     collectionBulkDemo: params.get("collections") === "bulk",
     fastUsenetSpeed: params.get("usenetSpeed") === "fast",

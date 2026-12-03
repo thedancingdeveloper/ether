@@ -246,6 +246,7 @@ func (h *Handler) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		"authenticated":       authed,
 		"authRequired":        authRequired,
 		"signInMethods":       signInMethods,
+		"ownerResetAvailable": !authed && h.deps.OwnerResetAvailable != nil && h.deps.OwnerResetAvailable(r),
 		"viewerSignInMethods": viewerSignInMethods,
 		"serverName":          cfg.Server.FriendlyName,
 		"startupAnimation":    cfg.Server.StartupAnimation,

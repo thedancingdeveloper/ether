@@ -4870,6 +4870,13 @@ export function createFakeServer(opts: FakeOptions = {}) {
           players.find((player) => player.id === "jellyfin")!;
         return json({ available: true, players, url: target.url });
       }
+      case "POST /auth/owner-reset/request":
+        return json({ ok: true });
+      case "POST /auth/owner-reset/verify":
+        return json({ token: "mock-owner-reset", username: "owner" });
+      case "POST /auth/owner-reset/complete":
+        state.boot.authenticated = true;
+        return json({ token: "mock-owner-session" });
       case "GET /bootstrap":
       case "GET /health":
         return json(state.boot);

@@ -389,6 +389,11 @@ export const api = {
   bootstrap: () => apiFetch<Bootstrap>("/bootstrap"),
   localSignIn: (username: string, password: string) =>
     post<{ token: string }>("/auth/local", { username, password }),
+  requestOwnerReset: () => post<{ ok: boolean }>("/auth/owner-reset/request"),
+  verifyOwnerReset: (code: string) =>
+    post<{ token: string; username: string }>("/auth/owner-reset/verify", { code }),
+  completeOwnerReset: (token: string, username: string, password: string) =>
+    post<{ token: string }>("/auth/owner-reset/complete", { token, username, password }),
   localSetup: (username: string, password: string) =>
     post<{ token: string }>("/setup/local", { username, password }),
   signInStart: () => post<{ handle: string; code: string; authUrl: string }>("/auth/pin"),

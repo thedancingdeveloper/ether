@@ -29,7 +29,7 @@ const Mask = "[redacted]"
 var sensitive = map[string]bool{
 	"token": true, "xplextoken": true, "plextoken": true, "accesstoken": true, "refreshtoken": true,
 	"authtoken": true, "idtoken": true, "sessiontoken": true, "xetheradmintoken": true, "etheradmintoken": true,
-	"xetherrecoverytoken": true, "recoverytoken": true,
+	"xetherrecoverytoken": true, "recoverytoken": true, "recoverycode": true,
 	"xetherstreamtoken": true, "streamtoken": true, "xetherreadtoken": true, "readtoken": true,
 	"plugintoken": true, "sharetoken": true, "downloadtoken": true,
 	"credential": true, "xetherplugincredential": true, "xetherbackuppassword": true, "xetherpick": true, "xembytoken": true, "xembyauthorization": true, "xmediabrowsertoken": true, "xroomtoken": true, "jointoken": true, "roomaccesstoken": true, "opentoken": true, "ticket": true, "code": true, "devicecode": true, "pincode": true, "codeverifier": true, "invite": true, "secrets": true, "tag": true, "imagetags": true, "backdropimagetags": true,

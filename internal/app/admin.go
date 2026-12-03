@@ -359,6 +359,14 @@ func (a *App) buildAdmin() http.Handler {
 	}
 	a.remoteSourceAdminDeps(&deps)
 	deps.ProxyAuth = a.proxyAuth
+	if local != nil && grants != nil {
+		reset := &ownerConsoleReset{
+			codes: newRecovery(a.opts.DataDir, nil, a.baseLog),
+			app:   a, local: local, grants: grants,
+		}
+		deps.OwnerResetAvailable = reset.available
+		deps.OwnerReset = reset.serve
+	}
 	cfg := a.cfg.Read()
 	deps.SetupCode = admin.NewSetupCode(a.opts.DataDir, a.log,
 		a.proxyAuth == nil && !cfg.SetupComplete && !cfg.Plex.Claimed && !deps.OwnerConfigured(context.Background()))

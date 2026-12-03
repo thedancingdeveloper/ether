@@ -1041,9 +1041,31 @@ chose.
 | Stremio says `Failed to fetch` or refuses the addon link on LAN | Stremio requires an **`https://`** addon URL on every device except `http://127.0.0.1`. Claim Plex so Ether gets a `*.plex.direct` certificate, enable Tailscale HTTPS, or place Ether behind a TLS reverse proxy, then copy the `https://` addon link from `/ether/me`. |
 | Container starts on Windows or macOS Docker Desktop, but `http://localhost:32400/ether/` does not load | `network_mode: host` does not publish ports on Docker Desktop. Remove `network_mode: host` from `docker-compose.yml` and uncomment `ports: ["32400:32400/tcp"]`. |
 
+### Reset a forgotten local owner sign-in
+
+1. Open the running server’s console directly at `http://<server-LAN-IP>:32400/ether/`
+   or `http://localhost:32400/ether/` on the server. Use the configured console
+   port if it differs. The reset is available only on direct local connections.
+2. Select **Forgot your sign-in?**. Read `recovery-code.txt` in Ether’s data
+   directory or find the new code in the server log. On a native install, check
+   `<data dir>/logs/ether.log` and, for systemd, `journalctl -u ether`. The data
+   directory follows `--data-dir` or `ETHER_DATA_DIR`; the Linux package uses
+   `/var/lib/ether` by default.
+3. Enter the code within 15 minutes. It works once. Ether shows your current
+   username, which you may edit, and lets you choose a new password. Saving
+   signs you in and preserves your viewers, sources, libraries, and settings.
+
+For the official Docker or Podman image, the data directory is `/config`
+inside the container by default. Read the file from the volume or bind mount
+you mapped to that path, or use `docker exec <container> cat /config/recovery-code.txt`
+(`podman exec` for Podman). The code also appears in `docker logs <container>`
+or `podman logs <container>` and in `/config/logs/ether.log`. For rootless Podman
+with Quadlet and journald logging, you can also check `journalctl --user -u <unit>.service`.
+Use the configured data path if you changed it. Treat the code and server logs as private.
+
 ### Recover owner console access from a shell
 
-If you cannot sign in as the existing owner, stop Ether and run
+For offline recovery, or to add a local sign-in to a Plex-only owner, stop Ether and run
 `ether owner reset --data-dir DIR` as the service user. For the Linux package:
 
 ```sh

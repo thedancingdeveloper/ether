@@ -108,3 +108,33 @@ func VerifyOwnerCredential(cred OwnerCredential, username, password string) bool
 	nameOK := subtle.ConstantTimeCompare([]byte(cred.Username), []byte(username)) == 1
 	return verifyPassword(cred.Hash, password) && nameOK
 }
+
+// ReplaceOwnerCredential updates only the local identity proved by recovery.
+// A concurrent credential change invalidates the recovery authorization.
+func (l *Local) ReplaceOwnerCredential(ctx context.Context, old OwnerCredential, username, password string) error {
+	if username == "" {
+		username = old.Username
+	}
+	if !validUsername(username) {
+		return errors.New("identity: invalid username")
+	}
+	hash, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	result, err := l.db.ExecContext(ctx, `UPDATE identity_links SET subject=?,display=?,password_hash=?
+		WHERE id=? AND viewer_id=? AND provider='local' AND subject=? AND password_hash=?
+		AND EXISTS(SELECT 1 FROM auth_users WHERE id=? AND is_owner=1 AND active=1)`,
+		username, username, hash, old.IdentityID, old.ViewerID, old.Username, old.Hash, old.ViewerID)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return core.ErrUnauthorized
+	}
+	return nil
+}

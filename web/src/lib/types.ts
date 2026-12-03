@@ -917,6 +917,7 @@ export interface Bootstrap {
   version: string;
   setupComplete: boolean;
   ownerConfigured?: boolean;
+  ownerResetAvailable?: boolean;
   signInMethods?: ("local" | "plex")[];
   viewerSignInMethods?: ("local" | "plex")[];
   authenticated: boolean;

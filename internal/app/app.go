@@ -183,6 +183,7 @@ type App struct {
 	built          chan struct{}
 	opts           Options
 	log            *slog.Logger
+	baseLog        *slog.Logger
 	logs           *admin.LogBuffer
 	playLogs       *stats.SessionLogSink
 	support        *diagnostics.Recorder
@@ -420,6 +421,7 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	// The in-memory buffer behind Logs and the per-play session sink get the same scrubbing as the file.
 	// Unwrap any outer redaction handler on base so we scrub once before teeing.
 	a.log = newLogStack(base, a.logs, a.playLogs)
+	a.baseLog = base
 	slog.SetDefault(a.log)
 	// The log buffer always enables Debug, so the default logger can't tell
 	// the store whether anyone wants debug output; the configured sink can.

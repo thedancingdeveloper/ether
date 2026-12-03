@@ -154,6 +154,8 @@ type Deps struct {
 	// any local password change (the app refreshes the owner's recovery
 	// sign-in from it). Nil does nothing.
 	OwnerCredentialChanged func(context.Context)
+	OwnerResetAvailable    func(*http.Request) bool
+	OwnerReset             http.HandlerFunc
 	PollLimiter            *identity.LoginLimiter
 	QuickConnect           *identity.QuickConnect
 	Invites                *identity.Invite
@@ -496,6 +498,9 @@ func (h *Handler) routes() *route.Mux {
 	mux.HandleFunc("GET /api/bootstrap", h.handleBootstrap)
 	mux.HandleFunc("GET /api/health", h.handleBootstrap)
 	mux.HandleFunc("POST /api/auth/local", h.handleLocalOwnerLogin)
+	if h.deps.OwnerReset != nil {
+		mux.HandleFunc("POST /api/auth/owner-reset/{action}", h.handleOwnerReset)
+	}
 	mux.HandleFunc("POST "+setupCodePath, h.handleSetupCode)
 	mux.HandleFunc("POST /api/setup/local", h.handleLocalSetup)
 	mux.HandleFunc("POST /api/me/login", h.handleLocalViewerLogin)

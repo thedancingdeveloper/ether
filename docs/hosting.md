@@ -12,6 +12,16 @@ the saved list and makes the field read-only without a policy lock. Trust the sm
 
 ## Public address and console sign-in
 
+**Forgot your sign-in?** requires a direct connection to the running console
+using the server’s LAN IP or localhost. Reverse-proxy requests cannot use it,
+including requests admitted by proxy authentication. If your operator policy
+requires proxy authentication for the console, use the offline reset command.
+The official Docker and Podman images store `recovery-code.txt` in the
+persistent volume mounted at `/config` by default. The code is also in
+`docker logs <container>`, `podman logs <container>`, and `/config/logs/ether.log`.
+See [Reset a forgotten local owner sign-in](install.md#reset-a-forgotten-local-owner-sign-in)
+for the steps and the offline command.
+
 Set `ETHER_PUBLIC_URL=https://ether.example.com` to give this instance a single
 public address. Use HTTP or HTTPS and include a port if the URL needs one. Ether
 publishes that address alone to plex.tv, builds public links from it, and permits
