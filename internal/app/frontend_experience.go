@@ -1134,13 +1134,17 @@ func (s *surfaceExperience) LibraryCollage(ctx context.Context, viewer *frontend
 	if s.catalogGen != nil {
 		gen = s.catalogGen()
 	}
-	if img, fresh := s.collageImage(viewID, gen); fresh {
+	// The collage shows the posters this viewer may see, so it is cached
+	// per viewer: one built for the owner must not reach a profile with a
+	// rating limit.
+	slotKey := viewID + "\x00" + strconv.FormatInt(viewer.ID, 10)
+	if img, fresh := s.collageImage(slotKey, gen); fresh {
 		return img, nil
 	} else if img.Path != "" {
-		s.startCollage(viewID, gen, typ, *viewer, device, builder)
+		s.startCollage(slotKey, viewID, gen, typ, *viewer, device, builder)
 		return img, nil
 	}
-	s.startCollage(viewID, gen, typ, *viewer, device, builder)
+	s.startCollage(slotKey, viewID, gen, typ, *viewer, device, builder)
 	return frontend.Image{}, core.ErrNotFound
 }
 
@@ -1168,37 +1172,37 @@ func (s *surfaceExperience) libraryMediaType(ctx context.Context, viewer *fronte
 	return "", false
 }
 
-func (s *surfaceExperience) collageImage(viewID string, gen uint64) (frontend.Image, bool) {
+func (s *surfaceExperience) collageImage(slotKey string, gen uint64) (frontend.Image, bool) {
 	s.collageMu.Lock()
 	defer s.collageMu.Unlock()
-	slot, ok := s.collage[viewID]
+	slot, ok := s.collage[slotKey]
 	if !ok || !slot.ready {
 		return frontend.Image{}, false
 	}
 	return slot.img, slot.gen == gen
 }
 
-func (s *surfaceExperience) startCollage(viewID string, gen uint64, typ core.MediaType, viewer core.Viewer, device frontend.Device, builder interface {
+func (s *surfaceExperience) startCollage(slotKey, viewID string, gen uint64, typ core.MediaType, viewer core.Viewer, device frontend.Device, builder interface {
 	LibraryCollage(context.Context, *core.Viewer, core.Device, string, []core.Title) (frontend.Image, error)
 }) {
 	s.collageMu.Lock()
 	if s.collage == nil {
 		s.collage = map[string]collageSlot{}
 	}
-	slot := s.collage[viewID]
+	slot := s.collage[slotKey]
 	if slot.busy || (slot.ready && slot.gen == gen) {
 		s.collageMu.Unlock()
 		return
 	}
 	slot.busy = true
-	s.collage[viewID] = slot
+	s.collage[slotKey] = slot
 	s.collageMu.Unlock()
 	go func() {
 		defer func() {
 			s.collageMu.Lock()
-			slot := s.collage[viewID]
+			slot := s.collage[slotKey]
 			slot.busy = false
-			s.collage[viewID] = slot
+			s.collage[slotKey] = slot
 			s.collageMu.Unlock()
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1213,7 +1217,7 @@ func (s *surfaceExperience) startCollage(viewID string, gen uint64, typ core.Med
 		}
 		img.Subject = viewID
 		s.collageMu.Lock()
-		s.collage[viewID] = collageSlot{gen: gen, img: img, ready: true}
+		s.collage[slotKey] = collageSlot{gen: gen, img: img, ready: true}
 		s.collageMu.Unlock()
 	}()
 }
