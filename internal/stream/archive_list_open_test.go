@@ -56,3 +56,23 @@ func TestOpenAfterListingKeyedByVolumeSet(t *testing.T) {
 		t.Fatal("a different volume set served the listed set's bytes")
 	}
 }
+
+func TestListingKeepsRepostScansLocal(t *testing.T) {
+	a := postReuseAlbum(t, "album", "")
+	const volume = "album.part01.rar"
+	raw := withRepost(t, a.f, a.raw, volume, 1, samePart)
+	a.f.mu.Lock()
+	delete(a.f.articles, postID(volume, 1))
+	a.f.mu.Unlock()
+
+	e := newTestEngine(t, a.f, nil, Options{})
+	if members, err := e.ListArchiveMembers(t.Context(), raw); err != nil || len(members) == 0 {
+		t.Fatalf("list from repost: %v, %v", members, err)
+	}
+	e.archiveScanMu.Lock()
+	got := len(e.archiveScan)
+	e.archiveScanMu.Unlock()
+	if got != 0 {
+		t.Fatalf("listing with a repost stored %d shared scans", got)
+	}
+}

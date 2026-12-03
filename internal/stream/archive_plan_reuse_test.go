@@ -118,7 +118,8 @@ func postReuseAlbumData(t *testing.T, f *fakeFetcher, base string) *reuseAlbum {
 	t.Helper()
 	a := &reuseAlbum{f: f}
 	var rf []at.RARFile
-	for i, n := range []int{70_000, 33_000, 91_000, 52_000, 120_000} {
+	// Change the first member's extents while retaining the same volume count.
+	for i, n := range []int{71_000, 32_000, 91_000, 52_000, 120_000} {
 		name := fmt.Sprintf("%02d-track-%d.flac", i+1, i+1)
 		data := flacBytes(uint64(900+i), n)
 		a.names = append(a.names, name)
