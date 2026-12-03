@@ -1750,6 +1750,10 @@ func (i *instance) similar(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unauthorized", 401)
 		return
 	}
+	q := itemQuery(r)
+	if i.catchUpNoRelatedItems(w, r, r.PathValue("id"), i.queryResult([]any{}, 0, q.Offset)) {
+		return
+	}
 	if i.host.Experience == nil {
 		http.Error(w, "Unavailable", 503)
 		return
@@ -1759,7 +1763,6 @@ func (i *instance) similar(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	q := itemQuery(r)
 	p, err := i.host.Experience.Similar(r.Context(), v, device(r), key, q)
 	if err != nil {
 		http.Error(w, "Unavailable", 503)

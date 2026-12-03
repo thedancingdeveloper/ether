@@ -271,6 +271,9 @@ func (i *instance) upcomingEpisodes(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Bad Request", 400)
 			return
 		}
+		if i.catchUpNoRelatedItems(w, r, parent[0], i.queryResult([]any{}, 0, q.Offset)) {
+			return
+		}
 		// Jellyfin clients (Android TV's series page) scope Upcoming to the
 		// series item id. A view id scopes it to that library instead.
 		if key, e := ids.ParseRatingKeyGUID(parent[0]); e == nil {
