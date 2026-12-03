@@ -22,7 +22,7 @@ import { Meter } from "../../components/charts";
 import { ErrorPanel, LoadingRows } from "../../components/feedback";
 import { titleSubtitle } from "../../components/Poster";
 import { viewerName } from "../../components/pickers";
-import { t, tn } from "../../i18n";
+import { t } from "../../i18n";
 import SignInMethods from "../me/SignInMethods";
 import { FavoritesMirror } from "../me/FavoritesMirror";
 import { ConnectApps } from "../me/ConnectApps";
@@ -30,12 +30,11 @@ import { FavoriteEpisodeAlerts } from "../me/FavoriteEpisodeAlerts";
 import { NotInterested, type NotInterestedEntry } from "../me/NotInterested";
 import { getToken } from "../../lib/api";
 import { api, apiFetch, errorMessage } from "../../lib/api";
-import type { Device, Viewer, ViewerDetail } from "../../lib/contract";
-import { Segmented } from "../../components/fields";
+import type { Viewer, ViewerDetail } from "../../lib/contract";
 import { formatDateTime, formatPercent, relativeTime } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
 import { titlePosterURL } from "../../lib/titles";
-import { PAGE_HOME, deviceLabel, type PagePreview } from "../../lib/pages";
+import { PAGE_HOME } from "../../lib/pages";
 import { RowBody } from "../recommendations/RowVisuals";
 import { ViewerWatchlist } from "./sections/ViewerWatchlist";
 import { TasteView } from "./TasteView";
@@ -463,109 +462,21 @@ function Activity({ viewer }: { viewer: ViewerDetail }) {
   );
 }
 
-const HOME_DEVICES = ["tv", "mobile", "desktop", "web"] as const;
-
-function homeContent(preview: PagePreview) {
-  return new Map(
-    (preview.rows ?? [])
-      .filter((row) => !row.ghost)
-      .map((row) => [
-        row.hubId,
-        JSON.stringify([...new Set(row.items?.map((item) => item.key))].sort()),
-      ]),
-  );
-}
-
-function homeDeviceDifference(
-  current: PagePreview,
-  other: PagePreview,
-  device: Device,
-  compared: Device,
-) {
-  const visible = homeContent(current);
-  const previous = homeContent(other);
-  const added = [...visible.keys()].filter((id) => !previous.has(id)).length;
-  const removed = [...previous.keys()].filter((id) => !visible.has(id)).length;
-  const changed = [...visible].some(
-    ([id, items]) => previous.has(id) && previous.get(id) !== items,
-  );
-  if (Boolean(added) !== Boolean(removed) && !changed) {
-    return tn(
-      added || removed,
-      "{count} row on {device} is missing on {other}.",
-      "{count} rows on {device} are missing on {other}.",
-      {
-        device: deviceLabel(added ? device : compared),
-        other: deviceLabel(added ? compared : device),
-      },
-    );
-  }
-  if (added || removed) {
-    return t("{device} and {other} show different rows.", {
-      device: deviceLabel(device),
-      other: deviceLabel(compared),
-    });
-  }
-  if (changed) {
-    return t("Some rows contain different titles on {device} and {other}.", {
-      device: deviceLabel(device),
-      other: deviceLabel(compared),
-    });
-  }
-}
-
 function TheirHome({ viewer }: { viewer: Viewer }) {
-  const [{ device, previous }, setPreview] = useState<{ device: Device; previous?: Device }>({
-    device: "tv",
-  });
   const home = useAsync(
-    async (signal) => {
-      const at = new Date().toISOString();
-      const previews = await Promise.all(
-        HOME_DEVICES.map(
-          async (device) =>
-            [
-              device,
-              await api.previewPage(PAGE_HOME, { viewer: viewer.id, device, at }, signal),
-            ] as const,
-        ),
-      );
-      return new Map(previews);
-    },
+    (signal) =>
+      api.previewPage(
+        PAGE_HOME,
+        { viewer: viewer.id, device: "tv", at: new Date().toISOString() },
+        signal,
+      ),
     [viewer.id],
   );
-  const previews = home.data;
-  const current = previews?.get(device);
-  const difference =
-    previews &&
-    current &&
-    HOME_DEVICES.map((other) => ({
-      other,
-      message: homeDeviceDifference(current, previews.get(other)!, device, other),
-    })).filter(({ message }) => message);
-  const explanation =
-    difference && (difference.find(({ other }) => other === previous) ?? difference[0])?.message;
+  const current = home.data;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        {explanation ? (
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm text-fg-muted">{t("Preview on:")}</span>
-              <Segmented
-                ariaLabel={t("Preview on:")}
-                size="sm"
-                value={device}
-                onChange={(next) => setPreview({ device: next, previous: device })}
-                options={HOME_DEVICES.map((d) => ({ value: d, label: deviceLabel(d) }))}
-              />
-            </div>
-            <p role="status" className="text-xs text-fg-muted">
-              {explanation}
-            </p>
-          </div>
-        ) : null}
+      <div className="flex justify-end">
         <Link
           to={`/recommendations?page=home&as=${viewer.id}`}
           className="text-sm font-medium text-primary hover:underline"
