@@ -980,6 +980,18 @@ func (p *playRequest) sourceSelectionCaps() frontend.ClientCaps {
 		(!p.opts.DirectStream || (p.protocol == "hls" && isRokuClient(caps.Platform, caps.Product))) {
 		caps.PreferredSourceHeight = p.opts.MaxHeight
 	}
+	if !p.opts.DirectPlay && p.protocol == "hls" && isRokuClient(caps.Platform, caps.Product) {
+		// The Roku registry covers models with HEVC. For this request, rank
+		// with the codecs it actually accepts in its declared HLS target.
+		if target := streamingVideoTarget(p.client.profileExtra, p.protocol); len(target) > 0 {
+			target = slices.DeleteFunc(target, func(codec string) bool {
+				return len(caps.VideoCodecs) > 0 && !caps.SupportsVideo(codec)
+			})
+			if len(target) > 0 {
+				caps.VideoCodecs = target
+			}
+		}
+	}
 	return caps
 }
 
@@ -2340,6 +2352,12 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 	if dec.VideoCopy {
 		resumeHint = s.resumeStartHint(ctx, pr, p, entry, priorEntry)
 	}
+	var segmentDuration time.Duration
+	if isRokuClient(startPR.Platform, startPR.Product) && dec.EncodesVideo(ps.Info) {
+		// Roku needs four ready segments before it can drain the opening
+		// burst. A short continuous encode keeps that buffer to four seconds.
+		segmentDuration = time.Second
+	}
 	hs, err := s.startPlexHLS(ctx, pr.User, ps.ID, p.sessionID, frontend.HLSRequest{
 		SoftSubtitleStream:  sessionSoftSubtitle(entry, startPR, dec),
 		TextSubtitleStreams: s.plexTextTracks(startPR, ps.Info, dec),
@@ -2353,7 +2371,8 @@ func (s *Server) handleStartHLS(w http.ResponseWriter, r *http.Request) {
 		StartOffset:         ps.SourcePosition(p.offset),
 		ResumeHint:          resumeHint,
 		StartupSegments:     rokuVODStartupSegments(startPR),
-		Continuous:          rokuCopyNeedsContinuousHLS(startPR, dec),
+		SegmentDuration:     segmentDuration,
+		Continuous:          segmentDuration > 0 || rokuCopyNeedsContinuousHLS(startPR, dec),
 	})
 	if err != nil {
 		s.writeStartErr(w, r, pr, err)
@@ -2408,15 +2427,11 @@ func singleRungHLSClient(r *http.Request, entry *transcodeEntry, dec frontend.De
 	switch strings.ToLower(strings.TrimSpace(platform)) {
 	case "webos", "vidaa":
 		return true
-	case "roku":
-		// A copied primary is ready much sooner than any lazy encoded rung.
-		// Roku switches into those cold rungs before playback, then cancels
-		// their next segment almost immediately. Keep copy-capable sessions on
-		// the negotiated copy rendition; explicit quality changes still restart.
-		return dec.VideoCopy
 	}
-	if strings.Contains(strings.ToLower(product), "roku") {
-		return dec.VideoCopy
+	if isRokuClient(strings.TrimSpace(platform), product) {
+		// Roku can switch to an unbuffered rendition before showing a frame.
+		// Keep copy and tone-mapped delivery on the negotiated rendition.
+		return dec.VideoCopy || dec.ToneMap
 	}
 	return false
 }

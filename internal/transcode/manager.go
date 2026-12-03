@@ -819,7 +819,7 @@ func (m *Manager) Decide(info core.MediaInfo, caps core.ClientCaps, opts core.De
 	}
 	pol := m.Policy()
 	d := Decide(info, caps, opts, pol)
-	for range 2 {
+	for range 3 {
 		capH := m.vaapiToneMapCap(info, d)
 		if capH <= 0 || (opts.ToneMapMaxHeight > 0 && opts.ToneMapMaxHeight <= capH) {
 			break

@@ -173,11 +173,34 @@ func TestRokuHLSMDEAppendedAV1KeepsH264VideoCopy(t *testing.T) {
 	}
 }
 
-func TestRokuSingleRungOnlyForCopyCapableHLS(t *testing.T) {
+func TestRokuHLSReleaseSelectionUsesDeclaredTarget(t *testing.T) {
+	p := playRequest{
+		client: requestClient{
+			profileExtra: "add-transcode-target(type=videoProfile&context=streaming&protocol=hls&container=mp4&videoCodec=h264&audioCodec=aac&replace=true)" +
+				"+append-transcode-target-codec(type=videoProfile&context=streaming&protocol=hls&videoCodec=av1)",
+		},
+		protocol: "hls",
+		caps:     core.ClientCaps{Platform: "Roku", VideoCodecs: []string{"h264", "hevc", "av1"}},
+		opts:     core.DecideOptions{DirectStream: true, MaxHeight: 1080},
+	}
+	got := p.sourceSelectionCaps()
+	if got.PreferredSourceHeight != 1080 || got.SupportsVideo("hevc") || !got.SupportsVideo("h264") || !got.SupportsVideo("av1") {
+		t.Fatalf("source selection caps = %+v", got)
+	}
+	p.opts.DirectPlay = true
+	if !p.sourceSelectionCaps().SupportsVideo("hevc") {
+		t.Fatal("HLS target restricted an original-file request")
+	}
+}
+
+func TestRokuSingleRungForCopyAndToneMappedHLS(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/video/:/transcode/universal/start.m3u8", nil)
 	entry := &transcodeEntry{caps: core.ClientCaps{Product: "Plex for Roku", Platform: "Roku"}}
 	if !singleRungHLSClient(r, entry, core.Decision{VideoCopy: true}) {
 		t.Fatal("Roku copy session exposed cold encoded variants")
+	}
+	if !singleRungHLSClient(r, entry, core.Decision{ToneMap: true}) {
+		t.Fatal("Roku tone-mapped session exposed cold variants")
 	}
 	if singleRungHLSClient(r, entry, core.Decision{VideoCopy: false}) {
 		t.Fatal("Roku full transcode session lost its adaptive variants")

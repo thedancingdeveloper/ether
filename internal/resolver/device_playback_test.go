@@ -2,11 +2,41 @@ package resolver
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/releaseparse"
 )
+
+func TestBetterPreparedReleasesIncludesHDAfterLargeUHDSearch(t *testing.T) {
+	cfg := testCfg()
+	cfg.Resolver.PreferDirectVersions = "off"
+	svc := New(nil, nil, nil, cfg, Options{})
+	t.Cleanup(func() { _ = svc.Close() })
+	title := matrixTitle()
+	primary := rel("uhd", "The.Signal.1999.2160p.UHD.BluRay.HDR10.x265-GRP", 20000)
+	hd := rel("hd", "The.Signal.1999.1080p.WEB-DL.H264.AAC-GRP", 4000)
+	primary.Info, hd.Info = releaseparse.Parse(primary.Name), releaseparse.Parse(hd.Name)
+	releases := make([]core.Release, 0, 141)
+	for i := 0; i < 140; i++ {
+		copy := primary
+		copy.ID = fmt.Sprintf("uhd-%d", i)
+		releases = append(releases, copy)
+	}
+	releases = append(releases, hd)
+	svc.searchCache[searchCacheKey(svc.cachedSearchRequest(title))] = searchCacheEntry{
+		results: releases, expires: svc.now().Add(time.Minute),
+	}
+	req := core.ResolveRequest{Title: title, Client: core.ClientCaps{PreferredSourceHeight: 1080, VideoCodecs: []string{"h264"}}}
+	profile := core.QualityProfile{MaxHeight: 2160, AllowHDR: true}
+	better := svc.BetterPreparedReleases(t.Context(), req, profile, &core.Resolution{Release: primary})
+	if len(better) != 1 || better[0].ID != hd.ID {
+		t.Fatalf("better prepared releases = %v, want only %s", better, hd.ID)
+	}
+}
 
 func TestRequestedSourceHeightFavorsVideoCopyBeforeOpening(t *testing.T) {
 	release := func(id, codec string, height int) candidate {

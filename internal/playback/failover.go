@@ -221,7 +221,11 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			if better := ranker.BetterPreparedReleases(ctx, req, profile, res); len(better) > 0 {
 				var attempted []string
 				tryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-				next, searchErr := m.nextResolutionTracking(tryCtx, s, &attempted, nil, better[:1], true)
+				limit := 1
+				if s.caps.PreferredSourceHeight >= 720 {
+					limit = min(4, len(better))
+				}
+				next, searchErr := m.nextResolutionTracking(tryCtx, s, &attempted, nil, better[:limit], true)
 				cancel()
 				if searchErr == nil && next != nil {
 					preparedFallback, preparedFacts, preparedResume = res, cached, fromResume

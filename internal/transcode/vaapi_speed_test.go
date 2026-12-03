@@ -143,6 +143,25 @@ func TestManagerDecideStepsDownSlowVAAPIToneMap(t *testing.T) {
 		}
 	})
 
+	t.Run("slow 720p steps down to a real-time 480p route", func(t *testing.T) {
+		key := vaapiSpeedKey{
+			vaapiToneKey: vaapiToneKey{source: rangeHDR10, encoder: "h264_vaapi"},
+			input:        2160, output: 720,
+		}
+		slow := vaapiSpeedResult{method: vaapiToneVulkanVPP, cpu: 1.182, gpu: 1.153}
+		key480 := key
+		key480.output = 480
+		m := newMgr(map[vaapiSpeedKey]vaapiSpeedResult{key: slow, key480: slow}, false)
+		info := hdrInfo(3840, 2160)
+		d := m.Decide(info, sdrCaps, core.DecideOptions{Protocol: core.ProtocolHLS})
+		if !d.ToneMap || d.MaxHeight != 480 {
+			t.Fatalf("got ToneMap=%v MaxHeight=%d, want true 480", d.ToneMap, d.MaxHeight)
+		}
+		if err := m.AdmitDecision(info, d); err != nil {
+			t.Fatalf("working 480p route refused: %v", err)
+		}
+	})
+
 	t.Run("capable 4K host stays at 2160p", func(t *testing.T) {
 		m := newMgr(map[vaapiSpeedKey]vaapiSpeedResult{
 			key2160: {method: vaapiToneOpenCL, cpu: 1.46, gpu: 1.81},

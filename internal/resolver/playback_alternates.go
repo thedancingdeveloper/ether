@@ -24,8 +24,9 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 	req = s.withClientDeliveryBudget(req)
 	search := s.cachedSearchRequest(req.Title)
 	cached, _ := s.peekSearchCache(searchCacheKey(search))
+	preferredHeight := req.Client.PreferredSourceHeight
 	var library []core.Release
-	if !betterOnly {
+	if !betterOnly || preferredHeight >= 720 {
 		libraryReq := req
 		libraryReq.Exclude = nil
 		library, _, _, _ = s.libraryCandidates(ctx, libraryReq, search, profile, "", nil, true)
@@ -33,18 +34,29 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 
 	pool := []core.Release{primary.Release}
 	seen := map[string]bool{primary.Release.ID: true}
-	for _, releases := range [][]core.Release{primary.Alternates, library, cached} {
-		for _, r := range releases {
-			if ctx.Err() != nil || len(pool) >= maxPool {
-				break
+	add := func(requestedHeightOnly bool) {
+		for _, releases := range [][]core.Release{primary.Alternates, library, cached} {
+			for _, r := range releases {
+				if ctx.Err() != nil || len(pool) >= maxPool {
+					return
+				}
+				if requestedHeightOnly && (r.Info.Height < 720 || r.Info.Height > preferredHeight) {
+					continue
+				}
+				if r.ID == "" || seen[r.ID] || r.Info.Edition != primary.Release.Info.Edition || slices.Contains(req.Exclude, r.ID) {
+					continue
+				}
+				seen[r.ID] = true
+				pool = append(pool, r)
 			}
-			if r.ID == "" || seen[r.ID] || r.Info.Edition != primary.Release.Info.Edition || slices.Contains(req.Exclude, r.ID) {
-				continue
-			}
-			seen[r.ID] = true
-			pool = append(pool, r)
 		}
 	}
+	if betterOnly && preferredHeight >= 720 {
+		// Keep room for fitting releases even when search and failover
+		// supplied more than a full pool of higher-resolution candidates.
+		add(true)
+	}
+	add(false)
 	mode := s.resolverCfg().PreferDirectVersions
 	rankCtx := core.WithLocalResponse(ctx)
 	if betterOnly && mode == "only" {
@@ -82,7 +94,12 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 			caps := req.Client
 			hd := c.rel.Info.Height >= 720 && c.rel.Info.Height <= 1080 && baseline.rel.Info.Height > 1080
 			compact := hd && caps.MaxBitrateKbps > 0 && caps.MaxBitrateKbps <= 12000 && !caps.DefaultRemoteBitrate
-			requestedHeight := c.rel.Info.Height >= 720 && c.rel.Info.Height <= caps.PreferredSourceHeight && baseline.rel.Info.Height > caps.PreferredSourceHeight
+			requestedHeight := c.rel.Info.Height >= 720 && c.rel.Info.Height <= preferredHeight && baseline.rel.Info.Height > preferredHeight
+			if !requestedHeight && preferredHeight >= 720 && c.rel.Info.Height >= 720 && c.rel.Info.Height <= preferredHeight {
+				copyCaps, _ := devicePlaybackCaps(caps, 0, false)
+				requestedHeight = !releaseNeedsVideoTranscode(c.rel, req.Title, copyCaps, 0) &&
+					releaseNeedsVideoTranscode(baseline.rel, req.Title, copyCaps, 0)
+			}
 			// An audio-only improvement is worth switching a usable
 			// source when the alternative already has health evidence.
 			betterFit := c.videoPenalty < baseline.videoPenalty ||

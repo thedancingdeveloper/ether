@@ -20,6 +20,7 @@ const (
 	vaapiOffloadFactor = 1.5
 	vaapiCPUStreams    = 2
 	vaapiHighCPU       = 75
+	vaapiMinimumHeight = 480
 )
 
 type vaapiSpeedKey struct {
@@ -74,6 +75,8 @@ func (c *vaapiSpeedCache) close() {
 
 func vaapiResolutionClass(w, h int) int {
 	switch {
+	case w <= 854 && h <= vaapiMinimumHeight:
+		return vaapiMinimumHeight
 	case w <= 1280 && h <= 720:
 		return 720
 	case w <= 1920 && h <= 1080:
@@ -105,10 +108,9 @@ func (c *vaapiSpeedCache) measured(key vaapiSpeedKey) (vaapiSpeedResult, bool) {
 
 // measuredLowerUnavailable reports whether this tone-map resolution class or
 // any smaller output class for the same input and encoder has already been
-// measured below real-time admission while idle. If scaling to 720p cannot keep
-// up idle on this host, 1080p and 2160p cannot either.
+// measured below real-time admission while idle.
 func (c *vaapiSpeedCache) measuredLowerUnavailable(key vaapiSpeedKey, vulkanUnavailable bool) (vaapiSpeedResult, bool) {
-	for _, out := range []int{720, 1080, 2160} {
+	for _, out := range []int{vaapiMinimumHeight, 720, 1080, 2160} {
 		if out > key.output {
 			continue
 		}
@@ -190,7 +192,7 @@ func (c *vaapiSpeedCache) benchmark(key vaapiSpeedKey) vaapiSpeedResult {
 		return vaapiSpeedResult{}
 	}
 
-	w, h := key.output*16/9, key.output
+	w, h := (key.output*16+8)/9, key.output
 	pic := picturePlan{w: w, h: h, tenBit: key.tenBit}
 	spec := runSpec{Accel: m.hw, Rate: rateControl{TargetKbps: 5000}}
 	encode := planEncodeArgs(spec, pic, key.encoder, strings.TrimSuffix(key.encoder, "_vaapi"), true)
@@ -242,10 +244,16 @@ func (r vaapiSpeedResult) choose(output int, cpuBusy bool, activeCPU, activeGPU 
 	// paths. Reserve headroom against existing work before admitting more.
 	cpu := r.cpu / (1 + 0.18*float64(activeCPU) + 0.55*float64(activeGPU))
 	gpu := r.gpu / (1 + 0.40*float64(activeGPU) + 0.20*float64(activeCPU))
+	minimum := vaapiMinimumFactor
+	if output == vaapiMinimumHeight && !cpuBusy && activeCPU == 0 && activeGPU == 0 {
+		// At the lowest rung, admit a single real-time route even if it
+		// cannot sustain the headroom required to admit more work.
+		minimum = 1
+	}
 	switch {
-	case gpu >= vaapiMinimumFactor && (gpu > cpu || cpu < vaapiMinimumFactor || cpuBusy && gpu >= vaapiOffloadFactor):
+	case gpu >= minimum && (gpu > cpu || cpu < minimum || cpuBusy && gpu >= vaapiOffloadFactor):
 		d.Route, d.method = "gpu", r.method
-	case cpu < vaapiMinimumFactor && (r.cpu > 0 || r.gpu > 0):
+	case cpu < minimum && (r.cpu > 0 || r.gpu > 0):
 		d.Route = "unavailable"
 		d.contended = r.cpu >= vaapiMinimumFactor || r.gpu >= vaapiMinimumFactor
 	}
@@ -297,6 +305,8 @@ func (m *Manager) vaapiToneMapCap(info core.MediaInfo, d core.Decision) int {
 		targetW, targetH = 1920, 1080
 	case 1080:
 		targetW, targetH = 1280, 720
+	case 720:
+		targetW, targetH = 854, vaapiMinimumHeight
 	default:
 		return 0
 	}
@@ -322,7 +332,7 @@ func (m *Manager) checkVAAPITone(s runSpec) error {
 	}
 	if !measured {
 		if _, lowerUnavailable := m.vaapiSpeed.measuredLowerUnavailable(key, vulkanOff); lowerUnavailable {
-			return &GraphError{Message: toneMapUnavailableMessage()}
+			return &GraphError{Message: slowVAAPIToneMapMessage()}
 		}
 		return nil
 	}
@@ -338,7 +348,11 @@ func (m *Manager) checkVAAPITone(s runSpec) error {
 	if choice.contended {
 		return core.ErrStreamLimit
 	}
-	return &GraphError{Message: toneMapUnavailableMessage()}
+	return &GraphError{Message: slowVAAPIToneMapMessage()}
+}
+
+func slowVAAPIToneMapMessage() string {
+	return "The measured VAAPI tone-mapping paths cannot sustain real-time playback at this resolution."
 }
 
 // AdmitDecision checks whether a planned delivery decision can be built and
