@@ -526,29 +526,56 @@ func TestCappedVersionSlotUsesEarlierTimeoutNZB(t *testing.T) {
 }
 
 func TestVersionSlotHonorsIssuedReleaseAfterRerank(t *testing.T) {
-	for _, unavailable := range []bool{false, true} {
-		t.Run(fmt.Sprint("issued release unavailable=", unavailable), func(t *testing.T) {
+	shown := rel("issued", "The.Signal.1999.1080p.BDRemux.DV.HEVC.Eng.Jpn.DDP-GRP", 17000)
+	equivalent := rel("equivalent", "The.Signal.1999.1080p.WEB-DL.DV.HEVC.Jpn.DDP-PEER", 5000)
+	for _, tc := range []struct {
+		name string
+		want string
+	}{
+		{"issued release opens first", shown.ID},
+		{"equivalent release preserves selected audio", equivalent.ID},
+		{"no equivalent release", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			cfg := testCfg()
 			cfg.Quality.Rules = nil
+			cfg.Quality.Default, cfg.Quality.DefaultAway = "4K", "4K"
 			cfg.Resolver.AlternativesPerResolution = true
 			cfg.Resolver.OfferHigherVersions = true
-			shown := rel("issued", "The.Signal.1999.1080p.BDRemux.AVC.Eng.Jpn.DTS-GRP", 17000)
-			newPick := rel("new", "The.Signal.1999.1080p.WEB-DL.AV1.AAC-GRP", 3000)
-			high := rel("auto", "The.Signal.1999.2160p.WEB-DL.HEVC.DDP5.1-GRP", 21000)
-			health := fakeHealth{}
-			if unavailable {
-				health.unhealthy = map[string]bool{"issued": true}
+			releases := []core.Release{
+				rel("lower", "The.Signal.1999.720p.WEB-DL.DV.HEVC.Jpn.DDP-LOW", 3000),
+				rel("higher", "The.Signal.1999.2160p.WEB-DL.DV.HEVC.Jpn.DDP-HIGH", 21000),
+				rel("hdr10", "The.Signal.1999.1080p.WEB-DL.HDR10.HEVC.Jpn.DDP-HDR", 7000),
+				rel("english", "The.Signal.1999.1080p.WEB-DL.DV.HEVC.Eng.DDP-ENG", 6000),
+				rel("multi", "The.Signal.1999.1080p.WEB-DL.DV.HEVC.MULTi.DDP-MULTI", 5500),
 			}
-			svc := New(&fakeIndexer{releases: []core.Release{high, newPick}}, health, nil, cfg, Options{})
+			if tc.want != "" {
+				releases = append(releases, equivalent)
+			}
+			health := fakeHealth{}
+			if tc.want != shown.ID {
+				health.unhealthy = map[string]bool{shown.ID: true}
+			}
+			svc := New(&fakeIndexer{releases: releases}, health, nil, cfg, Options{})
 			defer svc.Close()
 			req := core.ResolveRequest{Title: matrixTitle(), Client: appleTVCaps(), Prefer: versionSlot{Kind: "tier", Height: 1080}.id()}
-			result, err := svc.Resolve(core.WithVersionOffer(t.Context(), req.Prefer, shown), req)
-			want := shown.ID
-			if unavailable {
-				want = newPick.ID
+			offer := core.ReleaseVariant{Release: shown, Label: "1080p Dolby Vision Remux"}
+			ctx := core.WithVersionVariantOffer(t.Context(), req.Prefer, offer, "ja")
+			result, err := svc.Resolve(ctx, req)
+			if tc.want == "" {
+				var unavailable *core.PickedVersionError
+				if result != nil || !errors.As(err, &unavailable) || unavailable.Label != offer.Label {
+					t.Fatalf("admitted %+v, want unavailable error naming %q, got %v", result, offer.Label, err)
+				}
+				return
 			}
-			if err != nil || result == nil || result.Release.ID != want || !result.MatchesVersion(req.Prefer) {
-				t.Fatalf("admitted %+v, want %s behind the issued slot, err %v", result, want, err)
+			if err != nil || result == nil || result.Release.ID != tc.want || !result.MatchesVersion(req.Prefer) {
+				t.Fatalf("admitted %+v, want %s behind the issued slot, err %v, traces %+v", result, tc.want, err, svc.Traces())
+			}
+			for _, alt := range result.Alternates {
+				if alt.ID != equivalent.ID {
+					t.Fatalf("non-equivalent alternate returned for playback: %s", alt.ID)
+				}
 			}
 		})
 	}

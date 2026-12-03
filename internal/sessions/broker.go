@@ -889,9 +889,8 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 		}
 	}
 	// A configured version slot (tier/alternative/distinct) is a logical
-	// selector, not a single concrete release: let playback fail over across
-	// matching copies and step down to lower tiers instead of failing closed
-	// on the first dead release or jumping back up to Auto.
+	// selector. Playback receives the offered release as the reference
+	// for choosing an equivalent replacement.
 	if core.IsExplicitVersionSlotSelector(release) {
 		slotSelector = true
 		prepareExact = false
@@ -905,7 +904,7 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	}
 	offered := b.shownVersionOffer(req.Protocol, v.ID, req.Device.ID, versionHandle)
 	if slotSelector {
-		ctx = core.WithVersionOffer(ctx, release, offered.Release)
+		ctx = core.WithVersionVariantOffer(ctx, release, offered, offeredAudioLanguage(req.Intent, offered.Info))
 	}
 	previous, existed := playback.SessionForSurface(string(req.Protocol), v.ID, req.Caps.ClientID, req.Item, release, prepareExact)
 	if detail != nil {

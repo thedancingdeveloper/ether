@@ -372,6 +372,7 @@ var (
 // release: they must not share one resolution.
 type flightKey struct {
 	offerID           string
+	offerAudio        string
 	id                identity
 	prefer            string
 	exact             bool
@@ -983,11 +984,6 @@ func (m *Manager) PrepareWithin(ctx context.Context, wait time.Duration, user *c
 	return ps, err
 }
 
-func sessionHasRelease(s *session, id string) bool {
-	g := s.current()
-	return g != nil && g.releaseID() == id
-}
-
 func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, user *core.User, key core.RatingKey, caps core.ClientCaps, prefer string, exact, deferSupersession, playRequested bool) (prepared *core.PlaySession, retired core.SourceRetirement, prepareErr error) {
 	prepareStarted := time.Now()
 	if user == nil {
@@ -1004,7 +1000,8 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 	id := m.prepareIdentity(user.ID, key, caps, prefer, exact, deferSupersession)
 	id.discNavigation = core.DiscNavigation(ctx)
 	picked := prefer
-	offerID := core.PlaybackVersionOffer(ctx, prefer).ID
+	offer := core.PlaybackVersionOfferDetails(ctx, prefer)
+	offerID := offer.Release.ID
 	arrived, play := m.now(), !deferSupersession || playRequested
 	recordRefusal := play || core.ExplicitPlay(ctx) || core.IsPlaybackDelivery(ctx)
 	for {
@@ -1057,7 +1054,7 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		}
 		if s != nil {
 			if m.sessionFitsSelection(s, caps, prefer, exact) &&
-				(offerID == "" || s.offerID == offerID || sessionHasRelease(s, offerID)) {
+				(offerID == "" || (s.offer.Release.ID == offerID && s.offer.AudioLanguage == offer.AudioLanguage)) {
 				s.setNoVideoTranscode(caps.NoVideoTranscode)
 				now := m.now()
 				if !m.sessionCountsForLimit(s, now) {
@@ -1142,7 +1139,7 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 	// A chapter read can open an existing source but cannot trial-add one.
 	// Play must be able to resolve independently if the read found nothing.
 	detail := core.IndexerPurpose(ctx) == core.IndexerPurposeDetail
-	fk := flightKey{id: id, prefer: prefer, exact: exact, deferSupersession: deferSupersession, detail: detail, offerID: offerID}
+	fk := flightKey{id: id, prefer: prefer, exact: exact, deferSupersession: deferSupersession, detail: detail, offerID: offerID, offerAudio: offer.AudioLanguage}
 	f := m.flights[fk]
 	if f == nil && !deferSupersession {
 		// Join the bounded decision wait (PrepareWithin) already preparing
@@ -1436,7 +1433,7 @@ func (m *Manager) prepare(ctx context.Context, id identity, user *core.User, cap
 	}()
 	s.preparedOnly = deferSupersession
 	s.prefer = prefer
-	s.offerID = core.PlaybackVersionOffer(ctx, prefer).ID
+	s.offer = core.PlaybackVersionOfferDetails(ctx, prefer)
 	s.exact = exact
 	s.resetSpeed(m.now(), m.opts.SpeedGrace)
 	m.mu.Lock()

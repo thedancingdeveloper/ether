@@ -15,6 +15,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debrid"
+	"github.com/braedonsaunders/ether/internal/releasepolicy"
 )
 
 // identity is what makes two Prepare calls the same playback.
@@ -227,7 +228,8 @@ func (g *generation) releaseID() string {
 
 // session is the internal, mutable form of a core.PlaySession.
 type session struct {
-	offerID         string // concrete release originally offered for this session's logical slot
+	offer           core.VersionOffer // concrete release originally offered for this session's logical slot
+	versionFallback releasepolicy.VersionFallback
 	offlineOriginal func(core.MediaInfo) bool
 	// alias is the identity a promoted preparation also answers for in
 	// byIdent (guarded by Manager.mu); ident itself never changes.

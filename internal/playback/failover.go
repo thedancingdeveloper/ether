@@ -164,6 +164,13 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	auto := !s.exact && isAutoVersionSelector(s.prefer)
 	hdrAuto := s.caps.Protocol == "vela" && (s.caps.DolbyVision && profile.AllowDolbyVision || s.caps.HDR10 && profile.AllowHDR)
 	wanted, _ := m.wantedAudioLanguages(s, profile)
+	if s.offer.Release.ID != "" {
+		offer := s.offer
+		if len(offer.Info.Streams) == 0 {
+			offer.Info, _ = m.CachedReleaseProbe(offer.Release)
+		}
+		s.versionFallback = releasepolicy.NewVersionFallback(offer, wanted)
+	}
 	var audioSearch *core.AudioSearch
 	var evidence searchEvidence
 	_, supportsAudioVerdicts := m.deps.Resolver.(candidateRevisioner)
@@ -442,7 +449,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			}
 			out := m.raceInitialAlternates(openCtx, s, profile, tried, audioRejected, alternates, fallback, failoverRaceWidth, maxBudget)
 			tried = append(tried, out.failed...)
-			if isSlot {
+			if isSlot && s.offer.Release.ID == "" {
 				reason := "failed to open during picked version failover"
 				if out.lastErr != nil {
 					reason = out.lastErr.Error()
@@ -554,6 +561,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 					Message: "Release search failed",
 					Detail:  OwnerError(err),
 				})
+				if s.offer.Release.ID != "" && (errors.Is(err, core.ErrVersionUnavailable) || errors.Is(err, core.ErrNotAvailable) || errors.Is(err, core.ErrMoreCandidates)) {
+					return nil, s.offer.Unavailable()
+				}
 				if errors.Is(lastErr, frontend.ErrTrackSourceUnavailable) {
 					return nil, lastErr
 				}
@@ -809,7 +819,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		}
 		allUncached = allUncached && errors.Is(err, core.ErrNotCached)
 		m.log.Warn("release failed to open", "session", s.id, "release", res.Release.Name, "err", err)
-		if isSlot && !errors.Is(err, releasehealth.ErrBlocked) {
+		if isSlot && !errors.Is(err, releasehealth.ErrBlocked) && !errors.Is(err, core.ErrVersionUnavailable) {
 			m.noteStaleRelease(s.ident.key, res.Release.ID, s.title, "", err.Error())
 		}
 		m.notePreferredOpenFailure(ctx, s, res.PreferenceUsed, res.Release.ID, err)
@@ -839,6 +849,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			return g, aerr
 		}
 		rt.commitPendingRejections(m.ctx, m, s)
+	}
+	if s.offer.Release.ID != "" {
+		return nil, s.offer.Unavailable()
 	}
 	if capFallbackAttempted && lastCapErr != nil {
 		return nil, lastCapErr
@@ -954,6 +967,7 @@ const (
 // exclude them instead of retrying dead links.
 func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried *[]string, audioRejected []core.Release, alternates []core.Release, mode alternateSearch) (*core.Resolution, error) {
 	knownOnly := mode == searchKnownAlternates
+	ctx = core.WithPlaybackVersionOffer(ctx, s.prefer, s.offer)
 	ctx = releasehealth.WithLookupBudget(core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback))
 	exclude := append(slices.Clone(*tried), s.caps.BroadcastExclude...)
 	isSlot := core.IsExplicitVersionSlotSelector(s.prefer)
@@ -1104,7 +1118,7 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 		// exact-release fence as a misleading ErrSourceChanged.
 		PreferredOnly: s.exact,
 	}
-	if mode == searchStallRecovery {
+	if mode == searchStallRecovery && s.offer.Release.ID == "" {
 		req.Prefer, req.PreferredOnly = "", false
 		if g := s.current(); g != nil {
 			if video := g.infoSnapshot().Video(); video != nil {
@@ -1365,6 +1379,10 @@ func (m *Manager) probeGeneration(ctx context.Context, s *session, res *core.Res
 	if s.offlineOriginal != nil && !s.offlineOriginal(mi) {
 		m.dropGeneration(g)
 		return nil, frontend.ErrVersionUnavailable
+	}
+	if s.offer.Release.ID != "" && !s.versionFallback.Allows(res.Release, mi) {
+		m.dropGeneration(g)
+		return nil, s.offer.Unavailable()
 	}
 	// Reused persisted probes pass through here too, including a remembered
 	// playback_resume release played from zero with no requested offset.
@@ -2380,7 +2398,9 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 			if fo.stopOnFailure && m.trySkipDamagedSegment(ctx, s, cur, at) {
 				return cur, nil
 			}
-			if lastErr == nil {
+			if s.offer.Release.ID != "" {
+				lastErr = s.offer.Unavailable()
+			} else if lastErr == nil {
 				lastErr = core.ErrNotAvailable
 			}
 			if fo.quietFailure {

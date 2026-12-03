@@ -989,8 +989,8 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 		ctx = core.WithOnDemandPlay(ctx, &core.OnDemandPlay{})
 	}
 	req = s.withClientDeliveryBudget(req)
-	// Continuation payloads belong to one playback retry chain.
-	if previous, final := core.ValidationPass(ctx); previous != nil || final || core.PlaybackAudioSearch(ctx) != nil || preparedAutoSource(ctx) != nil {
+	// Continuations and concrete version offers belong to one playback request.
+	if previous, final := core.ValidationPass(ctx); previous != nil || final || core.PlaybackAudioSearch(ctx) != nil || preparedAutoSource(ctx) != nil || core.PlaybackVersionOffer(ctx, req.Prefer).ID != "" {
 		return s.resolve(context.WithValue(ctx, observationTitleKey{}, req.Title), req, profile, q, dec)
 	}
 	videoOff, _ := s.transcodeSettingsFor(req.Client)
@@ -1568,6 +1568,9 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		}
 		if slot.Kind != "auto" {
 			if selected < 0 {
+				if offer.ID != "" {
+					return nil, core.PlaybackVersionOfferDetails(ctx, req.Prefer).Unavailable()
+				}
 				if req.PreferredOnly {
 					return nil, core.ErrNotAvailable
 				}

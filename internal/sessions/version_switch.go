@@ -123,10 +123,6 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 		}
 	}
 	slotSelector := core.IsExplicitVersionSlotSelector(targetSelector)
-	if slotSelector {
-		offered := b.shownVersionOffer(s.public.Protocol, viewer.ID, s.public.Device.ID, normalizeVersionHandle(versionHandle))
-		ctx = core.WithVersionOffer(ctx, targetSelector, offered.Release)
-	}
 	if chosen != nil && chosen.Availability == core.VersionUnavailable && !slotSelector {
 		return frontend.PlayPlan{}, core.ErrVersionUnavailable
 	}
@@ -139,6 +135,12 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 	entry, ok := b.bindings.Get(sessionID)
 	if !ok {
 		return frontend.PlayPlan{}, core.ErrNotAvailable
+	}
+	if slotSelector {
+		offered := b.shownVersionOffer(s.public.Protocol, viewer.ID, s.public.Device.ID, normalizeVersionHandle(versionHandle))
+		var selection frontend.PlayIntent
+		carryVersionTracks(s, entry.Info, offered.Info, false, &selection)
+		ctx = core.WithVersionVariantOffer(ctx, targetSelector, offered, offeredAudioLanguage(selection, offered.Info))
 	}
 	opts := s.versionAdmission.opts
 	opts.AudioStream, opts.SubtitleStream = -1, -1

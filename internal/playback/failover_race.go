@@ -352,7 +352,7 @@ func (m *Manager) raceInitialAlternates(openCtx context.Context, s *session, pro
 				results <- initialRaceResult{alt: res.Release, audioReject: true, err: errors.New(reqReason)}
 				return
 			}
-			audioOK := m.probedAudioAcceptable(s, profile, info)
+			audioOK := s.offer.Release.ID != "" || m.probedAudioAcceptable(s, profile, info)
 			if !audioOK {
 				m.noteSelectionProbe(s.ident.key, res, info)
 			}

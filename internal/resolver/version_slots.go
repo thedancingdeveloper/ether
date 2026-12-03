@@ -15,6 +15,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/logredact"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
+	"github.com/braedonsaunders/ether/internal/releasepolicy"
 	"github.com/braedonsaunders/ether/internal/vault"
 )
 
@@ -906,10 +907,22 @@ type slotResolveParams struct {
 }
 
 // resolveVersionSlot resolves an explicit non-Auto version slot using Auto's
-// validation, racing, rescue, and start-up bounds within that slot, stepping
-// down only to lower tiers the client allows and never up to Auto/4K.
+// validation, racing, rescue, and start-up bounds. A concrete offer
+// constrains every replacement to equivalent releases.
 func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (resolved *core.Resolution, resolveErr error) {
 	t := p.req.Title
+	offer := core.PlaybackVersionOfferDetails(ctx, p.origPrefer)
+	shown := offer.Release
+	if shown.ID != "" {
+		defer func() {
+			if resolveErr != nil && ctx.Err() == nil &&
+				!errors.Is(resolveErr, errHealthBudget) && !errors.Is(resolveErr, core.ErrForegroundOnly) &&
+				!errors.Is(resolveErr, core.ErrPreparing) && !errors.Is(resolveErr, core.ErrDownloadQueued) {
+				resolveErr = offer.Unavailable()
+				p.trace.Err = resolveErr.Error()
+			}
+		}()
+	}
 	cands := p.cands
 	results := p.results
 	rescueTried := false
@@ -944,7 +957,14 @@ func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (
 		}
 	}
 
-	cands = pinFirst(acceptableVariantAudio(clearIdentityVariants(cands)), p.pinID)
+	slotCandidates := func(ranked []candidate) []candidate {
+		ranked = clearIdentityVariants(ranked)
+		if shown.ID == "" {
+			ranked = acceptableVariantAudio(ranked)
+		}
+		return pinFirst(ranked, p.pinID)
+	}
+	cands = slotCandidates(cands)
 	pool := cands
 	autoReq := *p.req
 	autoReq.Prefer = ""
@@ -955,14 +975,13 @@ func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (
 		if relaxed, ok := relaxedVariantProfile(p.profile, p.req.Client); ok {
 			slotProfile = relaxed
 			if ranked, _, e := s.rankCandidatesLocal(ctx, autoReq, p.sreq, relaxed, results, p.trace, p.pinID, false); e == nil {
-				pool = pinFirst(acceptableVariantAudio(clearIdentityVariants(ranked)), p.pinID)
+				pool = slotCandidates(ranked)
 			}
 		}
 	}
 	auto, _ := s.slotAutoWithSource(autoReq, cands, pool, titleVC, showVC)
 	picks := slotPicks(p.plan, pool, auto, *p.req, titleVC)
 	var slotPick core.Release
-	shown := core.PlaybackVersionOffer(ctx, p.origPrefer)
 	if p.selected >= 0 && p.selected < len(picks) {
 		slotPick = picks[p.selected]
 		if shown.ID != "" {
@@ -972,6 +991,22 @@ func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (
 	}
 	allowFulfill := slotPick.ID != ""
 	matcher := newSlotMatcher(p.slot, p.selected, picks, auto)
+	if shown.ID != "" {
+		want := wantedAudio(p.profile, p.req.User, s.catalogLanguage())
+		if releasepolicy.PrefersOriginalAudio(p.profile, p.req.User) && titleOriginalLanguage(t) != "" {
+			want = []string{titleOriginalLanguage(t)}
+		}
+		if len(offer.Info.Streams) == 0 {
+			offer.Info, _ = s.probedMediaFor(shown)
+		}
+		equivalent := releasepolicy.NewVersionFallback(offer, want)
+		matcher.primary = func(c candidate) bool {
+			probe, _ := s.probedMediaFor(c.rel)
+			return equivalent.Allows(c.rel, probe)
+		}
+		matcher.sameHeight = func(candidate) bool { return false }
+		matcher.stepDown = matcher.sameHeight
+	}
 	slotPrimary, sameHeight, stepDown := partitionSlotCandidates(matcher, p.selected, picks, pool)
 
 	if p.req.PreferVideoCodec != "" {
@@ -1156,7 +1191,7 @@ func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (
 		rescueCands, updatedResults, _, rerr := s.rescueCandidates(ctx, rescueReq, p.sreq, slotProfile, results, p.trace, p.pinID)
 		results = updatedResults
 		if rerr == nil && len(rescueCands) > 0 {
-			rescueCands = pinFirst(acceptableVariantAudio(clearIdentityVariants(rescueCands)), p.pinID)
+			rescueCands = slotCandidates(rescueCands)
 			var rescueSame, rescueDown []candidate
 			rescuePrimary, rescueSame, rescueDown = partitionSlotCandidates(matcher, -1, nil, rescueCands)
 			if len(rescuePrimary) > 0 {
@@ -1233,7 +1268,7 @@ func (s *Service) resolveVersionSlot(ctx context.Context, p slotResolveParams) (
 	// Auto's tier and no lower tier exists (e.g. a bitrate cap already brought
 	// Auto down to the sole fitting 1080p release), Auto itself is at the same
 	// tier — never higher — and serves as the final fallback.
-	if p.slot.Kind == "alternative" && auto.ID != "" && (matcher.targetH == 0 || auto.Info.Height <= matcher.targetH) && ctx.Err() == nil {
+	if shown.ID == "" && p.slot.Kind == "alternative" && auto.ID != "" && (matcher.targetH == 0 || auto.Info.Height <= matcher.targetH) && ctx.Err() == nil {
 		for _, c := range pool {
 			if c.rel.ID == auto.ID {
 				if res, err := tryFallback([]candidate{c}); res != nil || ctx.Err() != nil {

@@ -859,12 +859,14 @@ func (s *lazyStreams) sourceGone(w http.ResponseWriter, r *http.Request) {
 // when the broker named a delay.
 func (s *lazyStreams) writePlaybackError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, core.ErrVersionUnavailable) {
-		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Ether-Playback-Error", "version_unavailable")
-		w.WriteHeader(http.StatusConflict)
-		return
 	}
 	if frontend.WritePlaybackSourceProblem(w, err, r.Header.Get("Accept-Language")) {
+		return
+	}
+	if errors.Is(err, core.ErrVersionUnavailable) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusConflict)
 		return
 	}
 	if frontend.WritePlaybackPending(w, err, r.Header.Get("Accept-Language")) {

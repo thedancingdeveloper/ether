@@ -154,7 +154,10 @@ func PlaybackSourceProblem(err error, languages ...string) (code string, status 
 	}
 	_, locale := language.MatchStrings(playbackErrorLocaleMatcher, languages...)
 	var throttled *core.DebridThrottleError
+	var picked *core.PickedVersionError
 	switch {
+	case errors.As(err, &picked):
+		return "version_unavailable", http.StatusConflict, picked.Error()
 	case errors.As(err, &throttled):
 		return "debrid_throttled", http.StatusTooManyRequests, fmt.Sprintf(debridThrottledText[locale], throttled.Provider)
 	case errors.Is(err, core.ErrBudgetExhausted):

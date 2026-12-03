@@ -667,7 +667,7 @@ func (s *Server) preparePlayback(ctx context.Context, pr *Request, p *playReques
 	}
 	p.mediaID = mediaID
 	// A restart after a track change keeps the release being watched.
-	ps, err := s.prepareIssuedVersion(p.sourceDecisionContext(ctx), pr, p.key, p.sourceSelectionCaps(), p.variantRelease)
+	ps, err := s.prepareIssuedVersion(p.sourceDecisionContext(ctx), pr, p.key, p.sourceSelectionCaps(), p.variantRelease, p.audioStream)
 	if err != nil {
 		s.endVersionFlow(ctx, s.playIdentityFor(pr, p.key))
 	}
@@ -677,14 +677,18 @@ func (s *Server) preparePlayback(ctx context.Context, pr *Request, p *playReques
 // prepareIssuedVersion binds both decision and direct Part reads to the
 // offer behind the device's slot. If a track restart cannot reopen its
 // previous release, let the logical slot find another eligible source.
-func (s *Server) prepareIssuedVersion(ctx context.Context, pr *Request, key frontend.RatingKey, caps frontend.ClientCaps, selector string) (*frontend.PlaySession, error) {
+func (s *Server) prepareIssuedVersion(ctx context.Context, pr *Request, key frontend.RatingKey, caps frontend.ClientCaps, selector string, audio *frontend.StreamInfo) (*frontend.PlaySession, error) {
 	ik := s.playIdentityFor(pr, key)
 	releaseID, exact := s.restartRelease(ik, selector)
 	if frontend.IsExplicitVersionSlotSelector(selector) {
 		now := s.now()
 		for _, v := range s.playIDs.pinned(ik, s.trackRestarts.pending(ik, now), now).variants {
 			if versionIdentity(v) == selector {
-				ctx = frontend.WithVersionOffer(ctx, selector, v.Release)
+				language := ""
+				if audio != nil {
+					language = audio.Language
+				}
+				ctx = frontend.WithVersionVariantOffer(ctx, selector, v, language)
 				break
 			}
 		}
