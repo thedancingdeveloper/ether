@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/disc"
@@ -338,7 +339,71 @@ func TestTransparentFlushesKeepScheduledHandoff(t *testing.T) {
 	}
 }
 
-func TestStreamToPlayHandoffPopupAndDebounce(t *testing.T) {
+func TestShrek2RecordedTitleStartsWithMenuStillActive(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		stop, start float64
+		intro       bool
+	}{
+		{"chapter 3", 521.9784888888889, 521.9784888888889, false},
+		{"chapter 4", 0, 669.4970666666667, false},
+		{"Play Movie", 0, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				var targets []disc.PlaybackTarget
+				s, err := NewSession(disc.Disc{Context: ctx, Playback: func(_ context.Context, target disc.PlaybackTarget) (disc.PlaybackPlan, error) {
+					targets = append(targets, target)
+					return disc.PlaybackPlan{"sessionId": "feature", "positionSeconds": target.StartSeconds}, nil
+				}}, nil, WithEncoderDisabled(true))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
+				push := func(ev MediaEvent) {
+					t.Helper()
+					if err := s.PushMediaEvent(ctx, ev); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// rc.7 recorded the flush and playlist events. Model retained
+				// graphics and flags explicitly, since rc.7 did not log them.
+				_ = s.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayInit, Plane: 1, CanvasWidth: 1, CanvasHeight: 1})
+				_ = s.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayDraw, Plane: 1, Rect: disc.Rect{Width: 1, Height: 1}, Format: PixelFormatRGBA, Pixels: []byte{0, 0, 0, 255}})
+				push(MediaEvent{Kind: MediaEventMenu, MenuActive: true})
+				if _, err := s.HandleInput(ctx, disc.DiscInput{Action: "key", Key: "ok"}); err != nil {
+					t.Fatal(err)
+				}
+				_ = s.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayFlush, Plane: 1})
+				push(MediaEvent{Kind: MediaEventPlaylist, Playlist: -1, PositionSeconds: tc.stop})
+				if tc.intro {
+					push(MediaEvent{Kind: MediaEventPlaylist, Playlist: 20, DurationSeconds: 10.01})
+					time.Sleep(defaultPlaySwitchDebounce)
+					if state, _ := s.Advance(ctx); state.Mode == disc.Play {
+						t.Fatal("short intro was handed off as the feature")
+					}
+				}
+				push(MediaEvent{Kind: MediaEventPlaylist, Playlist: 0, DurationSeconds: 5543.329444444445, PositionSeconds: tc.start})
+				push(MediaEvent{Kind: MediaEventStill, StillSeconds: -1})
+				_ = s.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayFlush, Plane: 1})
+				time.Sleep(defaultPlaySwitchDebounce)
+				synctest.Wait()
+				state, err := s.Advance(ctx)
+				if err != nil || state.Mode != disc.Play || state.Plan["positionSeconds"] != tc.start ||
+					len(targets) != 1 || targets[0].Playlist == nil || *targets[0].Playlist != 0 {
+					t.Fatalf("advance = %+v, targets = %+v, err = %v", state, targets, err)
+				}
+				_ = s.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayFlush, Plane: 1})
+				if s.State().Mode != disc.Play {
+					t.Fatal("residual overlay replaced the title plan")
+				}
+			})
+		})
+	}
+}
+
+func TestStreamToPlayHandoffAndPopup(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -435,25 +500,6 @@ func TestStreamToPlayHandoffPopupAndDebounce(t *testing.T) {
 	liveObj := planObj["live"].(map[string]any)
 	if liveObj["mode"] != "low-delay" {
 		t.Fatalf("live.mode = %v, want low-delay", liveObj["mode"])
-	}
-
-	// Test debounce: brief overlay close (< 40ms) followed by redraw must NOT switch to play mode.
-	sess := eng.Session()
-	_ = sess.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventPlaylist, Playlist: 800, DurationSeconds: 7200, MainFeature: true})
-	_ = sess.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayClose, Plane: 1})
-	time.Sleep(15 * time.Millisecond)
-	_ = sess.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayInit, Plane: 1, CanvasWidth: 1280, CanvasHeight: 720})
-	_ = sess.PushOverlay(ctx, OverlayUpdate{
-		Cmd:    OverlayDraw,
-		Plane:  1,
-		Rect:   disc.Rect{X: 0, Y: 0, Width: 10, Height: 10},
-		Format: PixelFormatRGBA,
-		Pixels: bytes.Repeat([]byte{255, 0, 0, 255}, 100),
-	})
-	_ = sess.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayFlush, Plane: 1})
-	time.Sleep(60 * time.Millisecond)
-	if adv, err := eng.Advance(ctx); err != nil || adv.Mode != "" {
-		t.Fatalf("expected no play handoff after transient clear, got mode=%q err=%v", adv.Mode, err)
 	}
 
 	// Test key and pointer input relay with coordinate conversion.

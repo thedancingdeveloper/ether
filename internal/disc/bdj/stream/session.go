@@ -152,6 +152,9 @@ type Session struct {
 	handoffPl      int
 	handoffPos     float64
 	handoffFailed  int // playlist number that failed Playback() so we don't retry-loop
+	startingTitle  bool
+	playlistEpoch  uint64
+	menuRequested  bool
 }
 
 var _ Feed = (*Session)(nil)
@@ -302,8 +305,10 @@ func (s *Session) onCanvasChange(gen uint64, visible bool, inputSeq uint64, flus
 		return
 	}
 	if visible {
-		s.cancelHandoffTimerLocked()
-		if s.mode == disc.Play {
+		if !s.startingTitle {
+			s.cancelHandoffTimerLocked("visible overlay")
+		}
+		if s.mode == disc.Play && s.menuRequested && !s.startingTitle {
 			// Overlay reappeared during playback (popup or top menu): switch back to stream mode.
 			s.mode = disc.Stream
 			s.planRevision++
@@ -372,8 +377,8 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 	case MediaEventStill:
 		s.mu.Lock()
 		s.stillActive = ev.StillSeconds != 0
-		if s.stillActive {
-			s.cancelHandoffTimerLocked()
+		if s.stillActive && !s.startingTitle {
+			s.cancelHandoffTimerLocked("still frame")
 		} else {
 			s.maybeScheduleHandoffLocked()
 		}
@@ -402,8 +407,10 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 		s.topMenuAvail = ev.TopMenu
 		s.menuActive = ev.MenuActive
 		if ev.MenuActive {
-			s.cancelHandoffTimerLocked()
-			if s.mode == disc.Play {
+			if !s.startingTitle {
+				s.cancelHandoffTimerLocked("menu active")
+			}
+			if s.mode == disc.Play && s.menuRequested && !s.startingTitle {
 				s.mode = disc.Stream
 				s.planRevision++
 				s.state = s.buildStreamStateLocked()
@@ -443,8 +450,10 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 		return nil
 	case MediaEventPlaybackEnd:
 		s.mu.Lock()
-		s.cancelHandoffTimerLocked()
+		s.cancelHandoffTimerLocked("playback ended")
 		s.currentPlaylist = -1
+		s.playlistEpoch++
+		s.startingTitle = false
 		s.playlistDur = 0
 		s.playlistMainHint = false
 		s.positionSec = 0
@@ -461,7 +470,7 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 			s.encoder.Stop()
 		}
 		s.mu.Lock()
-		s.cancelHandoffTimerLocked()
+		s.cancelHandoffTimerLocked("sidecar exited")
 		s.mode = disc.Ended
 		reason := "stopped"
 		if ev.Error != "" {
@@ -494,13 +503,10 @@ func (s *Session) handlePlaylistEvent(ctx context.Context, ev MediaEvent) error 
 	if dur <= 0 && probed != nil {
 		dur = probed.DurationSeconds
 	}
-	if s.log != nil {
-		s.log.DebugContext(ctx, "BD-J playlist selected", "playlist", ev.Playlist, "duration_seconds", dur, "position_seconds", ev.PositionSeconds)
-	}
-
 	s.mu.Lock()
-	s.cancelHandoffTimerLocked()
+	s.cancelHandoffTimerLocked("playlist changed")
 	s.currentPlaylist = ev.Playlist
+	s.playlistEpoch++
 	s.playlistInfo = probed
 	s.playlistDur = dur
 	s.playlistMainHint = ev.MainFeature
@@ -527,7 +533,12 @@ func (s *Session) handlePlaylistEvent(ctx context.Context, ev MediaEvent) error 
 	s.handoffFailed = -1
 
 	inStream := s.mode == disc.Stream
-	eligible := s.isPlayHandoffEligibleLocked()
+	eligible := s.isTitlePlaylistLocked()
+	s.startingTitle = eligible
+	if s.log != nil {
+		s.log.InfoContext(ctx, "BD-J playlist selected", "playlist", ev.Playlist, "duration_seconds", dur, "position_seconds", ev.PositionSeconds,
+			"canvas_visible", s.canvas.Visible(), "menu_active", s.menuActive, "nav_menu_active", ev.MenuActive, "still_active", s.stillActive, "title_handoff", s.startingTitle, "eligible", eligible)
+	}
 	if eligible {
 		s.maybeScheduleHandoffLocked()
 	}
@@ -555,14 +566,11 @@ func (s *Session) handlePlaylistEvent(ctx context.Context, ev MediaEvent) error 
 	return nil
 }
 
-func (s *Session) isPlayHandoffEligibleLocked() bool {
+func (s *Session) isTitlePlaylistLocked() bool {
 	if s.currentPlaylist < 0 || s.disc.Playback == nil {
 		return false
 	}
 	if s.currentPlaylist == s.handoffFailed {
-		return false
-	}
-	if s.menuActive || s.stillActive {
 		return false
 	}
 	if s.playlistMainHint {
@@ -574,11 +582,20 @@ func (s *Session) isPlayHandoffEligibleLocked() bool {
 	return s.playlistDur >= s.cfg.MinPlayHandoffDuration.Seconds()
 }
 
-func (s *Session) maybeScheduleHandoffLocked() {
-	if s.closed || s.mode != disc.Stream {
-		return
+func (s *Session) canHandoffLocked() bool {
+	if s.closed || !s.isTitlePlaylistLocked() {
+		return false
 	}
-	if s.canvas.Visible() || !s.isPlayHandoffEligibleLocked() {
+	// A new title selection is authoritative. The Xlet may keep its
+	// graphics or menu flag active while transitioning into the feature.
+	if s.startingTitle {
+		return s.mode == disc.Stream || s.mode == disc.Play
+	}
+	return s.mode == disc.Stream && !s.canvas.Visible() && !s.menuActive && !s.stillActive
+}
+
+func (s *Session) maybeScheduleHandoffLocked() {
+	if !s.canHandoffLocked() {
 		return
 	}
 	if s.handoffTimer != nil || s.pendingHandoff {
@@ -588,6 +605,13 @@ func (s *Session) maybeScheduleHandoffLocked() {
 	pl := s.currentPlaylist
 	pos := s.positionSec
 	delay := s.cfg.PlaySwitchDebounce
+	reason := "popup dismissed"
+	if s.startingTitle {
+		reason = "title playlist selected"
+	}
+	if s.log != nil {
+		s.log.Info("BD-J handoff armed", "playlist", pl, "reason", reason, "debounce", delay)
+	}
 	if delay == 0 {
 		s.pendingHandoff = true
 		s.handoffPl = pl
@@ -597,8 +621,7 @@ func (s *Session) maybeScheduleHandoffLocked() {
 		return
 	}
 
-	// Transparent animation frames may keep flushing after a menu closes.
-	// Debounce the first eligible clear until a visible frame cancels it.
+	// Debounce the first eligible title start or popup dismissal.
 	var timer *time.Timer
 	timer = time.AfterFunc(delay, func() {
 		s.mu.Lock()
@@ -607,15 +630,20 @@ func (s *Session) maybeScheduleHandoffLocked() {
 			return
 		}
 		s.handoffTimer = nil
-		if s.closed || s.mode != disc.Stream || s.currentPlaylist != pl || s.canvas.Visible() || !s.isPlayHandoffEligibleLocked() {
+		eligible := s.currentPlaylist == pl && s.canHandoffLocked()
+		if s.log != nil {
+			s.log.Info("BD-J handoff timer fired", "playlist", pl, "eligible", eligible, "reason", reason,
+				"canvas_visible", s.canvas.Visible(), "menu_active", s.menuActive, "still_active", s.stillActive)
+		}
+		if !eligible {
 			s.mu.Unlock()
 			return
 		}
 		s.pendingHandoff = true
 		s.handoffPl = pl
-		s.handoffPos = s.positionSec
-		if s.handoffPos == 0 && pos > 0 {
-			s.handoffPos = pos
+		s.handoffPos = pos
+		if !s.startingTitle && s.positionSec > 0 {
+			s.handoffPos = s.positionSec
 		}
 		s.signalStateLocked()
 		s.mu.Unlock()
@@ -624,7 +652,10 @@ func (s *Session) maybeScheduleHandoffLocked() {
 	s.handoffTimer = timer
 }
 
-func (s *Session) cancelHandoffTimerLocked() {
+func (s *Session) cancelHandoffTimerLocked(reason string) {
+	if s.log != nil && (s.handoffTimer != nil || s.pendingHandoff) {
+		s.log.Info("BD-J handoff canceled", "playlist", s.currentPlaylist, "reason", reason)
+	}
 	if s.handoffTimer != nil {
 		s.handoffTimer.Stop()
 		s.handoffTimer = nil
@@ -642,7 +673,8 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 		s.mu.Unlock()
 		return disc.DiscState{}, nil
 	}
-	doHandoff := s.pendingHandoff && s.mode == disc.Stream && !s.canvas.Visible() && s.isPlayHandoffEligibleLocked()
+	doHandoff := s.pendingHandoff && s.canHandoffLocked()
+	epoch := s.playlistEpoch
 	pl := s.handoffPl
 	pos := s.handoffPos
 	if doHandoff {
@@ -651,6 +683,10 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 		}
 		s.pendingHandoff = false
 		s.handoffPl = -1
+		if s.log != nil {
+			s.log.InfoContext(ctx, "BD-J title handoff admitted", "playlist", pl, "start_seconds", pos,
+				"canvas_visible", s.canvas.Visible(), "menu_active", s.menuActive, "still_active", s.stillActive)
+		}
 	}
 	s.mu.Unlock()
 
@@ -661,13 +697,17 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 			StartSeconds: pos,
 		})
 		if s.log != nil {
-			s.log.DebugContext(ctx, "BD-J title handoff", "playlist", pl, "start_seconds", pos, "play_session", plan["sessionId"], "err", err)
+			s.log.InfoContext(ctx, "BD-J title handoff", "playlist", pl, "start_seconds", pos, "play_session", plan["sessionId"], "err", err)
 		}
 		if err != nil {
 			// Direct play handoff failed; stay in stream mode and attach video if possible.
 			s.mu.Lock()
-			s.handoffFailed = pl
-			info := s.playlistInfo
+			var info *PlaylistInfo
+			if s.playlistEpoch == epoch {
+				s.handoffFailed = pl
+				s.startingTitle = false
+				info = s.playlistInfo
+			}
 			s.mu.Unlock()
 			if s.encoder != nil && info != nil && len(info.ClipNames) > 0 && s.cfg.CompositeMode != CompositeOverlayOnly {
 				if feeder, ferr := startPlaylistFeeder(s.ctx, s.disc.Source, info, false); ferr == nil {
@@ -677,10 +717,11 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 			}
 			// Fall through to report any other dirty state change.
 		} else {
-			// Re-check that no overlay appeared while Playback() was in flight.
 			s.mu.Lock()
-			if !s.closed && s.mode == disc.Stream && !s.canvas.Visible() && s.currentPlaylist == pl {
+			if s.playlistEpoch == epoch && s.canHandoffLocked() {
 				s.mode = disc.Play
+				s.startingTitle = false
+				s.menuRequested = false
 				s.seekPosition = nil
 				s.state = disc.DiscState{
 					Mode:  disc.Play,
@@ -721,6 +762,10 @@ func (s *Session) HandleInput(ctx context.Context, in disc.DiscInput) (disc.Disc
 		return disc.DiscState{}, errors.New("bdj/stream: session closed")
 	}
 	curMode := s.mode
+	if curMode == disc.Play && (in.Action == "playback" ||
+		(in.Action == "key" && (in.Key == "popupMenu" || in.Key == "topMenu" || in.Key == "back"))) {
+		s.menuRequested = true
+	}
 	pts := s.currentPTS
 	sigCh := s.stateSignal
 	s.mu.Unlock()
@@ -823,7 +868,7 @@ func (s *Session) Close() error {
 		return nil
 	}
 	s.closed = true
-	s.cancelHandoffTimerLocked()
+	s.cancelHandoffTimerLocked("session closed")
 	s.signalStateLocked()
 	s.mu.Unlock()
 
