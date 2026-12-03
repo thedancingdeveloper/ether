@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
 
@@ -41,4 +42,10 @@ func (a *App) collectionOptions(cfg config.Config) []collections.Option {
 		collections.WithUserAgent(httpclient.FormatUserAgent(a.opts.Version)),
 		collections.WithOnRebuilt(a.onCollectionRebuilt),
 	}, parityCollectionOptions()...)
+}
+
+// artworkStatus lists the image hosts whose recent fetches all failed, for
+// the console's Health card.
+func (a *App) artworkStatus(context.Context) any {
+	return map[string]any{"failing": a.images.FailingHosts()}
 }

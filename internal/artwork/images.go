@@ -136,6 +136,7 @@ type Images struct {
 	hostBackoff  *lru.Cache[string, *hostEntry]
 	blockedLog   *lru.Cache[string, bool]
 	hostSeq      uint64 // bumped on every recorded host pause
+	hostHealth   map[string]*hostHealth
 	revalidating map[string]bool
 	revalCond    *sync.Cond
 	closed       bool
@@ -735,6 +736,12 @@ type fetchResult struct {
 }
 
 func (im *Images) fetchURL(ctx context.Context, client *http.Client, rawURL string, old *memImage, withValidators bool) fetchResult {
+	res := im.fetchURLOnce(ctx, client, rawURL, old, withValidators)
+	im.noteHost(ctx, urlHost(rawURL), res)
+	return res
+}
+
+func (im *Images) fetchURLOnce(ctx context.Context, client *http.Client, rawURL string, old *memImage, withValidators bool) fetchResult {
 	host := urlHost(rawURL)
 	now := im.now()
 	startSeq := im.hostSeqNow()

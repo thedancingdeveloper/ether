@@ -252,6 +252,7 @@ func (a *App) buildAdmin() http.Handler {
 			"updates":       a.updateStatus,
 			"storage":       a.storageStatus,
 			"clients":       a.clientsStatus,
+			"artwork":       a.artworkStatus,
 		},
 		ResolverTraces:  func(context.Context) (any, error) { return a.resolver.Traces(), nil },
 		Users:           a.users,

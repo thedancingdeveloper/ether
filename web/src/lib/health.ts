@@ -28,6 +28,7 @@ export interface HealthItem {
     | "plexdirect"
     | "storage"
     | "clients"
+    | "artwork"
     | "transcode";
   label: string;
   level: HealthLevel;
@@ -1012,6 +1013,34 @@ function plexConnectionHealth(remote: unknown, now: Date): HealthItem[] {
   return [remoteHealth(remote), plexDirectHealth(remote, now)];
 }
 
+/**
+ * Image hosts whose recent fetches all failed. Cached artwork keeps showing,
+ * so a blocked host otherwise only shows as new posters staying blank.
+ */
+export function artworkHealth(v: unknown): HealthItem | null {
+  if (!isPlainObject(v) || !Array.isArray(v.failing)) return null;
+  const hosts = v.failing.filter(isPlainObject).filter((h) => str(h.host));
+  if (hosts.length === 0) return null;
+  return {
+    id: "artwork",
+    label: t("Artwork"),
+    href: "/metadata",
+    level: "warn",
+    summary: t("Images can't be fetched from {hosts}", {
+      hosts: hosts.map((h) => str(h.host)).join(", "),
+    }),
+    note: t("New posters stay blank until Ether can reach the host. Cached images still show."),
+    details: hosts.map((h) =>
+      str(h.loopback)
+        ? t(
+            "{host} resolves to {address}, this server itself. Check the DNS this server uses (a VPN, an ad blocker or a DNS filter).",
+            { host: str(h.host), address: str(h.loopback) },
+          )
+        : t("{host}: {error}", { host: str(h.host), error: str(h.lastError) }),
+    ),
+  };
+}
+
 /** Missing pre-seeded web clients when ETHER_CLIENTS_DIR is read-only. */
 export function clientsHealth(v: unknown): HealthItem | null {
   if (!isPlainObject(v) || v.readOnly !== true) return null;
@@ -1075,6 +1104,7 @@ export function computeHealth(
     databaseHealth(s.database, now),
     storageHealth(s.storage),
     clientsHealth(s.clients),
+    artworkHealth(s.artwork),
     ...(plexOn ? plexConnectionHealth(s.remote, now) : []),
   ].filter((item): item is HealthItem => item !== null);
   const transcode = transcodeHealth(s.hwaccel);
