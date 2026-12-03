@@ -11,6 +11,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/langfeat"
 	"github.com/braedonsaunders/ether/internal/langtag"
+	"github.com/braedonsaunders/ether/internal/playback"
 	"github.com/braedonsaunders/ether/internal/sessions"
 	"github.com/braedonsaunders/ether/internal/subtitles"
 	"github.com/braedonsaunders/ether/internal/trackprefs"
@@ -188,22 +189,8 @@ func (a *App) automaticSubtitleWork(ctx context.Context, b *sessions.Broker, sta
 		if atStart {
 			start.OnStartTrack(track)
 		}
-		info := core.CloneMediaInfo(lease.Session.Info)
-		srcKey := lease.Session.Source.ReleaseID()
-		access := subtitles.ReleaseAccess{
-			URL:          lease.InputURL,
-			Duration:     info.Duration,
-			Info:         &info,
-			Release:      latest.Release,
-			Source:       srcKey,
-			EmbeddedCues: a.cachedEmbeddedCues(srcKey, &info),
-			Hold:         lease.Hold,
-		}
-		if a.transcoder != nil {
-			access.FFmpeg = a.transcoder.FFmpegPath()
-		}
 		if !isTranslation {
-			a.subtitles.StartCorrection(lease.Context, latest.Title, track.ExternalURL, access)
+			a.subtitles.StartCorrection(lease.Context, latest.Title, track.ExternalURL, a.subtitleLeaseAccess(lease, latest.Release))
 		}
 		a.log.Info("automatic subtitle attached", "viewer", start.Access.Viewer.ID, "key", start.Item, "protocol", start.Access.Protocol, "stream", track.Index, "selection", selection)
 		return nil
@@ -251,6 +238,19 @@ func (a *App) automaticSubtitleWork(ctx context.Context, b *sessions.Broker, sta
 	if err == nil && a.cfg.Read().Subtitles.TranslateMissing {
 		_ = target.Attach(ctx, p, st)
 	}
+}
+
+func (a *App) subtitleLeaseAccess(lease *playback.SubtitleSource, release string) subtitles.ReleaseAccess {
+	info := core.CloneMediaInfo(lease.Session.Info)
+	source := lease.Session.Source.ReleaseID()
+	access := subtitles.ReleaseAccess{
+		URL: lease.InputURL, Duration: info.Duration, Info: &info, Release: release,
+		Source: source, EmbeddedCues: a.cachedEmbeddedCues(source, &info), Hold: lease.Hold,
+	}
+	if a.transcoder != nil {
+		access.FFmpeg = a.transcoder.FFmpegPath()
+	}
+	return access
 }
 
 func preferredTranslationLanguage(p subtitles.AutomaticPlayback) string {

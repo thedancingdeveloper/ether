@@ -734,6 +734,18 @@ type SubtitleCatalog interface {
 	DeleteSubtitle(ctx context.Context, key RatingKey, u *User, stream StreamInfo) error
 }
 
+// SubtitlePlaybackTarget identifies the source selected by the subtitle request.
+type SubtitlePlaybackTarget struct {
+	SessionID, MediaSourceHandle string
+	DefaultSource                bool
+}
+
+// PlaybackSubtitleDownloader resolves and revalidates the selected play around
+// the provider request. A request without a play can still cache a sidecar.
+type PlaybackSubtitleDownloader interface {
+	DownloadForPlayback(context.Context, SessionAccess, RatingKey, string, SubtitlePlaybackTarget) (int, error)
+}
+
 // SubtitleSidecarSource resolves cached OpenSubtitles and synchronized sidecars.
 type SubtitleSidecarSource interface {
 	OpenFormat(string, string) (io.ReadCloser, string, error)
