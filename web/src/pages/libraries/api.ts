@@ -209,7 +209,6 @@ export interface KindLevel {
   label: string;
   role?: MediaRole;
   playable?: boolean;
-  launchable?: boolean;
   container?: boolean;
 }
 export interface KindField {
@@ -447,19 +446,7 @@ export interface PluginLibrarySource {
   libraries: Library[];
 }
 
-export interface ClientLaunch {
-  titleId: string;
-  expiresAt: string;
-  runtime: { playerUrl: string };
-  controller: { players: number };
-}
-
 export const librariesApi = {
-  launch: (id: number, ref: string, signal?: AbortSignal) =>
-    apiFetch<ClientLaunch>(`/libraries/${id}/item/${encodeURIComponent(ref)}/launch`, {
-      method: "POST",
-      signal,
-    }),
   syncCatalogueSource: (id: string) =>
     apiFetch<CatalogueSourceSyncResult>(
       `/libraries/catalogue-sources/${encodeURIComponent(id)}/sync`,
