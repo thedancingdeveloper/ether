@@ -38,7 +38,7 @@ func (c *rdClock) add(d time.Duration) {
 
 // startWith serves the fake account on clk, with pre answering first the
 // requests it handles.
-func (a *rdAccount) startWith(clk *rdClock, pre func(http.ResponseWriter, *http.Request) bool) (*realDebrid, *Service) {
+func (a *rdLookupAccount) startWith(clk *rdClock, pre func(http.ResponseWriter, *http.Request) bool) (*realDebrid, *Service) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if pre == nil || !pre(w, r) {
 			a.serve(w, r)
@@ -58,7 +58,7 @@ func (a *rdAccount) startWith(clk *rdClock, pre func(http.ResponseWriter, *http.
 // addTimesOut accepts an add as row `row` of the account and answers it
 // with a gateway timeout, as when the reply is lost after Real-Debrid
 // stored the torrent.
-func (a *rdAccount) addTimesOut(row int) func(http.ResponseWriter, *http.Request) bool {
+func (a *rdLookupAccount) addTimesOut(row int) func(http.ResponseWriter, *http.Request) bool {
 	return func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method != http.MethodPost || r.URL.Path != "/torrents/addMagnet" {
 			return false
@@ -69,7 +69,7 @@ func (a *rdAccount) addTimesOut(row int) func(http.ResponseWriter, *http.Request
 		a.mu.Lock()
 		a.log = append(a.log, "add")
 		row := min(row, len(a.rows))
-		a.rows = append(a.rows[:row:row], append([]rdRow{{id: "NEW", hash: hash, status: "waiting_files_selection"}}, a.rows[row:]...)...)
+		a.rows = append(a.rows[:row:row], append([]rdLookupRow{{id: "NEW", hash: hash, status: "waiting_files_selection"}}, a.rows[row:]...)...)
 		a.mu.Unlock()
 		w.WriteHeader(http.StatusGatewayTimeout)
 		return true
@@ -78,7 +78,7 @@ func (a *rdAccount) addTimesOut(row int) func(http.ResponseWriter, *http.Request
 
 // deletedBeforeInfo deletes torrent id from the account outside Ether just
 // before its first info request, and moves the clock on.
-func (a *rdAccount) deletedBeforeInfo(clk *rdClock, id string) func(http.ResponseWriter, *http.Request) bool {
+func (a *rdLookupAccount) deletedBeforeInfo(clk *rdClock, id string) func(http.ResponseWriter, *http.Request) bool {
 	var once sync.Once
 	return func(_ http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path == "/torrents/info/"+id {
@@ -307,7 +307,7 @@ func TestRealDebridTimedOutAddSameSecondListNotUsed(t *testing.T) {
 
 // goneOnce answers path once as Real-Debrid does for a torrent that no
 // longer exists, moves the clock on, and runs then before that.
-func goneOnce(a *rdAccount, clk *rdClock, path string, then func()) func(http.ResponseWriter, *http.Request) bool {
+func goneOnce(a *rdLookupAccount, clk *rdClock, path string, then func()) func(http.ResponseWriter, *http.Request) bool {
 	var fired atomic.Bool
 	return func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path != path || fired.Swap(true) {
@@ -326,7 +326,7 @@ func goneOnce(a *rdAccount, clk *rdClock, path string, then func()) func(http.Re
 	}
 }
 
-func (a *rdAccount) drop(id string) {
+func (a *rdLookupAccount) drop(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for i, it := range a.rows {
@@ -382,17 +382,17 @@ func TestRealDebridGoneRetryStillListedAddsNothing(t *testing.T) {
 func TestRealDebridGoneRetryListFailureAccounting(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		fail     func(*rdAccount, *realDebrid)
+		fail     func(*rdLookupAccount, *realDebrid)
 		want     error
 		state    string
 		failures int64
 	}{
-		{"auth", func(a *rdAccount, _ *realDebrid) {
+		{"auth", func(a *rdLookupAccount, _ *realDebrid) {
 			a.mu.Lock()
 			a.status = map[string]int{"recent": http.StatusUnauthorized, "0/5000": http.StatusUnauthorized}
 			a.mu.Unlock()
 		}, ErrAuth, "auth_failed", 1},
-		{"budget", func(_ *rdAccount, rd *realDebrid) {
+		{"budget", func(_ *rdLookupAccount, rd *realDebrid) {
 			rd.pace.mu.Lock()
 			for range 40 { // the background third of the minute's 120 calls
 				rd.pace.other = append(rd.pace.other, time.Now())

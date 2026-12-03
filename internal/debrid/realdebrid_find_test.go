@@ -17,16 +17,16 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 )
 
-// rdRow is one torrent on a fake Real-Debrid account.
-type rdRow struct{ id, hash, status string }
+// rdLookupRow is one torrent on a fake Real-Debrid account.
+type rdLookupRow struct{ id, hash, status string }
 
-// rdAccount is a fake Real-Debrid account of rows, newest first. It answers
+// rdLookupAccount is a fake Real-Debrid account of rows, newest first. It answers
 // the recent page (limit=100, no offset), paged reads with X-Total-Count,
 // adds, info, file selection, deletes and unrestrict, and logs each request.
-type rdAccount struct {
+type rdLookupAccount struct {
 	t        *testing.T
 	mu       sync.Mutex
-	rows     []rdRow
+	rows     []rdLookupRow
 	log      []string
 	selected map[string]bool
 	// hold, when set, runs before a list reply is written ("recent" or
@@ -52,17 +52,17 @@ type rdAccount struct {
 // rdRowHash is the info hash of row i (from 0) of a fake account.
 func rdRowHash(i int) string { return fmt.Sprintf("%040x", i+1) }
 
-func newRDAccount(t *testing.T, n int) *rdAccount {
-	a := &rdAccount{t: t, selected: map[string]bool{}}
+func newRDAccount(t *testing.T, n int) *rdLookupAccount {
+	a := &rdLookupAccount{t: t, selected: map[string]bool{}}
 	for i := range n {
-		a.rows = append(a.rows, rdRow{id: fmt.Sprintf("R%d", i), hash: rdRowHash(i), status: "downloaded"})
+		a.rows = append(a.rows, rdLookupRow{id: fmt.Sprintf("R%d", i), hash: rdRowHash(i), status: "downloaded"})
 	}
 	return a
 }
 
-func (a *rdAccount) start() *realDebrid { return a.startAt(nil) }
+func (a *rdLookupAccount) start() *realDebrid { return a.startAt(nil) }
 
-func (a *rdAccount) startAt(now func() time.Time) *realDebrid {
+func (a *rdLookupAccount) startAt(now func() time.Time) *realDebrid {
 	srv := httptest.NewServer(http.HandlerFunc(a.serve))
 	a.t.Cleanup(srv.Close)
 	opts := fastOpts(srv.URL)
@@ -70,7 +70,7 @@ func (a *rdAccount) startAt(now func() time.Time) *realDebrid {
 	return newRealDebrid(testKey, opts)
 }
 
-func (a *rdAccount) serve(w http.ResponseWriter, r *http.Request) {
+func (a *rdLookupAccount) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/torrents":
 		a.list(w, r)
@@ -80,7 +80,7 @@ func (a *rdAccount) serve(w http.ResponseWriter, r *http.Request) {
 		hash := strings.ToLower(m[strings.Index(m, "btih:")+5:][:40])
 		a.mu.Lock()
 		a.log = append(a.log, "add")
-		a.rows = append([]rdRow{{id: "NEW", hash: hash, status: "waiting_files_selection"}}, a.rows...)
+		a.rows = append([]rdLookupRow{{id: "NEW", hash: hash, status: "waiting_files_selection"}}, a.rows...)
 		a.mu.Unlock()
 		w.WriteHeader(http.StatusCreated)
 		fmt.Fprint(w, `{"id":"NEW","uri":"x"}`)
@@ -88,7 +88,7 @@ func (a *rdAccount) serve(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, "/torrents/info/")
 		a.mu.Lock()
 		a.log = append(a.log, "info "+id)
-		var row rdRow
+		var row rdLookupRow
 		for _, it := range a.rows {
 			if it.id == id {
 				row = it
@@ -143,7 +143,7 @@ func (a *rdAccount) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *rdAccount) list(w http.ResponseWriter, r *http.Request) {
+func (a *rdLookupAccount) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
@@ -186,19 +186,19 @@ func (a *rdAccount) list(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(rows)
 }
 
-func (a *rdAccount) requests() []string {
+func (a *rdLookupAccount) requests() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return append([]string(nil), a.log...)
 }
 
-func (a *rdAccount) reset() {
+func (a *rdLookupAccount) reset() {
 	a.mu.Lock()
 	a.log = nil
 	a.mu.Unlock()
 }
 
-func (a *rdAccount) count(kind string) int {
+func (a *rdLookupAccount) count(kind string) int {
 	n := 0
 	for _, k := range a.requests() {
 		if k == kind {
@@ -208,7 +208,7 @@ func (a *rdAccount) count(kind string) int {
 	return n
 }
 
-func wantRequests(t *testing.T, a *rdAccount, want ...string) {
+func wantRequests(t *testing.T, a *rdLookupAccount, want ...string) {
 	t.Helper()
 	if got := a.requests(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("requests %v, want %v", got, want)
@@ -275,7 +275,7 @@ func TestRealDebridFindSmallAccountMakesNoFullRead(t *testing.T) {
 func TestRealDebridFindFullListPrefersDownloaded(t *testing.T) {
 	a := newRDAccount(t, 300)
 	hash := rdRowHash(250)
-	a.rows[120] = rdRow{id: "PENDING", hash: hash, status: "downloading"}
+	a.rows[120] = rdLookupRow{id: "PENDING", hash: hash, status: "downloading"}
 	rd := a.start()
 	if id, err := rd.Find(t.Context(), hash); err != nil || id != "R250" {
 		t.Fatalf("find %q %v, want the downloaded row", id, err)
@@ -508,7 +508,7 @@ func nextEpisodeAcquire(t *testing.T, rd *realDebrid, hash string) (Payload, err
 }
 
 // lists returns the list requests made.
-func (a *rdAccount) lists() []string {
+func (a *rdLookupAccount) lists() []string {
 	var out []string
 	for _, k := range a.requests() {
 		if k == "recent" || strings.Contains(k, "/") {
@@ -712,10 +712,10 @@ func waitForWaiters(rd *realDebrid, n int) {
 func TestRealDebridFindSharedFailureCountsOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		fail     func(a *rdAccount)
+		fail     func(a *rdLookupAccount)
 		failures int64
 	}{
-		{"unsettled", func(a *rdAccount) {
+		{"unsettled", func(a *rdLookupAccount) {
 			a.total = func(call, real int) int {
 				if call == 1 {
 					return real + 1
@@ -723,7 +723,7 @@ func TestRealDebridFindSharedFailureCountsOnce(t *testing.T) {
 				return real
 			}
 		}, 0},
-		{"502", func(a *rdAccount) { a.status = map[string]int{"4999/5000": http.StatusBadGateway} }, 1},
+		{"502", func(a *rdLookupAccount) { a.status = map[string]int{"4999/5000": http.StatusBadGateway} }, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Unix(1_800_000_000, 0)
