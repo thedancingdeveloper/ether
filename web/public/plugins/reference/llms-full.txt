@@ -2886,6 +2886,94 @@ id?, payload?}`. Receivers accept only the message types for their direction.
   integer `seq` within the join, and use the declared `button` label and
   boolean `down` or the axis fields above.
 
+#### Automatic resume
+
+A launch plan can opt in with `resume: {format, compatibilityKey, maxStateBytes}`.
+The format identifies the runtime's state format. The compatibility key identifies
+a build and item that can restore those bytes. Both are nonempty plain strings up
+to 128 UTF-8 bytes. The state limit is at most 32 MiB. The launch response
+advertises `supportsSuspend: true`. The plugin exposes the scoped URLs it uses in
+its opaque descriptor. Renew those URLs with the ordinary launch renewal flow.
+
+The same viewer and title share a single committed checkpoint across devices.
+These routes are relative to the launch ticket and separate from ordinary
+storage. Requests omit credentials and use the player ticket.
+
+- `GET resume` returns `{generation, format, compatibilityKey, savedAt,
+  deviceName?}` and an `ETag`, or 404 before the first commit. `savedAt` is
+  RFC 3339 and assigned by Ether at commit. A generation is a 32-character
+  lowercase hexadecimal string.
+- `GET resume/state` requires the committed `If-Match` ETag and returns
+  `application/octet-stream`. Ether returns 412 for a stale revision and 409
+  for a state incompatible with this launch. The player falls back to
+  ordinary startup with a brief notice if the state cannot load.
+- `PUT resume/staging/{generation}` takes multipart form data with a JSON
+  `metadata` part (`{format, compatibilityKey, deviceName?}`), a binary
+  `state` part, and an optional JPEG `thumbnail` part of at most 256 KiB and
+  640×360 pixels. Device names are plain text of up to 80 Unicode characters.
+  The state declarations must match the ticket. Success returns 204 and leaves
+  the committed state available. Keep at most one staged generation.
+- `POST resume/commit` takes JSON `{generation}` with `If-Match` for the
+  old revision or `If-None-Match: *` for the first. Success returns 204 and
+  the new ETag. Repeating a commit of the already committed generation
+  returns the same ETag. A stale precondition returns 412 and preserves the
+  committed checkpoint. Ether publishes state and thumbnail together.
+
+A Vela title can expose `clientLaunch: {version: 1, resume?: {savedAt,
+deviceName?, thumbnail?}}`. The thumbnail is one ordinary authenticated
+`ArtworkRef` with kind `resume`. The host can show titles with committed
+checkpoints in its existing Home rows. On title launch, `init` may include
+`resumeMode: "resume" | "restart"` (default `resume`) and optional
+`deviceName`. Restore before revealing the runtime's first visible frame.
+Starting over keeps the saved checkpoint until the new session commits one.
+
+If `supportsSuspend` is present, the embedder sends `suspend` with
+`{reason, close}`; reasons are `quit`, `back`, `background`, `hidden`, or
+`pagehide`. For a regular suspend, the player checkpoints and flushes its
+other persistent data, then answers with `ack` or `error`. `close: true`
+closes the player. Otherwise the player pauses and accepts `resume`.
+An embedder can leave after a bounded wait for the acknowledgement. On
+`pagehide`, only the small commit of a successfully staged generation may
+use keepalive. While active, checkpoint changed state at least every 60
+seconds and before ticket expiry. Skip a checkpoint while the previous one
+is in flight. An interrupted or failed checkpoint leaves the last committed
+generation usable. The player may emit `notice` with
+`{code: "resume_incompatible" | "checkpoint_failed", message}` for a quiet
+plain-text status message. The host uses the title's resume mode to show
+resuming progress while the player initializes.
+
+#### Launch intent and selected releases
+
+The launch POST accepts optional `intent: "play" | "prefetch"` and passes it to
+the resolver. The default is `play`. A prefetch can prepare a ticket for
+existing local bytes only. Its resolve cannot use network or indexed source
+services. It can return a successful normal ticket and set `prefetchOnly: true`
+when essential content is missing. A resource with `playRequired: true` answers
+409 with `{"error":{"code":"play_required","message":"…"}}`. The embedder makes
+a fresh Play-intent request for a prefetch-only response. A complete prefetch
+ticket can be used for Play. Renew by passing the same intent.
+
+With the `kind_resolver` capability and source acquisition permission, a
+plugin can declare a resource with a single `release` source. Use
+`{nzbRef?, torrentRef?, infoHash?, file, member?, fileCount?, maxBytes}`.
+Pass the vault reference returned by `nzb_request` or the torrent reference
+or info hash from the host source resolver. `file` is the exact selected
+payload file listed by `release_files`. For an archived payload, pass the
+exact `member` too. Set a positive `maxBytes` within the plugin's download
+and member limits. Ether uses its ordinary owner-configured release opener
+and archive readers. Provider URLs and credentials remain on the server.
+
+On the first byte GET under a Play ticket, Ether materializes the selected
+payload into a quota-bound blob in the item's library, reusing existing
+cached bytes when available. Cancelling the request cancels the open or copy.
+The player can emit `startupProgress` with phase `loading` while it waits for
+these bytes. A HEAD probe does not start materialization. Prefetch tickets
+can use only already cached materializations and return 409
+`play_required` if they are missing or have since been evicted. The player
+replies to `init` with an error code `play_required` in that case so the
+embedder can retry once under a new Play ticket. A payload that cannot fit
+in the media cache returns `source_too_large`.
+
 
 ## Source: docs/plugin-screens.md
 
@@ -2914,9 +3002,19 @@ that declares the `game` kind can contribute:
 When the kind has an active library that is published to Vela and visible to the
 viewer, the screen entry in Vela bootstrap has a `library` property such as
 `"library": "42"`. The value is the same decimal string as the library's `id`
-in `GET /vela/v0/libraries`. Vela opens the screen from the library's navigation
-slot, using the viewer's existing order and hidden state. The library remains
-published for browsing, title pages, search and launches.
+in `GET /vela/v0/libraries`.
+
+Vela clients that support library slots send `X-Vela-Screen-Renderer: 27` or
+higher on bootstrap and every page of the library list. Ether returns both the
+screen and the library for those clients. Vela opens the screen from the
+library's navigation slot, using the viewer's existing order and hidden state.
+
+For a library list request below renderer 27, Ether omits a library tab when
+its screen is available to the viewer and has a compatible document. A library
+list request without the header uses renderer 26 for this check because Vela
+0.2.90 sends its renderer only on bootstrap and screen requests. The screen
+provides the navigation entry, and the library remains available for cards,
+direct browsing, title pages, search and launches.
 
 If the library is missing, unpublished or inaccessible to the viewer, Ether
 omits `library` and the screen remains a standalone navigation entry.
@@ -23049,6 +23147,10 @@ type hostBridge struct{ h Host }
 
 ``````
 func (b hostBridge) CallHost(ctx context.Context, name string, raw json.RawMessage) (json.RawMessage, error) {
+	if localLaunchPrefetch(ctx) && (strings.HasPrefix(name, "http.") || name == "sources.resolve") {
+		return nil, &wasm.Fault{Code: "play_required", Message: "Network and indexed sources require playback"}
+	}
+
 	if b.h == nil {
 		return nil, wasm.Forbidden("no host services are configured for this plugin")
 	}
@@ -31364,7 +31466,7 @@ func isPendingResolverRoute(path string) bool {
 ``````
 // Call applies the total pending budget to kind resolvers and matchers.
 func (m *Manager) Call(ctx context.Context, pluginID string, req Request) (Response, error) {
-	if !isPendingResolverRoute(req.Path) {
+	if localLaunchPrefetch(ctx) || !isPendingResolverRoute(req.Path) {
 		return m.callOnce(ctx, pluginID, req)
 	}
 	parent := ctx
