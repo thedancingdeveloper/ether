@@ -809,7 +809,7 @@ export const api = {
     post<PagePreview>(`${pagePath(key)}/preview`, body, signal),
   previewPageRow: (
     key: PageKey,
-    body: Omit<PreviewRequest, "page"> & { row: PageRow },
+    body: Omit<PreviewRequest, "page"> & { row: PageRow; collectionPage?: boolean },
     signal?: AbortSignal,
   ) => post<RowPreview>(`${pagePath(key)}/rows/preview`, body, signal),
   pageImpact: (key: PageKey, page: RowPage, signal?: AbortSignal) =>

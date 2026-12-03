@@ -88,7 +88,7 @@ func (c *Catalog) CollectionCardMembers(ctx context.Context, f core.Filter, id i
 	return c.collectionCardMembers(ctx, f, id, facet, value, anyPersonal, releaseMode, lookahead, after, limit, 0)
 }
 
-// CollectionLayoutMembers reads the bounded candidate window for a shared layout.
+// CollectionLayoutMembers reads the bounded candidate window used by collection page rows.
 func (c *Catalog) CollectionLayoutMembers(ctx context.Context, f core.Filter, id int64, facet, value string, anyPersonal *core.FilterGroup, releaseMode string, lookahead, limit, candidateLimit int) ([]core.CollectionCardMember, error) {
 	return c.collectionCardMembers(ctx, f, id, facet, value, anyPersonal, releaseMode, lookahead, -1, limit, candidateLimit)
 }

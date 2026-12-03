@@ -257,6 +257,20 @@ func TestAdminDispatchCoverage(t *testing.T) {
 		return hits[len(hits)-1], w.Code
 	}
 
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{"GET", "/api/pages/home", http.StatusOK},
+		{"GET", "/api/pages/collection", http.StatusNotFound},
+		{"POST", "/api/pages/collection/rows/preview", http.StatusNotFound},
+		{"POST", "/api/pages/home/rows/preview", http.StatusBadRequest}, // empty request reaches the preview handler
+	} {
+		if _, status := leaf(tc.method, tc.path); status != tc.want {
+			t.Errorf("%s %s: status %d, want %d", tc.method, tc.path, status, tc.want)
+		}
+	}
+
 	// Walk the console mounts: each is a Switch, an enumerable router or a
 	// known opaque wrapper. Collect what the Switches can select.
 	mounts := maps.Clone(a.extensionHandlers())

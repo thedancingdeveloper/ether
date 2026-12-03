@@ -449,6 +449,14 @@ func TestVelaBootstrapMapsTransientNotAvailableTo503Retryable(t *testing.T) {
 
 type bootstrapCardHeaders struct{ core.Collections }
 
+func (bootstrapCardHeaders) LayoutRow(context.Context, *core.User, core.HubContext, string) (*core.CollectionRow, error) {
+	return nil, nil
+}
+
+func (bootstrapCardHeaders) FindCollectionCardKeys(context.Context, string, int) ([]core.RatingKey, error) {
+	return []core.RatingKey{core.SmartKey(1), core.SmartKey(2)}, nil
+}
+
 func (bootstrapCardHeaders) CollectionCardHeaders(_ context.Context, _ *core.User, keys []core.RatingKey) (map[core.RatingKey]*core.Collection, error) {
 	out := make(map[core.RatingKey]*core.Collection, len(keys))
 	for _, key := range keys {
@@ -480,8 +488,8 @@ func (s bootstrapCardExperience) OpenCollectionCard(ctx context.Context, viewer 
 	return s.service.OpenCollectionCard(ctx, viewer, key, after, offset, limit)
 }
 
-func (s bootstrapCardExperience) OpenCollectionLayout(ctx context.Context, viewer *frontend.Viewer, device frontend.Device, key frontend.RatingKey) (frontend.CollectionLayout, error) {
-	return s.service.OpenCollectionLayout(ctx, viewer, device, key)
+func (s bootstrapCardExperience) OpenCollectionLayout(ctx context.Context, viewer *frontend.Viewer, device frontend.Device, key frontend.RatingKey, rowID string) (frontend.CollectionLayout, error) {
+	return s.service.OpenCollectionLayout(ctx, viewer, device, key, rowID)
 }
 
 type bootstrapCardImages struct {
@@ -513,6 +521,18 @@ func (s bootstrapCardImages) SignPage(ctx context.Context, q frontend.ImagePageR
 	return out, nil
 }
 
+type bootstrapCardCatalog struct {
+	core.Catalog
+	now time.Time
+}
+
+func (c bootstrapCardCatalog) CachedGetMany(context.Context, []core.RatingKey) (map[core.RatingKey]core.Title, error) {
+	return map[core.RatingKey]core.Title{
+		core.MovieKey(1): {Key: core.MovieKey(1), Type: core.TypeMovie, Title: "Movie", Released: c.now.AddDate(0, 0, -2)},
+		core.ShowKey(1):  {Key: core.ShowKey(1), Type: core.TypeShow, Title: "Show", Released: c.now.AddDate(0, 0, -1)},
+	}, nil
+}
+
 func TestBootstrapCollectionCardsThroughArtworkPolicy(t *testing.T) {
 	db := store.OpenTest(t)
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
@@ -520,20 +540,39 @@ func TestBootstrapCollectionCardsThroughArtworkPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine, err := personalize.New(personalize.Options{DB: db, Catalog: cat, Now: func() time.Time { return now }, Location: time.UTC})
+	previewCatalog := bootstrapCardCatalog{Catalog: cat, now: now}
+	engine, err := personalize.New(personalize.Options{DB: db, Catalog: previewCatalog, Collections: bootstrapCardHeaders{}, Now: func() time.Time { return now }, Location: time.UTC})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(engine.Close)
-	page, _ := engine.Page(t.Context(), core.PageCollection)
-	page.OpenCollectionCards = true
-	page.Rows[0].Source.Params["days"] = "4"
-	added := page.Rows[0]
-	added.ID, added.Name = "", "Added to Ether"
-	added.Source.Params = map[string]string{"date": "added", "days": "4"}
-	page.Rows = append(page.Rows, added)
+	page, _ := engine.Page(t.Context(), core.PageHome)
+	layout := &core.CollectionPageLayout{Rows: []core.CollectionPageRow{
+		{Source: core.RowSource{Kind: "collection-recent", Params: map[string]string{"days": "4"}}},
+		{Name: "Popular movies", Source: core.RowSource{Kind: "collection-popular", Params: map[string]string{"media": "movie"}}},
+		{Name: "Popular series", Source: core.RowSource{Kind: "collection-popular", Params: map[string]string{"media": "show"}}},
+		{Name: "Added to Ether", Source: core.RowSource{Kind: "collection-recent", Params: map[string]string{"date": "added", "days": "4"}}},
+	}}
+	row := core.Row{ID: "rsvclogos", Source: core.RowSource{Kind: personalize.SourceCollectionCards, Params: map[string]string{"match": "Services"}},
+		Placement: core.RowPlacement{Mode: core.PlacementShow}, CollectionPage: layout}
+	grid, other := row, row
+	grid.ID, grid.CollectionPage = "rgridpage", nil
+	other.ID, other.CollectionPage = "rotherrow", &core.CollectionPageLayout{Rows: []core.CollectionPageRow{layout.Rows[2]}}
+	page.Rows = []core.Row{row, grid, other}
 	if _, err = engine.SavePage(t.Context(), page); err != nil {
 		t.Fatal(err)
+	}
+
+	preview, err := engine.PreviewPageRow(t.Context(), nil, core.PageHome, core.RowPreviewRequest{
+		Row: row, At: now, Device: "tv", CollectionPage: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page := preview.CollectionPage; page == nil || page.Name != "Services" || len(page.Rows) != 4 ||
+		len(page.Rows[0].Items) != 1 || page.Rows[0].Items[0].Key != core.MovieKey(1) ||
+		len(page.Rows[2].Items) != 0 || len(page.Rows[3].Items) != 0 {
+		t.Fatalf("expected a populated preview of the first collection, including empty rows: %+v", page)
 	}
 
 	get := func(context.Context, *core.User, core.RatingKey) (*core.Title, error) {
@@ -548,13 +587,8 @@ func TestBootstrapCollectionCardsThroughArtworkPolicy(t *testing.T) {
 			GetTitle:   func(context.Context, core.RatingKey) (*core.Title, error) { return nil, core.ErrNotFound },
 			SectionFor: func(core.MediaType) (int, bool) { return 1, true },
 		},
-		CachedGetMany: func(context.Context, []core.RatingKey) (map[core.RatingKey]core.Title, error) {
-			return map[core.RatingKey]core.Title{
-				core.MovieKey(1): {Key: core.MovieKey(1), Type: core.TypeMovie, Title: "Movie", Released: now.AddDate(0, 0, -2)},
-				core.ShowKey(1):  {Key: core.ShowKey(1), Type: core.TypeShow, Title: "Show", Released: now.AddDate(0, 0, -1)},
-			}, nil
-		},
-		Collections: personalize.NewDiscovery(db, nil, nil, nil).ReviewCollections(bootstrapCardHeaders{}),
+		CachedGetMany: previewCatalog.CachedGetMany,
+		Collections:   personalize.NewDiscovery(db, nil, nil, nil).ReviewCollections(bootstrapCardHeaders{}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -636,7 +670,18 @@ func TestBootstrapCollectionCardsThroughArtworkPolicy(t *testing.T) {
 		}
 		SeeAll struct{ Href string }
 	}
-	getPage("collections/"+target+"/page", &designed)
+	pagePath := "collections/" + target + "/page"
+	for _, query := range []string{"", "?row=missing", "?row=home.rgridpage"} {
+		req := httptest.NewRequest(http.MethodGet, "/vela/v0/"+pagePath+query, nil)
+		req.Header.Set("Authorization", "Bearer token")
+		req.Header.Set("X-Vela-Device-Id", "device")
+		rec := httptest.NewRecorder()
+		mounted.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("page with query %q returned %d, want 404", query, rec.Code)
+		}
+	}
+	getPage(pagePath+"?row=home.rsvclogos", &designed)
 	if designed.Collection.ID != target || designed.SeeAll.Href != "/vela/v0/collections/"+target || len(designed.Rows) != 4 {
 		t.Fatalf("collection page header or rows = %+v", designed)
 	}
@@ -649,9 +694,14 @@ func TestBootstrapCollectionCardsThroughArtworkPolicy(t *testing.T) {
 	if len(recent) != 2 || recent[0].ID != shows || recent[1].ID != movies || len(addedItems) != 1 || addedItems[0].ID != shows {
 		t.Fatalf("release row = %v, added row = %v", recent, addedItems)
 	}
-	getPage("collections/"+wire.Rows[0].Items[0].TargetID+"/page", &designed)
+	getPage("collections/"+wire.Rows[0].Items[0].TargetID+"/page?row=home.rsvclogos", &designed)
 	if len(designed.Rows) != 2 || len(designed.Rows[0].Items) != 1 || designed.Rows[0].Items[0].ID != movies {
 		t.Fatalf("the same layout must draw only from the selected collection: %+v", designed.Rows)
+	}
+
+	getPage(pagePath+"?row=home.rotherrow", &designed)
+	if len(designed.Rows) != 1 || designed.Rows[0].Name != "Popular series" || len(designed.Rows[0].Items) != 1 || designed.Rows[0].Items[0].ID != shows {
+		t.Fatalf("the same collection must follow the originating row's layout: %+v", designed.Rows)
 	}
 
 }

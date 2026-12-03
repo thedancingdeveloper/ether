@@ -10,18 +10,14 @@ import (
 )
 
 type CollectionLayoutDesigner interface {
-	Page(context.Context, core.PageKey) (core.RowPage, bool)
-	CollectionRows(core.RowPage, int64, string, []core.Title, map[core.RatingKey]time.Time, map[core.RatingKey]core.WatchStatus) []core.HomeRow
+	CollectionRows(*core.CollectionPageLayout, time.Time, []core.Title, map[core.RatingKey]time.Time) []core.HomeRow
+	CollectionPageFor(context.Context, *core.User, core.HubContext, string, core.RatingKey) (*core.CollectionPageLayout, error)
 }
 
-func (s *Service) OpenCollectionLayout(ctx context.Context, viewer *core.Viewer, device core.Device, key core.RatingKey) (frontend.CollectionLayout, error) {
+func (s *Service) OpenCollectionLayout(ctx context.Context, viewer *core.Viewer, device core.Device, key core.RatingKey, rowID string) (frontend.CollectionLayout, error) {
 	var result frontend.CollectionLayout
 	source, ok := s.d.Collections.(core.CollectionLayoutMembers)
-	if !ok || s.d.CollectionLayout == nil || s.d.CachedGetMany == nil {
-		return result, core.ErrNotFound
-	}
-	layout, saved := s.d.CollectionLayout.Page(ctx, core.PageCollection)
-	if !saved || !layout.OpenCollectionCards {
+	if rowID == "" || !ok || s.d.CollectionLayout == nil || s.d.CachedGetMany == nil {
 		return result, core.ErrNotFound
 	}
 	v, err := s.viewer(ctx, viewer)
@@ -29,6 +25,11 @@ func (s *Service) OpenCollectionLayout(ctx context.Context, viewer *core.Viewer,
 		return result, err
 	}
 	ctx = core.WithCatalogViewer(s.NoProviderWait(ctx), v)
+	hc := core.NewHubContext(s.d.Now(), device.Product, device.Platform, device.DeviceName)
+	layout, err := s.d.CollectionLayout.CollectionPageFor(ctx, v, hc, rowID, key)
+	if err != nil {
+		return result, err
+	}
 	col, members, err := source.CollectionLayoutMembers(ctx, v, key)
 	if err != nil {
 		return result, err
@@ -67,30 +68,6 @@ func (s *Service) OpenCollectionLayout(ctx context.Context, viewer *core.Viewer,
 	if len(titles) == 0 {
 		return result, core.ErrNotFound
 	}
-	var state map[core.RatingKey]core.WatchStatus
-	if collectionHidesWatched(layout, v.ID) {
-		state, err = s.d.State.GetMany(ctx, v.ID, keys)
-		if err != nil {
-			return result, err
-		}
-	}
-	hc := core.NewHubContext(s.d.Now(), device.Product, device.Platform, device.DeviceName)
-	rows := s.d.CollectionLayout.CollectionRows(layout, v.ID, hc.Device, titles, added, state)
+	rows := s.d.CollectionLayout.CollectionRows(layout, hc.Now, titles, added)
 	return frontend.CollectionLayout{Collection: col, Rows: rows}, nil
-}
-
-func collectionHidesWatched(page core.RowPage, viewer int64) bool {
-	for _, row := range page.Rows {
-		if row.Look.HideWatched {
-			return true
-		}
-	}
-	if variant := page.VariantFor(viewer); variant != nil {
-		for _, row := range variant.Rows {
-			if row.Look != nil && row.Look.HideWatched {
-				return true
-			}
-		}
-	}
-	return false
 }

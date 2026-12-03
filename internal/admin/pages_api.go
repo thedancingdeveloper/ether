@@ -123,8 +123,6 @@ func pageSummaries(ctx context.Context, e RecommendationPages) ([]core.PageSumma
 		return nil, err
 	}
 	out := []core.PageSummary{summary(home.Page, home.Saved, "Home", 0, "", "", []string{"vela", "plex", "mediaBrowser", "silo"})}
-	collection, saved := e.Page(ctx, core.PageCollection)
-	out = append(out, summary(collection, saved, "Collection pages", 0, "", "watch", []string{"vela"}))
 	for _, l := range home.Libraries {
 		for i, t := range l.RowsTabs {
 			key := core.LibraryPage(l.ID, t.Key)
@@ -382,7 +380,11 @@ func (h *Handler) handlePageRowPreview(w http.ResponseWriter, r *http.Request) {
 		writePageError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"rows": previewRows(out.Rows), "total": out.Total})
+	response := map[string]any{"rows": previewRows(out.Rows), "total": out.Total}
+	if out.CollectionPage != nil {
+		response["collectionPage"] = map[string]any{"name": out.CollectionPage.Name, "rows": previewRows(out.CollectionPage.Rows)}
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 // handlePageImpact takes {page, device?, at?} and answers "Affects N

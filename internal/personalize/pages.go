@@ -75,6 +75,9 @@ func (s *sqlStore) loadPages(ctx context.Context) (map[core.PageKey]core.RowPage
 			return nil, fmt.Errorf("personalize: page %s: %w", key, err)
 		}
 		p.Key, p.Revision = core.PageKey(key), rev
+		if !p.Key.Valid() {
+			continue
+		}
 		out[p.Key], _ = splitAvailabilityRows(p)
 	}
 	return out, rows.Err()
@@ -124,9 +127,6 @@ func NewRowID() string {
 // libraries). Plugin libraries are Curated over their declared shelves;
 // that page is built from the library's sources (PluginDefaultPage).
 func DefaultPage(key core.PageKey) core.RowPage {
-	if key == core.PageCollection {
-		return defaultCollectionPage()
-	}
 	return core.RowPage{Key: key, Mode: core.PagePersonalized, Picks: true, Rows: []core.Row{}}
 }
 
@@ -281,15 +281,6 @@ func (e *Engine) NormalizePage(ctx context.Context, p core.RowPage) (core.RowPag
 			p.Rows[i].Placement.Audience.Mode = core.AudienceEveryone
 		}
 	}
-	if p.Key == core.PageCollection {
-		p.Mode, p.Picks = core.PageCurated, false
-		for i := range p.Variants {
-			p.Variants[i].Mode = ""
-		}
-	}
-	if p.Key == core.PageCollection && len(p.Rows) > 50 {
-		return p, &ValidationError{Problems: []Problem{{"rows", "a collection page can have up to 50 rows"}}}
-	}
 	if p.Rows == nil {
 		p.Rows = []core.Row{}
 	}
@@ -301,15 +292,8 @@ func (e *Engine) NormalizePage(ctx context.Context, p core.RowPage) (core.RowPag
 		return p, &ValidationError{Problems: []Problem{{"page", err.Error()}}}
 	}
 	for i, r := range p.Rows {
-		src, scoped := collectionSource(r.Source.Kind)
-		if p.Key == core.PageCollection {
-			if !scoped || r.Scope.PerLibrary || len(r.Scope.Libraries) > 0 {
-				return p, &ValidationError{Problems: []Problem{{fmt.Sprintf("rows[%d].source", i), "choose a collection page source"}}}
-			}
-			if err := src.ValidateParams(r.Source.Params); err != nil {
-				return p, &ValidationError{Problems: []Problem{{fmt.Sprintf("rows[%d].source", i), err.Error()}}}
-			}
-			continue
+		if err := normalizeCollectionPage(p.Key, &p.Rows[i]); err != nil {
+			return p, &ValidationError{Problems: []Problem{{fmt.Sprintf("rows[%d].collectionPage", i), err.Error()}}}
 		}
 		src, ok := e.sourceInfo(r.Source.Kind)
 		if !ok && strings.HasPrefix(r.Source.Kind, "plugin:") {

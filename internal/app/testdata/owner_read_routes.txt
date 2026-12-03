@@ -103,6 +103,7 @@ admin/pages_api.go pageRoutes GET /api/pages/{key} | read
 admin/pages_api.go pageRoutes GET /api/pages/{key}/sources | read
 admin/pages_api.go pageRoutes GET /api/pages/{key}/template | read
 admin/pages_api.go pageRoutes GET /api/row-sources/facets/{library}/{facet} | derived
+admin/pages_api.go pageRoutes POST /api/pages/{key}/rows/preview | derived
 admin/plexservers_api.go plexServerRoutes GET /api/plex-servers | read
 admin/plexservers_api.go plexServerRoutes GET /api/plex-servers/step-aside/explain | read
 admin/plexservers_api.go plexServerRoutes GET /api/plex-servers/{id}/accounts | read

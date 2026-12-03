@@ -47,6 +47,41 @@ describe("Recommendations designer", () => {
     expect(screen.getByRole("heading", { name: "Recommendations" })).toBeInTheDocument();
   });
 
+  it("configures and previews how a collection card opens from its own row", async () => {
+    const { fake } = await home();
+    expect(screen.queryByRole("button", { name: "Page settings" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add a row at position 1" }));
+    const drawer = within(await screen.findByRole("dialog", {}, WAIT));
+    fireEvent.click(await drawer.findByRole("button", { name: "Collections" }, WAIT));
+    const opening = within(
+      await drawer.findByRole("region", { name: "When a collection card opens in Vela" }, WAIT),
+    );
+    expect(opening.getByRole("radio", { name: "Open the full grid" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    fireEvent.click(drawer.getByRole("button", { name: "Add a collection" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Edge of Your Seat" }));
+    fireEvent.click(opening.getByRole("radio", { name: "Open as a page of rows" }));
+    const days = opening.getByRole("spinbutton", { name: "Days" });
+    expect(days).toHaveAttribute("min", "1");
+    expect(days).toHaveAttribute("max", "365");
+    fireEvent.click(opening.getByRole("button", { name: "Preview collection page" }));
+    const popular = within(await opening.findByRole("region", { name: "Popular" }, WAIT));
+    expect(popular.getAllByRole("listitem").length).toBeGreaterThan(0);
+    expect(opening.getByRole("heading", { name: "Edge of Your Seat" })).toBeInTheDocument();
+    expect(opening.getByText("See all")).toBeInTheDocument();
+    fireEvent.click(drawer.getByRole("button", { name: "Add to page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save page" }));
+    await waitFor(() => expect(calls(fake, "PUT", "/pages/home")).toHaveLength(1), WAIT);
+    const saved = calls(fake, "PUT", "/pages/home")[0]!.body as RowPage;
+    expect(
+      saved.rows
+        .find((row) => row.source.kind === "collection-cards")
+        ?.collectionPage?.rows.map((row) => row.source.kind),
+    ).toEqual(["collection-recent", "collection-popular"]);
+  });
+
   it("adds a row in place: + at #3, pick a source, the rows appear in the draft, then save", async () => {
     const { fake } = await home();
     fireEvent.click(screen.getByRole("button", { name: "Add a row at position 3" }));
@@ -223,7 +258,8 @@ describe("Recommendations designer", () => {
         expect(screen.getByRole("button", { name: "Page" })).toHaveTextContent("Field Recordings"),
       WAIT,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Page settings/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Page" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Mode and tuning" }));
     const drawer = await screen.findByRole("dialog", {}, WAIT);
     expect(within(drawer).getByRole("radio", { name: /Curated/ })).toHaveAttribute(
       "aria-checked",
@@ -485,7 +521,8 @@ describe("default rows that load slowly", () => {
   it("drops a Reset that was cancelled while they loaded", async () => {
     const { fake, release } = slowTemplate();
     await screen.findByRole("button", { name: "Add the default rows" }, WAIT);
-    fireEvent.click(screen.getByRole("button", { name: /Page settings/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Page" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Mode and tuning" }));
     const settings = await screen.findByRole("dialog", {}, WAIT);
     fireEvent.click(within(settings).getByRole("button", { name: /Reset to default/ }));
     fireEvent.click(within(settings).getByRole("button", { name: "Reset page" }));

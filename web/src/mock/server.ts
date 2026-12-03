@@ -2751,6 +2751,12 @@ export function createFakeServer(opts: FakeOptions = {}) {
         }),
     viewers: () => VIEWERS.map((v) => ({ id: v.id, title: v.title })),
     collections: () => state.collections,
+    collectionMembers: (index) => {
+      const collection = state.collections[index];
+      if (!collection) return [];
+      const members = new Set(evaluate(collection).items.map((item) => item.key));
+      return catalog.filter((item) => members.has(item.key));
+    },
   });
   const libraryTabs = createLibraryTabsMock({
     catalog,

@@ -84,11 +84,11 @@ func (i *instance) openCollectionLayout(w http.ResponseWriter, r *http.Request) 
 	}
 	source, ok := i.host.Experience.(frontend.CollectionLayoutReader)
 	k, err := key(r)
-	if !ok || err != nil || k.Kind() != frontend.KindSmart {
+	if !ok || err != nil || k.Kind() != frontend.KindSmart || r.URL.Query().Get("row") == "" {
 		fail(w, frontend.ErrNotFound, r)
 		return
 	}
-	page, err := source.OpenCollectionLayout(r.Context(), viewer, requestDevice(r), k)
+	page, err := source.OpenCollectionLayout(r.Context(), viewer, requestDevice(r), k, r.URL.Query().Get("row"))
 	if err != nil {
 		fail(w, err, r)
 		return

@@ -22,9 +22,6 @@ type PageKey string
 // PageHome is every app's Home.
 const PageHome PageKey = "home"
 
-// PageCollection is the shared layout for collection cards.
-const PageCollection PageKey = "collection"
-
 // LibraryPage returns the key of a library's rows tab.
 func LibraryPage(id LibraryID, tab string) PageKey {
 	return PageKey("library:" + strconv.FormatInt(int64(id), 10) + "/" + tab)
@@ -47,7 +44,7 @@ func (k PageKey) Library() (LibraryID, string, bool) {
 
 // Valid reports whether k is "home" or a well-formed library page key.
 func (k PageKey) Valid() bool {
-	if k == PageHome || k == PageCollection {
+	if k == PageHome {
 		return true
 	}
 	_, _, ok := k.Library()
@@ -71,8 +68,6 @@ type RowPage struct {
 	Length PageLength `json:"length"`
 	// Picks lets Ether add rows the owner hasn't listed (Personalized).
 	Picks bool `json:"picks"`
-	// OpenCollectionCards enables the shared collection layout in Vela.
-	OpenCollectionCards bool `json:"openCollectionCards,omitempty"`
 	// Tuning shapes how Ether chooses rows and titles (Personalized).
 	Tuning *PageTuning `json:"tuning,omitempty"`
 	// SkipHome keeps titles the viewer's Home leads with off a library
@@ -127,6 +122,18 @@ type Row struct {
 	Name      string       `json:"name,omitempty"`
 	Look      RowLook      `json:"look"`
 	Placement RowPlacement `json:"placement"`
+	// CollectionPage is set only on collection-card rows that open as a page.
+	CollectionPage *CollectionPageLayout `json:"collectionPage,omitempty"`
+}
+
+type CollectionPageLayout struct {
+	Rows []CollectionPageRow `json:"rows"`
+}
+
+type CollectionPageRow struct {
+	ID     string    `json:"id"`
+	Name   string    `json:"name,omitempty"`
+	Source RowSource `json:"source"`
 }
 
 // RowSource is what fills a row: a registered source kind and its
@@ -297,7 +304,7 @@ func ValidRowID(id string) bool { return rowIDPattern.MatchString(id) }
 // by the source registry (internal/personalize).
 func (p *RowPage) ValidateStructure() error {
 	if !p.Key.Valid() {
-		return fmt.Errorf("key: %q is not home, collection or library:<id>/<tab>", p.Key)
+		return fmt.Errorf("key: %q is not home or library:<id>/<tab>", p.Key)
 	}
 	if p.Mode != PageCurated && p.Mode != PagePersonalized {
 		return fmt.Errorf("mode: must be curated or personalized")

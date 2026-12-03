@@ -29,33 +29,11 @@ func previewKey(ctx context.Context) (core.PageKey, bool) {
 // the saved page), without changing anything persisted.
 func (e *Engine) PreviewPage(ctx context.Context, viewer *core.User, key core.PageKey, req core.PagePreviewRequest) (*core.PagePreview, error) {
 	if !key.Valid() {
-		return nil, &ValidationError{Problems: []Problem{{"page", "must be home, collection or library:<id>/<tab>"}}}
+		return nil, &ValidationError{Problems: []Problem{{"page", "must be home or library:<id>/<tab>"}}}
 	}
 	ctx, user, hc, err := e.previewContext(ctx, viewer, key, req.Page, req.Device, req.At)
 	if err != nil {
 		return nil, err
-	}
-	if key == core.PageCollection {
-		page, _ := e.pageForContext(ctx, key)
-		out := &core.PagePreview{Rows: []core.HomeRow{}, Picks: []core.PreviewPick{}, NotShown: []core.NotShownRow{}, GeneratedAt: e.now(), Context: hc}
-		for _, row := range buildCollectionRows(page, user.ID, hc, nil, nil, nil, true, e.opts.MaxSectionRows) {
-			if row.Hidden {
-				out.NotShown = append(out.NotShown, core.NotShownRow{RowID: row.RowID, Title: row.Title, Reason: row.HiddenReason})
-				continue
-			}
-			out.Rows = append(out.Rows, row)
-			out.Summary.Rows++
-			out.Summary.Chosen++
-			switch row.Mode {
-			case core.PlacementPinned:
-				out.Summary.Pinned++
-			case core.PlacementShow:
-				out.Summary.Shown++
-			default:
-				out.Summary.Auto++
-			}
-		}
-		return out, nil
 	}
 	count := req.Count
 	if count <= 0 {
@@ -424,7 +402,7 @@ func (e *Engine) viewerAccess(ctx context.Context, viewer *core.User) *core.View
 // a one-row-per-library row) for the drawer's Content tab.
 func (e *Engine) PreviewPageRow(ctx context.Context, viewer *core.User, key core.PageKey, req core.RowPreviewRequest) (*core.RowPreview, error) {
 	if !key.Valid() {
-		return nil, &ValidationError{Problems: []Problem{{"page", "must be home, collection or library:<id>/<tab>"}}}
+		return nil, &ValidationError{Problems: []Problem{{"page", "must be home or library:<id>/<tab>"}}}
 	}
 	base, _ := e.pageForContext(ctx, key)
 	row := req.Row
@@ -446,6 +424,16 @@ func (e *Engine) PreviewPageRow(ctx context.Context, viewer *core.User, key core
 			out.Total += len(r.Items) + len(r.Hub.Collections)
 		}
 	}
+	if req.CollectionPage && row.CollectionPage != nil {
+		req.Row = clonePage(probe).Rows[0]
+		if err := normalizeCollectionPage(key, &req.Row); err != nil {
+			return nil, err
+		}
+		out.CollectionPage, err = e.previewCollectionPage(ctx, viewer, req, out.Rows)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return out, nil
 }
 
@@ -455,7 +443,7 @@ func (e *Engine) PreviewPageRow(ctx context.Context, viewer *core.User, key core
 // viewer reaches only that viewer.
 func (e *Engine) PageImpact(ctx context.Context, key core.PageKey, draft core.RowPage, device string, at time.Time) (core.PageImpact, error) {
 	if !key.Valid() {
-		return core.PageImpact{}, &ValidationError{Problems: []Problem{{"page", "must be home, collection or library:<id>/<tab>"}}}
+		return core.PageImpact{}, &ValidationError{Problems: []Problem{{"page", "must be home or library:<id>/<tab>"}}}
 	}
 	if e.opts.Users == nil {
 		return core.PageImpact{}, nil

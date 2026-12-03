@@ -48,9 +48,6 @@ var (
 // has no media type.
 func (e *Engine) TemplatePage(ctx context.Context, key core.PageKey) (core.RowPage, error) {
 	p := e.defaultPage(ctx, key)
-	if key == core.PageCollection {
-		return p, nil
-	}
 	var rows []templateRow
 	switch {
 	case key == core.PageHome:

@@ -15,5 +15,5 @@ type CollectionLayout struct {
 }
 
 type CollectionLayoutReader interface {
-	OpenCollectionLayout(context.Context, *Viewer, Device, RatingKey) (CollectionLayout, error)
+	OpenCollectionLayout(context.Context, *Viewer, Device, RatingKey, string) (CollectionLayout, error)
 }

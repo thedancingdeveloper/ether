@@ -2,12 +2,16 @@ package personalize
 
 import (
 	"cmp"
+	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/store"
 )
 
 const (
@@ -49,64 +53,136 @@ func collectionSource(kind string) (core.RowSourceInfo, bool) {
 	return core.RowSourceInfo{}, false
 }
 
-func defaultCollectionPage() core.RowPage {
-	p := core.RowPage{Key: core.PageCollection, Mode: core.PageCurated}
-	for _, row := range []struct{ kind, media, name string }{
-		{collectionRecent, "all", ""},
-		{collectionPopular, "movie", "Popular movies"},
-		{collectionPopular, "show", "Popular series"},
-	} {
-		p.Rows = append(p.Rows, core.Row{
-			ID: stableRowID(p.Key, row.kind+":"+row.media), Name: row.name,
-			Source:    core.RowSource{Kind: row.kind, Params: map[string]string{"media": row.media}},
-			Placement: core.RowPlacement{Mode: core.PlacementShow, Audience: core.Audience{Mode: core.AudienceEveryone}},
-		})
+func normalizeCollectionPage(key core.PageKey, row *core.Row) error {
+	page := row.CollectionPage
+	if page == nil {
+		return nil
 	}
-	return p
+	if key != core.PageHome || row.Source.Kind != SourceCollectionCards {
+		return errors.New("only Home collection card rows can open a collection page")
+	}
+	if len(page.Rows) < 1 || len(page.Rows) > 50 {
+		return errors.New("a collection page needs 1 to 50 rows")
+	}
+	seen := make(map[string]bool, len(page.Rows))
+	for i := range page.Rows {
+		row := &page.Rows[i]
+		if row.ID == "" {
+			row.ID = NewRowID()
+		}
+		if !core.ValidRowID(row.ID) || seen[row.ID] || len(row.Name) > 80 {
+			return fmt.Errorf("row %d has an invalid or repeated ID or a name over 80 bytes", i+1)
+		}
+		seen[row.ID] = true
+		src, ok := collectionSource(row.Source.Kind)
+		if !ok {
+			return fmt.Errorf("row %d: choose a collection page source", i+1)
+		}
+		if err := src.ValidateParams(row.Source.Params); err != nil {
+			return fmt.Errorf("row %d: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+// CollectionPageFor resolves the effective Home row that supplied a card.
+func (e *Engine) CollectionPageFor(ctx context.Context, user *core.User, hc core.HubContext, rowID string, key core.RatingKey) (*core.CollectionPageLayout, error) {
+	if rowID == "" {
+		return nil, core.ErrNotFound
+	}
+	source, ok := e.opts.Collections.(collectionCardSource)
+	if !ok {
+		return nil, core.ErrNotFound
+	}
+	rowID = strings.TrimPrefix(rowID, "home.")
+	for _, row := range e.planFor(ctx, user.ID, surfHome).rules {
+		if row.RowID != rowID || row.Source != SourceCollectionCards || row.row.CollectionPage == nil || !row.active(user.ID, hc) {
+			continue
+		}
+		keys, err := collectionCardKeys(ctx, source, row.row.Source)
+		if err != nil {
+			return nil, err
+		}
+		if slices.Contains(keys, key) {
+			return row.row.CollectionPage, nil
+		}
+	}
+	return nil, core.ErrNotFound
 }
 
 // CollectionRows arranges rows from already-authorized members of one card.
-func (e *Engine) CollectionRows(page core.RowPage, viewer int64, device string, members []core.Title, added map[core.RatingKey]time.Time, state map[core.RatingKey]core.WatchStatus) []core.HomeRow {
-	now := e.now().In(e.loc)
-	return buildCollectionRows(page, viewer, core.HubContext{Device: device, Now: now, Daypart: core.DaypartAt(now), Weekend: core.IsWeekend(now)}, members, added, state, false, e.opts.MaxSectionRows)
+func (e *Engine) CollectionRows(page *core.CollectionPageLayout, now time.Time, members []core.Title, added map[core.RatingKey]time.Time) []core.HomeRow {
+	return buildCollectionRows(page, now.In(e.loc), members, added, false)
 }
 
-func buildCollectionRows(page core.RowPage, viewer int64, hc core.HubContext, members []core.Title, added map[core.RatingKey]time.Time, state map[core.RatingKey]core.WatchStatus, preview bool, length int) []core.HomeRow {
-	plan := compilePage(page, true, viewer, nil)
-	rows := make([]core.HomeRow, 0, len(plan.rules))
-	for _, rule := range plan.rules {
-		source := rule.row.Source
-		info, ok := collectionSource(source.Kind)
+func buildCollectionRows(page *core.CollectionPageLayout, now time.Time, members []core.Title, added map[core.RatingKey]time.Time, preview bool) []core.HomeRow {
+	rows := make([]core.HomeRow, 0, len(page.Rows))
+	for _, spec := range page.Rows {
+		info, ok := collectionSource(spec.Source.Kind)
 		if !ok {
 			continue
 		}
-		row := core.HomeRow{HubID: rule.RowID, RowID: rule.RowID, Kind: source.Kind, Title: info.Title}
-		if preview {
-			// Mark the row as populated for placement in the layout preview.
-			row.Hub.ItemCount = 1
-		} else {
-			if code, _ := rule.hiddenReason(viewer, hc); code != "" {
-				continue
-			}
-			row.Items = collectionRowItems(source, rule.Look.HideWatched, hc.Now, members, added, state)
-			if len(row.Items) == 0 {
-				continue
-			}
+		items := collectionRowItems(spec.Source, now, members, added)
+		if len(items) == 0 && !preview {
+			continue
 		}
+		row := core.HomeRow{HubID: spec.ID, RowID: spec.ID, Kind: spec.Source.Kind,
+			Title: firstNonEmptyString(spec.Name, info.Title), Items: items}
+		row.Present = presentationFor(row, nil, 0)
 		rows = append(rows, row)
-	}
-	rows = arrangePage(rows, plan, viewer, hc, length)
-	for i := range rows {
-		rows[i].Present = presentationFor(rows[i], nil, 0)
-		if preview {
-			rows[i].Items = []core.Title{}
-			rows[i].Hub.ItemCount = 0
-		}
 	}
 	return rows
 }
 
-func collectionRowItems(source core.RowSource, hideWatched bool, now time.Time, members []core.Title, added map[core.RatingKey]time.Time, state map[core.RatingKey]core.WatchStatus) []core.Title {
+func (e *Engine) previewCollectionPage(ctx context.Context, viewer *core.User, req core.RowPreviewRequest, rows []core.HomeRow) (*core.CollectionPagePreview, error) {
+	if len(rows) == 0 || len(rows[0].Hub.Collections) == 0 {
+		return nil, nil
+	}
+	card := rows[0].Hub.Collections[0]
+	source, ok := e.opts.Collections.(core.CollectionLayoutMembers)
+	if !ok {
+		return nil, core.ErrNotAvailable
+	}
+	catalog, ok := e.catalog.(interface {
+		CachedGetMany(context.Context, []core.RatingKey) (map[core.RatingKey]core.Title, error)
+	})
+	if !ok {
+		return nil, core.ErrNotAvailable
+	}
+	ctx, user, hc, err := e.previewContext(ctx, viewer, core.PageHome, nil, req.Device, req.At)
+	if err != nil {
+		return nil, err
+	}
+	if e.opts.UserPolicy != nil {
+		user = e.opts.UserPolicy(user)
+	}
+	ctx = core.WithCatalogViewer(ctx, user)
+	_, members, err := source.CollectionLayoutMembers(ctx, user, card.Key)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]core.RatingKey, 0, len(members))
+	added := make(map[core.RatingKey]time.Time, len(members))
+	for _, member := range members {
+		keys = append(keys, member.Key)
+		added[member.Key] = member.CatalogAddedAt
+	}
+	titles := make([]core.Title, 0, len(keys))
+	for part := range store.Chunks(keys, 200) {
+		found, err := catalog.CachedGetMany(ctx, part)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range part {
+			if title, ok := found[key]; ok && (e.opts.Allowed == nil || e.opts.Allowed(user, &title)) {
+				titles = append(titles, title)
+			}
+		}
+	}
+	return &core.CollectionPagePreview{Name: card.Title, Rows: buildCollectionRows(req.Row.CollectionPage, hc.Now, titles, added, true)}, nil
+}
+
+func collectionRowItems(source core.RowSource, now time.Time, members []core.Title, added map[core.RatingKey]time.Time) []core.Title {
 	media := core.MediaType(source.Param("media", "all"))
 	days, _ := strconv.Atoi(source.Param("days", "30"))
 	cutoff := now.AddDate(0, 0, -days)
@@ -122,7 +198,7 @@ func collectionRowItems(source core.RowSource, hideWatched bool, now time.Time, 
 	matches := make([]*core.Title, 0, len(members))
 	for i := range members {
 		t := &members[i]
-		if (media != "all" && t.Type != media) || (hideWatched && state[t.Key].ViewCount > 0) {
+		if media != "all" && t.Type != media {
 			continue
 		}
 		switch source.Kind {
