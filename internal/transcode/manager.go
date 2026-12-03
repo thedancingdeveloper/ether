@@ -1102,13 +1102,25 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 	if err := m.claimEncoderID(ctx, id, life); err != nil {
 		return nil, err
 	}
+	var replayProbe replayOpeningProbe
+	var completedReplay bool
+	if req.ReplaySource != "" && v != nil && d.VideoCopy && proto == core.ProtocolHLS &&
+		d.Container == ContainerMPEGTS && req.StartOffset <= 0 && req.FirstSegmentAt == 0 &&
+		req.Resume == nil && req.RecoveryStart == nil && !req.AdaptiveHLS && !req.LiveInput &&
+		!req.ArchiveInput && len(warmAt) == 0 && len(slateData) == 0 {
+		replayProbe, completedReplay = m.replayOpenings.lookupProbe(replayProbeKey{req.ReplaySource, v.Index, req.Info.Duration})
+	}
 	healTimestamps := false
 	var damageProbeTime, packetSampleTime time.Duration
-	if !req.ArchiveInput && !videoOff && !(req.LazyStart && req.QualityRungs) && !atCap && proto == core.ProtocolHLS && (d.Container == ContainerMPEGTS || d.Container == ContainerFMP4) {
+	// A retained opening proved that this source revision and video stream
+	// produced usable copied output. The damage probe is about that input,
+	// independent of the audio and other delivery settings.
+	if !completedReplay && !req.ArchiveInput && !videoOff && !(req.LazyStart && req.QualityRungs) && !atCap && proto == core.ProtocolHLS && (d.Container == ContainerMPEGTS || d.Container == ContainerFMP4) {
 		probeStarted := time.Now()
 		damaged, heal := m.copyDamage(ctx, req, d, life)
 		damageProbeTime = time.Since(probeStarted)
 		if damaged {
+			replayProbe = replayOpeningProbe{}
 			healTimestamps = heal
 			d.Kind, d.VideoCopy, d.VideoCodec = core.DecisionTranscode, false, "h264"
 			if heal {
@@ -1267,13 +1279,6 @@ func (m *Manager) startHLS(ctx context.Context, req core.HLSRequest, life *encod
 		max(rungs[0].peakKbps, HLSCopyPeakKbps(req.Info, segDur)) > req.AdaptiveMaxKbps
 	copyOrigin := !copyOverCap && req.Continuous && req.Info.Duration > 0 && proto == core.ProtocolHLS && d.VideoCopy && v != nil && !req.LiveInput && len(slateData) == 0 && req.Resume == nil && req.FirstSegmentAt == 0 && !enhancementSelected(d)
 	var copyStart copyOpening
-	var replayProbe replayOpeningProbe
-	if req.ReplaySource != "" && v != nil && d.VideoCopy && proto == core.ProtocolHLS &&
-		d.Container == ContainerMPEGTS && offset == 0 && req.FirstSegmentAt == 0 &&
-		req.Resume == nil && req.RecoveryStart == nil && !req.AdaptiveHLS && !req.LiveInput &&
-		!req.ArchiveInput && len(warmAt) == 0 && len(slateData) == 0 {
-		replayProbe = m.replayOpenings.lookupProbe(replayProbeKey{req.ReplaySource, v.Index, req.Info.Duration})
-	}
 	if copyOrigin {
 		scope, err := encoderScopeHeaders(req.InputLease, req.InputURL)
 		if err != nil {

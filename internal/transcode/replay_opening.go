@@ -39,19 +39,19 @@ type replayOpeningProbe struct {
 	packets      copyPacketSample
 }
 
-func (c *replayOpenings) lookupProbe(key replayProbeKey) replayOpeningProbe {
+func (c *replayOpenings) lookupProbe(key replayProbeKey) (replayOpeningProbe, bool) {
 	probe := replayOpeningProbe{key: key}
 	if key.source == "" {
-		return probe
+		return probe, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for i := len(c.entries) - 1; i >= 0; i-- {
 		if entry := c.entries[i].probe; entry.key == key {
-			return entry
+			return entry, true
 		}
 	}
-	return probe
+	return probe, false
 }
 
 // A small, process-local cache owns only completed media bytes. A replay

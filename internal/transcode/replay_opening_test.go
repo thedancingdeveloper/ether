@@ -37,9 +37,27 @@ func TestReplayOpeningSurvivesSessionCleanup(t *testing.T) {
 	if _, err := os.Stat(first.dir); !os.IsNotExist(err) {
 		t.Fatalf("first session directory survived retirement: %v", err)
 	}
+	damageProbes := func() int {
+		runner.mu.Lock()
+		defer runner.mu.Unlock()
+		n := 0
+		for _, args := range runner.runCalls {
+			if argValue(args, "-f") == "null" && argValue(args, "-frames:v") == "24" {
+				n++
+			}
+		}
+		return n
+	}
+	firstProbes := damageProbes()
+	if firstProbes == 0 {
+		t.Fatal("first play skipped the copy damage check")
+	}
 
 	req.SessionID = "second-play"
 	replay := startSession(t, m, req)
+	if damageProbes() != firstProbes {
+		t.Fatal("replay repeated the damage check on the same source")
+	}
 	if replay.replayProbe.origin == nil || replay.replayProbe.origin.next != time.Second {
 		t.Fatal("replay lost the verified copy origin")
 	}
@@ -71,6 +89,9 @@ func TestReplayOpeningSurvivesSessionCleanup(t *testing.T) {
 		if next := startSession(t, m, changed); len(next.replaySegments) > 0 {
 			t.Fatalf("%s reused a different opening", changed.SessionID)
 		}
+	}
+	if damageProbes() <= firstProbes {
+		t.Fatal("a different source bypassed the copy damage check")
 	}
 }
 
