@@ -1064,7 +1064,14 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 			b.mu.Unlock()
 		}
 		if liveBase == "" {
-			liveBase = "/sessions/media/" + s.public.ID + "/" + s.grant + "/live/"
+			switch s.public.Protocol {
+			case "jellyfin", "emby":
+				// The mounted adapter strips its prefix before serving media.
+				// Relative media links keep the playlist on that same mount.
+				liveBase = "./"
+			default:
+				liveBase = "/sessions/media/" + s.public.ID + "/" + s.grant + "/live/"
+			}
 		}
 		b.deps.Live.Serve(w, r, viewer, s.playID, strings.Join(tail[1:], "/"), liveBase)
 		return
