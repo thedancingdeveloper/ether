@@ -53,8 +53,9 @@ type ownedTimeline struct {
 	dvr                *transcode.LiveDVRStore
 	startBehind        time.Duration
 	targetFloor        time.Duration
-	startSegs          int // segments the first playlist waits for
-	startBurstSegments int // include these when already available at first publication
+	startSegs          int   // segments the first playlist waits for
+	startBurstSegments int   // include these when already available at first publication
+	openingDemand      int64 // publish this many ready cuts without steady-state pacing
 	// startMedia, when set, also starts the first playlist once that much
 	// media is in hand (a real-time producer's long first segment).
 	startMedia time.Duration
@@ -509,7 +510,7 @@ func (t *ownedTimeline) tickLocked(now time.Time) {
 		// must not hold the next one back for its whole length.
 		due := t.lastAt.Add(t.nextDueLocked())
 		excess := t.depthLocked()-head.dur >= t.reserve+t.target
-		if t.reserve > 0 && now.Before(due) && !excess {
+		if t.nextSeq >= t.openingDemand && t.reserve > 0 && now.Before(due) && !excess {
 			break
 		}
 		at := due
@@ -1015,6 +1016,17 @@ func (t *ownedTimeline) publishSlateLocked() bool {
 	}
 	t.appendLocked(seg, at)
 	return true
+}
+
+// requestOpeningWindow lets a cold browser tune consume cuts already available
+// without waiting for their normal publication cadence. Later media stays paced.
+func (t *ownedTimeline) requestOpeningWindow(count int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.nextSeq < int64(count) {
+		t.openingDemand = max(t.openingDemand, int64(count))
+		t.tickLocked(t.now())
+	}
 }
 
 // waitStarted blocks until the first playlist exists.

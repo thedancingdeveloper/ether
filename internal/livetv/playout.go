@@ -1360,6 +1360,9 @@ func (s *Service) takeEarlyProbe(ctx context.Context, ss *session, ch <-chan pro
 // the timeline's bounded startup depth wait finish rather than failing a
 // live stream that is about to publish.
 func waitOwnedRelayStart(parent, deadlineCtx context.Context, lease *ownedLease, segments int) error {
+	if segments > 1 {
+		lease.tl.requestOpeningWindow(segments)
+	}
 	err := lease.tl.waitStartedSegments(deadlineCtx, segments)
 	if errors.Is(err, context.DeadlineExceeded) && parent.Err() == nil && lease.tl.hasPending() {
 		gctx, cancel := context.WithTimeout(parent, lease.tl.startWaitRemaining()+2*ownedTick)
