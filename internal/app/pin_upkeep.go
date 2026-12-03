@@ -87,10 +87,10 @@ type playbackAdmission interface {
 
 // playbackBusy reports playback admitted on this node or another one, live
 // TV channels included. Other nodes' admissions that cannot be read count as
-// playback.
+// playback while the lookup is still needed.
 func playbackBusy(ctx context.Context, m playbackAdmission) bool {
 	on, err := m.Admitted(ctx)
-	return on || err != nil
+	return on || (err != nil && ctx.Err() == nil)
 }
 
 // pass runs one upkeep pass when it is on, due and nothing plays.

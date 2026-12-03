@@ -343,6 +343,34 @@ func TestPinUpkeepDiscardsAPassThatSawPlayback(t *testing.T) {
 	}
 }
 
+func TestPinUpkeepStoppingTheWatcherDoesNotDiscardAPass(t *testing.T) {
+	f := newUpkeepFixture(t, nil)
+	u := f.pass()
+	polling := make(chan struct{})
+	var calls atomic.Int32
+	u.busy = func(ctx context.Context) bool {
+		if calls.Add(1) == 2 {
+			close(polling)
+			<-ctx.Done()
+			return playbackBusy(ctx, fakeAdmission{err: ctx.Err()})
+		}
+		return false
+	}
+	u.held = func(ctx context.Context, _ []string) (map[string]string, error) {
+		select {
+		case <-polling:
+			return map[string]string{upkeepHash(1): debrid.HeldReady}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := u.pass(ctx); err != nil || len(f.saves()) != 1 {
+		t.Fatalf("err=%v saves=%v, want a completed pass", err, f.saves())
+	}
+}
+
 // Once a day counts reads that were started, not passes that were saved: a
 // pass that playback interrupted, whose save failed or whose leader changed
 // holds back the next read for a day, also on a new leader.

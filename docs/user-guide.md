@@ -984,9 +984,11 @@ log says what changed.
   is read counts as not read for that day. Usenet and strict pins are not
   checked. The check starts on the cluster leader at most once a day, and a
   check that is stopped or cannot be saved still counts for that day. It runs
-  only while nothing plays on any node, live TV included, and stops at once,
-  cancelling a request in progress, when playback starts, this setting or any
-  other setting changes, or the leader changes; a stopped check saves nothing.
+  only when no node has admitted playback, including live TV. During the read,
+  it checks again about every two seconds and cancels the request in progress
+  if it sees playback, a settings change, or a leader change. A stopped check
+  saves nothing. Playback that starts and ends between checks can go unseen,
+  and disc menus between clips do not hold a playback admission.
   It reads only each account's torrent list, a page of 5,000 at a time through
   the account's usual request pacing, so a rate limit pauses that account as
   any other request would. It never adds or removes a torrent, never blocks a release, and
