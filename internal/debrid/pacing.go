@@ -226,38 +226,34 @@ func (p *accountPacer) configureRDAdds(spacing time.Duration, holdSteps []time.D
 // answered as held but neither renews the window nor escalates: it says
 // nothing new about the account. Declined again after that window, it is a
 // release verdict like an isolated decline. When the record is full, the
-// entries whose window has passed are returned as finalised, for the caller
-// to record their verdicts; entries still in their window are kept.
-func (p *accountPacer) noteRDAddDecline(now time.Time, hash string) (bool, time.Time, []string) {
+// entries whose window has passed are pruned. A decline without a
+// trackable hash, or without room to record it, cannot extend the hold.
+func (p *accountPacer) noteRDAddDecline(now time.Time, hash string) (bool, time.Time) {
+	if hash == "" {
+		return true, time.Time{}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if i := slices.IndexFunc(p.addDeclines, func(d rdAddDecline) bool { return hash != "" && d.hash == hash }); i >= 0 {
+	if i := slices.IndexFunc(p.addDeclines, func(d rdAddDecline) bool { return d.hash == hash }); i >= 0 {
 		if now.Sub(p.addDeclines[i].at) <= rdAddDeclineRecentWindow {
-			return true, time.Time{}, nil
+			return true, time.Time{}
 		}
 		p.addDeclines = slices.Delete(p.addDeclines, i, i+1)
-		return false, time.Time{}, nil
+		return false, time.Time{}
 	}
-	var finalised []string
-	if hash != "" {
-		if len(p.addDeclines) >= rdAddDeclineRecords {
-			p.addDeclines = slices.DeleteFunc(p.addDeclines, func(d rdAddDecline) bool {
-				if now.Sub(d.at) > rdAddDeclineRecentWindow {
-					finalised = append(finalised, d.hash)
-					return true
-				}
-				return false
-			})
-			if len(p.addDeclines) >= rdAddDeclineRecordsMax {
-				p.addDeclines = slices.Delete(p.addDeclines, 0, 1)
-			}
+	if len(p.addDeclines) >= rdAddDeclineRecords {
+		p.addDeclines = slices.DeleteFunc(p.addDeclines, func(d rdAddDecline) bool {
+			return now.Sub(d.at) > rdAddDeclineRecentWindow
+		})
+		if len(p.addDeclines) >= rdAddDeclineRecordsMax {
+			return true, time.Time{}
 		}
-		p.addDeclines = append(p.addDeclines, rdAddDecline{hash: hash, at: now})
 	}
+	p.addDeclines = append(p.addDeclines, rdAddDecline{hash: hash, at: now})
 	if p.lastAddDecline.IsZero() || now.Sub(p.lastAddDecline) > rdAddDeclineRecentWindow {
 		p.lastAddDecline = now
 		p.addHoldLevel = 0
-		return false, time.Time{}, finalised
+		return false, time.Time{}
 	}
 	p.lastAddDecline = now
 	steps := p.addHoldSteps
@@ -265,14 +261,14 @@ func (p *accountPacer) noteRDAddDecline(now time.Time, hash string) (bool, time.
 		steps = defaultRDAddHoldSteps[:]
 	}
 	if len(steps) == 0 {
-		return true, p.addUntil, finalised
+		return true, p.addUntil
 	}
 	delay := steps[min(p.addHoldLevel, len(steps)-1)]
 	p.addHoldLevel = min(p.addHoldLevel+1, len(steps)-1)
 	if until := now.Add(delay); until.After(p.addUntil) {
 		p.addUntil = until
 	}
-	return true, p.addUntil, finalised
+	return true, p.addUntil
 }
 
 func (p *accountPacer) applyAddPause(until time.Time) {

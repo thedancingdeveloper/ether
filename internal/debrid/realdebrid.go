@@ -106,10 +106,7 @@ func (p *realDebrid) request(ctx context.Context, r apiRequest, out any) error {
 	var e rdError
 	_ = decodeJSON("real-debrid", body, &e)
 	if r.path == "/torrents/addMagnet" && (status == http.StatusUnavailableForLegalReasons || e.ErrorCode == 35) {
-		held, until, finalised := p.pace.noteRDAddDecline(time.Now(), strings.ToLower(r.hash))
-		for _, hash := range finalised {
-			p.pace.writeAnswer(ctx, answerKey{hash: hash}, learnedAnswer{verdict: answerBlockedHash}, p.opts.Now())
-		}
+		held, until := p.pace.noteRDAddDecline(time.Now(), normalizeBareHash(r.hash))
 		if held {
 			if !until.IsZero() && p.pace.onAddPause != nil {
 				p.pace.onAddPause(p.pace, until)

@@ -138,18 +138,18 @@ func TestRealDebridAddSpacingDoesNotDelayReads(t *testing.T) {
 func TestRealDebridAddHoldEscalatesAndDecays(t *testing.T) {
 	var pacer accountPacer
 	at := time.Unix(1_800_000_000, 0)
-	if held, _, _ := pacer.noteRDAddDecline(at, ""); held {
+	if held, _ := pacer.noteRDAddDecline(at, hashN(1)); held {
 		t.Fatal("isolated decline started a hold")
 	}
-	for _, want := range defaultRDAddHoldSteps {
+	for i, want := range defaultRDAddHoldSteps {
 		at = at.Add(time.Second)
-		held, until, _ := pacer.noteRDAddDecline(at, "")
+		held, until := pacer.noteRDAddDecline(at, hashN(2+i))
 		if !held || until.Sub(at) != want {
 			t.Fatalf("hold = %v until %s, want %s", held, until.Sub(at), want)
 		}
 		at = until
 	}
-	if held, _, _ := pacer.noteRDAddDecline(at.Add(rdAddDeclineRecentWindow+time.Second), ""); held {
+	if held, _ := pacer.noteRDAddDecline(at.Add(rdAddDeclineRecentWindow+time.Second), hashN(5)); held {
 		t.Fatal("decline history did not decay")
 	}
 }
@@ -161,26 +161,26 @@ func TestRealDebridAddDeclinesFinaliseRepeatedReleases(t *testing.T) {
 	var pacer accountPacer
 	t0 := time.Unix(1_800_000_000, 0)
 	a, b, c := hashN(61), hashN(62), hashN(63)
-	if held, _, _ := pacer.noteRDAddDecline(t0, a); held {
+	if held, _ := pacer.noteRDAddDecline(t0, a); held {
 		t.Fatal("isolated decline started a hold")
 	}
-	if held, _, _ := pacer.noteRDAddDecline(t0.Add(time.Second), b); !held {
+	if held, _ := pacer.noteRDAddDecline(t0.Add(time.Second), b); !held {
 		t.Fatal("second release did not start a hold")
 	}
 	for at := t0.Add(10 * time.Minute); at.Before(t0.Add(rdAddDeclineRecentWindow)); at = at.Add(20 * time.Minute) {
 		for _, h := range []string{a, b} {
-			if held, until, _ := pacer.noteRDAddDecline(at, h); !held || !until.IsZero() {
+			if held, until := pacer.noteRDAddDecline(at, h); !held || !until.IsZero() {
 				t.Fatalf("repeat at %s: held=%v until %s", at.Sub(t0), held, until)
 			}
 		}
 	}
 	end := t0.Add(rdAddDeclineRecentWindow + 2*time.Second)
 	for _, h := range []string{a, b} {
-		if held, _, _ := pacer.noteRDAddDecline(end, h); held {
+		if held, _ := pacer.noteRDAddDecline(end, h); held {
 			t.Fatalf("%s not finalised after its own window", h[:4])
 		}
 	}
-	if held, _, _ := pacer.noteRDAddDecline(end, c); held {
+	if held, _ := pacer.noteRDAddDecline(end, c); held {
 		t.Fatal("repeats renewed the decline window")
 	}
 }
@@ -197,26 +197,38 @@ func TestRealDebridAddDeclineRecordKeepsOpenEntries(t *testing.T) {
 	}
 	at := t0.Add(time.Hour)
 	for _, h := range hashes {
-		if held, until, _ := pacer.noteRDAddDecline(at, h); !held || !until.IsZero() {
+		if held, until := pacer.noteRDAddDecline(at, h); !held || !until.IsZero() {
 			t.Fatalf("repeat of %s: held=%v until %s", h[:4], held, until)
 		}
 	}
 }
 
-// A full record finalises the entries whose window has passed instead of
-// dropping them, so their verdicts are recorded.
-func TestRealDebridAddDeclineRecordFinalisesExpiredEntries(t *testing.T) {
+// Pruning old declines frees space without evicting a hash still in its window.
+func TestRealDebridAddDeclineRecordPrunesExpiredEntries(t *testing.T) {
 	var pacer accountPacer
 	t0 := time.Unix(1_800_000_000, 0)
 	for i := range rdAddDeclineRecords {
-		pacer.noteRDAddDecline(t0.Add(time.Duration(i)*time.Second), hashN(200+i))
+		pacer.noteRDAddDecline(t0, hashN(200+i))
 	}
 	late := hashN(200 + rdAddDeclineRecords)
-	_, _, finalised := pacer.noteRDAddDecline(t0.Add(rdAddDeclineRecentWindow+time.Hour), late)
-	if len(finalised) != rdAddDeclineRecords || finalised[0] != hashN(200) {
-		t.Fatalf("finalised %d entries", len(finalised))
+	at := t0.Add(rdAddDeclineRecentWindow + time.Hour)
+	pacer.noteRDAddDecline(at, late)
+	if len(pacer.addDeclines) != 1 || pacer.addDeclines[0].hash != late {
+		t.Fatalf("retained %d records, want only the new decline", len(pacer.addDeclines))
 	}
-	if held, _, _ := pacer.noteRDAddDecline(t0.Add(rdAddDeclineRecentWindow+time.Hour), late); !held {
-		t.Fatal("the new decline was not recorded")
+}
+
+func TestRealDebridAddDeclineSaturationDoesNotExtendHold(t *testing.T) {
+	var pacer accountPacer
+	t0 := time.Unix(1_800_000_000, 0)
+	for i := range rdAddDeclineRecordsMax {
+		pacer.noteRDAddDecline(t0, fmt.Sprintf("%040x", i+1))
+	}
+	until := pacer.addUntil
+	for _, hash := range []string{"", fmt.Sprintf("%040x", rdAddDeclineRecordsMax+1), fmt.Sprintf("%040x", 1)} {
+		held, next := pacer.noteRDAddDecline(t0.Add(time.Hour), hash)
+		if !held || !next.IsZero() || !pacer.addUntil.Equal(until) || len(pacer.addDeclines) != rdAddDeclineRecordsMax {
+			t.Fatalf("decline at capacity changed the account hold or its records")
+		}
 	}
 }
