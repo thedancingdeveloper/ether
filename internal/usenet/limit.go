@@ -238,10 +238,12 @@ func (p *pool) closingLocked(now time.Time) int {
 // refusal on a speculative hedge (excluding simultaneous-IP locks, stated
 // connection limits, and general 400/502 service outages).
 func isTemporaryHedgeCapacityRefusal(err error, established int) bool {
-	if err == nil || !errors.Is(err, ErrServiceUnavailable) {
-		return false
-	}
-	if established <= 0 || isIPLimitErr(err) || statedConnLimit(err) > 0 {
+	return established > 0 && !isIPLimitErr(err) && statedConnLimit(err) == 0 &&
+		isHedgeCapacityReply(err)
+}
+
+func isHedgeCapacityReply(err error) bool {
+	if !errors.Is(err, ErrServiceUnavailable) || isDialOutageReply(err) {
 		return false
 	}
 	var pe *ProtocolError
@@ -249,19 +251,24 @@ func isTemporaryHedgeCapacityRefusal(err error, established int) bool {
 		return errors.Is(err, ErrConnectionLimit)
 	}
 	msg := strings.ToLower(pe.Msg)
-	// Maintenance and other outage text may mention "connections"
-	// ("connections disabled for scheduled maintenance"); that is not a
-	// capacity refusal.
-	if strings.Contains(msg, "maintenance") || strings.Contains(msg, "disabled") ||
-		strings.Contains(msg, "unavailable") || strings.Contains(msg, "shutting down") {
-		return false
-	}
-	return strings.Contains(msg, "too many") ||
-		strings.Contains(msg, "limit") ||
+	return strings.Contains(msg, "too many connections") ||
+		strings.Contains(msg, "too many sessions") ||
+		strings.Contains(msg, "connection limit") ||
+		strings.Contains(msg, "session limit") ||
 		strings.Contains(msg, "max connections") ||
 		strings.Contains(msg, "maximum number of connections") ||
 		strings.Contains(msg, "no free connection") ||
 		strings.Contains(msg, "connections in use")
+}
+
+func isDialOutageReply(err error) bool {
+	var pe *ProtocolError
+	if !errors.As(err, &pe) || (pe.Code != 400 && pe.Code != 502) {
+		return false
+	}
+	msg := strings.ToLower(pe.Msg)
+	return strings.Contains(msg, "maintenance") || strings.Contains(msg, "disabled") ||
+		strings.Contains(msg, "unavailable") || strings.Contains(msg, "shutting down")
 }
 
 // noteCloseLocked is noteClose with p.mu held.

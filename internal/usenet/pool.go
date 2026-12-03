@@ -290,37 +290,40 @@ func (p *pool) get(ctx context.Context, prio core.Priority) (*Conn, error) {
 // checkout uses a slot already held by the caller. The slot remains the
 // caller's responsibility even if checkout fails.
 func (p *pool) checkout(ctx context.Context) (*Conn, bool, error) {
-	if err := p.brk.idleAllowed(); err != nil {
-		return nil, false, err
-	}
-	c, err := p.takeIdle()
-	if c != nil || err != nil {
-		return c, false, err
-	}
-	if err := p.brk.allow(); err != nil {
-		return nil, false, err
-	}
-	probe, err := p.brk.admit()
-	if err != nil {
-		return nil, false, err
-	}
-	c, err = p.dialConn(ctx, probe, false, true)
-	if errors.Is(err, errIdleAvailable) {
-		// An idle socket came back while we waited out a pending close: use
-		// it rather than dialing (or timing out behind the close).
-		if probe {
-			p.brk.releaseProbe()
+	for {
+		if err := p.brk.idleAllowed(); err != nil {
+			return nil, false, err
 		}
-		return p.checkout(ctx)
-	}
-	if err != nil {
-		if probe {
-			p.brk.releaseProbe()
+		c, err := p.takeIdle()
+		if c != nil || err != nil {
+			return c, false, err
 		}
-		return nil, false, err
+		if err := p.brk.allow(); err != nil {
+			return nil, false, err
+		}
+		probe, err := p.brk.admit()
+		if err != nil {
+			return nil, false, err
+		}
+		c, err = p.dialConn(ctx, probe, false, true)
+		if errors.Is(err, errIdleAvailable) {
+			if probe {
+				p.brk.releaseProbe()
+			}
+			if err := ctxErr(ctx); err != nil {
+				return nil, false, err
+			}
+			continue
+		}
+		if err != nil {
+			if probe {
+				p.brk.releaseProbe()
+			}
+			return nil, false, err
+		}
+		c.recoveryProbe = probe
+		return c, true, nil
 	}
-	c.recoveryProbe = probe
-	return c, true, nil
 }
 
 // errAtLimit marks a dial refused because the account is at its server-side
@@ -457,10 +460,13 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge, wakeIdle bool) (*Conn
 		// Wait while recently dropped sockets are still closing so normal
 		// callers wake as soon as teardown completes instead of failing out of
 		// errAtLimit retries or over-dialing into a 502.
-		for !p.closed && p.live+p.limit.closing >= p.effectiveLocked() && p.limit.closing > 0 {
+		for !p.closed {
 			if wakeIdle && len(p.idle) > 0 {
 				p.mu.Unlock()
 				return nil, errIdleAvailable
+			}
+			if p.live+p.limit.closing < p.effectiveLocked() || p.limit.closing == 0 {
+				break
 			}
 			ch := p.limit.closeWake
 			if ch == nil {
@@ -525,7 +531,9 @@ func (p *pool) dialConn(ctx context.Context, probe, hedge, wakeIdle bool) (*Conn
 			p.errs.Add(1)
 			d := p.brk.authFailure(err)
 			p.log.Error("usenet: provider rejected credentials; disabled until a login probe succeeds or its settings change", "err", err, "retry_in", d)
-		case errors.Is(err, ErrServiceUnavailable) && p.refused(err, p.establishedCount()):
+		case errors.Is(err, ErrServiceUnavailable) && !isDialOutageReply(err) &&
+			(!hedge || statedConnLimit(err) > 0 || isHedgeCapacityReply(err)) &&
+			p.refused(err, p.establishedCount()):
 			// The server is up and serving our other connections (the
 			// account is at its real connection limit, now learned), or it
 			// is still tearing down a socket we closed. Either way keep the

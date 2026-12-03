@@ -200,6 +200,8 @@ func TestClosingSocketsStayCountedDuringHeldQuit(t *testing.T) {
 	quitEntered := make(chan struct{}, 2)
 	releaseQuit := make(chan struct{})
 	s := nntptest.Start(t, nntptest.Options{MaxConns: 2})
+	release := sync.OnceFunc(func() { close(releaseQuit) })
+	t.Cleanup(release)
 	s.SetFault(func(cmd, _ string) nntptest.Fault {
 		if cmd == "QUIT" {
 			select {
@@ -251,7 +253,7 @@ func TestClosingSocketsStayCountedDuringHeldQuit(t *testing.T) {
 		dialRes <- err
 	}()
 	time.Sleep(15 * time.Millisecond)
-	close(releaseQuit)
+	release()
 	select {
 	case err := <-dialRes:
 		if err != nil {
@@ -262,6 +264,9 @@ func TestClosingSocketsStayCountedDuringHeldQuit(t *testing.T) {
 	}
 	if got := statsFor(f, "p").LimitRefusals; got != 0 {
 		t.Fatalf("LimitRefusals after teardown = %d, want 0", got)
+	}
+	if got := s.Stats().Rejected; got != 0 {
+		t.Fatalf("server rejected %d dials during teardown, want 0", got)
 	}
 }
 
@@ -336,13 +341,8 @@ func TestIsTemporaryHedgeCapacityRefusalClassification(t *testing.T) {
 func TestCheckoutReusesIdleSocketWhileCloseHeld(t *testing.T) {
 	quitEntered := make(chan struct{}, 2)
 	releaseQuit := make(chan struct{})
-	released := false
-	release := func() {
-		if !released {
-			released = true
-			close(releaseQuit)
-		}
-	}
+	release := sync.OnceFunc(func() { close(releaseQuit) })
+
 	s := nntptest.Start(t, nntptest.Options{MaxConns: 2})
 	// Registered after Start so it runs first (LIFO) and unblocks any held
 	// QUIT before the server waits for its handlers on close.
@@ -387,11 +387,24 @@ func TestCheckoutReusesIdleSocketWhileCloseHeld(t *testing.T) {
 		defer cancel()
 		c, err := p.get(ctx, core.PriorityLive)
 		if err == nil {
+			_, err = c.Date(ctx)
 			p.put(c, core.PriorityLive)
 		}
 		res <- err
 	}()
-	time.Sleep(50 * time.Millisecond)
+	deadline := time.Now().Add(time.Second)
+	for {
+		p.mu.Lock()
+		waiting := p.limit.closeWake != nil
+		p.mu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("checkout did not wait for the held QUIT")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	p.put(held, core.PriorityLive)
 	select {
 	case err := <-res:
@@ -403,5 +416,41 @@ func TestCheckoutReusesIdleSocketWhileCloseHeld(t *testing.T) {
 	}
 	if got := statsFor(f, "p").LimitRefusals; got != 0 {
 		t.Fatalf("LimitRefusals = %d, want 0", got)
+	}
+}
+
+func TestHedgeDialOutageDoesNotLearnConnectionLimit(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		text string
+	}{
+		{400, "connections disabled for scheduled maintenance"},
+		{502, "connections disabled for scheduled maintenance"},
+		{502, "server temporarily offline"},
+	} {
+		t.Run(fmt.Sprintf("%d %s", tc.code, tc.text), func(t *testing.T) {
+			s := nntptest.Start(t, nntptest.Options{MaxConns: 1, RefuseCode: tc.code, RefuseText: tc.text})
+			f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 4)}, Options{MinIdle: -1, KeepAlive: -1})
+			p := poolFor(t, f, "p")
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			held, err := p.get(ctx, core.PriorityLive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.put(held, core.PriorityLive)
+			if !p.reserveHedge(defaultHedgePolicy.minSamples) {
+				t.Fatal("hedge was not admitted")
+			}
+			defer p.bodyWG.Done()
+			_, _, err = p.hedgeBody(ctx, "unused@x", nil)
+			var reply *ProtocolError
+			if !errors.As(err, &reply) || reply.Code != tc.code || errors.Is(err, errAtLimit) {
+				t.Fatalf("hedge dial = %v, want outage reply %d", err, tc.code)
+			}
+			if st := statsFor(f, "p"); st.LimitRefusals != 0 || st.LimitLearned || st.MaxConnections != 4 {
+				t.Fatalf("outage altered the learned limit: %+v", st)
+			}
+		})
 	}
 }
