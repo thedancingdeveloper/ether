@@ -184,6 +184,38 @@ func (c *librariesConsole) resolveLibraryPresentations(ctx context.Context, lib 
 }
 
 func (c *librariesConsole) decorate(ctx context.Context, lib core.Library) libraryDTO {
+	return c.decorateLocalized(ctx, lib, "en")
+}
+
+func localizedConsoleKind(decl plugins.MediaKindMeta, resolve func(string) (string, bool)) plugins.MediaKindMeta {
+	label := func(value, fallback string) string {
+		value = strings.TrimSpace(value)
+		if key, ref := strings.CutPrefix(value, "$t:"); ref {
+			value = ""
+			if resolve != nil {
+				if text, found := resolve(key); found && !strings.HasPrefix(strings.TrimSpace(text), "$t:") {
+					value = strings.TrimSpace(text)
+				}
+			}
+		}
+		if value == "" {
+			return fallback
+		}
+		return value
+	}
+
+	decl.Fields = slices.Clone(decl.Fields)
+	for i := range decl.Fields {
+		decl.Fields[i].Label = label(decl.Fields[i].Label, "")
+	}
+	decl.Levels = slices.Clone(decl.Levels)
+	for i := range decl.Levels {
+		decl.Levels[i].Label = label(decl.Levels[i].Label, "")
+	}
+	return decl
+}
+
+func (c *librariesConsole) decorateLocalized(ctx context.Context, lib core.Library, locale string) libraryDTO {
 	// A hide fallback with no Show rule cannot admit a title. Report it
 	// immediately, including while catalogue writes invalidate count caches.
 	emptyByPolicy := lib.RulesBroken || (lib.VisibilityDefault == "hide" &&
@@ -207,11 +239,10 @@ func (c *librariesConsole) decorate(ctx context.Context, lib core.Library) libra
 				decl := rec.Decl
 				decl.Label = c.catalogueLabel(ctx, lib.PluginID, decl.Label, lib.Name)
 				decl.Library.Name = c.catalogueLabel(ctx, lib.PluginID, decl.Library.Name, lib.Name)
-				decl.Fields = slices.Clone(decl.Fields)
-				for i, field := range decl.Fields {
-					if slices.Contains(decl.Browse.Sorts, "field:"+field.Key) {
-						decl.Fields[i].Label = c.catalogueLabel(ctx, lib.PluginID, field.Label, field.Key)
-					}
+				if c.app.pluginsRT != nil {
+					decl = localizedConsoleKind(decl, c.app.pluginsRT.mgr.ResolveTextFunc(ctx, lib.PluginID, locale))
+				} else {
+					decl = localizedConsoleKind(decl, nil)
 				}
 				dto.Kind = &decl
 				if tally, err := items.LibraryTally(ctx, lib.ID); err == nil {
@@ -579,7 +610,10 @@ func (c *librariesConsole) handler() http.Handler {
 		if !ok {
 			return
 		}
-		libJSON(w, http.StatusOK, c.decorate(r.Context(), lib))
+		// The console sends its selected language as a single language tag.
+		locale, _, _ := strings.Cut(r.Header.Get("Accept-Language"), ",")
+		locale, _, _ = strings.Cut(locale, ";")
+		libJSON(w, http.StatusOK, c.decorateLocalized(r.Context(), lib, strings.TrimSpace(locale)))
 	})
 	mux.HandleFunc("PATCH /{id}", func(w http.ResponseWriter, r *http.Request) {
 		lib, ok := c.library(w, r)

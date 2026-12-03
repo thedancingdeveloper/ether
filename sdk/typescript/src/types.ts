@@ -789,6 +789,7 @@ export interface KindLevel {
 export interface KindField {
   key: string;
   type: "string" | "int" | "float" | "bool" | "date" | "duration" | "enum" | "strings" | "people";
+  /** Owner-facing field and facet name. Supports literal text or a "$t:<key>" reference. */
   label: string;
   indexed?: boolean;
   enum?: string[];

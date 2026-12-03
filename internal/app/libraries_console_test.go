@@ -782,3 +782,28 @@ func TestLibrariesConsoleFieldValuesAPI(t *testing.T) {
 		t.Fatalf("folded query = %d %+v", code, pq)
 	}
 }
+
+func TestLocalizedConsoleKindLabels(t *testing.T) {
+	decl := plugins.MediaKindMeta{
+		Fields: []plugins.KindField{
+			{Key: "narrator", Label: "$t:filters.narrator"},
+			{Key: "platform", Label: "Game platform"},
+			{Key: "releaseYear", Label: "$t:missing"},
+		},
+		Levels: []plugins.KindLevel{{Key: "book", Label: "$t:level.book"}},
+	}
+	text := map[string]string{"filters.narrator": "Narrateur", "level.book": "Livre"}
+	localized := localizedConsoleKind(decl, func(key string) (string, bool) {
+		value, ok := text[key]
+		return value, ok
+	})
+	if got := localized.Fields; got[0].Label != "Narrateur" || got[1].Label != "Game platform" || got[2].Label != "" {
+		t.Errorf("unexpected fields: %+v", got)
+	}
+	if localized.Levels[0].Label != "Livre" {
+		t.Errorf("unexpected levels: %+v", localized.Levels)
+	}
+	if decl.Fields[0].Label != "$t:filters.narrator" || decl.Levels[0].Label != "$t:level.book" {
+		t.Fatal("localizing labels mutated the stored kind declaration")
+	}
+}

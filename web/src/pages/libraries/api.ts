@@ -470,8 +470,12 @@ export const librariesApi = {
     apiFetch<{ libraries: Library[] }>("/libraries/list", { method: "POST", signal }).then(
       (r) => r.libraries,
     ),
-  get: (id: number, signal?: AbortSignal) =>
-    apiFetch<Library>(`/libraries/${id}`, { method: "POST", signal }),
+  get: (id: number, signal?: AbortSignal, locale?: string) =>
+    apiFetch<Library>(`/libraries/${id}`, {
+      method: "POST",
+      signal,
+      headers: locale ? { "Accept-Language": locale } : undefined,
+    }),
   tabs: (id: number, signal?: AbortSignal) =>
     apiFetch<LibraryTabsResponse>(`/libraries/${id}/tabs`, { signal }),
   putTabs: (id: number, tabs: LibraryTab[]) =>

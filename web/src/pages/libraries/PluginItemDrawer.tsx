@@ -14,6 +14,8 @@ import {
   type MatchRecord,
 } from "./api";
 
+import { pluginFieldLabel, pluginKindLabel } from "./browser/pluginRuleValue";
+
 /** Seconds as m:ss or h:mm:ss for fields a plugin declares as durations. */
 function durationText(v: unknown): string {
   const n = typeof v === "number" ? v : Number(v);
@@ -94,7 +96,7 @@ export function PluginItemDrawer({
             ) : null}
             <div>
               <p className="text-sm text-fg-muted">
-                {kind?.levels.find((l) => l.key === item.level)?.label ?? item.level}
+                {pluginKindLabel(item.level, kind?.levels.find((l) => l.key === item.level)?.label)}
                 {formatItemDate(item, kind?.library.dateDisplay)
                   ? ` · ${formatItemDate(item, kind?.library.dateDisplay)}`
                   : ""}
@@ -130,7 +132,7 @@ export function PluginItemDrawer({
                   if (!text) return null;
                   return (
                     <div key={f.key}>
-                      <dt>{f.label}</dt>
+                      <dt>{pluginFieldLabel(f.key, kind)}</dt>
                       <dd>{text}</dd>
                     </div>
                   );

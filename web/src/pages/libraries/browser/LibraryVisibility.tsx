@@ -702,9 +702,7 @@ export function RulesPanel({
           // The browser is its own height-bounded scroller (.catalog-scroll);
           // a scrolling drawer body would let it grow to all its pages and
           // make its infinite scroll load the whole library.
-          bodyClassName={
-            browse && !pluginLibrary ? "flex min-h-0 flex-col overflow-hidden" : undefined
-          }
+          bodyClassName={"flex min-h-0 flex-col overflow-hidden"}
         >
           {browse && pluginLibrary ? (
             <PluginBrowse
