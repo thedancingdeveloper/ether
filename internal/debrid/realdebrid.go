@@ -252,7 +252,7 @@ func (p *realDebrid) listPages(ctx context.Context) ([]rdListItem, error) {
 }
 
 // sameListRow reports whether a row read twice is the same torrent: the
-// same id with the same hash.
+// same id, hash and status. A status change can invalidate the badge.
 func sameListRow(a, b rdListItem) bool {
 	hash := func(h string) string {
 		if n := normalizeBareHash(h); n != "" {
@@ -260,7 +260,7 @@ func sameListRow(a, b rdListItem) bool {
 		}
 		return strings.ToLower(strings.TrimSpace(h))
 	}
-	return a.ID == b.ID && hash(a.Hash) == hash(b.Hash)
+	return a.ID == b.ID && a.Status == b.Status && hash(a.Hash) == hash(b.Hash)
 }
 
 // listPage reads up to limit rows from offset, and the total the reply
@@ -278,7 +278,7 @@ func (p *realDebrid) listPage(ctx context.Context, offset, limit int) ([]rdListI
 		return nil, 0, errListUnsettled
 	}
 	total, err := strconv.Atoi(strings.TrimSpace(counts[0]))
-	if err != nil || total < 0 || (page == nil && reply.status != http.StatusNoContent) {
+	if err != nil || total < 0 || len(page) > limit || (page == nil && reply.status != http.StatusNoContent) {
 		return nil, 0, errListUnsettled
 	}
 	return page, total, nil

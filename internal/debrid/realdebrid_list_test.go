@@ -25,6 +25,7 @@ type rdListReply struct {
 	ids        []string
 	null       bool              // a body of null instead of an array
 	hashes     map[string]string // a row's hash by id, instead of hash-<id>
+	statuses   map[string]string // a row's status by id, instead of downloaded
 	moreTotals []string          // further X-Total-Count values
 }
 
@@ -81,7 +82,11 @@ func (f *rdListServer) start() *realDebrid {
 			if !ok {
 				hash = "hash-" + id
 			}
-			rows[i] = map[string]string{"id": id, "hash": hash, "status": "downloaded", "filename": "x"}
+			status := pg.statuses[id]
+			if status == "" {
+				status = "downloaded"
+			}
+			rows[i] = map[string]string{"id": id, "hash": hash, "status": status, "filename": "x"}
 		}
 		_ = json.NewEncoder(w).Encode(rows)
 	}))
@@ -286,6 +291,21 @@ func TestRealDebridListAllBoundaryRowsMustMatch(t *testing.T) {
 	}
 }
 
+func TestRealDebridListAllRejectsStatusChangeAtOverlap(t *testing.T) {
+	list := rdIDs(0, 5001)
+	f := &rdListServer{t: t, page: func(call, offset, limit int) rdListReply {
+		pg := rdServe(list, offset, limit)
+		if call == 0 {
+			pg.statuses = map[string]string{"T4999": "error"}
+		}
+		return pg
+	}}
+	items, err := f.start().listAll(t.Context())
+	if !errors.Is(err, ErrListIncomplete) || items != nil {
+		t.Fatalf("items=%d err=%v, want incomplete after the overlap row changed status", len(items), err)
+	}
+}
+
 func TestRealDebridListAllCountProblems(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -315,6 +335,9 @@ func TestRealDebridListAllCountProblems(t *testing.T) {
 		}, 1},
 		{"count without rows", func(int, int, int) rdListReply {
 			return rdListReply{total: "3", status: http.StatusNoContent}
+		}, 1},
+		{"more rows than the request limit", func(int, int, int) rdListReply {
+			return rdListReply{total: "5001", ids: rdIDs(0, 5001)}
 		}, 1},
 		{"a repeated row beside the counted one", func(int, int, int) rdListReply {
 			return rdListReply{total: "1", ids: []string{"T0", "T0"}}
