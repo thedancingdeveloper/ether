@@ -1,10 +1,10 @@
-import { Badge, Button, toast } from "@braedonsaunders/appkit-ui";
+import { Badge, Button, Input, toast } from "@braedonsaunders/appkit-ui";
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Drawer } from "../../components/Drawer";
 import { ErrorPanel, MutationError } from "../../components/feedback";
-import { TestButton, type TestState } from "../../components/fields";
+import { Field, TestButton, type TestState } from "../../components/fields";
 import { IntegrationGroup } from "../../components/IntegrationGroup";
 import { IntegrationAppCard } from "../../components/IntegrationAppCard";
 import { IntegrationSetupFooter } from "../../components/IntegrationSetupFooter";
@@ -127,6 +127,7 @@ function ArrConnectionDrawer({
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [error, setError] = useState<unknown>();
+  const fieldId = useId();
   const brand = brands[kind];
   const ready = Boolean(draft.name.trim() && draft.url.trim() && draft.apiKey.trim());
   const locked = busy || test.status === "running";
@@ -206,33 +207,33 @@ function ArrConnectionDrawer({
         {connection?.readOnly ? (
           <Badge variant="secondary">{t("From the server configuration")}</Badge>
         ) : null}
-        <label className="library-field">
-          <span>{t("Name")}</span>
-          <input
+        <Field label={t("Name")} htmlFor={`${fieldId}-name`}>
+          <Input
+            id={`${fieldId}-name`}
             value={draft.name}
             disabled={connection?.readOnly || locked}
             onChange={(e) => edit("name", e.target.value)}
           />
-        </label>
-        <label className="library-field">
-          <span>{t("Server URL")}</span>
-          <input
+        </Field>
+        <Field label={t("Server URL")} htmlFor={`${fieldId}-url`}>
+          <Input
+            id={`${fieldId}-url`}
             type="url"
             value={draft.url}
             disabled={connection?.readOnly || locked}
             onChange={(e) => edit("url", e.target.value)}
           />
-        </label>
-        <label className="library-field">
-          <span>{t("API key")}</span>
-          <input
+        </Field>
+        <Field label={t("API key")} htmlFor={`${fieldId}-key`}>
+          <Input
+            id={`${fieldId}-key`}
             type="password"
             autoComplete="new-password"
             value={draft.apiKey}
             disabled={connection?.readOnly || locked}
             onChange={(e) => edit("apiKey", e.target.value)}
           />
-        </label>
+        </Field>
         <TestButton
           state={test}
           disabled={!ready || busy || removing}
