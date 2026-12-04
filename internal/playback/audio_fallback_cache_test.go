@@ -514,7 +514,7 @@ func TestAudioFallbackCachePersistentBound(t *testing.T) {
 			SELECT 1 UNION ALL SELECT k + 1 FROM keys WHERE k < ?
 		)
 		INSERT INTO playback_audio_fallback (node_id, rating_key, profile, release_id, langs, revision, eligibility, expires_at)
-		SELECT 'retired', k, 'p', 'rel', 'fr', 'rev', 'caps', CASE WHEN k = 1 THEN ? ELSE ? END FROM keys
+		SELECT 'retired', k, 'p', 'rel', 'fr', 'rev', 'caps', CASE WHEN k = 1 THEN CAST(? AS BIGINT) ELSE CAST(? AS BIGINT) END FROM keys
 	`, audioFallbackMaxLen, now.Unix(), now.Add(time.Hour).Unix())
 	if err != nil {
 		t.Fatal(err)
