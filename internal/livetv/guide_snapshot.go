@@ -561,6 +561,15 @@ func (s *Service) virtualProgrammes(c Channel, from, until time.Time, kind strin
 }
 func (s *Service) allowedProgramme(ctx context.Context, u *core.User, c Channel, p *Programme) bool {
 	if p != nil && p.policyTag != nil {
+		return s.allowedOnNow(ctx, u, c, p)
+	}
+	return s.allowed(ctx, u, c, p)
+}
+
+// On Now already loaded its channels. Avoid an extra channel-existence
+// query per programme while keeping the same channel and content checks.
+func (s *Service) allowedOnNow(ctx context.Context, u *core.User, c Channel, p *Programme) bool {
+	if p != nil && p.policyTag != nil {
 		tag := p.policyTag
 		var lookup func(context.Context, core.RatingKey) (*core.Title, error)
 		if tag.catalog {
@@ -568,7 +577,7 @@ func (s *Service) allowedProgramme(ctx context.Context, u *core.User, c Channel,
 		}
 		return s.allowedWithLookup(ctx, u, c, p, lookup, false)
 	}
-	return s.allowed(ctx, u, c, p)
+	return s.allowedWithCatalog(ctx, u, c, p)
 }
 
 type virtualGuideContextKey struct{}

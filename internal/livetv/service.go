@@ -1385,9 +1385,10 @@ func (s *Service) SavePolicy(ctx context.Context, p Policy) error {
 	return err
 }
 func (s *Service) allowed(ctx context.Context, u *core.User, c Channel, p *Programme) bool {
-	if !s.Enabled() {
-		return false
-	}
+	return s.Enabled() && s.allowedWithCatalog(ctx, u, c, p)
+}
+
+func (s *Service) allowedWithCatalog(ctx context.Context, u *core.User, c Channel, p *Programme) bool {
 	var lookup func(context.Context, core.RatingKey) (*core.Title, error)
 	if s.o.Catalog != nil {
 		lookup = s.o.Catalog.Get
@@ -2413,6 +2414,9 @@ func (s *Service) onNow(ctx context.Context, u *core.User, now, until time.Time,
 	if u == nil || !until.After(now) {
 		return nil, nil, fmt.Errorf("invalid on-now window")
 	}
+	if ids != nil && core.LiveApp(ctx) == "vela" {
+		ctx = context.WithValue(ctx, homeOwnerGroupsKey{}, true)
+	}
 	ctx, _, err := s.withPolicy(ctx, u)
 	if err != nil {
 		return nil, nil, err
@@ -2422,7 +2426,7 @@ func (s *Service) onNow(ctx context.Context, u *core.User, now, until time.Time,
 		cs, err = s.Channels(ctx)
 	} else {
 		var selected map[string]Channel
-		selected, err = s.readChannelsByIDs(ctx, ids, make(map[string]Channel, len(ids)))
+		selected, _, err = s.guideWindowChannels(ctx, ids)
 		for _, id := range ids {
 			if c, ok := selected[id]; ok {
 				cs = append(cs, c)
@@ -2432,7 +2436,7 @@ func (s *Service) onNow(ctx context.Context, u *core.User, now, until time.Time,
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, idx := s.getOwnerGroupCacheState(); idx != nil {
+	if _, idx := s.getOwnerGroupCacheState(); ids == nil && idx != nil {
 		ctx = contextWithOwnerGroupIndex(ctx, idx)
 	}
 	channels := make([]Channel, 0, min(len(cs), max(limit, 1)))
@@ -2450,7 +2454,7 @@ func (s *Service) onNow(ctx context.Context, u *core.User, now, until time.Time,
 		size = min(guideChunk, 2*size)
 		chunk := make([]Channel, 0, end-start)
 		for _, c := range cs[start:end] {
-			if c.Enabled {
+			if s.audienceAllowed(ctx, u, c) {
 				chunk = append(chunk, c)
 			}
 		}
@@ -2482,7 +2486,7 @@ func (s *Service) onNow(ctx context.Context, u *core.User, now, until time.Time,
 			if len(ps) > 0 {
 				current = &ps[0]
 			}
-			if !s.allowedProgramme(ctx, u, c, current) {
+			if !s.allowedOnNow(ctx, u, c, current) {
 				continue
 			}
 			c.StreamURL = ""

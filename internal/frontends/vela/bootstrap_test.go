@@ -253,7 +253,20 @@ func TestVelaIdleBootstrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := &idleBootstrapExperience{RowViewService: views, db: db, staleBackfill: true}
-	mounted, err := (Frontend{DB: db, ReplayKey: make([]byte, 32)}).Mount(context.Background(), frontend.Host{Identity: identityFake{}, Experience: source, Sessions: frontendtest.Sessions{}, ImageGrants: idleBootstrapImages{}})
+	var freshness frontend.PageFreshness
+	churnLayout := false
+	var publishedViews []frontend.View
+	source.ViewsFunc = func(context.Context, *frontend.Viewer) ([]frontend.View, error) { return publishedViews, nil }
+	mounted, err := (Frontend{DB: db, ReplayKey: make([]byte, 32)}).Mount(context.Background(), frontend.Host{
+		Identity: identityFake{}, Experience: source, Sessions: frontendtest.Sessions{}, ImageGrants: idleBootstrapImages{},
+		PageFreshness: func() frontend.PageFreshness {
+			freshness.KindSync++
+			if churnLayout {
+				freshness.Layout++
+			}
+			return freshness
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,6 +318,24 @@ func TestVelaIdleBootstrap(t *testing.T) {
 	if builds != 2 {
 		t.Fatalf("manifest builds=%d want seed and policy-invalidated replacements", builds)
 	}
+	// Layout churn exhausts assembly retries. The previous visit is still
+	// authorized and its rows remain valid.
+	beforeLayout, _ := get()
+	churnLayout = true
+	fallback, _ := get()
+	if !bytes.Equal(beforeLayout, fallback) {
+		t.Fatal("layout churn did not return the previous complete visit")
+	}
+	churnLayout = false
+
+	// A newly published library is structural, even during ongoing item sync.
+	publishedViews = []frontend.View{{ID: "38", LibraryID: 38, Name: "Games", PluginID: "game-plugin", KindKey: "games"}}
+	freshness.Libraries++
+	withLibrary, _ := get()
+	if !bytes.Contains(withLibrary, []byte(`"id":"game-plugin/games"`)) {
+		t.Fatal("bootstrap omitted the new library")
+	}
+
 	// A durable policy change must invalidate even an otherwise live wire body.
 	valid = false
 	if _, err = db.Exec(`UPDATE viewer_policy_epoch SET generation=generation+1 WHERE id=1`); err != nil {

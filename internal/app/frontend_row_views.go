@@ -24,9 +24,6 @@ func (a *App) newRowViews(protocol core.Protocol, rows *experience.RowsService, 
 	}
 	if a.availability != nil {
 		d.CurrentAvailable = a.availability.FilterDiscoveryCurrent
-		if protocol == "vela" {
-			d.HomeRowsRevision = a.availability.HomeRowsRevision
-		}
 	}
 	if a.episodeorder != nil {
 		d.CachedVirtualSeason = a.episodeorder.CachedVirtualSeason
@@ -34,7 +31,21 @@ func (a *App) newRowViews(protocol core.Protocol, rows *experience.RowsService, 
 	if a.livetv != nil {
 		d.Live = liveForApp{svc: a.livetv, app: string(protocol), offered: func() bool { return a.cfg.Read().LiveTV.AppsOffered() }}
 	}
+	if protocol == "vela" {
+		d.HomeRowsRevision = a.velaHomeRowsRevision
+	}
 	return experience.NewRuntimeRowViews(d)
+}
+
+func (a *App) velaHomeRowsRevision(ctx context.Context, viewer *core.User) string {
+	rev := ""
+	if a.availability != nil {
+		rev = a.availability.HomeRowsRevision(ctx)
+	}
+	if a.livetv != nil && a.cfg.Read().LiveTV.AppsOffered() {
+		rev += "." + a.livetv.HomeOnNowRevision(core.WithLiveApp(ctx, "vela"), viewer)
+	}
+	return rev
 }
 
 type rowViewCollectionSource = experience.RowViewCollectionSource

@@ -889,6 +889,11 @@ func (s *Service) ruleTargetsForGeneration(ctx context.Context, rev int64) ([]ch
 	return targets, nil
 }
 
+// Vela's persisted Home rows rehydrate a bounded channel selection. If a
+// lineup edit invalidates rule membership, the availability worker prepares
+// it before the row can be resumed.
+type homeOwnerGroupsKey struct{}
+
 func (s *Service) loadOwnerGroupIndexWithTargets(ctx context.Context, rev int64, raw string, targets []channelRuleTarget) (*ownerGroupIndex, error) {
 	gs, err := decodeOwnerGroupsRaw(raw)
 	if err != nil {
@@ -898,6 +903,9 @@ func (s *Service) loadOwnerGroupIndexWithTargets(ctx context.Context, rev int64,
 		return compileOwnerGroupIndex(gs), nil
 	}
 	if targets == nil {
+		if bounded, _ := ctx.Value(homeOwnerGroupsKey{}).(bool); bounded {
+			return nil, errVirtualGuidePreparing
+		}
 		targets, err = s.ruleTargetsForGeneration(ctx, rev)
 		if err != nil {
 			return nil, err

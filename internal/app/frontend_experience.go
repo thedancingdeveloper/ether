@@ -798,10 +798,10 @@ func (a *App) newSurfaceExperience(protocol core.Protocol, artwork ...frontend.A
 				revision.Viewer += "." + strconv.FormatUint(pending, 36)
 				revision.Listing += "." + strconv.FormatUint(pending, 36)
 			}
-			if err == nil && protocol == "vela" && a.availability != nil {
-				availability := a.availability.HomeRowsRevision(ctx)
-				revision.Viewer += "." + availability
-				revision.Listing += "." + availability
+			if err == nil && protocol == "vela" {
+				rows := a.velaHomeRowsRevision(ctx, u)
+				revision.Viewer += "." + rows
+				revision.Listing += "." + rows
 			}
 			return revision, err
 		}
