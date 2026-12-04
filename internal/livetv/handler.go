@@ -95,6 +95,8 @@ func (s *Service) ownerHandler(logos channelLogoFetcher) http.Handler {
 	r.Put("/groups", s.ownerGroupsRoute)
 	r.Post("/groups", s.ownerGroupsRoute)
 	r.Post("/groups/preview", s.ownerGroupPreviewRoute)
+	r.Post("/groups/guide-tabs", s.addGuideTabsRoute)
+	r.Post("/groups/bulk", s.ownerGroupBatchRoute)
 	r.Put("/groups/order", s.ownerGroupsOrderRoute)
 	r.Put("/groups/{id}", s.ownerGroupItemRoute)
 	r.Patch("/groups/{id}", s.ownerGroupItemRoute)

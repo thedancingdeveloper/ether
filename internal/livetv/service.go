@@ -2823,6 +2823,13 @@ func (s *Service) importSource(ctx context.Context, src Source) (Source, error) 
 	if err != nil {
 		return src, err
 	}
+	// Keep legacy read-modify-write owner-group edits serialized with auto-add.
+	unlockGroups := func() {}
+	if len(src.Groups) > 0 {
+		s.ownerGroupWriteMu.Lock()
+		unlockGroups = sync.OnceFunc(s.ownerGroupWriteMu.Unlock)
+	}
+	defer unlockGroups()
 	tx, err := s.o.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return src, err
@@ -3042,6 +3049,7 @@ func (s *Service) importSource(ctx context.Context, src Source) (Source, error) 
 		"programmes_unchanged", writes.ProgrammesKept, "channels_written", writes.ChannelsWritten, "channels_deleted", writes.ChannelsDeleted,
 		"guide_channels_written", writes.GuideChannelsWritten, "guide_channels_deleted", writes.GuideChannelsDeleted, "source_written", sourceWritten)
 	err = tx.Commit()
+	unlockGroups()
 	s.forgetSourceAuth(src.ID)
 	if err == nil {
 		s.wakeSourceRefresh()

@@ -1151,6 +1151,22 @@ apply in every app. M3U and Xtream exports retain the imported channel groups.
 
 ### Your groups and matching rules
 
+In **Live TV › Channels**, open **Add as guide tabs**, choose a playlist,
+and select the provider groups you want in the Plex guide. Use **Select all**
+to select all matching groups. Ether adds one tab per group in provider order,
+after your existing groups, and skips groups you already linked. New channels
+in a linked provider group join its tab automatically. Groups excluded from
+the playlist import have no channels to show in Plex.
+
+Check **Also add groups this playlist adds later** to mirror newly discovered
+groups on future refreshes for that playlist. The source shows when auto-add
+is on. With auto-add off, a notice on **Channels** lets you add new groups
+in one step. Ether allows 200 owner groups in total. If a batch will exceed
+that limit, it stays pending until you can choose a smaller batch or free up
+space. Use **Manage groups** to select multiple groups and delete, hide, show,
+or move them together. Choose a specific app to change where their channels
+are published. All apps changes the visibility of the group itself.
+
 Under **Your groups** on **Live TV › Channels**, create or edit a group to
 collect channels from provider groups, hand-picked channels, or **Channels that
 match** rules. Each rule checks a channel's **Name**, **Provider group**,

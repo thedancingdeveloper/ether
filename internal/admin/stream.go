@@ -23,6 +23,7 @@ const (
 	StreamStudioReload  = "studio.reload"
 	StreamAgentApproval = "agent.approval"
 	StreamNotice        = "notice"
+	StreamLiveTVChanged = "livetv.changed"
 	// StreamSessions says the set of live streams changed. It carries no
 	// list: Overview and Activity both refetch GET /api/status/sessions, so
 	// they always show the same streams.
@@ -44,6 +45,7 @@ func KnownStreamType(typ string) bool {
 		StreamStudioReload,
 		StreamAgentApproval,
 		StreamNotice,
+		StreamLiveTVChanged,
 		StreamSessions,
 		StreamFlowsChanged,
 		StreamFlowRun:

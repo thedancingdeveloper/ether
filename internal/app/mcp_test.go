@@ -56,12 +56,12 @@ func TestMCPBuiltinToolsAndEndToEndWorkflow(t *testing.T) {
 	}
 	t.Cleanup(a.Close)
 
-	// 1. Verify all 50 built-in tools are registered in both the tool catalogue
+	// 1. Verify all 53 built-in tools are registered in both the tool catalogue
 	// and the descriptor registry (extend.KindTool). web_search and web_fetch
 	// are among them but stay invisible to MCP principals.
 	toolDescs := a.extendRT.registry.List(extend.KindTool)
-	if len(toolDescs) != 50 {
-		t.Fatalf("expected 50 extend.KindTool descriptors, got %d", len(toolDescs))
+	if len(toolDescs) != 53 {
+		t.Fatalf("expected 53 extend.KindTool descriptors, got %d", len(toolDescs))
 	}
 
 	// Route-to-tool coverage for the existing guide match endpoint. Both MCP
@@ -74,6 +74,22 @@ func TestMCPBuiltinToolsAndEndToEndWorkflow(t *testing.T) {
 		t.Fatal("guide matching route lacks an owner-gated MCP tool")
 	}
 	t.Log("GUIDE_ROUTE_TOOL_COVERAGE PASS: POST /guide/match → livetv_guide_match (owner approval required)")
+
+	for _, tc := range []struct {
+		method, path, tool, body string
+		readOnly                 bool
+	}{
+		{"GET", "/groups", "livetv_groups", "", true},
+		{"POST", "/groups/guide-tabs", "livetv_guide_tabs_add", `{"sourceId":"missing","names":["News"]}`, false},
+		{"POST", "/groups/bulk", "livetv_groups_bulk", `{"ids":["missing"],"action":"delete"}`, false},
+	} {
+		rec := httptest.NewRecorder()
+		a.livetv.Handler().ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+		tl, found := a.extendRT.tools.Lookup(ctx, tools.Principal{IsOwner: true, Surface: "mcp", Scopes: []string{"full"}}, tc.tool)
+		if (rec.Code != http.StatusOK && !strings.Contains(rec.Body.String(), `"code":"livetv"`)) || !found || tl.ReadOnly != tc.readOnly {
+			t.Fatalf("%s %s route and MCP coverage: %d %q, tool found=%v", tc.method, tc.path, rec.Code, rec.Body, found)
+		}
+	}
 
 	// Create local owner account and issue an owner console token.
 	local, err := identity.NewLocal(a.db)

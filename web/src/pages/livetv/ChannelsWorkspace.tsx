@@ -23,12 +23,17 @@ import { LIVE_APPS, type LiveApp, liveAppChipLabel, liveAppNote } from "./Channe
 import { ChannelBulkBar, type ChannelPatch, appStates } from "./ChannelBulkBar";
 import { ChannelLogo } from "./ChannelLogo";
 import { MoveChannelDialog } from "./MoveChannelDialog";
-import { OwnerGroupDrawer } from "./OwnerGroupDrawer";
+import { GuideTabsDrawer } from "./SourceGroups";
+import { ManageOwnerGroupsDrawer, OwnerGroupDrawer } from "./OwnerGroupDrawer";
 import {
   channelVisibleInApp,
   compileOwnerGroupMatcher,
   compressOwnerGroupMembers,
   isChannelSource,
+  MAX_OWNER_GROUPS,
+  normGroup,
+  type GuideTabSelection,
+  type OwnerGroupBatch,
   type ChannelAppChange,
   type ChannelSummary,
   type Coverage,
@@ -118,6 +123,8 @@ export function ChannelsWorkspace({
   busy,
   onOpenChannel,
   onSaveOwnerGroups,
+  onAddGuideTabs,
+  onUpdateOwnerGroups,
   onSetChannelsApp,
   onUpdateChannels,
   onRenumberChannels,
@@ -136,6 +143,8 @@ export function ChannelsWorkspace({
   selectedChannelId: string | null;
   busy: boolean;
   onOpenChannel: (id: string) => void;
+  onAddGuideTabs?: (selection: GuideTabSelection) => Promise<boolean>;
+  onUpdateOwnerGroups?: (batch: OwnerGroupBatch) => Promise<boolean>;
   onSaveOwnerGroups: (groups: OwnerGroup[]) => Promise<boolean>;
   onSetChannelsApp: (change: ChannelAppChange) => Promise<boolean>;
   onUpdateChannels: (ids: string[], patch: ChannelPatch) => Promise<boolean>;
@@ -156,6 +165,34 @@ export function ChannelsWorkspace({
     group: null,
   });
   const [groupBusy, setGroupBusy] = useState(false);
+  const [tabSourceId, setTabSourceId] = useState("");
+  const [manageGroups, setManageGroups] = useState(false);
+  const guideTabSources = useMemo(
+    () => sources.filter((s) => s.groups?.some((group) => group.name.trim())),
+    [sources],
+  );
+  const linkedBySource = useMemo(() => {
+    const linked = new Map<string, Set<string>>();
+    for (const group of ownerGroups) {
+      for (const member of group.groups) {
+        const names = linked.get(member.sourceId) ?? new Set<string>();
+        names.add(normGroup(member.name));
+        linked.set(member.sourceId, names);
+      }
+    }
+    return linked;
+  }, [ownerGroups]);
+  const tabSource = guideTabSources.find((s) => s.id === tabSourceId);
+  const applyGuideTabs = async (selection: GuideTabSelection) => {
+    if (!onAddGuideTabs || groupBusy) return false;
+    setGroupBusy(true);
+    try {
+      return await onAddGuideTabs(selection);
+    } finally {
+      setGroupBusy(false);
+    }
+  };
+
   const dragIndex = useRef<number | null>(null);
   const sourceDragId = useRef<string | null>(null);
 
@@ -1388,6 +1425,11 @@ export function ChannelsWorkspace({
                       {renderCount(entry.counts)}
                     </span>
                   </div>
+                  {sources.find((source) => source.id === sid)?.autoAddGuideTabs ? (
+                    <p className="pl-6 text-xs text-fg-muted">
+                      {t("Automatically adds new guide tabs")}
+                    </p>
+                  ) : null}
                   {[...entry.groups.entries()].map(([gname, gstat]) => {
                     const label = gname || t("Ungrouped");
                     const groupActive = sameScope(scope, {
@@ -1532,6 +1574,75 @@ export function ChannelsWorkspace({
           )}
         </p>
       </div>
+
+      {(onAddGuideTabs && guideTabSources.length > 0) ||
+      (onUpdateOwnerGroups && ownerGroups.length > 0) ? (
+        <div className="shrink-0 space-y-2 border-b border-border bg-surface px-3 py-2 sm:px-5">
+          <div className="flex flex-wrap items-center gap-2">
+            {onAddGuideTabs && guideTabSources.length ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={groupBusy}
+                onClick={() => {
+                  const source =
+                    "sourceId" in scope && guideTabSources.find((s) => s.id === scope.sourceId);
+                  setTabSourceId((source || guideTabSources[0]!).id);
+                }}
+              >
+                {t("Add as guide tabs")}
+              </Button>
+            ) : null}
+            {onUpdateOwnerGroups && ownerGroups.length ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={groupBusy}
+                onClick={() => setManageGroups(true)}
+              >
+                {t("Manage groups")}
+              </Button>
+            ) : null}
+          </div>
+          {onAddGuideTabs
+            ? guideTabSources.map((source) => {
+                const linked = linkedBySource.get(source.id);
+                const names = (source.groups ?? [])
+                  .filter((g) => g.newGuideTab && g.name.trim() && !linked?.has(normGroup(g.name)))
+                  .map((g) => g.name);
+                if (!names.length) return null;
+                const fits = ownerGroups.length + names.length <= MAX_OWNER_GROUPS;
+                return (
+                  <div
+                    key={source.id}
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-muted"
+                  >
+                    <span>
+                      {tn(
+                        names.length,
+                        "{count} new provider group from {source}",
+                        "{count} new provider groups from {source}",
+                        { source: source.name },
+                      )}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-primary"
+                      disabled={groupBusy}
+                      onClick={() => {
+                        if (fits) void applyGuideTabs({ sourceId: source.id, names });
+                        else setTabSourceId(source.id);
+                      }}
+                    >
+                      {fits ? t("Add as guide tabs") : t("Review")}
+                    </Button>
+                  </div>
+                );
+              })
+            : null}
+        </div>
+      ) : null}
 
       {/* Main workspace split: Left group tree + Right virtualised channel list */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:grid lg:grid-cols-[272px_minmax(0,1fr)]">
@@ -1873,6 +1984,35 @@ export function ChannelsWorkspace({
         onApply={(plan) => commitPlan(plan, plan.channelId)}
       />
 
+      {tabSource ? (
+        <GuideTabsDrawer
+          key={tabSource.id}
+          source={tabSource}
+          sources={guideTabSources}
+          linked={linkedBySource.get(tabSource.id) ?? new Set()}
+          ownerGroupCount={ownerGroups.length}
+          busy={groupBusy}
+          onSource={setTabSourceId}
+          onClose={() => setTabSourceId("")}
+          onAdd={applyGuideTabs}
+        />
+      ) : null}
+      {manageGroups && onUpdateOwnerGroups ? (
+        <ManageOwnerGroupsDrawer
+          groups={ownerGroups}
+          busy={groupBusy}
+          onClose={() => setManageGroups(false)}
+          onApply={async (batch) => {
+            if (groupBusy) return false;
+            setGroupBusy(true);
+            try {
+              return await onUpdateOwnerGroups(batch);
+            } finally {
+              setGroupBusy(false);
+            }
+          }}
+        />
+      ) : null}
       <OwnerGroupDrawer
         open={groupDrawer.open}
         group={groupDrawer.group}
