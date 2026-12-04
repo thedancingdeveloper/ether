@@ -176,6 +176,7 @@ func preserveProfiles(p DeviceProfile) *core.ClientCapabilityProfiles {
 func (b Builder) Build(ctx context.Context, device DeviceInfo, profile DeviceProfile, protocolInfo []string, userAgent string) (core.ClientCaps, error) {
 	c := core.ClientCaps{Protocol: device.Protocol, Product: device.Product, Platform: device.Platform, Version: device.Version, Device: device.Device, DeviceName: device.DeviceName, ClientID: device.ClientID, MaxHeight: device.MaxHeight, MaxBitrateKbps: device.MaxBitrateKbps, HDR10: device.HDR10, DolbyVision: device.DolbyVision}
 	c.Profiles = preserveProfiles(profile)
+	normalizeRokuStereoHLS(c.Protocol, c.Product, c.Profiles)
 	c.Remote, c.Download = device.Remote, device.Download
 	c.SubtitleCodecs = append([]string(nil), device.SubtitleCodecs...)
 	if device.SubtitleCodecs != nil && c.SubtitleCodecs == nil {
