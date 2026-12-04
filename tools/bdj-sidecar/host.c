@@ -62,8 +62,8 @@ static void wait_input(void) { pthread_cond_wait(&changed, &input); }
 #include <sys/syscall.h>
 #endif
 
-enum { START=1, KEY, POINTER, STOP, PING, BLOCK_REPLY, CLOCK, RATE,
-       READY=0x81, PONG, NAV, OVERLAY, ERROR_FRAME, BLOCK, STATS, VFS_OPEN, VFS_READ, VFS_CLOSE, VFS_DIR };
+enum { START=1, KEY, POINTER, STOP, PING, BLOCK_REPLY, CLOCK, RATE, TOUCH_ENABLE,
+       READY=0x81, PONG, NAV, OVERLAY, ERROR_FRAME, BLOCK, STATS, VFS_OPEN, VFS_READ, VFS_CLOSE, VFS_DIR, TOUCH_STATE };
 enum { SECTOR=2048, MAX_BLOCKS=256, COMMAND_CAPACITY=32, MAX_WIDTH=1920, MAX_HEIGHT=1080 };
 
 static FILE *wire;
@@ -143,6 +143,16 @@ static void send_frame(unsigned type, const void *buf, size_t len)
     begin(type, len);
     if (len) write_wire(buf, len);
     finish();
+}
+
+static void touch_state(unsigned strategy, const int *bounds, unsigned count)
+{
+    if (count > 16) return;
+    uint8_t data[1 + 16*8];
+    data[0] = strategy;
+    for (unsigned i = 0; i < count*4; i++)
+        put16(data + 1 + i*2, bounds[i]);
+    send_frame(TOUCH_STATE, data, 1 + count*8);
 }
 
 static void fail(const char *message)
@@ -657,6 +667,7 @@ int main(int argc, char **argv)
         bd_set_player_setting_str(bd, BLURAY_PLAYER_SETTING_AUDIO_LANG, lang);
     }
     bd_register_argb_overlay_proc(bd, NULL, overlay, NULL);
+    bd_register_touch_proc(bd, touch_state);
     if (!bd_play_from(bd, get32(initial.data))) fail("could not start Blu-ray title");
     send_frame(READY, NULL, 0);
 
@@ -665,10 +676,15 @@ int main(int argc, char **argv)
     uint64_t duration = 0, last_clock_event = 0, still_until = 0;
     uint32_t chapters = 0;
     unsigned flags = info->top_menu_supported ? 1 : 0;
-    int running = 1, paused = 0;
+    int running = 1, paused = 0, touch_enabled = 0;
+    uint64_t next_touch_snapshot = 0;
     uint8_t ts[6144 * 16];
     while (running) {
         clock = base + (paused ? 0 : monotonic90k()-anchor);
+        if (touch_enabled && monotonic90k() >= next_touch_snapshot) {
+            next_touch_snapshot = monotonic90k() + 45000;
+            bd_touch(bd, (int64_t)clock, -1, 0);
+        }
         const struct command cmd = next_command(0);
         switch (cmd.type) {
         case 0: break;
@@ -680,12 +696,23 @@ int main(int argc, char **argv)
             if (cmd.len != 4) fail("invalid key command");
             bd_user_input(bd, (int64_t)clock, get32(cmd.data));
             break;
-        case POINTER:
-            if (cmd.len != 5) fail("invalid pointer command");
-            bd_mouse_select(bd, (int64_t)clock, cmd.data[0] | cmd.data[1]<<8,
-                            cmd.data[2] | cmd.data[3]<<8);
-            if (cmd.data[4]) bd_user_input(bd, (int64_t)clock, BD_VK_MOUSE_ACTIVATE);
+        case TOUCH_ENABLE:
+            if (cmd.len != 0) fail("invalid touch enable command");
+            touch_enabled = 1;
             break;
+        case POINTER: {
+            if (cmd.len != 5) fail("invalid pointer command");
+            int x = cmd.data[0] | cmd.data[1]<<8, y = cmd.data[2] | cmd.data[3]<<8;
+            if (x >= MAX_WIDTH || y >= MAX_HEIGHT) fail("invalid pointer bounds");
+            if (cmd.data[4] && touch_enabled) {
+                if (bd_touch(bd, (int64_t)clock, x, y) != 0)
+                    touch_state(3, NULL, 0);
+            } else {
+                bd_mouse_select(bd, (int64_t)clock, x, y);
+                if (cmd.data[4]) bd_user_input(bd, (int64_t)clock, BD_VK_MOUSE_ACTIVATE);
+            }
+            break;
+        }
         case CLOCK: {
             if (cmd.len != 8) fail("invalid clock command");
             uint64_t tick = get64(cmd.data);

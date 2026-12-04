@@ -71,6 +71,15 @@ func (p *process) read(r io.Reader) error {
 				return err
 			}
 			notify.media = &ev
+		case touchFrame:
+			if !ready {
+				return errors.New("BD-J touch frame before ready")
+			}
+			touch, err := readTouch(data)
+			if err != nil {
+				return err
+			}
+			notify.touch = &touch
 		case statsFrame:
 			if len(data) != 8 {
 				return errors.New("invalid BD-J stats frame")
@@ -81,7 +90,7 @@ func (p *process) read(r io.Reader) error {
 		default:
 			return fmt.Errorf("unknown BD-J frame %d", kind)
 		}
-		if notify.overlay == nil && notify.media == nil {
+		if notify.overlay == nil && notify.media == nil && notify.touch == nil {
 			continue
 		}
 		select {
@@ -185,4 +194,36 @@ func readNavigation(data []byte) (stream.MediaEvent, error) {
 		return ev, errors.New("unknown BD-J navigation event")
 	}
 	return ev, nil
+}
+
+func readTouch(data []byte) (stream.TouchUpdate, error) {
+	var update stream.TouchUpdate
+	if len(data) < 1 || len(data) > maxTouchPayload || (len(data)-1)%8 != 0 {
+		return update, errors.New("invalid BD-J touch frame")
+	}
+	switch data[0] {
+	case 0: // Periodic target snapshot.
+	case 1:
+		update.Strategy = disc.TapPointer
+	case 2:
+		update.Strategy = disc.TapFocusComponent
+	case 3:
+		update.Strategy = disc.TapUnsupported
+	case 4:
+		update.Strategy = disc.TapFocusWalk
+	default:
+		return update, errors.New("invalid BD-J touch strategy")
+	}
+	for data = data[1:]; len(data) > 0; data = data[8:] {
+		bounds := disc.Rect{
+			X: int(le.Uint16(data)), Y: int(le.Uint16(data[2:])),
+			Width: int(le.Uint16(data[4:])), Height: int(le.Uint16(data[6:])),
+		}
+		if bounds.Width == 0 || bounds.Height == 0 ||
+			bounds.X+bounds.Width > maxWidth || bounds.Y+bounds.Height > maxHeight {
+			return update, errors.New("invalid BD-J touch bounds")
+		}
+		update.Targets = append(update.Targets, bounds)
+	}
+	return update, nil
 }

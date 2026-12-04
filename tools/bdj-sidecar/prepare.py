@@ -155,32 +155,7 @@ replace(file, """        Component focusOwner = KeyboardFocusManager.getCurrentK
                     touchTreeDumped = true;
                     dumpTouchTree(focus);
                 }
-                // Resolve the target in the Xlet's event queue. The wire coordinates
-                // are in the root graphics plane, not relative to keyboard focus.
-                Component root = focus;
-                while (root.getParent() != null) {
-                    root = root.getParent();
-                }
-                Component target = root instanceof Container
-                        ? ((Container) root).findComponentAt(x, y) : null;
-                long mask = eventId == MouseEvent.MOUSE_MOVED
-                        ? AWTEvent.MOUSE_MOTION_EVENT_MASK : AWTEvent.MOUSE_EVENT_MASK;
-                while (target != null && target != root) {
-                    boolean listening = eventId == MouseEvent.MOUSE_MOVED
-                            ? target.getMouseMotionListeners().length != 0
-                            : target.getMouseListeners().length != 0;
-                    if (listening || (target.eventMask & mask) != 0) {
-                        int localX = x, localY = y;
-                        for (Component c = target; c != root; c = c.getParent()) {
-                            localX -= c.getX();
-                            localY -= c.getY();
-                        }
-                        target.dispatchEvent(new MouseEvent(target, eventId, when, modifiers, localX, localY,
-                                eventId == MouseEvent.MOUSE_CLICKED ? 1 : 0, false, eventButton));
-                        return;
-                    }
-                    target = target.getParent();
-                }
+                dispatchMouse(rootOf(focus), x, y, eventId, eventButton, modifiers, when);
             }
         }));
         return true;""")
@@ -244,3 +219,97 @@ replace("src/libbluray/bdj/java/java/awt/BDJHelper.java",
     }
 
     private static final Logger logger""")
+
+# Touch results and target snapshots travel as bounded typed sidecar frames.
+file = "src/libbluray/bluray.h"
+replace(file, "int bd_play_from(BLURAY *bd, unsigned title);", """int bd_play_from(BLURAY *bd, unsigned title);
+typedef void (*bd_touch_proc_f)(unsigned strategy, const int *bounds, unsigned count);
+void bd_register_touch_proc(BLURAY *bd, bd_touch_proc_f func);
+int bd_touch(BLURAY *bd, int64_t pts, int x, int y);""")
+file = "src/libbluray/bluray.c"
+replace(file, "    bd_argb_overlay_proc_f argb_overlay_proc;", """    bd_argb_overlay_proc_f argb_overlay_proc;
+    bd_touch_proc_f touch_proc;""")
+replace(file, "int bd_mouse_select(BLURAY *bd,", """void bd_register_touch_proc(BLURAY *bd, bd_touch_proc_f func)
+{
+    /* Set once on the host thread before starting any Xlets. */
+    bd->touch_proc = func;
+}
+
+void bd_report_touch(BLURAY *bd, unsigned strategy, const int *bounds, unsigned count)
+{
+    if (bd->touch_proc)
+        bd->touch_proc(strategy, bounds, count);
+}
+
+int bd_touch(BLURAY *bd, int64_t pts, int x, int y)
+{
+    int result = -1;
+    bd_mutex_lock(&bd->mutex);
+    if (bd->title_type == title_bdj) {
+        if (x >= 0) _set_scr(bd, pts);
+        result = _bdj_event(bd, BDJ_EVENT_TOUCH, x < 0 ? UINT32_MAX : ((unsigned)x << 16) | (unsigned)y);
+    } else if (x >= 0 && bd->title_type == title_hdmv) {
+        _set_scr(bd, pts);
+        if (_run_gc(bd, GC_CTRL_MOUSE_MOVE, ((unsigned)x << 16) | (unsigned)y) > 0) {
+            _run_gc(bd, GC_CTRL_VK_KEY, BD_VK_MOUSE_ACTIVATE);
+            result = 0;
+        }
+        bd_report_touch(bd, result == 0 ? 1 : 3, NULL, 0);
+        result = 0;
+    }
+    bd_mutex_unlock(&bd->mutex);
+    return result;
+}
+
+int bd_mouse_select(BLURAY *bd,""")
+file = "src/libbluray/bdj/bdj.h"
+replace(file, "    BDJ_EVENT_LAST             = 18,", """    BDJ_EVENT_TOUCH            = 19,
+    BDJ_EVENT_LAST             = 19,""")
+file = "src/libbluray/bdj/bdj.c"
+replace(file, '        /* 18 */ "MOUSE",', '        /* 18 */ "MOUSE",\n        /* 19 */ "TOUCH",')
+
+file = "src/libbluray/bdj/native/org_videolan_Libbluray.c"
+replace(file, "#define CC (char*)", """BD_PRIVATE void bd_report_touch(BLURAY *bd, unsigned strategy, const int *bounds, unsigned count);
+
+static void JNICALL reportTouchN(JNIEnv *env, jclass cls, jlong ptr, jint strategy, jintArray rectangles)
+{
+    jsize length = (*env)->GetArrayLength(env, rectangles);
+    jint bounds[64];
+    if (!ptr || strategy < 0 || strategy > 4 || length > 64 || length % 4)
+        return;
+    (*env)->GetIntArrayRegion(env, rectangles, 0, length, bounds);
+    if (!(*env)->ExceptionCheck(env))
+        bd_report_touch((BLURAY *)(intptr_t)ptr, strategy, bounds, length / 4);
+}
+
+#define CC (char*)""")
+replace(file, '        CC("updateGraphicN"),', '''        CC("reportTouchN"),
+        CC("(JI[I)V"),
+        VC(reportTouchN),
+    },
+    {
+        CC("updateGraphicN"),''')
+
+file = java + "Libbluray.java"
+replace(file, "        case BDJ_EVENT_MOUSE:", """        case BDJ_EVENT_TOUCH:
+            return java.awt.BDJHelper.postTouch(param, touchReporter);
+        case BDJ_EVENT_MOUSE:""")
+replace(file, "    private static final int BDJ_EVENT_MOUSE                    = 18;",
+        """    private static final int BDJ_EVENT_MOUSE                    = 18;
+    private static final int BDJ_EVENT_TOUCH                    = 19;""")
+replace(file, "    private static native byte[] getAacsDataN", """    private static final java.awt.BDJHelper.TouchReporter touchReporter = new java.awt.BDJHelper.TouchReporter() {
+        public void report(int strategy, int[] bounds) {
+            long ptr = nativePointer;
+            if (ptr != 0) reportTouchN(ptr, strategy, bounds);
+        }
+
+    };
+
+    private static native void reportTouchN(long np, int strategy, int[] bounds);
+    private static native byte[] getAacsDataN""")
+
+file = "src/libbluray/bdj/java/java/awt/BDJHelper.java"
+touch_support = Path(__file__).with_name("touch-support.inc").read_text()
+replace(file, "    private static boolean touchTreeDumped;", touch_support.rstrip())
+replace(file, """                if (eventId == MouseEvent.MOUSE_PRESSED && !touchTreeDumped) {
+                    touchTreeDumped = true;""", """                if (eventId == MouseEvent.MOUSE_PRESSED && touchTreeDumped.compareAndSet(false, true)) {""")

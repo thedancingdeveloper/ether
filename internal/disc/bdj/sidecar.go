@@ -67,6 +67,7 @@ var _ stream.Sidecar = (*Sidecar)(nil)
 type event struct {
 	overlay *stream.OverlayUpdate
 	media   *stream.MediaEvent
+	touch   *stream.TouchUpdate
 }
 
 type process struct {
@@ -240,6 +241,11 @@ func (s *Sidecar) Start(ctx context.Context, d disc.Disc, feed stream.Feed) erro
 		case <-p.ready:
 			_, markerErr := os.Stat(filepath.Join(bundle, "pointer-input-v1"))
 			s.pointer = markerErr == nil
+			if _, touchErr := os.Stat(filepath.Join(bundle, "touch-state-v1")); touchErr == nil && d.Request.Pointer && s.pointer {
+				if err = p.send(startup, touchEnableCommand, nil); err != nil {
+					break
+				}
+			}
 			go p.watch()
 			return nil
 		case <-startup.Done():
@@ -346,10 +352,15 @@ func (p *process) watch() {
 func (p *process) dispatch(feed stream.Feed) {
 	for e := range p.events {
 		var err error
-		if e.overlay != nil {
+		switch {
+		case e.overlay != nil:
 			err = feed.PushOverlay(p.ctx, *e.overlay)
-		} else {
+		case e.media != nil:
 			err = feed.PushMediaEvent(p.ctx, *e.media)
+		case e.touch != nil:
+			if touchFeed, ok := feed.(stream.TouchFeed); ok {
+				err = touchFeed.PushTouch(p.ctx, *e.touch)
+			}
 		}
 		if err != nil {
 			p.cancel()

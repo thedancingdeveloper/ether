@@ -1261,3 +1261,41 @@ func TestWarmBackCallsAuthoredTopMenuOnRetainedSidecar(t *testing.T) {
 		t.Fatalf("sidecar keys = %v, want a single topMenu", keys)
 	}
 }
+
+func TestTouchStatePublishesTargetsAndUnsupportedOutcome(t *testing.T) {
+	ctx := t.Context()
+	s, err := NewSession(disc.Disc{
+		Format: disc.BDJ, Context: ctx, Request: disc.DiscSessionRequest{Pointer: true},
+		Stream: func(http.Handler) (string, error) { return "/menu/", nil },
+	}, nil, WithEncoderDisabled(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.PushTouch(ctx, TouchUpdate{Strategy: disc.TapUnsupported}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.Advance(ctx)
+	if err != nil || state.Stream == nil || state.Stream.Touch == nil {
+		t.Fatalf("touch was not published: %+v, %v", state, err)
+	}
+	touch := state.Stream.Touch
+	if !touch.PointerUnsupported || touch.LastTap == nil ||
+		touch.LastTap.Number != 1 || touch.LastTap.Strategy != disc.TapUnsupported {
+		t.Fatalf("unsupported tap = %+v", touch)
+	}
+
+	target := disc.Rect{X: 100, Y: 30, Width: 160, Height: 40}
+	if err := s.PushTouch(ctx, TouchUpdate{Targets: []disc.Rect{target}}); err != nil {
+		t.Fatal(err)
+	}
+	touch = s.State().Stream.Touch
+	if touch.PointerUnsupported || len(touch.Targets) != 1 || touch.Targets[0] != target {
+		t.Fatalf("updated targets = %+v", touch)
+	}
+	touch.Targets[0].X = 0
+	if got := s.State().Stream.Touch.Targets[0]; got != target {
+		t.Fatalf("caller mutated session targets: %+v", got)
+	}
+}

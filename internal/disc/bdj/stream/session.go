@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -138,6 +139,7 @@ type Session struct {
 	stateSignal      chan struct{}
 	closed           bool
 	pointer          bool
+	touch            *disc.DiscTouchState
 	feeder           *playlistFeeder
 	currentPlaylist  int
 	playlistInfo     *PlaylistInfo
@@ -281,6 +283,57 @@ func (s *Session) Metrics() LatencyMetrics {
 	return s.metrics.Snapshot()
 }
 
+// PushTouch updates the current menu bounds and records each completed tap.
+func (s *Session) PushTouch(ctx context.Context, update TouchUpdate) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.closed || s.mode != disc.Stream || !s.disc.Request.Pointer {
+		s.mu.Unlock()
+		return nil
+	}
+	previous := s.touch
+	w, h := s.canvas.Dimensions()
+	var targets []disc.Rect
+	for _, target := range update.Targets {
+		if target.X+target.Width <= w && target.Y+target.Height <= h {
+			targets = append(targets, target)
+		}
+	}
+	if update.Strategy == "" && previous != nil && previous.PlaneWidth == w &&
+		previous.PlaneHeight == h && slices.Equal(previous.Targets, targets) {
+		s.mu.Unlock()
+		return nil
+	}
+	next := &disc.DiscTouchState{PlaneWidth: w, PlaneHeight: h, Targets: targets}
+	if previous != nil {
+		next.LastTap = previous.LastTap
+		next.PointerUnsupported = previous.PointerUnsupported && len(targets) == 0
+	}
+	if update.Strategy != "" {
+		number := uint64(1)
+		if next.LastTap != nil {
+			number = next.LastTap.Number + 1
+		}
+		next.LastTap = &disc.DiscTap{Number: number, Strategy: update.Strategy}
+		next.PointerUnsupported = update.Strategy == disc.TapUnsupported && len(targets) == 0
+		if s.log != nil {
+			s.log.DebugContext(ctx, "BD-J tap handled", "tap", number, "strategy", update.Strategy,
+				"pointer_unsupported", next.PointerUnsupported, "target_count", len(targets))
+		}
+	}
+	s.touch = next
+	streamState := *s.state.Stream
+	streamState.Touch = next
+	s.state.Stream = &streamState
+	s.stateDirty = true
+	s.signalStateLocked()
+	s.mu.Unlock()
+	s.notifyHost()
+	return nil
+}
+
 // PushOverlay receives an ARGB overlay command from DM6's BD-J sidecar.
 func (s *Session) PushOverlay(ctx context.Context, upd OverlayUpdate) error {
 	if ctx.Err() != nil {
@@ -342,6 +395,11 @@ func (s *Session) resumeMenuLocked(trigger string) bool {
 	}
 	s.mode = disc.Stream
 	s.menuRequested = false
+	if s.touch != nil {
+		s.touch = &disc.DiscTouchState{
+			PlaneWidth: s.touch.PlaneWidth, PlaneHeight: s.touch.PlaneHeight, LastTap: s.touch.LastTap,
+		}
+	}
 	s.planRevision++
 	s.state = s.buildStreamStateLocked()
 	s.stateDirty = true
@@ -1115,6 +1173,7 @@ func (s *Session) buildStreamStateLocked() disc.DiscState {
 			Width:   s.outW,
 			Height:  s.outH,
 			Pointer: s.pointer,
+			Touch:   s.touch,
 		},
 		Title: cloneTitle(s.title),
 	}
@@ -1153,6 +1212,15 @@ func cloneDiscState(st disc.DiscState) disc.DiscState {
 	cp := st
 	if st.Stream != nil {
 		sc := *st.Stream
+		if sc.Touch != nil {
+			touch := *sc.Touch
+			touch.Targets = slices.Clone(touch.Targets)
+			if touch.LastTap != nil {
+				lastTap := *touch.LastTap
+				touch.LastTap = &lastTap
+			}
+			sc.Touch = &touch
+		}
 		cp.Stream = &sc
 	}
 	if st.Menus != nil {

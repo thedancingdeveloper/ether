@@ -3,6 +3,8 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Font;
 import java.awt.Graphics;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
@@ -15,6 +17,7 @@ import org.dvb.event.UserEvent;
 import org.dvb.event.UserEventListener;
 import org.dvb.event.UserEventRepository;
 import org.havi.ui.HScene;
+import org.havi.ui.HTextButton;
 import org.havi.ui.HSceneFactory;
 import org.havi.ui.event.HMouseCapabilities;
 
@@ -42,12 +45,27 @@ public class Menu implements Xlet, UserEventListener {
             public void mousePressed(MouseEvent event) {
                 int want = directPointer ? 20 : 50;
                 if (event.getX() == want && event.getY() == want) {
+                    event.consume();
                     color = Color.RED;
                     caption = "Pointer received";
                     card.repaint();
                 }
             }
         });
+        HTextButton focusTarget = new HTextButton() {
+            public void paint(Graphics g) {}
+        };
+        focusTarget.setBounds(100, 30, 160, 40);
+        focusTarget.addKeyListener(new KeyAdapter() {
+            public void keyPressed(KeyEvent event) {
+                if (event.getKeyCode() == KeyEvent.VK_ENTER) {
+                    color = Color.YELLOW;
+                    caption = "Focus target activated";
+                    card.repaint();
+                }
+            }
+        });
+        scene.add(focusTarget, 0);
         UserEventRepository keys = new UserEventRepository("Fixture");
         keys.addAllArrowKeys();
         EventManager.getInstance().addUserEventListener(this, keys);

@@ -192,7 +192,32 @@ type DiscStream struct {
 	Width   int          `json:"width"`
 	Height  int          `json:"height"`
 	Pointer bool         `json:"pointer"`
+	// Touch is present when the negotiated BD-J runtime reports touch outcomes.
+	Touch *DiscTouchState `json:"touch,omitempty"`
 }
+
+// DiscTouchState describes the latest authored targets and completed tap.
+type DiscTouchState struct {
+	PlaneWidth         int      `json:"planeWidth"`
+	PlaneHeight        int      `json:"planeHeight"`
+	Targets            []Rect   `json:"targets,omitempty"`
+	PointerUnsupported bool     `json:"pointerUnsupported"`
+	LastTap            *DiscTap `json:"lastTap,omitempty"`
+}
+
+type DiscTap struct {
+	Number   uint64          `json:"number"`
+	Strategy DiscTapStrategy `json:"strategy"`
+}
+
+type DiscTapStrategy string
+
+const (
+	TapPointer        DiscTapStrategy = "pointer"
+	TapFocusComponent DiscTapStrategy = "focus-component"
+	TapFocusWalk      DiscTapStrategy = "focus-walk"
+	TapUnsupported    DiscTapStrategy = "unsupported"
+)
 
 type DiscKey string
 

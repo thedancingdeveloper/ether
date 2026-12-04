@@ -164,6 +164,17 @@ type InputSink interface {
 	NotifyPlayback(ctx context.Context, ev PlaybackEvent) error
 }
 
+// TouchUpdate carries the current authored bounds and an optional tap result.
+type TouchUpdate struct {
+	Strategy disc.DiscTapStrategy
+	Targets  []disc.Rect
+}
+
+// TouchFeed is optional for feeds using the touch-state sidecar protocol.
+type TouchFeed interface {
+	PushTouch(context.Context, TouchUpdate) error
+}
+
 // Feed is the push-side API that DM6's BD-J sidecar supervisor feeds into DM7.
 type Feed interface {
 	PushOverlay(ctx context.Context, upd OverlayUpdate) error
