@@ -332,6 +332,11 @@ type fleetSearchFailures struct {
 }
 
 func (f *fleetSearchFailures) add(err error) {
+	// Category capability skips are ineligible for the fleet's budget and
+	// error totals. The raw outcome still feeds coverage tracking.
+	if errors.Is(err, ErrCategoryUnsupported) {
+		return
+	}
 	f.eligible++
 	if errors.Is(err, core.ErrBudgetExhausted) {
 		f.budgetErrors++

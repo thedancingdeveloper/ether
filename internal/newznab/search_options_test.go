@@ -710,7 +710,8 @@ func TestSearchCategoryCapabilityStatuses(t *testing.T) {
 				return &categoryTestBackend{capabilityErr: tc.capabilityErr}, tc.backendErr
 			}})
 			defer m.Close()
-			res, err := m.SearchWithOptions(t.Context(), core.SearchRequest{Title: "Album", Category: "3000"}, SearchOptions{})
+			req := core.SearchRequest{Title: "Album", Category: "3000"}
+			res, err := m.SearchWithOptions(t.Context(), req, SearchOptions{})
 			wantErr := ErrCategoryUnsupported
 			if tc.backendErr != nil {
 				wantErr = tc.backendErr
@@ -733,6 +734,22 @@ func TestSearchCategoryCapabilityStatuses(t *testing.T) {
 			}
 			if st.Status != wantStatus || st.Error != tc.want {
 				t.Fatalf("indexer status = %+v, want %s/%s", st, wantStatus, tc.want)
+			}
+			if wantStatus == core.IndexerStatusSkipped {
+				if len(res.Releases) != 0 || m.EnabledIndexers()[0].LastError != "" {
+					t.Fatalf("category skip returned releases or recorded a last error: %+v", res)
+				}
+				var observed core.IndexerSearchStatus
+				ctx := core.WithIndexerStatusObserver(t.Context(), func(status core.IndexerSearchStatus) {
+					observed = status
+				})
+				rels, err := m.Search(ctx, req)
+				if err != nil || len(rels) != 0 || observed.Status != wantStatus || observed.Error != tc.want {
+					t.Fatalf("streaming search: releases=%v error=%v status=%+v", rels, err, observed)
+				}
+				if status := m.EnabledIndexers()[0]; status.LastError != "" {
+					t.Fatalf("streaming category skip recorded a last error: %+v", status)
+				}
 			}
 		})
 	}

@@ -168,9 +168,7 @@ func (m *Manager) recordIndexerTiming(id string, dur time.Duration, err error) {
 	if m == nil || id == "" {
 		return
 	}
-	// Caller cancellation (for example indexer_search_cancel) and breaker
-	// backoff skips are neither indexer latency samples nor new errors.
-	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, ErrIndexerPaused)) {
+	if omitIndexerTiming(err) {
 		return
 	}
 	ms := max(int64(0), dur.Milliseconds())
@@ -181,6 +179,11 @@ func (m *Manager) recordIndexerTiming(id string, dur time.Duration, err error) {
 	m.searchTimingMu.Lock()
 	m.recordIndexerTimingLocked(id, ms, errCode)
 	m.searchTimingMu.Unlock()
+}
+
+// Cancellation and skips do not supply latency samples or new errors.
+func omitIndexerTiming(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, ErrIndexerPaused) || errors.Is(err, ErrCategoryUnsupported)
 }
 
 func (m *Manager) recordIndexerTimingLocked(id string, ms int64, errCode string) {
@@ -775,7 +778,7 @@ func snapshotSearchSlots(slots []searchSlot, searchStart time.Time, unfinishedSt
 			st.Status = core.IndexerStatusSkipped
 			st.Reason = core.IndexerSkipReasonPaused
 			st.MS = 0
-		case s.err != nil && errors.Is(s.err, ErrCategoryUnsupported):
+		case errors.Is(s.err, ErrCategoryUnsupported):
 			st.Status = core.IndexerStatusSkipped
 			st.Error = classifyIndexerError(s.err)
 			st.MS = 0
@@ -843,7 +846,7 @@ func (m *Manager) recordSlotsAfterWait(ctx context.Context, req core.SearchReque
 		if deadlineHit && errors.Is(err, context.Canceled) {
 			err = context.DeadlineExceeded
 		}
-		if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, ErrIndexerPaused)) {
+		if omitIndexerTiming(err) {
 			continue
 		}
 		errCode := ""
