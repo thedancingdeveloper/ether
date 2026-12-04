@@ -82,13 +82,13 @@ type streamReport struct {
 	ChunkP95MS      float64     `json:"chunkP95Ms"`
 	ChunkMaxMS      float64     `json:"chunkMaxMs"`
 	SeeksOK         int         `json:"seeksOk,omitempty"`
-	SeekTTFBP50MS   float64     `json:"seekTtfbP50Ms,omitempty"`
-	SeekTTFBP95MS   float64     `json:"seekTtfbP95Ms,omitempty"`
-	SeekTTFBMaxMS   float64     `json:"seekTtfbMaxMs,omitempty"`
+	SeekTTFBP50MS   *float64    `json:"seekTtfbP50Ms,omitempty"`
+	SeekTTFBP95MS   *float64    `json:"seekTtfbP95Ms,omitempty"`
+	SeekTTFBMaxMS   *float64    `json:"seekTtfbMaxMs,omitempty"`
 	SeekTTFBsMS     []float64   `json:"seekTtfbsMs,omitempty"`
-	SeekP50MS       float64     `json:"seekP50Ms,omitempty"`
-	SeekP95MS       float64     `json:"seekP95Ms,omitempty"`
-	SeekMaxMS       float64     `json:"seekMaxMs,omitempty"`
+	SeekP50MS       *float64    `json:"seekP50Ms,omitempty"`
+	SeekP95MS       *float64    `json:"seekP95Ms,omitempty"`
+	SeekMaxMS       *float64    `json:"seekMaxMs,omitempty"`
 	SeekLatenciesMS []float64   `json:"seekLatenciesMs,omitempty"`
 	Stalls          int         `json:"stalls"`
 	StallMS         float64     `json:"stallMs"`
@@ -113,10 +113,10 @@ type summaryReport struct {
 	TTFBP50MS       float64        `json:"ttfbP50Ms"`
 	TTFBP95MS       float64        `json:"ttfbP95Ms"`
 	TotalSeeks      int            `json:"totalSeeks,omitempty"`
-	SeekTTFBP50MS   float64        `json:"seekTtfbP50Ms,omitempty"`
-	SeekTTFBP95MS   float64        `json:"seekTtfbP95Ms,omitempty"`
-	SeekP50MS       float64        `json:"seekP50Ms,omitempty"`
-	SeekP95MS       float64        `json:"seekP95Ms,omitempty"`
+	SeekTTFBP50MS   *float64       `json:"seekTtfbP50Ms,omitempty"`
+	SeekTTFBP95MS   *float64       `json:"seekTtfbP95Ms,omitempty"`
+	SeekP50MS       *float64       `json:"seekP50Ms,omitempty"`
+	SeekP95MS       *float64       `json:"seekP95Ms,omitempty"`
 	TotalBytesRead  int64          `json:"totalBytesRead"`
 	AggregateMbps   float64        `json:"aggregateMbps"`
 	TotalStalls     int            `json:"totalStalls"`
@@ -637,12 +637,12 @@ func runDirectPlayStream(ctx context.Context, client *http.Client, cfg benchConf
 	rep.ChunkP50MS = percentile(chunkLatencies, 50)
 	rep.ChunkP95MS = percentile(chunkLatencies, 95)
 	rep.ChunkMaxMS = percentile(chunkLatencies, 100)
-	rep.SeekTTFBP50MS = percentile(seekTTFBs, 50)
-	rep.SeekTTFBP95MS = percentile(seekTTFBs, 95)
-	rep.SeekTTFBMaxMS = percentile(seekTTFBs, 100)
-	rep.SeekP50MS = percentile(seekLatencies, 50)
-	rep.SeekP95MS = percentile(seekLatencies, 95)
-	rep.SeekMaxMS = percentile(seekLatencies, 100)
+	rep.SeekTTFBP50MS = seekPercentile(seekTTFBs, 50)
+	rep.SeekTTFBP95MS = seekPercentile(seekTTFBs, 95)
+	rep.SeekTTFBMaxMS = seekPercentile(seekTTFBs, 100)
+	rep.SeekP50MS = seekPercentile(seekLatencies, 50)
+	rep.SeekP95MS = seekPercentile(seekLatencies, 95)
+	rep.SeekMaxMS = seekPercentile(seekLatencies, 100)
 	rep.StallMS = round2(rep.StallMS)
 	rep.Passed = true
 	return rep
@@ -929,7 +929,7 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 		} else {
 			sum.FailedStreams++
 		}
-		sum.TotalSeeks += s.SeeksOK
+		sum.TotalSeeks += len(s.SeekLatenciesMS)
 		seekTTFBs = append(seekTTFBs, s.SeekTTFBsMS...)
 		seeks = append(seeks, s.SeekLatenciesMS...)
 		sum.TotalBytesRead += s.BytesRead
@@ -939,10 +939,10 @@ func aggregateSummary(cfg benchConfig, started, finished time.Time, streams []st
 	sum.DecisionP95MS = percentile(decs, 95)
 	sum.TTFBP50MS = percentile(ttfbs, 50)
 	sum.TTFBP95MS = percentile(ttfbs, 95)
-	sum.SeekTTFBP50MS = percentile(seekTTFBs, 50)
-	sum.SeekTTFBP95MS = percentile(seekTTFBs, 95)
-	sum.SeekP50MS = percentile(seeks, 50)
-	sum.SeekP95MS = percentile(seeks, 95)
+	sum.SeekTTFBP50MS = seekPercentile(seekTTFBs, 50)
+	sum.SeekTTFBP95MS = seekPercentile(seekTTFBs, 95)
+	sum.SeekP50MS = seekPercentile(seeks, 50)
+	sum.SeekP95MS = seekPercentile(seeks, 95)
 	wallSec := finished.Sub(started).Seconds()
 	if wallSec > 0 && sum.TotalBytesRead > 0 {
 		sum.AggregateMbps = round2((float64(sum.TotalBytesRead) * 8.0) / wallSec / 1_000_000.0)
@@ -971,16 +971,30 @@ func printTable(w io.Writer, s summaryReport) {
 		}
 		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%.1f\t%.1f\t%d\t%.2f\t%.1f\t%d\t%.1f\t%.1f\t%d\t%s\n",
 			st.StreamIndex, status, mode, title, st.Resolution, st.DecisionMS, st.TTFBMS,
-			st.ChunksOK, st.AvgMbps, st.ChunkP95MS, st.SeeksOK, st.SeekTTFBP95MS, st.SeekP95MS, st.Stalls, st.Error)
+			st.ChunksOK, st.AvgMbps, st.ChunkP95MS, st.SeeksOK, seekMetric(st.SeekTTFBP95MS), seekMetric(st.SeekP95MS), st.Stalls, st.Error)
 	}
 	_ = tw.Flush()
 	seekNote := ""
 	if s.TotalSeeks > 0 {
-		seekNote = fmt.Sprintf(" | seeks=%d ttfb=%.1f/%.1fms full=%.1f/%.1fms", s.TotalSeeks, s.SeekTTFBP50MS, s.SeekTTFBP95MS, s.SeekP50MS, s.SeekP95MS)
+		seekNote = fmt.Sprintf(" | seeks=%d ttfb=%.1f/%.1fms full=%.1f/%.1fms", s.TotalSeeks, seekMetric(s.SeekTTFBP50MS), seekMetric(s.SeekTTFBP95MS), seekMetric(s.SeekP50MS), seekMetric(s.SeekP95MS))
 	}
 	fmt.Fprintf(w, "\nSummary: %d/%d passed | decision p50=%.1fms p95=%.1fms | ttfb p50=%.1fms p95=%.1fms%s | aggregate=%.2f Mbps | total=%.1f MiB | stalls=%d\n",
 		s.PassedStreams, len(s.Streams), s.DecisionP50MS, s.DecisionP95MS, s.TTFBP50MS, s.TTFBP95MS,
 		seekNote, s.AggregateMbps, float64(s.TotalBytesRead)/(1024*1024), s.TotalStalls)
+}
+
+func seekPercentile(samples []float64, p float64) *float64 {
+	if len(samples) == 0 {
+		return nil
+	}
+	return new(percentile(samples, p))
+}
+
+func seekMetric(value *float64) float64 {
+	if value == nil {
+		return 0
+	}
+	return *value
 }
 
 func percentile(vals []float64, p float64) float64 {

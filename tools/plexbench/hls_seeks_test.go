@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -46,72 +47,85 @@ func TestParseAndApplySeeks(t *testing.T) {
 	}
 }
 
+type benchTransport http.HandlerFunc
+
+func (h benchTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	h(w, r)
+	return w.Result(), nil
+}
+
 func TestExecuteBenchDirectPlayWithSeeks(t *testing.T) {
-	const fileSize = 64 << 20
-	var rangeCalls atomic.Int64
+	synctest.Test(t, func(t *testing.T) {
+		const fileSize = 64 << 20
+		var rangeCalls atomic.Int64
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/video/:/transcode/universal/decision":
-			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[{"title":"Seek Movie","duration":3600000,"Media":[{"videoResolution":"4k","container":"mkv","bitrate":20000,"Part":[{"key":"/library/parts/1/file.mkv","size":%d}]}]}]}}`, fileSize)
-		case "/library/parts/1/file.mkv":
-			rangeCalls.Add(1)
-			var first, last int64
-			if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &first, &last); err != nil {
-				http.Error(w, "range required", http.StatusBadRequest)
-				return
+		client := &http.Client{Transport: benchTransport(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/video/:/transcode/universal/decision":
+				w.Header().Set("Content-Type", "application/json")
+				fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[{"title":"Seek Movie","duration":3600000,"Media":[{"videoResolution":"4k","container":"mkv","bitrate":20000,"Part":[{"key":"/library/parts/1/file.mkv","size":%d}]}]}]}}`, fileSize)
+			case "/library/parts/1/file.mkv":
+				rangeCalls.Add(1)
+				var first, last int64
+				if _, err := fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-%d", &first, &last); err != nil {
+					http.Error(w, "range required", http.StatusBadRequest)
+					return
+				}
+				if last >= fileSize {
+					last = fileSize - 1
+				}
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, int64(fileSize)))
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write(make([]byte, last-first+1))
+			case "/:/timeline":
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{}`))
+			default:
+				http.NotFound(w, r)
 			}
-			if last >= fileSize {
-				last = fileSize - 1
-			}
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, int64(fileSize)))
-			w.WriteHeader(http.StatusPartialContent)
-			_, _ = w.Write(make([]byte, last-first+1))
-		case "/:/timeline":
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{}`))
-		default:
-			http.NotFound(w, r)
+		})}
+
+		ops, err := parseSeekOps("+5m,-2m")
+		if err != nil {
+			t.Fatal(err)
 		}
-	}))
-	defer srv.Close()
-
-	ops, err := parseSeekOps("+5m,-2m")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := benchConfig{
-		BaseURL:     srv.URL,
-		Token:       "tok",
-		RatingKeys:  []string{"1001"},
-		Mode:        "directplay",
-		Concurrency: 1,
-		RampStep:    1,
-		Duration:    250 * time.Millisecond,
-		ChunkBytes:  64 << 10,
-		HeadBytes:   64 << 10,
-		Timeout:     5 * time.Second,
-		Pace:        true,
-		Seeks:       ops,
-		SeekEvery:   40 * time.Millisecond,
-	}
-	rep, err := executeBench(context.Background(), srv.Client(), cfg)
-	if err != nil {
-		t.Fatalf("executeBench: %v", err)
-	}
-	if rep.PassedStreams != 1 || rep.FailedStreams != 0 {
-		t.Fatalf("expected 1/1 passed, got %+v", rep)
-	}
-	if rep.Streams[0].SeeksOK != 2 {
-		t.Fatalf("expected 2 seeks, got %d (err=%q)", rep.Streams[0].SeeksOK, rep.Streams[0].Error)
-	}
-	if rep.TotalSeeks != 2 || rangeCalls.Load() < 4 {
-		t.Fatalf("expected 2 total seeks and >=4 range calls, got seeks=%d calls=%d", rep.TotalSeeks, rangeCalls.Load())
-	}
-	if rep.Streams[0].SeekTTFBP95MS <= 0 || rep.SeekTTFBP95MS <= 0 {
-		t.Fatalf("expected positive seek TTFB metrics, got stream=%+v summary=%+v", rep.Streams[0], rep)
-	}
+		cfg := benchConfig{
+			BaseURL:     "http://plex.test",
+			Token:       "tok",
+			RatingKeys:  []string{"1001"},
+			Mode:        "directplay",
+			Concurrency: 1,
+			RampStep:    1,
+			Duration:    250 * time.Millisecond,
+			ChunkBytes:  64 << 10,
+			HeadBytes:   64 << 10,
+			Timeout:     5 * time.Second,
+			Pace:        true,
+			Seeks:       ops,
+			SeekEvery:   40 * time.Millisecond,
+		}
+		rep, err := executeBench(t.Context(), client, cfg)
+		if err != nil {
+			t.Fatalf("executeBench: %v", err)
+		}
+		if rep.PassedStreams != 1 || rep.FailedStreams != 0 {
+			t.Fatalf("expected 1/1 passed, got %+v", rep)
+		}
+		if rep.Streams[0].SeeksOK != 2 {
+			t.Fatalf("expected 2 seeks, got %d (err=%q)", rep.Streams[0].SeeksOK, rep.Streams[0].Error)
+		}
+		if rep.TotalSeeks != 2 || rangeCalls.Load() < 4 {
+			t.Fatalf("expected 2 total seeks and >=4 range calls, got seeks=%d calls=%d", rep.TotalSeeks, rangeCalls.Load())
+		}
+		stream := rep.Streams[0]
+		if len(stream.SeekTTFBsMS) != 2 || len(stream.SeekLatenciesMS) != 2 {
+			t.Fatalf("expected two samples for each seek metric: %+v", stream)
+		}
+		if rep.SeekTTFBP95MS == nil || *rep.SeekTTFBP95MS != 0 || rep.SeekP95MS == nil || *rep.SeekP95MS != 0 {
+			t.Fatalf("expected sampled zero percentiles: %+v", rep)
+		}
+	})
 }
 
 func TestDirectPlaySeekTTFBSeparatedFromTail(t *testing.T) {
@@ -181,14 +195,14 @@ func TestDirectPlaySeekTTFBSeparatedFromTail(t *testing.T) {
 	}
 	// Seek TTFB must include the 25ms wait for the first body byte (not 0ms header flush),
 	// and stay well below the 135ms+ full-chunk completion time.
-	if rep.SeekTTFBP95MS < 20 {
-		t.Fatalf("SeekTTFBP95MS=%.1fms too low; did not wait for first body byte", rep.SeekTTFBP95MS)
+	if rep.SeekTTFBP95MS == nil || *rep.SeekTTFBP95MS < 20 {
+		t.Fatalf("SeekTTFBP95MS=%.1fms too low; did not wait for first body byte", seekMetric(rep.SeekTTFBP95MS))
 	}
-	if rep.SeekP95MS < 120 {
-		t.Fatalf("SeekP95MS=%.1fms too low; did not include tail transfer", rep.SeekP95MS)
+	if rep.SeekP95MS == nil || *rep.SeekP95MS < 120 {
+		t.Fatalf("SeekP95MS=%.1fms too low; did not include tail transfer", seekMetric(rep.SeekP95MS))
 	}
-	if rep.SeekTTFBP95MS >= rep.SeekP95MS-50 {
-		t.Fatalf("expected SeekTTFBP95MS (%.1fms) well below SeekP95MS (%.1fms)", rep.SeekTTFBP95MS, rep.SeekP95MS)
+	if *rep.SeekTTFBP95MS >= *rep.SeekP95MS-50 {
+		t.Fatalf("expected SeekTTFBP95MS (%.1fms) well below SeekP95MS (%.1fms)", *rep.SeekTTFBP95MS, *rep.SeekP95MS)
 	}
 }
 

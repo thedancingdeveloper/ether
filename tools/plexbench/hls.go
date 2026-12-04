@@ -345,12 +345,12 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 	rep.ChunkP50MS = percentile(chunkLatencies, 50)
 	rep.ChunkP95MS = percentile(chunkLatencies, 95)
 	rep.ChunkMaxMS = percentile(chunkLatencies, 100)
-	rep.SeekTTFBP50MS = percentile(seekTTFBs, 50)
-	rep.SeekTTFBP95MS = percentile(seekTTFBs, 95)
-	rep.SeekTTFBMaxMS = percentile(seekTTFBs, 100)
-	rep.SeekP50MS = percentile(seekLatencies, 50)
-	rep.SeekP95MS = percentile(seekLatencies, 95)
-	rep.SeekMaxMS = percentile(seekLatencies, 100)
+	rep.SeekTTFBP50MS = seekPercentile(seekTTFBs, 50)
+	rep.SeekTTFBP95MS = seekPercentile(seekTTFBs, 95)
+	rep.SeekTTFBMaxMS = seekPercentile(seekTTFBs, 100)
+	rep.SeekP50MS = seekPercentile(seekLatencies, 50)
+	rep.SeekP95MS = seekPercentile(seekLatencies, 95)
+	rep.SeekMaxMS = seekPercentile(seekLatencies, 100)
 	rep.StallMS = round2(rep.StallMS)
 	rep.Passed = true
 	return rep
