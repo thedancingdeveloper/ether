@@ -411,6 +411,10 @@ func (c *Conn) cmdTimeout(ctx context.Context, verb, line string, timeout time.D
 }
 
 func (c *Conn) roundTrip(line string) (int, string, error) {
+	return c.roundTripSent(line, nil)
+}
+
+func (c *Conn) roundTripSent(line string, sent func()) (int, string, error) {
 	if c.onCommand != nil && (c.traceEnabled == nil || c.traceEnabled()) {
 		if strings.HasPrefix(line, "AUTHINFO USER ") {
 			c.onCommand("AUTHINFO USER [redacted]")
@@ -429,6 +433,9 @@ func (c *Conn) roundTrip(line string) (int, string, error) {
 	start := time.Now()
 	if err := c.w.Flush(); err != nil {
 		return 0, "", err
+	}
+	if sent != nil {
+		sent()
 	}
 	code, msg, err := c.readStatus()
 	c.lastRTT = time.Since(start)
@@ -656,6 +663,10 @@ func (c *Conn) RemoteIP() netip.Addr { return c.remoteIP }
 // reader must be closed (which drains any unread remainder) before the
 // connection is used again.
 func (c *Conn) Body(ctx context.Context, messageID string) (*BodyReader, error) {
+	return c.body(ctx, messageID, nil)
+}
+
+func (c *Conn) body(ctx context.Context, messageID string, sent func()) (*BodyReader, error) {
 	id, err := normalizeMessageID(messageID)
 	if err != nil {
 		return nil, err
@@ -668,7 +679,7 @@ func (c *Conn) Body(ctx context.Context, messageID string) (*BodyReader, error) 
 	if err != nil {
 		return nil, err
 	}
-	code, msg, err := c.roundTrip("BODY " + id)
+	code, msg, err := c.roundTripSent("BODY "+id, sent)
 	if err != nil {
 		return nil, fmt.Errorf("nntp: BODY: %w", end(err))
 	}
@@ -690,7 +701,11 @@ func (c *Conn) Body(ctx context.Context, messageID string) (*BodyReader, error) 
 // connection buffer. Decoding problems wrap ErrCorrupt; the connection stays
 // usable after them because the body is drained to its terminator.
 func (c *Conn) BodyDecode(ctx context.Context, messageID string, opt *yenc.DecodeOptions) (*yenc.Part, error) {
-	br, err := c.Body(ctx, messageID)
+	return c.bodyDecode(ctx, messageID, opt, nil)
+}
+
+func (c *Conn) bodyDecode(ctx context.Context, messageID string, opt *yenc.DecodeOptions, sent func()) (*yenc.Part, error) {
+	br, err := c.body(ctx, messageID, sent)
 	if err != nil {
 		return nil, err
 	}

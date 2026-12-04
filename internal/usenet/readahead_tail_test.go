@@ -294,8 +294,8 @@ func TestLiveTailRacesNextLiveSocket(t *testing.T) {
 func TestSupersededLiveFetchChargesNoHedgeLoss(t *testing.T) {
 	want := randData(8, 100_000)
 	a, b, pa, pb := twoTiers(t, "a@x", want, 2, 4)
-	aGate, _ := gateRelease(t)
-	bGate, _ := gateRelease(t)
+	aGate, releaseA := gateRelease(t)
+	bGate, releaseB := gateRelease(t)
 	hedged := make(chan struct{}, 1)
 	a.SetFault(func(cmd, _ string) nntptest.Fault {
 		if cmd == "BODY" {
@@ -326,16 +326,15 @@ func TestSupersededLiveFetchChargesNoHedgeLoss(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("live fetch did not end")
 	}
-	for deadline := time.Now().Add(5 * time.Second); ; runtime.Gosched() {
-		f.live.mu.Lock()
-		n := f.live.active
-		f.live.mu.Unlock()
-		if n == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("hedge did not end")
-		}
+	releaseA()
+	releaseB()
+	target := f.pools[1]
+	target.bodyWG.Wait()
+	target.mu.Lock()
+	idle := len(target.idle)
+	target.mu.Unlock()
+	if idle != 1 {
+		t.Fatalf("superseded hedge returned %d idle sockets, want 1", idle)
 	}
 	if st := statsFor(f, "b"); st.Hedges != 1 || st.HedgeLosses != 0 || st.HedgeWastedBytes != 0 {
 		t.Fatalf("superseded hedge charged: %+v", st)
@@ -438,17 +437,7 @@ func TestHedgeFailingAfterSupersedeNotCharged(t *testing.T) {
 	}
 	cancel(core.ErrArticleSuperseded)
 	releaseB() // the hedge fails now
-	for deadline := time.Now().Add(5 * time.Second); ; runtime.Gosched() {
-		f.live.mu.Lock()
-		n := f.live.active
-		f.live.mu.Unlock()
-		if n == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("hedge did not end")
-		}
-	}
+	f.pools[1].bodyWG.Wait()
 	releaseA()
 	select {
 	case <-done:

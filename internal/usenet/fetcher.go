@@ -1273,7 +1273,7 @@ func (f *Fetcher) MaxConnections() int {
 // slots while no live viewer uses them, matching spill.go's quiet spillover
 // rule. Backfill (block) accounts and unreachable/disabled pools contribute 0.
 func (f *Fetcher) ReadAheadConnections() int {
-	conns, _ := f.readAheadCapacity()
+	conns, _ := f.readAheadCapacity(false)
 	return conns
 }
 
@@ -1281,11 +1281,11 @@ func (f *Fetcher) ReadAheadConnections() int {
 // read-ahead connections twice when a second pipelined BODY pays there (see
 // pool.pipelinePays): a single active reader may then queue that many fetches.
 func (f *Fetcher) ReadAheadSlots() int {
-	_, slots := f.readAheadCapacity()
+	_, slots := f.readAheadCapacity(true)
 	return slots
 }
 
-func (f *Fetcher) readAheadCapacity() (conns, slots int) {
+func (f *Fetcher) readAheadCapacity(includePipeline bool) (conns, slots int) {
 	if f == nil {
 		return 0, 0
 	}
@@ -1309,7 +1309,7 @@ func (f *Fetcher) readAheadCapacity() (conns, slots int) {
 				if ss.Size >= 2 {
 					n := ss.Size - 1
 					conns += n
-					if f.PipelineDepth() >= 2 && p.pipelinePays() {
+					if includePipeline && f.PipelineDepth() >= 2 && p.pipelinePays() {
 						n *= 2
 					}
 					slots += n

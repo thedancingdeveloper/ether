@@ -235,7 +235,7 @@ func TestClosedGatePoolDoesNotBatchRaisedQueue(t *testing.T) {
 		if raised != (slots > conns) {
 			t.Fatalf("raised %v: slots %d, connections %d", raised, slots, conns)
 		}
-		st := batchTwo(t, f.pools[1], raised, false)
+		st := batchBodies(t, f.pools[1], raised, false)
 		if raised && (st.BODYBatches != 2 || st.BODYPipelined != 0) {
 			t.Fatalf("closed gate beside an open one: batches %d, pipelined %d; want two single BODYs", st.BODYBatches, st.BODYPipelined)
 		}
@@ -261,7 +261,7 @@ func TestOrdinaryBatchesUnaffectedByRaise(t *testing.T) {
 	if f.ReadAheadSlots() <= f.ReadAheadConnections() {
 		t.Fatal("gate did not open")
 	}
-	if st := batchTwo(t, f.pools[1], false, false); st.BODYBatches != 1 || st.BODYPipelined != 2 {
+	if st := batchBodies(t, f.pools[1], false, false); st.BODYBatches != 1 || st.BODYPipelined != 2 {
 		t.Fatalf("closed gate, ordinary read-ahead: batches %d, pipelined %d; want the existing two-deep batch", st.BODYBatches, st.BODYPipelined)
 	}
 	fp := f.pools[0]
@@ -275,7 +275,7 @@ func TestOrdinaryBatchesUnaffectedByRaise(t *testing.T) {
 		}
 		fp.bodyMu.Unlock()
 	}
-	if st := batchTwo(t, fp, false, false); st.BODYPipelined != 2 || marked.Load() {
+	if st := batchBodies(t, fp, false, false); st.BODYPipelined != 2 || marked.Load() {
 		t.Fatalf("open gate, ordinary batch: pipelined %d, tail marked %v; want a two-deep batch with no tail", st.BODYPipelined, marked.Load())
 	}
 }
@@ -290,7 +290,7 @@ func TestClosedGateHoldsRaisedBurst(t *testing.T) {
 		addSeg(t, near, "d@test", []byte("d"))
 		f := newFetcher(t, []config.UsenetProvider{far.Provider("far", 8), near.Provider("near", 8)}, Options{KeepAlive: -1, BodyPipelineDepth: 4})
 		setSolo(f.pools[0], readAheadGateSamples, 60*time.Millisecond, 100*time.Millisecond, 0)
-		st := batchTwo(t, f.pools[1], raised, true)
+		st := batchBodies(t, f.pools[1], raised, true)
 		if raised && (st.BODYBatches != 2 || st.BODYPipelined != 0) {
 			t.Fatalf("closed gate, raised burst: batches %d, pipelined %d; want two single BODYs", st.BODYBatches, st.BODYPipelined)
 		}
@@ -300,14 +300,14 @@ func TestClosedGateHoldsRaisedBurst(t *testing.T) {
 	}
 }
 
-// batchTwo queues c and d as read-ahead on p for one worker, raised as a
+// batchBodies queues c, d and any extra IDs on p for one worker, raised as a
 // stream's queue past its connections if so, inside a repair burst if burst,
 // and returns p's stats once both are fetched.
-func batchTwo(t *testing.T, p *pool, raised, burst bool) ProviderStats {
+func batchBodies(t *testing.T, p *pool, raised, burst bool, extraIDs ...string) ProviderStats {
 	t.Helper()
 	var flights []*bodyFlight
 	p.bodyMu.Lock()
-	for _, id := range []string{"<c@test>", "<d@test>"} {
+	for _, id := range append([]string{"<c@test>", "<d@test>"}, extraIDs...) {
 		if !p.bodyAdmission.TryAcquire(core.PriorityReadahead) {
 			t.Fatal("admission")
 		}
@@ -336,4 +336,18 @@ func batchTwo(t *testing.T, p *pool, raised, burst bool) ProviderStats {
 		}
 	}
 	return p.stats()
+}
+
+func TestRaisedRepairBurstStaysAtDepthTwo(t *testing.T) {
+	s := nntptest.Start(t, nntptest.Options{})
+	for _, id := range []string{"c@test", "d@test", "e@test", "f@test"} {
+		addSeg(t, s, id, []byte(id))
+	}
+	f := newFetcher(t, []config.UsenetProvider{s.Provider("p", 8)}, Options{KeepAlive: -1, BodyPipelineDepth: 4})
+	p := f.pools[0]
+	setSolo(p, readAheadGateSamples, 60*time.Millisecond, 100*time.Millisecond, 0)
+	st := batchBodies(t, p, true, true, "<e@test>", "<f@test>")
+	if st.BODYBatches != 2 || st.BODYPipelined != 4 {
+		t.Fatalf("raised repair burst: %d batches, %d pipelined BODYs, want two pairs", st.BODYBatches, st.BODYPipelined)
+	}
 }

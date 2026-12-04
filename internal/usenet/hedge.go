@@ -325,6 +325,10 @@ func (f *Fetcher) startHedge(ctx context.Context, id string, groups []string, pr
 		defer stop()
 		defer h.release(id)
 		part, wire, err := target.hedgeBody(hctx, id, groups)
+		if superseded(hctx, ctx) {
+			out <- hedgeResult{err: context.Canceled}
+			return
+		}
 		if err == nil {
 			err = validateArticleSlot(hctx, part)
 		}
@@ -339,10 +343,8 @@ func (f *Fetcher) startHedge(ctx context.Context, id string, groups []string, pr
 		}
 		// A fetch cancelled because the article arrived by another one did
 		// not race and lose.
-		if !superseded(hctx, ctx) {
-			target.hedgeLosses.Add(1)
-			target.hedgeWaste.Add(wire)
-		}
+		target.hedgeLosses.Add(1)
+		target.hedgeWaste.Add(wire)
 		if errors.Is(err, ErrNoSuchArticle) {
 			same := f.noteMissing(id, target)
 			if hint != nil {
@@ -475,7 +477,7 @@ func (p *pool) hedgeBody(ctx context.Context, id string, groups []string) (*yenc
 	}
 	var part *yenc.Part
 	if err == nil {
-		part, err = c.BodyDecode(ctx, id, &yenc.DecodeOptions{MaxSize: p.o.MaxArticleSize})
+		part, err = p.decodeHedge(ctx, c, id)
 	}
 	bodyStarted := c.bodyStarted
 	wire := c.wireBytes() - before
@@ -506,6 +508,37 @@ func (p *pool) hedgeBody(ctx context.Context, id string, groups []string) (*yenc
 	p.liveLat.add(took)
 	p.latMu.Unlock()
 	return part, wire, nil
+}
+
+// decodeHedge keeps a transmitted duplicate readable after supersession.
+// Ordinary cancellation, provider shutdown and connection timeouts still
+// interrupt it.
+func (p *pool) decodeHedge(ctx context.Context, c *Conn, id string) (*yenc.Part, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	readCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	if deadline, ok := ctx.Deadline(); ok {
+		var stopDeadline context.CancelFunc
+		readCtx, stopDeadline = context.WithDeadline(readCtx, deadline)
+		defer stopDeadline()
+	}
+	var sent atomic.Bool
+	stop := context.AfterFunc(ctx, func() {
+		if !sent.Load() || !errors.Is(context.Cause(ctx), core.ErrArticleSuperseded) {
+			cancel()
+		}
+	})
+	defer stop()
+	if ctx.Err() != nil {
+		cancel()
+	}
+	stopPool := context.AfterFunc(p.ctx, cancel)
+	defer stopPool()
+	return c.bodyDecode(readCtx, id, &yenc.DecodeOptions{MaxSize: p.o.MaxArticleSize}, func() {
+		sent.Store(true)
+	})
 }
 
 // superseded reports whether a fetch or its parent was cancelled because the

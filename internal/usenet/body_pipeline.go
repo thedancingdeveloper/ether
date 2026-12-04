@@ -346,12 +346,30 @@ func (p *pool) bodyWorker(prio core.Priority) {
 			}
 			return !pays
 		}
-		if depth > 1 && extra > 0 && closedTo(f) {
-			depth = 1
+		if f.raised {
+			depth = min(depth, 2)
+			if depth > 1 && extra > 0 && closedTo(f) {
+				depth = 1
+			}
+		}
+		if depth > 1 && extra > 0 && prio == core.PriorityReadahead {
+			// Leave the oldest queued work for a socket's first reply.
+			// A raised tail is the furthest speculative work in the queue.
+			for i := len(q) - 1; i >= spare; i-- {
+				candidate := q[i]
+				if candidate.raised && !candidate.solo && candidate.key.group == f.key.group &&
+					candidate.ctx.Err() == nil && !closedTo(candidate) {
+					batch = append(batch, candidate)
+					q = slices.Delete(q, i, i+1)
+					depth = 2
+					break
+				}
+			}
 		}
 		for i := 0; i < len(q) && len(batch) < depth && len(batch) <= extra; {
-			if !q[i].solo && q[i].key.group == f.key.group && q[i].ctx.Err() == nil && !closedTo(q[i]) {
-				batch = append(batch, q[i])
+			candidate := q[i]
+			if !candidate.raised && !candidate.solo && candidate.key.group == f.key.group && candidate.ctx.Err() == nil {
+				batch = append(batch, candidate)
 				q = slices.Delete(q, i, i+1)
 			} else {
 				i++
