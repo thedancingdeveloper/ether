@@ -38,7 +38,13 @@ func (i *instance) artists(albumArtists bool) http.HandlerFunc {
 			jsonReply(w, i.queryResult([]any{}, 0, offset))
 			return
 		}
+		searchTerm := ""
+		if terms := route.Query(r.URL.Query(), "SearchTerm"); len(terms) > 0 {
+			searchTerm = strings.TrimSpace(terms[0])
+		}
+
 		targetViewID := facetView(r)
+		policy, _ := i.host.Experience.(frontend.GlobalSearchPolicy)
 		var target *frontend.View
 		for idx := range views {
 			vw := views[idx]
@@ -50,6 +56,9 @@ func (i *instance) artists(albumArtists bool) http.HandlerFunc {
 				continue
 			}
 			if mediaBrowserCollectionType(vw) == "music" {
+				if searchTerm != "" && vw.PluginID != "" && policy != nil && !policy.PluginInGlobalSearch(r.Context(), vw.PluginID) {
+					continue
+				}
 				target = &vw
 				break
 			}
@@ -57,11 +66,6 @@ func (i *instance) artists(albumArtists bool) http.HandlerFunc {
 		if target == nil {
 			jsonReply(w, i.queryResult([]any{}, 0, offset))
 			return
-		}
-
-		searchTerm := ""
-		if terms := route.Query(r.URL.Query(), "SearchTerm"); len(terms) > 0 {
-			searchTerm = strings.TrimSpace(terms[0])
 		}
 
 		favoriteOnly := favoritesRequested(r)

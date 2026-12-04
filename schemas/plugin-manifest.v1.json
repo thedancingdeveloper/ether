@@ -2354,6 +2354,19 @@
             }
           ]
         },
+        "search": {
+          "description": "Global search participation. The default is enabled.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "global": {"type": "boolean", "description": "Include the plugin catalogue in global search."},
+            "globalSetting": {"type": "string", "minLength": 1, "description": "Key of a plugin boolean setting that controls global search participation."}
+          },
+          "oneOf": [
+            {"required": ["global"]},
+            {"required": ["globalSetting"]}
+          ]
+        },
         "settings": {
           "description": "Settings schema, {} or {\"$ref\":\"file\"}."
         },

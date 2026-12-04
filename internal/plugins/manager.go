@@ -139,6 +139,7 @@ type Deps struct {
 
 // Manager is the plugin host. It is safe for concurrent use.
 type Manager struct {
+	globalSearch        sync.Map     // plugin ID to globalSearchDecision
 	storageMu           sync.RWMutex // coordinates durable writes with uninstall
 	remoteClientMu      sync.Mutex
 	activeRemoteClients map[string]int
@@ -1712,6 +1713,7 @@ func (m *Manager) Remove(ctx context.Context, id string, undoFirst bool) error {
 		return err
 	}
 	m.settingsQuarantine.Delete(id)
+	m.globalSearch.Delete(id)
 	m.clearBlockedLocalHosts(id)
 	m.clearBlockedOperatorHosts(id)
 	m.clearAISearchCache(id)

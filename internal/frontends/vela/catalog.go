@@ -1467,6 +1467,11 @@ func (i *instance) search(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusServiceUnavailable, "policy", "feature_unavailable")
 			return
 		}
+		if targetView != nil {
+			iq.SearchView = targetView.ID
+		} else if kindLibrary != 0 {
+			iq.SearchView = i.viewForLibrary(r, v, kindLibrary)
+		}
 		p, e = source.DescriptiveSearch(r.Context(), v, requestDevice(r), b.Query, iq)
 	case "fast":
 		if !scoped {

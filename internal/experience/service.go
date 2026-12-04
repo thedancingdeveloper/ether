@@ -587,7 +587,7 @@ func (s *Service) LibraryItems(ctx context.Context, viewer *core.Viewer, device 
 			if e != nil {
 				return core.Page{}, e
 			}
-			for _, view := range views {
+			for _, view := range s.globalSearchViews(ctx, views, q.Filter.Query) {
 				page, e := s.LibraryItems(ctx, v, device, view.ID, inner)
 				if e != nil {
 					return core.Page{}, e
@@ -2062,7 +2062,7 @@ func (s *Service) rootWindow(ctx context.Context, v *core.User, device core.Devi
 		if err != nil {
 			return core.Page{}, err
 		}
-		for _, view := range views {
+		for _, view := range s.globalSearchViews(ctx, views, q.Filter.Query) {
 			if q.IndexedOnly && ((q.CatalogueOnly && view.PluginID != "") || (len(q.UnservedTypes) != 0 && view.PluginID == "") ||
 				(view.PluginID != "" && q.Filter.Group != nil)) {
 				continue
@@ -2142,7 +2142,7 @@ func (s *Service) Search(ctx context.Context, viewer *core.Viewer, device core.D
 // a title, franchise or person the query names, in the catalogue or a
 // plugin library.
 func (s *Service) search(ctx context.Context, viewer *core.Viewer, device core.Device, query string, q frontend.ItemQuery, unified bool) (outPage frontend.SearchPage, outConfident bool, outErr error) {
-	ctx = core.WithCatalogViewer(core.WithExplicitSearch(s.NoProviderWait(ctx)), viewer)
+	ctx = globalSearchMemo(core.WithCatalogViewer(core.WithExplicitSearch(s.NoProviderWait(ctx)), viewer))
 	if core.SearchClientFrom(ctx) == "" && device.ID != "" {
 		ctx = core.WithSearchClient(ctx, device.ID)
 	}
@@ -2322,7 +2322,7 @@ func (s *Service) search(ctx context.Context, viewer *core.Viewer, device core.D
 		}
 	}
 	items = mergeKeywordSearch(query, items, pluginHits)
-	items = mergeAIAndKeyword(aiItems, items)
+	items = mergeAIAndKeyword(s.GlobalSearchTitles(ctx, aiItems), items)
 	if err = s.sortTitles(ctx, items, q); err != nil {
 		return frontend.SearchPage{}, false, err
 	}

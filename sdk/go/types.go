@@ -102,9 +102,16 @@ type EtherManifestBlock struct {
 	Health       *HealthDecl     `json:"health,omitempty"`
 	Permissions  *Permissions    `json:"permissions,omitempty"`
 	Settings     *SettingsSchema `json:"settings,omitempty"`
+	Search       *SearchDecl     `json:"search,omitempty"`
 	Strings      map[string]any  `json:"strings,omitempty"`
 	Schedule     []ScheduleEntry `json:"schedule,omitempty"`
 	Contributes  *Contributes    `json:"contributes,omitempty"`
+}
+
+// SearchDecl controls the plugin catalogue's participation in global search.
+type SearchDecl struct {
+	Global        *bool  `json:"global,omitempty"`
+	GlobalSetting string `json:"globalSetting,omitempty"`
 }
 
 // PluginAuthor identifies the plugin author.

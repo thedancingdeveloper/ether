@@ -1719,6 +1719,58 @@ func (s *Service) filterLibraryFacets(ctx context.Context, viewer *core.Viewer, 
 // once.
 const pluginSearchConcurrency = 8
 
+func (s *Service) PluginInGlobalSearch(ctx context.Context, pluginID string) bool {
+	policy, ok := s.d.PluginLibraries.(interface {
+		PluginInGlobalSearch(context.Context, string) bool
+	})
+	return !ok || policy.PluginInGlobalSearch(ctx, pluginID)
+}
+
+func (s *Service) globalSearchViews(ctx context.Context, views []frontend.View, query string) []frontend.View {
+	if strings.TrimSpace(query) == "" {
+		return views
+	}
+	ctx = globalSearchMemo(ctx)
+	return slices.DeleteFunc(views, func(view frontend.View) bool {
+		return view.PluginID != "" && !s.PluginInGlobalSearch(ctx, view.PluginID)
+	})
+}
+
+// GlobalSearchTitles rechecks participation for bounded, already-authorized
+// candidates from cached search pages or description results.
+func (s *Service) GlobalSearchTitles(ctx context.Context, titles []core.Title) []core.Title {
+	if s.d.PluginLibraries == nil {
+		return titles
+	}
+	allowed := make(map[core.LibraryID]bool)
+	for _, title := range titles {
+		if title.Key.IsPluginKey() {
+			allowed[title.LibraryID] = false
+		}
+	}
+	if len(allowed) == 0 {
+		return titles
+	}
+	ctx = globalSearchMemo(ctx)
+	if libs, err := s.d.PluginLibraries.Libraries(ctx); err == nil {
+		for _, lib := range libs {
+			if _, wanted := allowed[lib.ID]; wanted && lib.Source == core.LibraryPlugin {
+				allowed[lib.ID] = s.PluginInGlobalSearch(ctx, lib.PluginID)
+			}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(titles), func(t core.Title) bool {
+		return t.Key.IsPluginKey() && !allowed[t.LibraryID]
+	})
+}
+
+func globalSearchMemo(ctx context.Context) context.Context {
+	if reqmemo.Active(ctx) {
+		return ctx
+	}
+	return reqmemo.With(ctx)
+}
+
 // pluginSearchItems searches the viewer's published plugin libraries for an
 // unscoped search, every library at once. Searches for a catalogue media
 // class (ItemQuery.CatalogueOnly) leave plugin items out; scoped library searches
@@ -1738,7 +1790,7 @@ func (s *Service) pluginSearchItems(ctx context.Context, v *core.User, query str
 	subQ.Filter.Query = ""
 	var targets []core.Library
 	for _, lib := range libs {
-		if lib.Source != core.LibraryPlugin || !v.AllowsLibrary(lib.ID) {
+		if lib.Source != core.LibraryPlugin || !v.AllowsLibrary(lib.ID) || !s.PluginInGlobalSearch(ctx, lib.PluginID) {
 			continue
 		}
 		if _, _, ok := s.publishedLibrary(ctx, lib); !ok {

@@ -438,6 +438,11 @@ func (c *KindCatalog) recordAllowsCatalogSync(ctx context.Context, r plugins.Rec
 	return true
 }
 
+// PluginInGlobalSearch reports whether the plugin contributes to global search.
+func (c *KindCatalog) PluginInGlobalSearch(ctx context.Context, id string) bool {
+	return c.mgr == nil || c.mgr.PluginInGlobalSearch(ctx, id)
+}
+
 // Libraries implements experience.PluginLibraries.
 func (c *KindCatalog) Libraries(ctx context.Context) ([]core.Library, error) {
 	if c == nil || c.libs == nil {

@@ -421,6 +421,9 @@ func (p *Preview) resolve() error {
 	if err := LintSettingsSchema(p.resolvedSettings); err != nil {
 		return err
 	}
+	if err := validateGlobalSearchSetting(man, p.resolvedSettings); err != nil {
+		return &ValidationError{[]FieldError{{"ether.search.globalSetting", err.Error()}}}
+	}
 	if err := validateIntegrationFiles(man, p.resolvedSettings, p.files); err != nil {
 		return err
 	}

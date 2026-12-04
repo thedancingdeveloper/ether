@@ -327,6 +327,15 @@ func (m Manifest) Validate() error {
 		add("ether.permissions.sources", "needs the kind_resolver capability")
 	}
 	validateSettings(e.Settings, add)
+	if search := e.Search; search != nil {
+		if (search.Global == nil) == (search.GlobalSetting == "") || strings.TrimSpace(search.GlobalSetting) != search.GlobalSetting {
+			add("ether.search", "declare either global or a globalSetting key")
+		} else if settingsRef(e.Settings) == "" {
+			if err := validateGlobalSearchSetting(m, e.Settings); err != nil {
+				add("ether.search.globalSetting", err.Error())
+			}
+		}
+	}
 	usesT := strings.HasPrefix(e.Summary, "$t:") || contributesUseT(e.Contributes)
 	if usesT {
 		if _, ok := e.Strings["en"]; !ok {

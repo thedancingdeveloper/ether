@@ -208,6 +208,33 @@ art, including a landscape fallback when there is no poster.
     - Use separate `viewer` rules with `{"favorite":true}` and `{"ratingAtLeast":8}` in a filter with `"match":"any"` to include favourites and tracks rated 4 or 5 stars. `ratingAtLeast` compares the viewer's own rating on the 0–10 scale and requires a threshold greater than 0 and at most 10.
     - `layout` (optional): the shelf's default look, `standard`, `hero`, `wide`, `tiles` or `tracks` (a track list, for track-level shelves in listening libraries). An owner's look for the row on a Recommendations page wins.
 
+## Global search
+
+A plugin catalogue participates in All-libraries search by default. To keep
+a catalogue out of global search, declare `"search": {"global": false}`
+inside the manifest's `ether` object. Searches inside the plugin's own library
+still work.
+
+To let a plugin setting control participation, declare
+`"search": {"globalSetting": "includeInSearch"}` and define
+`includeInSearch` as a boolean setting in the plugin's settings schema.
+A games plugin can use the following manifest fragment.
+
+```json
+{
+  "search": {"globalSetting": "includeInSearch"},
+  "settings": {
+    "fields": [
+      {"key": "includeInSearch", "kind": "bool", "label": "Include in global search", "default": true}
+    ]
+  }
+}
+```
+
+The saved value takes precedence over the setting's default. An unset
+boolean with no default resolves to false. Use one of `global` or
+`globalSetting` in the declaration.
+
 ## The item envelope
 
 Your provider returns `KindItem`s: your own `id` (letters, digits,

@@ -169,11 +169,18 @@ type EtherBlock struct {
 	Permissions Permissions `json:"permissions,omitempty"`
 	// Settings is a settings schema (SPEC §5.5), {} or {"$ref":"file"}.
 	Settings json.RawMessage `json:"settings,omitempty"`
+	Search   *SearchDecl     `json:"search,omitempty"`
 	// Strings maps a locale to a file path (string) or an inline
 	// key-to-text object. "en" is required when any $t: key is used.
 	Strings     map[string]json.RawMessage `json:"strings,omitempty"`
 	Schedule    []ScheduleEntry            `json:"schedule,omitempty"`
 	Contributes Contributes                `json:"contributes,omitempty"`
+}
+
+// SearchDecl controls whether the plugin catalogue participates in global search.
+type SearchDecl struct {
+	Global        *bool  `json:"global,omitempty"`
+	GlobalSetting string `json:"globalSetting,omitempty"`
 }
 
 // Author names a plugin's author.

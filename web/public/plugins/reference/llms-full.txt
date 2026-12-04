@@ -1117,6 +1117,33 @@ art, including a landscape fallback when there is no poster.
     - Use separate `viewer` rules with `{"favorite":true}` and `{"ratingAtLeast":8}` in a filter with `"match":"any"` to include favourites and tracks rated 4 or 5 stars. `ratingAtLeast` compares the viewer's own rating on the 0–10 scale and requires a threshold greater than 0 and at most 10.
     - `layout` (optional): the shelf's default look, `standard`, `hero`, `wide`, `tiles` or `tracks` (a track list, for track-level shelves in listening libraries). An owner's look for the row on a Recommendations page wins.
 
+## Global search
+
+A plugin catalogue participates in All-libraries search by default. To keep
+a catalogue out of global search, declare `"search": {"global": false}`
+inside the manifest's `ether` object. Searches inside the plugin's own library
+still work.
+
+To let a plugin setting control participation, declare
+`"search": {"globalSetting": "includeInSearch"}` and define
+`includeInSearch` as a boolean setting in the plugin's settings schema.
+A games plugin can use the following manifest fragment.
+
+```json
+{
+  "search": {"globalSetting": "includeInSearch"},
+  "settings": {
+    "fields": [
+      {"key": "includeInSearch", "kind": "bool", "label": "Include in global search", "default": true}
+    ]
+  }
+}
+```
+
+The saved value takes precedence over the setting's default. An unset
+boolean with no default resolves to false. Use one of `global` or
+`globalSetting` in the declaration.
+
 ## The item envelope
 
 Your provider returns `KindItem`s: your own `id` (letters, digits,
@@ -7261,6 +7288,7 @@ type StremioExtra = stremio.Extra
 | `health` | `HealthDecl` | may be omitted (see validation for conditions) |  |
 | `permissions` | `Permissions` | may be omitted (see validation for conditions) |  |
 | `settings` | `json.RawMessage` | may be omitted (see validation for conditions) | Settings is a settings schema (SPEC §5.5), {} or {"$ref":"file"}. |
+| `search` | `*SearchDecl` | may be omitted (see validation for conditions) |  |
 | `strings` | `map[string]json.RawMessage` | may be omitted (see validation for conditions) | Strings maps a locale to a file path (string) or an inline key-to-text object. "en" is required when any $t: key is used. |
 | `schedule` | `[]ScheduleEntry` | may be omitted (see validation for conditions) |  |
 | `contributes` | `Contributes` | may be omitted (see validation for conditions) |  |
@@ -7295,11 +7323,30 @@ type EtherBlock struct {
 	Permissions Permissions `json:"permissions,omitempty"`
 	// Settings is a settings schema (SPEC §5.5), {} or {"$ref":"file"}.
 	Settings json.RawMessage `json:"settings,omitempty"`
+	Search   *SearchDecl     `json:"search,omitempty"`
 	// Strings maps a locale to a file path (string) or an inline
 	// key-to-text object. "en" is required when any $t: key is used.
 	Strings     map[string]json.RawMessage `json:"strings,omitempty"`
 	Schedule    []ScheduleEntry            `json:"schedule,omitempty"`
 	Contributes Contributes                `json:"contributes,omitempty"`
+}
+``````
+
+## Source: internal/plugins/contract.go#SearchDecl.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+| `global` | `*bool` | may be omitted (see validation for conditions) |  |
+| `globalSetting` | `string` | may be omitted (see validation for conditions) |  |
+
+
+## Source: internal/plugins/contract.go#SearchDecl
+
+``````
+// SearchDecl controls whether the plugin catalogue participates in global search.
+type SearchDecl struct {
+	Global        *bool  `json:"global,omitempty"`
+	GlobalSetting string `json:"globalSetting,omitempty"`
 }
 ``````
 
@@ -28652,6 +28699,15 @@ func (m Manifest) Validate() error {
 		add("ether.permissions.sources", "needs the kind_resolver capability")
 	}
 	validateSettings(e.Settings, add)
+	if search := e.Search; search != nil {
+		if (search.Global == nil) == (search.GlobalSetting == "") || strings.TrimSpace(search.GlobalSetting) != search.GlobalSetting {
+			add("ether.search", "declare either global or a globalSetting key")
+		} else if settingsRef(e.Settings) == "" {
+			if err := validateGlobalSearchSetting(m, e.Settings); err != nil {
+				add("ether.search.globalSetting", err.Error())
+			}
+		}
+	}
 	usesT := strings.HasPrefix(e.Summary, "$t:") || contributesUseT(e.Contributes)
 	if usesT {
 		if _, ok := e.Strings["en"]; !ok {
@@ -41217,6 +41273,9 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.runtime.limits.unitBudget` | `integer` | false | {"default":1152921504606847000,"minimum":0} |
 | `ether.runtime.module` | `string` | false | {"description":"WASM file. Hosted only."} |
 | `ether.schedule` | `any` | false | {"anyOf":[{"type":"string"},{"items":{"properties":{"call":{"pattern":"^/","type":"string"},"every":{"description":"Go duration, at least 15m.","type":"string"}},"required":["every","call"],"type":"object"},"type":"array"}]} |
+| `ether.search` | `object` | false | {"additionalProperties":false,"description":"Global search participation. The default is enabled.","oneOf":[{"required":["global"]},{"required":["globalSetting"]}]} |
+| `ether.search.global` | `boolean` | false | {"description":"Include the plugin catalogue in global search."} |
+| `ether.search.globalSetting` | `string` | false | {"description":"Key of a plugin boolean setting that controls global search participation.","minLength":1} |
 | `ether.settings` | `any` | false | {"description":"Settings schema, {} or {\"$ref\":\"file\"}."} |
 | `ether.strings` | `object` | false | {"description":"Locale to file path or inline key map. en is required when $t: keys are used."} |
 | `ether.summary` | `string` | false | {"description":"Plain text or a $t: key. Sentence case, no em dashes.","maxLength":80} |
@@ -43585,6 +43644,19 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
               },
               "type": "array"
             }
+          ]
+        },
+        "search": {
+          "description": "Global search participation. The default is enabled.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "global": {"type": "boolean", "description": "Include the plugin catalogue in global search."},
+            "globalSetting": {"type": "string", "minLength": 1, "description": "Key of a plugin boolean setting that controls global search participation."}
+          },
+          "oneOf": [
+            {"required": ["global"]},
+            {"required": ["globalSetting"]}
           ]
         },
         "settings": {
@@ -69178,6 +69250,7 @@ type StremioExtraField struct {
 | `health` | `*HealthDecl` | may be omitted (see validation for conditions) |  |
 | `permissions` | `*Permissions` | may be omitted (see validation for conditions) |  |
 | `settings` | `*SettingsSchema` | may be omitted (see validation for conditions) |  |
+| `search` | `*SearchDecl` | may be omitted (see validation for conditions) |  |
 | `strings` | `map[string]any` | may be omitted (see validation for conditions) |  |
 | `schedule` | `[]ScheduleEntry` | may be omitted (see validation for conditions) |  |
 | `contributes` | `*Contributes` | may be omitted (see validation for conditions) |  |
@@ -69201,9 +69274,28 @@ type EtherManifestBlock struct {
 	Health       *HealthDecl     `json:"health,omitempty"`
 	Permissions  *Permissions    `json:"permissions,omitempty"`
 	Settings     *SettingsSchema `json:"settings,omitempty"`
+	Search       *SearchDecl     `json:"search,omitempty"`
 	Strings      map[string]any  `json:"strings,omitempty"`
 	Schedule     []ScheduleEntry `json:"schedule,omitempty"`
 	Contributes  *Contributes    `json:"contributes,omitempty"`
+}
+``````
+
+## Source: sdk/go/types.go#SearchDecl.fields.md
+
+| Field | Go type | Wire presence | Description |
+|---|---|---|---|
+| `global` | `*bool` | may be omitted (see validation for conditions) |  |
+| `globalSetting` | `string` | may be omitted (see validation for conditions) |  |
+
+
+## Source: sdk/go/types.go#SearchDecl
+
+``````
+// SearchDecl controls the plugin catalogue's participation in global search.
+type SearchDecl struct {
+	Global        *bool  `json:"global,omitempty"`
+	GlobalSetting string `json:"globalSetting,omitempty"`
 }
 ``````
 
@@ -84819,6 +84911,7 @@ export interface EtherManifestBlock {
   health?: HealthDecl;
   permissions?: Permissions;
   settings?: SettingsSchema | Record<string, unknown>;
+  search?: { global: boolean; globalSetting?: never } | { globalSetting: string; global?: never };
   strings?: Record<string, string | Record<string, string>>;
   schedule?: ScheduleEntry[];
   contributes?: Contributes;
