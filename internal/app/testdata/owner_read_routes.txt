@@ -151,6 +151,7 @@ app/build_integrations.go buildIntegrations * /.well-known/oauth-protected-resou
 app/build_integrations.go buildIntegrations * /.well-known/oauth-protected-resource/ether/mcp | protocol
 app/build_integrations.go buildIntegrations * /ether | shell
 app/build_integrations.go buildIntegrations * /ether/ | mount
+app/build_integrations.go buildIntegrations pattern arrdownload.Prefix | protocol
 app/cache.go cacheHandler GET / | read
 app/cache.go cacheHandler GET /releases/{id} | read
 app/cache_warming.go registerWarmingControls GET /warming | read

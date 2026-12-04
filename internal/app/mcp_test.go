@@ -56,12 +56,31 @@ func TestMCPBuiltinToolsAndEndToEndWorkflow(t *testing.T) {
 	}
 	t.Cleanup(a.Close)
 
-	// 1. Verify all 53 built-in tools are registered in both the tool catalogue
+	// 1. Verify all 56 built-in tools are registered in both the tool catalogue
 	// and the descriptor registry (extend.KindTool). web_search and web_fetch
 	// are among them but stay invisible to MCP principals.
 	toolDescs := a.extendRT.registry.List(extend.KindTool)
-	if len(toolDescs) != 53 {
-		t.Fatalf("expected 53 extend.KindTool descriptors, got %d", len(toolDescs))
+	if len(toolDescs) != 56 {
+		t.Fatalf("expected 56 extend.KindTool descriptors, got %d", len(toolDescs))
+	}
+
+	owner := tools.Principal{IsOwner: true, Surface: "mcp", Scopes: []string{"full"}}
+	viewer := tools.Principal{Surface: "mcp", Scopes: []string{"full"}}
+	for _, tc := range []struct {
+		name     string
+		readOnly bool
+	}{
+		{"arr_options", true},
+		{"arr_title_state", true},
+		{"arr_title_apply", false},
+	} {
+		tool, found := a.extendRT.tools.Lookup(ctx, owner, tc.name)
+		if !found || tool.ReadOnly != tc.readOnly {
+			t.Errorf("owner MCP tool %s: found=%v, read-only=%v, want read-only=%v", tc.name, found, tool.ReadOnly, tc.readOnly)
+		}
+		if _, found := a.extendRT.tools.Lookup(ctx, viewer, tc.name); found {
+			t.Errorf("viewer can access owner MCP tool %s", tc.name)
+		}
 	}
 
 	// Route-to-tool coverage for the existing guide match endpoint. Both MCP
