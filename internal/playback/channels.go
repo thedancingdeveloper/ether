@@ -132,6 +132,9 @@ func (m *Manager) reservationCountsForMultiviewLocked(id identity, mvGroup strin
 			unit = fmt.Sprintf("group/%d/%s", other.userID, g)
 		} else if other.clientID != "" {
 			unit = fmt.Sprintf("client/%d/%s/%s", other.userID, other.surface, other.clientID)
+			if other.surface == "webdav" {
+				unit = fmt.Sprintf("%s/%d", unit, other.key)
+			}
 		}
 		units[unit] = other.userID
 		sourcedUnits[unit] = true
@@ -141,7 +144,8 @@ func (m *Manager) reservationCountsForMultiviewLocked(id identity, mvGroup strin
 		if !m.sessionCountsForLimit(s, now) {
 			continue
 		}
-		if s.ident.userID == id.userID && s.ident.clientID == id.clientID && s.ident.surface == id.surface {
+		if s.ident.userID == id.userID && s.ident.clientID == id.clientID && s.ident.surface == id.surface &&
+			(id.surface != "webdav" || s.ident.key == id.key) {
 			continue
 		}
 		add(s.ident, "session/"+sid)

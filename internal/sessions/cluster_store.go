@@ -107,7 +107,9 @@ func (c clusterStore) putOnce(ctx context.Context, s frontend.Session, sourceID 
 	}
 	// Queued broker rows (active=2) can serve media beside the current item.
 	active := 1
-	if c.policy == nil || !c.policy(s.Protocol).ExternalAdmission {
+	// WebDAV range bindings are local to each broker. Each broker retires its
+	// own replaced or idle files without interrupting reads on another node.
+	if s.Protocol != "webdav" && (c.policy == nil || !c.policy(s.Protocol).ExternalAdmission) {
 		if queued {
 			active = 2
 			if _, err = tx.ExecContext(ctx, `UPDATE plex_sessions SET active=0 WHERE active=2 AND user_id=? AND surface=? AND device_id=? AND protocol=?`, s.ViewerID, s.Protocol, d.ID, s.Protocol); err != nil {

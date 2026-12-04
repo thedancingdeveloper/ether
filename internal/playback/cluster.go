@@ -267,7 +267,7 @@ func (r *registry) desired() []unitRow {
 	now := m.now()
 	for _, s := range sessions {
 		l := m.sessionLiveness(s, now)
-		if !l.CountsForLimit() {
+		if !countsSourceForLimit(s.ident, l) {
 			continue
 		}
 		ps := s.snapshot(now)
@@ -403,7 +403,8 @@ func remoteCounts(rows []unitRow, id identity) (user, total int) {
 	broadcastUnits := map[string]bool{}
 	viewers := map[string]bool{}
 	for _, u := range rows {
-		if u.kind == unitSession && u.user == id.userID && u.client == clusterClientID(id) {
+		// A WebDAV file opened on another source node keeps serving there.
+		if id.surface != "webdav" && u.kind == unitSession && u.user == id.userID && u.client == clusterClientID(id) {
 			continue
 		}
 		if strings.HasPrefix(u.grp, "broadcast-") {

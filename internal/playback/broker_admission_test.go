@@ -227,3 +227,67 @@ func TestColdHandlelessBrokerPlaybackUsesOpenedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWebDAVAdmissionCountsFilesOnOneMount(t *testing.T) {
+	for _, limit := range []struct {
+		name string
+		set  func(*harness, *Options)
+	}{
+		{"viewer", func(h *harness, _ *Options) { h.cfg.Server.DefaultStreamLimit = 2 }},
+		{"server", func(h *harness, _ *Options) { h.cfg.Server.MaxStreams = 2 }},
+	} {
+		t.Run(limit.name, func(t *testing.T) {
+			ctx := context.Background()
+			h := newHarness(t, []*fakeRelease{mkv("A", 10000, time.Minute)}, []string{"A"}, limit.set)
+			caps := defaultCaps("mount")
+			caps.Protocol = "webdav"
+			first, err := h.m.PrepareSurface(ctx, friend, movieKey, caps, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !h.m.MarkSurfaceOpened(first.ID) {
+				t.Fatal("first source did not open")
+			}
+			// A second file still resolving already holds its own slot.
+			pending := h.m.prepareIdentity(friend.ID, movie2, caps, "", false, true)
+			if err := h.m.reserve(ctx, friend, caps, pending); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.PrepareSurface(ctx, friend, movie3, caps, "", false); !errors.Is(err, core.ErrStreamLimit) {
+				t.Fatalf("pending WebDAV file did not consume a slot: %v", err)
+			}
+			h.m.mu.Lock()
+			h.m.unreserveLocked(pending)
+			h.m.mu.Unlock()
+			second, err := h.m.PrepareSurface(ctx, friend, movie2, caps, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !h.m.MarkSurfaceOpened(second.ID) {
+				t.Fatal("second source did not open")
+			}
+			if _, err := h.m.PrepareSurface(ctx, friend, movie3, caps, "", false); !errors.Is(err, core.ErrStreamLimit) {
+				t.Fatalf("open WebDAV file did not consume a slot: %v", err)
+			}
+			again, err := h.m.PrepareSurface(ctx, friend, movieKey, caps, "", false)
+			if err != nil || again.ID != first.ID {
+				t.Fatalf("same file did not reuse its slot at the limit: %v", err)
+			}
+			h.m.Stop(second.ID)
+			if _, err := h.m.PrepareSurface(ctx, friend, movie3, caps, "", false); err != nil {
+				t.Fatalf("closing a WebDAV file did not release its slot: %v", err)
+			}
+		})
+	}
+}
+
+func TestRemoteWebDAVMountKeepsAllFileSlots(t *testing.T) {
+	mount := identity{userID: 7, surface: "webdav", clientID: "mount", key: movieKey}
+	rows := []unitRow{
+		{id: "file-a", user: mount.userID, client: clusterClientID(mount), kind: unitSession},
+		{id: "file-b", user: mount.userID, client: clusterClientID(mount), kind: unitPending},
+	}
+	if user, total := remoteCounts(rows, mount); user != 2 || total != 2 {
+		t.Fatalf("remote WebDAV mount counted %d viewer slots and %d server slots", user, total)
+	}
+}

@@ -310,3 +310,26 @@ func TestClusterQueuedPromotionKeepsRemoteOutgoingRow(t *testing.T) {
 		t.Fatalf("outgoing row state=%d updated=%d err=%v", state, updated, err)
 	}
 }
+
+func TestClusterWebDAVKeepsIndependentFilesCurrent(t *testing.T) {
+	ctx := context.Background()
+	db := store.OpenTest(t)
+	firstNode := clusterStore{db: db, node: "first", policy: testSessionPolicy}
+	secondNode := clusterStore{db: db, node: "second", policy: testSessionPolicy}
+	viewer := core.Viewer{ID: 1}
+	now := time.Now()
+	first := frontend.Session{ID: "file-a", Protocol: "webdav", ViewerID: viewer.ID, Item: core.MovieKey(1), Device: core.Device{ID: "mount"}, StartedAt: now}
+	second := first
+	second.ID, second.Item = "file-b", core.MovieKey(2)
+	if err := firstNode.put(ctx, first, "first-source", viewer, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := secondNode.put(ctx, second, "second-source", viewer, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []frontend.Session{first, second} {
+		if current, err := firstNode.current(ctx, session.ID); err != nil || !current {
+			t.Fatalf("file %d no longer current: %t, %v", session.Item, current, err)
+		}
+	}
+}

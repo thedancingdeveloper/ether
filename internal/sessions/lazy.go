@@ -32,9 +32,10 @@ type LazyGrants interface {
 }
 
 type lazySession struct {
-	id      string
-	expires int64
-	viewer  int64
+	id        string
+	expires   int64
+	viewer    int64
+	idleSince time.Time // WebDAV keeps a short warm session after its last range.
 }
 
 type lazyStreams struct {
@@ -73,6 +74,11 @@ func NewLazyStreams(db *sql.DB, b *Broker, protocol frontend.Protocol, grants La
 	}
 	if ttl < 3*time.Second {
 		return nil, errors.New("sessions: lazy stream lifetime below three seconds")
+	}
+	if protocol == "webdav" {
+		// Each GET authenticates again. Expire probe capabilities sooner so
+		// directory scans release their capability slots promptly.
+		ttl = min(ttl, time.Minute)
 	}
 	return &lazyStreams{db: db, broker: b, protocol: protocol, grants: grants, ttl: ttl, remote: remote}, nil
 }
@@ -715,7 +721,12 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.broker.lazySessions == nil {
 			s.broker.lazySessions = make(map[string]lazySession)
 		}
-		s.broker.lazySessions[binding] = lazySession{id: id, expires: expires, viewer: viewerID}
+		entry := lazySession{id: id, expires: expires, viewer: viewerID}
+		if s.protocol == "webdav" {
+			entry.idleSince = s.broker.deps.Now()
+			s.broker.startPlanSweeperLocked()
+		}
+		s.broker.lazySessions[binding] = entry
 		s.broker.mu.Unlock()
 	}
 	format := frontend.StreamDirect
@@ -777,7 +788,7 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The scoped path remains internal; every client request must pass this
 	// handler so revoking the issuing grant revokes the capability as well.
 	streamCtx, cancelStream := context.WithCancel(ctx)
-	unregister, ok := s.broker.registerLazyTransfer(id, cancelStream)
+	unregister, ok := s.broker.registerLazyTransfer(binding, id, cancelStream)
 	if !ok {
 		cancelStream()
 		http.NotFound(w, r)
@@ -934,7 +945,7 @@ const maxLazyHeartbeats = 1024
 
 type lazyTransfer struct{ _ byte }
 
-func (b *Broker) registerLazyTransfer(id string, cancel context.CancelFunc) (func(), bool) {
+func (b *Broker) registerLazyTransfer(binding, id string, cancel context.CancelFunc) (func(), bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed || b.sessions[id] == nil {
@@ -946,6 +957,7 @@ func (b *Broker) registerLazyTransfer(id string, cancel context.CancelFunc) (fun
 	if b.lazyTransfers[id] == nil {
 		b.lazyTransfers[id] = make(map[*lazyTransfer]context.CancelFunc)
 	}
+	webDAV := b.sessions[id].public.Protocol == "webdav"
 	key := &lazyTransfer{}
 	b.lazyTransfers[id][key] = cancel
 	return func() {
@@ -953,6 +965,10 @@ func (b *Broker) registerLazyTransfer(id string, cancel context.CancelFunc) (fun
 		delete(b.lazyTransfers[id], key)
 		if len(b.lazyTransfers[id]) == 0 {
 			delete(b.lazyTransfers, id)
+			if entry, ok := b.lazySessions[binding]; webDAV && ok && entry.id == id {
+				entry.idleSince = b.deps.Now()
+				b.lazySessions[binding] = entry
+			}
 		}
 		b.mu.Unlock()
 	}, true

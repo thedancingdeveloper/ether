@@ -368,7 +368,7 @@ func (r *recordDeviceLazy) ServeAuthenticated(w http.ResponseWriter, _ *http.Req
 	_, _ = w.Write([]byte("ok"))
 }
 
-func TestWebDAVGETScopesDeviceIDPerItem(t *testing.T) {
+func TestWebDAVGETUsesMountDeviceID(t *testing.T) {
 	movies := []frontend.Title{
 		{Key: frontend.RatingKey(1000000000000042), Type: "movie", Title: "Alpha", Year: 2024},
 		{Key: frontend.RatingKey(1000000000000099), Type: "movie", Title: "Beta", Year: 2025},
@@ -418,8 +418,8 @@ func TestWebDAVGETScopesDeviceIDPerItem(t *testing.T) {
 	if rec.devices[0] != rec.devices[1] {
 		t.Fatalf("same file got different device IDs: %q vs %q", rec.devices[0], rec.devices[1])
 	}
-	if rec.devices[0] == rec.devices[2] {
-		t.Fatalf("different files shared device ID %q", rec.devices[0])
+	if rec.devices[0] != rec.devices[2] {
+		t.Fatalf("one mount got different device IDs: %q vs %q", rec.devices[0], rec.devices[2])
 	}
 	if !strings.HasPrefix(rec.devices[0], "webdav-") || !strings.HasPrefix(rec.devices[2], "webdav-") {
 		t.Fatalf("unexpected device ID prefix: %v", rec.devices)

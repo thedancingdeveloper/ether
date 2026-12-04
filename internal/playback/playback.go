@@ -851,8 +851,8 @@ func ServerStreamLimit(cfg config.Config, connsPerStream int) int {
 }
 
 // reserve claims a stream slot for a Prepare, enforcing per-user and
-// server-wide limits. Sessions of the same user and client count as
-// replaceable: a client plays one thing at a time. A clustered node then
+// server-wide limits. Sessions of the same user and client generally count as
+// replaceable. WebDAV counts each file separately. A clustered node then
 // checks the same limits against the whole cluster (see registry.admit).
 func (m *Manager) reserve(ctx context.Context, user *core.User, caps core.ClientCaps, id identity) error {
 	cfg := m.config()
@@ -1643,9 +1643,18 @@ func (m *Manager) sessionLiveness(s *session, now time.Time) core.SessionLivenes
 }
 
 // sessionCountsForLimit reports whether s occupies a stream-limit slot under
-// the shared liveness rule. Paused, idle, abandoned, and stopped sessions do not.
+// the shared liveness rule and any surface-specific retention.
 func (m *Manager) sessionCountsForLimit(s *session, now time.Time) bool {
-	return m.sessionLiveness(s, now).CountsForLimit()
+	return countsSourceForLimit(s.ident, m.sessionLiveness(s, now))
+}
+
+func countsSourceForLimit(id identity, l core.SessionLiveness) bool {
+	// A warm WebDAV source can serve its next range without a new Prepare.
+	// Hold its slot until retirement so reusing it cannot bypass admission.
+	if id.surface == "webdav" {
+		return l.State != core.SessionLivenessStopped
+	}
+	return l.CountsForLimit()
 }
 
 // SessionActive reports whether a playback session occupies a stream-limit slot.

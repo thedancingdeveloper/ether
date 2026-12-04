@@ -331,17 +331,11 @@ func (i *instance) handleFile(w http.ResponseWriter, r *http.Request, viewer *fr
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	// Scope the playback device ID to the requested item so a single WebDAV
-	// credential (e.g. rclone mount) can stream multiple files concurrently
-	// without evicting sibling sessions, while sequential range reads on the
-	// same file reuse the warm session.
-	streamDevice := device
-	streamDevice.ID = fmt.Sprintf("%s-%d", device.ID, node.title.Key)
 	ctx := frontend.WithClientIP(r.Context(), ip)
-	profile, err := i.host.Capabilities.Build(ctx, frontend.CapabilityRequest{Viewer: viewer, Device: caps.DeviceInfo{Protocol: "webdav", ClientID: streamDevice.ID, Product: streamDevice.Product}, UserAgent: r.UserAgent()})
+	profile, err := i.host.Capabilities.Build(ctx, frontend.CapabilityRequest{Viewer: viewer, Device: caps.DeviceInfo{Protocol: "webdav", ClientID: device.ID, Product: device.Product}, UserAgent: r.UserAgent()})
 	if err != nil {
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	lazy.ServeAuthenticated(w, r.WithContext(ctx), credential, frontend.PlanRequest{Viewer: viewer, Device: streamDevice, Protocol: "webdav", Item: node.title.Key, Caps: profile.Client, Intent: frontend.PlayIntent{Options: frontend.DecideOptions{DirectPlay: true}}})
+	lazy.ServeAuthenticated(w, r.WithContext(ctx), credential, frontend.PlanRequest{Viewer: viewer, Device: device, Protocol: "webdav", Item: node.title.Key, Caps: profile.Client, Intent: frontend.PlayIntent{Options: frontend.DecideOptions{DirectPlay: true}}})
 }

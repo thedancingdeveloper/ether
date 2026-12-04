@@ -31,13 +31,16 @@ func (b *Broker) rememberRetiredLocked(s *brokerSession) {
 }
 
 // collectSupersededLocked keeps one active playback for a viewer, surface and
-// device, except sibling tiles within the same multiview group. A playback
+// device, except independent WebDAV files and sibling multiview tiles. A playback
 // outside the group still supersedes the whole group, and re-tuning the same
 // tile replaces only that tile.
 func (b *Broker) collectSupersededLocked(replacement *brokerSession) []*brokerSession {
 	var old []*brokerSession
 	for id, s := range b.sessions {
 		if id == replacement.public.ID || s.public.ViewerID != replacement.public.ViewerID || s.clientID != replacement.clientID {
+			continue
+		}
+		if replacement.public.Protocol == "webdav" && s.public.Item != replacement.public.Item {
 			continue
 		}
 		if s.public.Protocol == "plex" && replacement.public.Protocol == "plex" &&
