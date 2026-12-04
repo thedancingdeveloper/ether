@@ -466,10 +466,7 @@ func TestAudioFallbackKeyedOnBroadcastExclusionIDs(t *testing.T) {
 
 func TestAudioFallbackCachePersistsAcrossRestart(t *testing.T) {
 	db := store.OpenTest(t)
-	rs, err := newResumeStore(db, t.TempDir())
-	if err != nil {
-		t.Fatalf("newResumeStore: %v", err)
-	}
+	rs := &resumeStore{db: db}
 	hub := clusterbus.NewHub()
 	node := hub.Node("node-a")
 
