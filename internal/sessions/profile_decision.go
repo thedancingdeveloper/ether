@@ -161,7 +161,7 @@ func profileName(s string) string {
 		return "dts"
 	case "mlp":
 		return "truehd"
-	case "avc", "avc1":
+	case "avc", "avc1", "mpeg4 avc":
 		return "h264"
 	case "h265":
 		return "hevc"

@@ -975,6 +975,15 @@ func TestRokuTranscodeWithRequiredOutputBitrate(t *testing.T) {
 		d.AudioChannels != 2 || !d.BurnSubtitles || !d.ToneMap || d.MaxHeight > 1080 || videoKbps > 4000 {
 		t.Fatalf("decision %+v err=%v", d, err)
 	}
+
+	// Roku's disallow-remux mode removes h264 from its declarations but
+	// leaves the same decoder under its MPEG4 AVC name.
+	profiles.Transcoding[1].VideoCodecs = []string{"mpeg4 avc"}
+	req.Intent.Options.DirectPlay, req.Intent.Options.DirectStream = false, false
+	d, err = b.decideProfile(&core.PlaySession{Info: info}, req)
+	if err != nil || d.Kind != core.DecisionTranscode || d.VideoCodec != "h264" || !profileDeliveryAllowed(profiles, d, info, "hls") {
+		t.Fatalf("MPEG4 AVC alias: decision %+v err=%v", d, err)
+	}
 }
 
 func TestSubtitleProfilesCoverProbedImageNames(t *testing.T) {
