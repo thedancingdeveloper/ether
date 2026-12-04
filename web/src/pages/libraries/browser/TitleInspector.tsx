@@ -19,6 +19,7 @@ import { TitleAvailability } from "./TitleAvailability";
 import { TitleEpisodeOrder } from "./TitleEpisodeOrder";
 import { EditTitleDetails } from "./EditTitleDetails";
 import type { ManualTitleSeed } from "./CreateTitleDrawer";
+import { ArrTitleFacts, useArrTitle, type ArrTitle } from "./arrTitle";
 import { TitleMetadataActions } from "./TitleMetadataActions";
 import { TitleCalendar } from "./TitleCalendar";
 import { NextEpisodeCard, TitleEpisodes } from "./TitleEpisodes";
@@ -65,6 +66,7 @@ export function TitleInspector({
   const state = useAsync(() => api.title(titleKey), [titleKey]);
   const title = state.data;
   const isShow = title?.type === "show";
+  const arr = useArrTitle(isShow || title?.type === "movie" ? title?.key : undefined);
   // Loaded after title details settle so the server reads the cached row and
   // performs one primary-key lookup against catalog_owner_includes.
   const library = useAsync(
@@ -129,6 +131,7 @@ export function TitleInspector({
           <TitleMetadataActions
             key={title.key}
             title={title}
+            arr={arr}
             manualSeed={manualSeed}
             onEdit={() => setEditing({ key: title.key, title: title.title })}
             onEpisodeOrder={
@@ -212,6 +215,7 @@ export function TitleInspector({
       ) : active === "episodes" ? (
         <TitleEpisodes
           key={episodeRevision}
+          arr={arr}
           title={title}
           schedule={schedule}
           focus={focus}
@@ -234,6 +238,7 @@ export function TitleInspector({
         />
       ) : (
         <Overview
+          arr={arr}
           watchlistAction={watchlistAction}
           watchlistViewers={watchlistViewers}
           title={
@@ -387,6 +392,7 @@ function LibraryStatusSection({
 }
 
 function Overview({
+  arr,
   watchlistAction,
   watchlistViewers,
   title,
@@ -401,6 +407,7 @@ function Overview({
   onReload,
   onClose,
 }: {
+  arr: ArrTitle;
   watchlistAction?: ReactNode;
   watchlistViewers?: ReactNode;
   title: TitleDetail;
@@ -465,6 +472,7 @@ function Overview({
           </div>
         ) : null}
         <LibraryStatusSection titleKey={title.key} status={library} onChanged={onLibraryReload} />
+        <ArrTitleFacts arr={arr} />
         {isShow ? (
           <NextEpisodeCard
             status={title.status}

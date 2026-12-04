@@ -273,3 +273,102 @@ it("opens a catalogue plugin and PosterFlow as integration tabs", async () => {
     fireEvent.click(screen.getAllByRole("tab", { name: "Overview" })[0]!);
   }
 });
+
+it("defaults a new Arr connection to read only and saves only the editable settings", async () => {
+  const { fake } = renderApp("/services");
+  fireEvent.click(await screen.findByRole("link", { name: "Manage Radarr" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add Radarr" }));
+  expect(screen.getByRole("button", { name: "Connection mode" })).toHaveTextContent("Read only");
+  expect(screen.queryByLabelText("Ether URL for live updates")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Read-only library" } });
+  fireEvent.change(screen.getByLabelText("Server URL"), {
+    target: { value: "http://archive:7878" },
+  });
+  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "arr-key" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Manage Read-only library" }));
+  fireEvent.click(screen.getByRole("button", { name: "Connection mode" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Full integration" }));
+  fireEvent.change(screen.getByLabelText("Ether URL for live updates"), {
+    target: { value: "http://ether:32400" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Load options" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Quality profile" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls(fake, "PUT", "/arr-integrations/")).toHaveLength(1));
+  const payload = calls(fake, "PUT", "/arr-integrations/")[0]?.body;
+  expect(payload).toMatchObject({ mode: "full", webhookBaseUrl: "http://ether:32400" });
+  expect(payload).not.toHaveProperty("live");
+  expect(payload).not.toHaveProperty("readOnly");
+});
+
+it("defaults Ether downloads on in full mode and saves the switch off", async () => {
+  const { fake } = renderApp("/services/radarr?arr=demo-radarr");
+  const toggle = await screen.findByRole("switch", { name: "Ether handles downloads" });
+  expect(toggle).toBeChecked();
+  expect(screen.getByText("Download client registered", { exact: false })).toBeVisible();
+  fireEvent.click(toggle);
+  expect(toggle).not.toBeChecked();
+  expect(screen.queryByLabelText("Completed folder in Ether")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(calls(fake, "PUT", "/arr-integrations/demo-radarr").at(-1)?.body).toMatchObject({
+      mode: "full",
+      handleDownloads: false,
+    }),
+  );
+});
+
+it("locks Ether downloads on a connection provisioned by the environment", async () => {
+  renderApp("/services/sonarr?arr=locked", {}, (fake) => {
+    const fetch = fake.fetch;
+    fake.fetch = (input, init) =>
+      String(input).endsWith("/arr-integrations") && (!init?.method || init.method === "GET")
+        ? Promise.resolve(
+            Response.json([
+              {
+                id: "locked",
+                kind: "sonarr",
+                name: "Provisioned TV",
+                url: "http://sonarr:8989",
+                apiKey: "••••",
+                mode: "full",
+                readOnly: true,
+                managedBy: "ETHER_ARR_INTEGRATIONS",
+              },
+            ]),
+          )
+        : fetch(input, init);
+  });
+  const toggle = await screen.findByRole("switch", { name: "Ether handles downloads" });
+  expect(toggle).toBeChecked();
+  expect(toggle).toBeDisabled();
+  expect(screen.getByText("Set by the ETHER_ARR_INTEGRATIONS environment variable.")).toBeVisible();
+});
+
+it("shows the detected ARR address and folder with optional overrides", async () => {
+  renderApp("/services/radarr?arr=demo-radarr");
+  expect(await screen.findByText("Ether address http://ether.example:32400")).toBeVisible();
+  expect(
+    screen.getByText("Radarr sees this folder as /downloads/ether", { exact: false }),
+  ).toBeVisible();
+  expect(screen.queryByLabelText("Ether address for the download client")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(screen.getByLabelText("Ether address for the download client")).toHaveValue("");
+  expect(screen.getByLabelText("Completed folder in Ether")).not.toBeVisible();
+  fireEvent.click(screen.getByText("Advanced", { selector: "summary" }));
+  expect(screen.getByLabelText("Completed folder in Ether")).toBeVisible();
+});
+
+it("shows one manual folder field when Sonarr cannot see the mount", async () => {
+  renderApp("/services/sonarr?arr=demo-sonarr");
+  expect(
+    await screen.findByText(
+      "Share Ether’s completed folder with Sonarr, then enter the folder path it sees.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByLabelText("Completed folder as Sonarr sees it")).toBeVisible();
+  expect(screen.getByLabelText("Completed folder in Ether")).not.toBeVisible();
+});

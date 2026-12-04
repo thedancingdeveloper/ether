@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/braedonsaunders/ether/internal/admin"
+	"github.com/braedonsaunders/ether/internal/arrdownload"
 	"github.com/braedonsaunders/ether/internal/artwork"
 	artworkservice "github.com/braedonsaunders/ether/internal/artwork/service"
 	"github.com/braedonsaunders/ether/internal/auth"
@@ -193,6 +194,10 @@ type App struct {
 	proxyMu        sync.Mutex
 	pluginLiveTVMu sync.Mutex
 	arrMu          sync.Mutex
+	arrDownloads   *arrdownload.Service
+	arrRevision    map[string]uint64 // guarded by arrMu
+	arrEvents      chan queuedArrEvent
+	arrFileChecks  arrFileChecks
 	catalogueWake  chan struct{}
 	prowlarrMu     sync.Mutex
 	apiKeysMu      sync.Mutex

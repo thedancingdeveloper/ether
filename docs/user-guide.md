@@ -487,6 +487,39 @@ separately. Plex watchlist changes stay in Ether: Ether does not write to
 plex.tv, and a subsequent Plex watchlist sync can restore an item removed in
 Ether. Remove it in Plex as well if you do not want it restored.
 
+### Radarr and Sonarr libraries
+
+Under **Integrations**, open the **Radarr** or **Sonarr** subtab and manage a
+connection. Add the connection as a source when you create a library.
+Ether imports every matched title, including titles the Arr leaves unmonitored.
+The title's details show its monitoring status, download status, quality
+profile, and tags. **Missing** means the Arr has no downloaded file for the
+title. Ether can still find other playable sources for it.
+
+**Read only** is the default. Ether polls for changes hourly and when you
+request a refresh. To play files from either mode, enter the path to the
+shared folder as seen by the Arr and by Ether. For example, map `/movies` to
+`/mnt/media/movies`. Ether follows library symlinks, including links made by
+Decypharr or RDTClient that point into a debrid mount such as zurg with rclone.
+If their mount path and Ether's mount path differ, fill in both mount fields.
+Ether checks each file as it looks for playback sources. For `.strm`
+files from other tools it opens the HTTP or HTTPS link with byte ranges.
+Links Ether created point directly back to the grabbed release. The subtab shows how many recently checked files it could open and
+an example of any unreachable path. If a target is unavailable, Ether can
+use its usual remote sources.
+
+Choose **Full integration** to turn on live updates and allow changes from
+Ether. Use an Ether URL that the Arr can reach and check the live update status
+on the connection subtab. Ether keeps polling as a fallback. In **Defaults
+for new titles**, load the server's root folders, quality profiles, and tags,
+then save your choices. Sonarr also lets you set episode monitoring and
+season folders. Open a movie or show's title actions and choose **Add to
+Radarr** or **Add to Sonarr**. Ether applies your defaults, adds the `ether`
+tag, and asks the Arr to search. For shows already in Sonarr, use the
+monitoring actions beside the season heading or in an expanded episode.
+Switching back to **Read only** removes the live update notification and
+turns off these actions. These actions require the Ether owner.
+
 ## Console settings supplied by your host
 
 If a setting says it is set by the environment, Ether shows the active
@@ -870,6 +903,24 @@ before, and remembered releases and resume points stay valid. Renaming or
 removing one of the pair changes only that kind: a rule for both kinds that
 named it becomes one rule for each kind, so the other kind keeps its
 profile.
+
+
+### Let Ether handle Radarr and Sonarr downloads
+
+Open **Integrations › Radarr** or **Sonarr** and manage the connection. Existing
+connections start in **Read only** and continue syncing the library. In
+**Full integration**, **Ether handles downloads** lets the arr keep choosing
+releases while Ether supplies stream links it can import. Turn the option off
+if you prefer your own download client.
+
+Ether tests which address the arr can reach and looks for the shared
+completed folder automatically. If the arr cannot see the folder, the
+connection shows where to enter its path.
+The connection shows registration status, the last grab, and any error. After
+the arr imports the streams, request managers such as Overseerr and Jellyseerr
+see the titles as available. Watch them through Ether with your Plex client, or
+open the imported links in a player that supports `.strm`.
+[Connection and Docker settings](hosting.md#let-ether-handle-downloads)
 
 ## Import a quality profile
 

@@ -41,6 +41,7 @@ const (
 // re-verified on every CheckRelease and Open call so revoking a folder grant
 // takes effect immediately.
 type LocalPayload struct {
+	ArrRef    string `json:"arrRef,omitempty"`
 	PluginID  string `json:"pluginId"`
 	ReleaseID string `json:"releaseId"`
 	FilePath  string `json:"filePath"`
@@ -70,7 +71,7 @@ func DecodeLocalPayload(b []byte) (LocalPayload, error) {
 	if err := json.Unmarshal(b[len(localPayloadMagic):], &p); err != nil {
 		return LocalPayload{}, fmt.Errorf("plugins: corrupt local payload: %w", err)
 	}
-	if p.PluginID == "" || p.FilePath == "" {
+	if p.ArrRef == "" && (p.PluginID == "" || p.FilePath == "") {
 		return LocalPayload{}, errors.New("plugins: incomplete local payload")
 	}
 	return p, nil
@@ -128,6 +129,9 @@ type StreamSources struct {
 	specials     stremio.SpecialEpisodes
 	nzb          *http.Client
 	identity     func() config.ClientIdentity
+	arrFiles     func(context.Context, core.SearchRequest) []core.Release
+	arrOpen      func(context.Context, string) (*os.File, error)
+	arrPrepare   func(context.Context, core.Release) ([]byte, error)
 	manualSource func(context.Context, core.RatingKey) (core.ManualTitleSource, error)
 }
 
@@ -390,6 +394,9 @@ func (s *StreamSources) SearchRescueWith(ctx context.Context, req core.SearchReq
 // streams are opened here at play time (their GUID names the plugin and
 // the stream); everything else is the inner indexer's.
 func (s *StreamSources) FetchNZB(ctx context.Context, r core.Release) ([]byte, error) {
+	if strings.HasPrefix(r.GUID, "arr-file:") && s.arrPrepare != nil {
+		return s.arrPrepare(ctx, r)
+	}
 	plugin, kind, ref, direct := directStream(r.GUID)
 	if !direct {
 		s.mu.RLock()
@@ -1015,6 +1022,14 @@ func (e *Engine) CheckRelease(ctx context.Context, releaseID string, payload []b
 		if e.sources == nil {
 			return false, plugins.ErrUnavailable
 		}
+		if lp.ArrRef != "" {
+			f, err := e.sources.openArrFile(ctx, lp.ArrRef)
+			if err != nil {
+				return false, err
+			}
+			_ = f.Close()
+			return true, nil
+		}
 		if lp.Remote {
 			size, err := e.sources.remoteFileSize(ctx, lp.PluginID, lp.FilePath)
 			return size > 0, err
@@ -1040,6 +1055,18 @@ func (e *Engine) Open(ctx context.Context, releaseID string, payload []byte) (co
 		}
 		if e.sources == nil {
 			return nil, plugins.ErrUnavailable
+		}
+		if lp.ArrRef != "" {
+			f, err := e.sources.openArrFile(ctx, lp.ArrRef)
+			if err != nil {
+				return nil, err
+			}
+			fi, err := f.Stat()
+			if err != nil {
+				_ = f.Close()
+				return nil, err
+			}
+			return &localFileSource{file: f, size: fi.Size(), name: filepath.Base(f.Name()), releaseID: releaseID}, nil
 		}
 		if lp.Remote {
 			size, err := e.sources.remoteFileSize(ctx, lp.PluginID, lp.FilePath)

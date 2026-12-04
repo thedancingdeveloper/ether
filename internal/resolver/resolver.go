@@ -886,6 +886,13 @@ func withManualSearch(req core.SearchRequest, terms string) core.SearchRequest {
 
 func (s *Service) searchRequest(ctx context.Context, t *core.Title) core.SearchRequest {
 	req := searchRequestFor(t)
+	switch t.Type {
+	case core.TypeMovie:
+		req.ArrTitleKey = t.Key
+	case core.TypeEpisode:
+		req.ArrTitleKey = t.ShowKey
+		req.ArrEpisodeTVDB = t.IDs.TVDB
+	}
 	if s != nil && s.specialTitles != nil && req.Type == core.TypeEpisode && req.Season == 0 && req.EpisodeSource != core.MetadataTVDB && req.IDs.TMDB > 0 {
 		req.SpecialTitles = s.specialTitles(ctx, req.IDs.TMDB)
 	}
@@ -1327,7 +1334,13 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		core.NotePrivate(ctx, prepared.Alternates)
 	}
 	hdrAuto := velaHDRSourcePreference(req.Client, profile) && core.IsAutoVersionSelector(req.Prefer)
-	library, hit, retry, libErr := s.libraryCandidates(ctx, req, sreq, profile, fp, &trace, forgotten || hdrAuto)
+	var localFiles []core.Release
+	if provider, ok := s.indexer.(core.ArrFileIndexer); ok {
+		localFiles = provider.ArrFileReleases(ctx, sreq)
+	}
+	preferLocal := len(localFiles) > 0 && s.resolverCfg().PreferLocalFiles
+	library, hit, retry, libErr := s.libraryCandidates(ctx, req, sreq, profile, fp, &trace, forgotten || hdrAuto || preferLocal)
+	library = append(library, localFiles...)
 	if libErr != nil {
 		trace.Err = libErr.Error()
 		return nil, libErr
@@ -2126,6 +2139,13 @@ func withSearchEnrichment(req, from core.SearchRequest) core.SearchRequest {
 // episode-group numbering judge the cached results as Play did.
 func (s *Service) cachedSearchRequest(t *core.Title) core.SearchRequest {
 	req := searchRequestFor(t)
+	switch t.Type {
+	case core.TypeMovie:
+		req.ArrTitleKey = t.Key
+	case core.TypeEpisode:
+		req.ArrTitleKey = t.ShowKey
+		req.ArrEpisodeTVDB = t.IDs.TVDB
+	}
 	s.mu.RLock()
 	e, ok := s.searchCache[searchCacheKey(req)]
 	s.mu.RUnlock()

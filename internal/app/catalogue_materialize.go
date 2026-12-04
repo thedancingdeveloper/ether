@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -206,6 +207,8 @@ func (a *App) wireCatalogueSources() {
 	}
 	appCtx, stopSyncs := context.WithCancel(context.Background())
 	a.closers = append(a.closers, stopSyncs)
+	a.arrEvents = make(chan queuedArrEvent, 64)
+	go a.drainArrEvents(appCtx)
 	slots := make(chan struct{}, catalogueSyncSlots)
 	type sourceFailure struct {
 		at  time.Time
@@ -250,7 +253,7 @@ func (a *App) wireCatalogueSources() {
 		unique := make([]core.Title, 0, len(res.Titles))
 		seen := map[core.RatingKey]bool{}
 		for _, title := range res.Titles {
-			if title.Type == core.MediaType(ref.typ) && title.Key != 0 && (ref.parameters != nil || id == string(core.MetadataTVDB) || title.IDs.TMDB > 0) && !seen[title.Key] {
+			if title.Type == core.MediaType(ref.typ) && title.Key != 0 && (ref.parameters != nil || id == string(core.MetadataTVDB) || core.IsArrCatalogueSource(id) || title.IDs.TMDB > 0) && !seen[title.Key] {
 				seen[title.Key] = true
 				unique = append(unique, title)
 			}
@@ -268,6 +271,9 @@ func (a *App) wireCatalogueSources() {
 		key := core.CatalogueSourceStorageKey(id)
 		if core.IsArrCatalogueSource(id) {
 			err = diffCatalogueMembers(writeCtx, tx, key, seen)
+			if err == nil {
+				err = replaceArrTitles(writeCtx, tx, key, ref.arr.URL, unique, res.ArrItems)
+			}
 		} else {
 			err = replaceCatalogueMembers(writeCtx, tx, key, unique)
 		}
@@ -299,17 +305,24 @@ func (a *App) wireCatalogueSources() {
 				return nil
 			}
 		}
-		itemCtx, cancel := context.WithTimeout(ctx, catalogueSyncTimeout(ref.limit))
+		timeout := catalogueSyncTimeout(ref.limit)
+		if ref.arr.Kind == "sonarr" && ref.arr.ArrPath != "" {
+			timeout = max(timeout, 5*time.Minute)
+		}
+		itemCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		var res collections.CatalogueSync
 		var err error
 		if id == string(core.MetadataTVDB) {
 			res.Titles, res.Listed, err = a.catalog.TVDBSourceTitles(itemCtx, ref.limit)
 		} else if core.IsArrCatalogueSource(id) {
+			a.arrMu.Lock()
+			revision := a.arrRevision[ref.arr.ID]
+			a.arrMu.Unlock()
 			res, err = a.collections.GatherArrCatalogueSource(itemCtx, ref.arr)
 			a.arrMu.Lock()
 			defer a.arrMu.Unlock()
-			if current, ok := a.arrConnection(id); !ok || current != ref.arr {
+			if current, ok := a.arrConnection(id); !ok || !reflect.DeepEqual(current, ref.arr) || a.arrRevision[ref.arr.ID] != revision {
 				return nil // This result belongs to a superseded connection.
 			}
 		} else if ref.parameters != nil && a.collections != nil {

@@ -73,6 +73,7 @@ type sourcesFile struct {
 // The environment subsets identify which provider rows override the file.
 type SourceFileLocks struct {
 	ArrIntegrations   []string `json:"arrIntegrations,omitempty"`
+	ArrEnvironment    []string `json:"arrEnvironment,omitempty"`
 	Usenet            []string `json:"usenet,omitempty"`
 	Debrid            []string `json:"debrid,omitempty"`
 	Indexers          []string `json:"indexers,omitempty"`
@@ -142,6 +143,7 @@ func loadSourcesFile(locks []settingLock) (Config, error) {
 		}
 		for _, row := range rows {
 			cfg.sourceFileLocks.ArrIntegrations = append(cfg.sourceFileLocks.ArrIntegrations, row.ID)
+			cfg.sourceFileLocks.ArrEnvironment = append(cfg.sourceFileLocks.ArrEnvironment, row.ID)
 		}
 	}
 	if err := loadEnvironmentProviders(&cfg); err != nil {

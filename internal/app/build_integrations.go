@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/admin"
+	"github.com/braedonsaunders/ether/internal/arrdownload"
 	"github.com/braedonsaunders/ether/internal/cachefill"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/episodeorder"
@@ -118,6 +119,7 @@ func (a *App) buildIntegrations(ctx context.Context, cfg config.Config) error {
 	a.closers = append(a.closers, a.frontends.close)
 	a.cfg.Subscribe(a.frontends.reconcile)
 	consoleMux := http.NewServeMux()
+	consoleMux.HandleFunc("POST "+arrWebhookRoute+"{connection}", a.receiveArrEvent)
 	consoleMux.Handle("/ether/", a.perf.wrap("console", a.buildAdmin()))
 	a.mountExtensibility(consoleMux)
 	consoleRedirect := a.consoleRedirect()
@@ -131,7 +133,9 @@ func (a *App) buildIntegrations(ctx context.Context, cfg config.Config) error {
 	}))
 	a.consoleHandler = consoleMux
 
+	a.arrDownloads = &arrdownload.Service{DB: a.db, Lookup: a.downloadConnection, Source: arrDownloadSource{a}}
 	mux := http.NewServeMux()
+	mux.Handle(arrdownload.Prefix, arrdownload.Handler{Backend: a.arrDownloads})
 	a.mountAdapterMedia(mux)
 	gateConsole := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

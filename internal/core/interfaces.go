@@ -682,8 +682,10 @@ type Auth interface {
 // Indexers and resolver (internal/newznab, internal/resolver)
 
 type SearchRequest struct {
-	AttachedKey  RatingKey `json:"-"`
-	AttachedOnly bool      `json:"-"`
+	ArrTitleKey    RatingKey `json:"-"`
+	ArrEpisodeTVDB int64     `json:"-"`
+	AttachedKey    RatingKey `json:"-"`
+	AttachedOnly   bool      `json:"-"`
 	// Fresh bypasses completed indexer search results while retaining the
 	// same cache key for the new answer.
 	Fresh bool `json:"-"`
@@ -746,6 +748,11 @@ type Indexer interface {
 	Name() string
 	Search(ctx context.Context, req SearchRequest) ([]Release, error)
 	FetchNZB(ctx context.Context, r Release) ([]byte, error)
+}
+
+// ArrFileIndexer lists matching configured Arr files without querying remote indexers.
+type ArrFileIndexer interface {
+	ArrFileReleases(context.Context, SearchRequest) []Release
 }
 
 type ResolveRequest struct {

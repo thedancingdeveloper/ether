@@ -2505,6 +2505,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
   const booksIcon = `data:image/svg+xml,${encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#6d28d9"/><path d="M14 17h9a9 9 0 0 1 9 9v23a9 9 0 0 0-9-9h-9zm36 0h-9a9 9 0 0 0-9 9v23a9 9 0 0 1 9-9h9z" fill="none" stroke="#f5f3ff" stroke-width="3.5" stroke-linejoin="round"/></svg>',
   )}`;
+  const mockArrTitles = new Set<string>();
   const mockArr: {
     id: string;
     kind: string;
@@ -2512,6 +2513,35 @@ export function createFakeServer(opts: FakeOptions = {}) {
     url: string;
     apiKey: string;
     disabled?: boolean;
+    mode?: "readonly" | "full";
+    handleDownloads?: boolean;
+    downloadClient?: Record<string, unknown>;
+    downloadStatus?: {
+      registered: boolean;
+      lastGrab?: number;
+      etherUrl?: string;
+      folderPath?: string;
+      folderState?: "visible" | "missing";
+    };
+    defaultCompletedFolder?: string;
+    live?: boolean;
+    lastEvent?: number;
+    webhookBaseUrl?: string;
+    arrPath?: string;
+    etherPath?: string;
+    arrMountPath?: string;
+    etherMountPath?: string;
+    realFiles?: {
+      reachable: number;
+      unreachable: number;
+      examplePath?: string;
+      symlinkTarget?: boolean;
+    };
+    rootFolder?: string;
+    qualityProfileId?: number;
+    tagIds?: number[];
+    monitor?: string;
+    seasonFolder?: boolean;
   }[] = [
     {
       id: "demo-radarr",
@@ -2519,13 +2549,57 @@ export function createFakeServer(opts: FakeOptions = {}) {
       name: "Home server",
       url: "http://radarr.example:7878",
       apiKey: "••••",
+      mode: "full",
+      handleDownloads: true,
+      defaultCompletedFolder: "/data/arr-completed",
+      downloadStatus: {
+        registered: true,
+        lastGrab: 1796317200,
+        etherUrl: "http://ether.example:32400",
+        folderPath: "/downloads/ether",
+        folderState: "visible",
+      },
+      live: true,
+      lastEvent: Math.floor(Date.now() / 1000),
+      webhookBaseUrl: "https://ether.example",
+      arrPath: "/media",
+      etherPath: "/mnt/media",
+      arrMountPath: "/debrid",
+      etherMountPath: "/mnt/zurg",
+      realFiles: {
+        reachable: 4,
+        unreachable: 1,
+        examplePath: "/mnt/zurg/movies/Arrival.mkv",
+        symlinkTarget: true,
+      },
+      rootFolder: "/media",
+      qualityProfileId: 1,
     },
     {
       id: "demo-sonarr",
       kind: "sonarr",
+      monitor: "future",
+      seasonFolder: true,
       name: "Home server",
       url: "http://sonarr.example:8989",
       apiKey: "••••",
+      mode: "full",
+      defaultCompletedFolder: "/data/arr-completed",
+      downloadStatus: {
+        registered: false,
+        etherUrl: "http://ether.example:32400",
+        folderState: "missing",
+      },
+      live: true,
+      lastEvent: Math.floor(Date.now() / 1000),
+      webhookBaseUrl: "https://ether.example",
+      arrPath: "/media",
+      etherPath: "/mnt/media",
+      arrMountPath: "/debrid",
+      etherMountPath: "/mnt/zurg",
+      realFiles: { reachable: 6, unreachable: 0 },
+      rootFolder: "/media",
+      qualityProfileId: 1,
     },
   ];
   const mockListSources = collectionSourceDescriptors
@@ -3147,6 +3221,48 @@ export function createFakeServer(opts: FakeOptions = {}) {
       const id = seg[1];
       const stored = mockArr.find((row) => row.id === id);
       if (method === "GET") return json(mockArr);
+      if (method === "POST" && id === "options") {
+        return json({
+          roots: [
+            { id: 1, path: "/media" },
+            { id: 2, path: "/archive" },
+          ],
+          profiles: [
+            { id: 1, name: "HD-1080p" },
+            { id: 2, name: "Ultra-HD" },
+          ],
+          tags: [
+            { id: 1, label: "family" },
+            { id: 2, label: "ether" },
+          ],
+        });
+      }
+      if (method === "POST" && id === "title") {
+        const key = String(b.titleKey);
+        if (seg[2] === "state") {
+          return json(
+            mockArr
+              .filter((row) => row.mode === "full" && !row.disabled)
+              .map((row) => {
+                const member = mockArrTitles.has(`${row.id}:${key}`);
+                return {
+                  connection: row.id,
+                  name: row.name,
+                  kind: row.kind,
+                  member,
+                  writable: true,
+                  canAdd: !member,
+                  monitored: member,
+                  downloaded: false,
+                  profile: member ? "HD-1080p" : undefined,
+                  tags: member ? ["ether"] : [],
+                };
+              }),
+          );
+        }
+        mockArrTitles.add(`${String(b.connection)}:${key}`);
+        return new Response(null, { status: 204 });
+      }
       if (method === "PUT" && id === "kind") {
         for (const row of mockArr) {
           if (row.kind === seg[2]) row.disabled = b.enabled === false;
@@ -3167,12 +3283,34 @@ export function createFakeServer(opts: FakeOptions = {}) {
         return json({ count: kind === "sonarr" ? 187 : 1204 });
       }
       if (method === "POST" || stored) {
-        const row = {
+        const row: (typeof mockArr)[number] = {
+          ...stored,
           id: stored?.id ?? globalThis.crypto.randomUUID(),
+          mode: b.mode === "full" ? "full" : "readonly",
+          live: b.mode === "full",
+          webhookBaseUrl: String(b.webhookBaseUrl ?? ""),
+          arrPath: String(b.arrPath ?? ""),
+          etherPath: String(b.etherPath ?? ""),
+          arrMountPath: String(b.arrMountPath ?? ""),
+          etherMountPath: String(b.etherMountPath ?? ""),
+          rootFolder: String(b.rootFolder ?? ""),
+          qualityProfileId: Number(b.qualityProfileId ?? 0),
+          tagIds: Array.isArray(b.tagIds) ? b.tagIds.map(Number) : [],
+          monitor: String(b.monitor ?? ""),
+          seasonFolder: b.seasonFolder === true,
           kind,
           name: String(b.name),
           url: String(b.url),
           apiKey: "••••",
+          handleDownloads: b.handleDownloads !== false,
+          downloadClient: b.downloadClient as Record<string, unknown> | undefined,
+          downloadStatus: {
+            ...stored?.downloadStatus,
+            registered:
+              b.mode === "full" &&
+              b.handleDownloads !== false &&
+              stored?.downloadStatus?.folderState !== "missing",
+          },
         };
         if (stored) Object.assign(stored, row);
         else mockArr.push(row);

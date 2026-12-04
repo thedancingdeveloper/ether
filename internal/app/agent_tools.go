@@ -61,7 +61,7 @@ func (a *App) registerBuiltinTools(c *tools.Catalogue) error {
 	if a.onair != nil {
 		deps.OnAir = a.onair
 	}
-	built := builtin.All(deps)
+	built := append(builtin.All(deps), a.arrTools()...)
 	if err := c.Register(built...); err != nil {
 		return err
 	}

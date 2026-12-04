@@ -1,3 +1,4 @@
+import { ArrMonitorButtons, type ArrTitle } from "./arrTitle";
 import { Badge, Button, Spinner, cn } from "@braedonsaunders/appkit-ui";
 import { CalendarClock, ChevronDown, Clock, Pin, Search, Star, Tv } from "lucide-react";
 import { SeasonPinDrawer } from "../../releases/SeasonPinDrawer";
@@ -150,12 +151,14 @@ function defaultSeason(s: ShowSchedule | undefined | null): number | null {
 
 /** Season picker and a compact episode list; rows expand for synopsis and sources. */
 export function TitleEpisodes({
+  arr,
   title,
   schedule,
   focus,
   onCheck,
   onEdit,
 }: {
+  arr?: ArrTitle;
   title: TitleDetail;
   schedule: AsyncState<ShowSchedule | null>;
   focus: EpisodeFocus | null;
@@ -264,6 +267,7 @@ export function TitleEpisodes({
                 .join(" · ")}
             </p>
           </div>
+          {season != null ? <ArrMonitorButtons arr={arr} season={season} /> : null}
           {season != null &&
           (current.aired > 0 ||
             (episodes.data ?? []).some((e) => {
@@ -361,6 +365,7 @@ export function TitleEpisodes({
                       ) : null}
                     </div>
                     <div className="flex flex-wrap gap-2">
+                      <ArrMonitorButtons arr={arr} season={e.season} episode={e.episode} />
                       <Button size="sm" variant="outline" onClick={() => onEdit(e)}>
                         {t("Edit details")}
                       </Button>
