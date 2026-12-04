@@ -97,3 +97,32 @@ func TestReadyEntriesFallsBackWhenPreferredRowLacksProbe(t *testing.T) {
 		t.Fatalf("got %+v %v", got, err)
 	}
 }
+
+func TestReadyEntriesExcludesKeepLocalTitles(t *testing.T) {
+	ctx := context.Background()
+	st, _ := newTestStore(t)
+	lib := &Library{Store: st}
+	probe := mustBuildProbeJSON(t, CachedProbe{
+		Info:     core.MediaInfo{Container: "mkv", Duration: time.Hour, Size: 100, FileSize: 100, Streams: []core.StreamInfo{{Index: 0, Type: "video", Codec: "h264"}}},
+		FileSize: 100,
+	})
+	for i, own := range []string{"", ArrOwnershipKeepLocal, ArrOwnershipEtherStream} {
+		key := int64(i + 1)
+		if _, err := st.UpsertMonitor(ctx, Monitor{CatalogKey: key, MediaType: MediaMovie, TMDBID: key, Title: "M"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetArrState(ctx, key, own, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.UpsertValidatedRelease(ctx, ValidatedRelease{CatalogKey: key, ReleaseID: "r" + own, Indexer: "i", NZBBlobKey: "b", Status: ReleaseReady, ProbeJSON: probe}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := lib.ReadyEntries(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].CatalogKey != 1 || got[1].CatalogKey != 3 {
+		t.Fatalf("entries = %+v, want keys 1 and 3 (keep-local key 2 excluded)", got)
+	}
+}
