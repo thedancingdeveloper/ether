@@ -3,6 +3,7 @@ package webdav
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -465,5 +466,66 @@ func TestWebDAVGETLogsWarningWhenClientIPUnavailable(t *testing.T) {
 	}
 	if !strings.Contains(logBuf.String(), "trustedProxies") {
 		t.Fatalf("expected trustedProxies hint in warning log, got: %q", logBuf.String())
+	}
+}
+func TestWebDAVHeadAcceptRangesAndETag(t *testing.T) {
+	movie := frontend.Title{Key: frontend.RatingKey(1000000000000042), Type: "movie", Title: "Film", Year: 2024}
+	host := frontend.Host{
+		Identity: frontendtest.Identity{ResolveFunc: func(_ context.Context, token string) (*frontend.Viewer, error) {
+			if token != "grant" {
+				return nil, errors.New("bad grant")
+			}
+			return &frontend.Viewer{ID: 7}, nil
+		}},
+		Experience: frontendtest.Experience{
+			ViewsFunc: func(context.Context, *frontend.Viewer) ([]frontend.View, error) {
+				return []frontend.View{{ID: "movies", Type: "movie"}}, nil
+			},
+			LibraryItemsFunc: func(context.Context, *frontend.Viewer, frontend.Device, string, frontend.ItemQuery) (frontend.Page, error) {
+				return frontend.Page{Items: []frontend.Title{movie}, Total: 1}, nil
+			},
+		},
+		Sessions: frontendtest.Sessions{
+			PlanFunc: func(context.Context, frontend.PlanRequest) (frontend.PlayPlan, error) {
+				return frontend.PlayPlan{Estimated: true, Media: frontend.MediaInfo{Size: 123456}}, nil
+			},
+		},
+		Capabilities: frontendtest.Capabilities{},
+		ClientIP:     func(*http.Request) (netip.Addr, bool) { return netip.MustParseAddr("192.168.1.5"), true },
+	}
+	inst, err := (Frontend{}).Mount(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantETag := `"1000000000000042-123456"`
+
+	req := httptest.NewRequest(http.MethodHead, "/webdav/Movies/Film%20%282024%29/Film%20%282024%29.mkv", nil)
+	req.SetBasicAuth("7", "grant")
+	w := httptest.NewRecorder()
+	inst.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("HEAD status=%d want=200", w.Code)
+	}
+	if got := w.Header().Get("Accept-Ranges"); got != "bytes" {
+		t.Fatalf("HEAD Accept-Ranges=%q want=bytes", got)
+	}
+	if got := w.Header().Get("ETag"); got != wantETag {
+		t.Fatalf("HEAD ETag=%q want=%q", got, wantETag)
+	}
+
+	preq := httptest.NewRequest("PROPFIND", "/webdav/Movies/Film%20%282024%29/Film%20%282024%29.mkv", nil)
+	preq.SetBasicAuth("7", "grant")
+	preq.Header.Set("Depth", "0")
+	pw := httptest.NewRecorder()
+	inst.Handler().ServeHTTP(pw, preq)
+	if pw.Code != 207 {
+		t.Fatalf("PROPFIND status=%d want=207", pw.Code)
+	}
+	var ms davMulti
+	if err := xml.Unmarshal(pw.Body.Bytes(), &ms); err != nil {
+		t.Fatalf("unmarshal PROPFIND: %v", err)
+	}
+	if len(ms.Responses) != 1 || ms.Responses[0].Propstat.Prop.ETag != wantETag {
+		t.Fatalf("PROPFIND getetag=%q want=%q", ms.Responses[0].Propstat.Prop.ETag, wantETag)
 	}
 }

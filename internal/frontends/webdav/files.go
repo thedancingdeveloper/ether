@@ -214,6 +214,7 @@ type davProp struct {
 	Resource    davType `xml:"resourcetype"`
 	Size        *int64  `xml:"getcontentlength,omitempty"`
 	ContentType string  `xml:"getcontenttype,omitempty"`
+	ETag        string  `xml:"getetag,omitempty"`
 }
 type davPropstat struct {
 	Prop   davProp `xml:"prop"`
@@ -259,6 +260,9 @@ func davItem(prefix string, node resource, size *int64) davResponse {
 		props.Resource.Collection = &struct{}{}
 	} else {
 		props.ContentType = "application/octet-stream"
+		if size != nil {
+			props.ETag = fmt.Sprintf(`"%d-%d"`, node.title.Key, *size)
+		}
 	}
 	return davResponse{Href: u.EscapedPath(), Propstat: davPropstat{Prop: props, Status: "HTTP/1.1 200 OK"}}
 }
@@ -315,8 +319,10 @@ func (i *instance) handleFile(w http.ResponseWriter, r *http.Request, viewer *fr
 	}
 	if r.Method == http.MethodHead {
 		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Accept-Ranges", "bytes")
 		if size := i.estimate(r, viewer, device, node.title.Key); size != nil {
 			w.Header().Set("Content-Length", fmt.Sprint(*size))
+			w.Header().Set("ETag", fmt.Sprintf(`"%d-%d"`, node.title.Key, *size))
 		}
 		w.WriteHeader(http.StatusOK)
 		return
