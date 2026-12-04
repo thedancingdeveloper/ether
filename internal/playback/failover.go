@@ -706,9 +706,12 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			}
 			if !audioOK && required == "" && !burned && len(wanted) > 0 {
 				if reuseAudioVerdict && searchScopeOK && !searchIncomplete && !evidence.transient.Load() && !evidence.coverage.Incomplete() {
-					if sc, ok := m.audioFallbackScope(s, wanted); ok && sc == searchScope && m.audioFallbackCached(s.ident.key, s.profileKey, sc, res.Release.ID) {
-						audioOK = true
-						m.selectAudioFallback(ctx, s, g, wanted[0])
+					if m.audioFallbackCached(ctx, s.ident.key, s.profileKey, searchScope, res.Release.ID) {
+						// A persisted lookup can block while another resolve updates the revision.
+						if sc, ok := m.audioFallbackScope(s, wanted); ok && sc == searchScope {
+							audioOK = true
+							m.selectAudioFallback(ctx, s, g, wanted[0])
+						}
 					}
 				} else if !checkedAudioPool && supportsAudioVerdicts && len(tried) == 0 &&
 					s.offlineOriginal == nil && !s.isKind() && s.caps.BroadcastReadyRelease == "" {
