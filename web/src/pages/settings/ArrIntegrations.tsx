@@ -1,7 +1,7 @@
 import { Badge, Button, Input, Select, Switch, toast } from "@braedonsaunders/appkit-ui";
 import { Plus } from "lucide-react";
-import { useId, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { type ReactNode, useEffect, useId, useState } from "react";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Drawer } from "../../components/Drawer";
 import { ErrorPanel, MutationError } from "../../components/feedback";
 import { Field, TestButton, type TestState } from "../../components/fields";
@@ -12,6 +12,7 @@ import { IntegrationSetupFooter } from "../../components/IntegrationSetupFooter"
 import { t, tn } from "../../i18n";
 import { apiFetch, errorMessage } from "../../lib/api";
 import { useAsync, useInterval } from "../../lib/hooks";
+import { usePublicUrlEnvironment } from "../apps/AwayFromHome";
 
 type ArrKind = "radarr" | "sonarr";
 interface DownloadClientSettings {
@@ -106,25 +107,25 @@ export function ArrIntegrations({
   enabled,
 }: ReturnType<typeof useArrIntegrations> & { tab: ArrKind | "overview" }) {
   const navigate = useNavigate();
-  const [query, setQuery] = useSearchParams();
+  const [query] = useSearchParams();
+  const linkedId = query.get("arr");
+  const linked = connections.data?.find((row) => row.id === linkedId && !row.disabled);
   const [adding, setAdding] = useState<ArrKind | null>(null);
+  const publicUrl = usePublicUrlEnvironment(tab !== "overview" || adding !== null).data?.url;
+  useEffect(() => {
+    if (tab !== "overview" && linked?.kind === tab) {
+      document.getElementById(`arr-${linked.id}`)?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [tab, linked?.id, linked?.kind]);
   const [busy, setBusy] = useState(false);
   const rowsOf = (kind: ArrKind) => connections.data?.filter((row) => row.kind === kind) ?? [];
   const isLocked = (kind: ArrKind) => rowsOf(kind).some((row) => row.readOnly);
-  const selected =
-    tab === "overview" ? undefined : rowsOf(tab).find((row) => row.id === query.get("arr"));
-  const select = (id?: string) => {
-    const next = new URLSearchParams(query);
-    if (id) next.set("arr", id);
-    else next.delete("arr");
-    setQuery(next, { replace: true });
-  };
-  const close = () => {
-    setAdding(null);
-    if (query.has("arr")) select();
-  };
-  const changed = async () => {
+  const close = () => setAdding(null);
+  const reload = async () => {
     await connections.reload();
+  };
+  const added = async () => {
+    await reload();
     close();
   };
   async function toggle(kind: ArrKind, next: boolean) {
@@ -149,17 +150,18 @@ export function ArrIntegrations({
     }
   }
   const editor =
-    selected || adding ? (
+    adding && (tab === "overview" || adding === tab) ? (
       <ArrConnectionEditor
-        key={selected?.id ?? adding}
-        kind={selected?.kind ?? adding!}
-        connection={selected}
+        key={adding}
+        kind={adding}
         initialSetup={tab === "overview"}
         onClose={close}
-        onChanged={changed}
+        onChanged={added}
+        publicUrl={publicUrl}
       />
     ) : null;
   if (tab === "overview") {
+    if (linked) return <Navigate to={`/services/${linked.kind}?${query}`} replace />;
     return (
       <>
         <IntegrationGroup
@@ -207,56 +209,16 @@ export function ArrIntegrations({
       disabled={busy || isLocked(tab)}
       toggleHelp={isLocked(tab) ? t("From the server configuration") : undefined}
     >
-      <ul className="divide-y divide-border rounded-lg border border-border">
-        {rowsOf(tab).map((row) => (
-          <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-            <div className="min-w-0">
-              <p className="font-medium [overflow-wrap:anywhere]">{row.name}</p>
-              <p className="text-sm text-fg-muted [overflow-wrap:anywhere]">{row.url}</p>
-              {row.mode === "full" && !row.disabled ? (
-                <p className="text-sm text-fg-muted">
-                  {row.liveError || (row.live ? t("Live updates: on") : t("Live updates: off"))}
-                  {row.lastEvent
-                    ? ` · ${t("Last event {time}", { time: new Date(row.lastEvent * 1000).toLocaleString() })}`
-                    : ""}
-                </p>
-              ) : null}
-              {row.arrPath ? (
-                <p className="text-sm text-fg-muted [overflow-wrap:anywhere]">
-                  {row.realFiles
-                    ? t("Real files: {reachable} reachable / {unreachable} not reachable", {
-                        reachable: row.realFiles.reachable,
-                        unreachable: row.realFiles.unreachable,
-                      })
-                    : t("Real files: no files checked yet")}
-                  {row.realFiles?.examplePath ? (
-                    <>
-                      {" "}
-                      ·{" "}
-                      {row.realFiles.symlinkTarget
-                        ? t("Symlink target {path} is unreachable", {
-                            path: row.realFiles.examplePath,
-                          })
-                        : t("Could not open {path}", { path: row.realFiles.examplePath })}
-                    </>
-                  ) : null}
-                </p>
-              ) : null}
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              aria-label={t("Manage {app}", { app: row.name })}
-              onClick={() => {
-                setAdding(null);
-                select(row.id);
-              }}
-            >
-              {row.readOnly ? t("View") : t("Manage")}
-            </Button>
-          </li>
-        ))}
-      </ul>
+      {rowsOf(tab).map((row) => (
+        <ArrConnectionEditor
+          key={row.id}
+          kind={tab}
+          connection={row}
+          initialSetup={false}
+          onChanged={reload}
+          publicUrl={publicUrl}
+        />
+      ))}
       {editor ?? (
         <Button size="sm" variant="outline" onClick={() => setAdding(tab)}>
           <Plus size={14} /> {t("Add {name}", { name: brands[tab] })}
@@ -266,20 +228,8 @@ export function ArrIntegrations({
   );
 }
 
-function ArrConnectionEditor({
-  kind,
-  connection,
-  initialSetup,
-  onClose,
-  onChanged,
-}: {
-  kind: ArrKind;
-  connection?: Connection;
-  initialSetup: boolean;
-  onClose: () => void;
-  onChanged: () => Promise<void>;
-}) {
-  const [draft, setDraft] = useState<ArrDraft>(() => ({
+function connectionDraft(kind: ArrKind, connection?: Connection): ArrDraft {
+  return {
     id: connection?.id ?? "",
     kind,
     name: connection?.name ?? brands[kind],
@@ -302,7 +252,25 @@ function ArrConnectionEditor({
     tagIds: connection?.tagIds,
     monitor: connection?.monitor,
     seasonFolder: connection?.seasonFolder,
-  }));
+  };
+}
+
+function ArrConnectionEditor({
+  kind,
+  connection,
+  initialSetup,
+  publicUrl,
+  onClose,
+  onChanged,
+}: {
+  kind: ArrKind;
+  connection?: Connection;
+  initialSetup: boolean;
+  publicUrl?: string;
+  onClose?: () => void;
+  onChanged: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState(() => connectionDraft(kind, connection));
   const [test, setTest] = useState<TestState>({ status: "idle" });
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -344,10 +312,14 @@ function ArrConnectionEditor({
         await apiFetch(path, { method: "DELETE" });
         await onChanged();
       } else {
-        await apiFetch<Connection>(path, {
+        const saved = await apiFetch<Connection>(path, {
           method: connection ? "PUT" : "POST",
           body: JSON.stringify(draft),
         });
+        if (connection) {
+          setDraft(connectionDraft(kind, saved));
+          setTest({ status: "idle" });
+        }
         await onChanged();
       }
       toast.success(
@@ -361,16 +333,38 @@ function ArrConnectionEditor({
       setBusy(false);
     }
   };
-  const title = connection ? `${brand} — ${connection.name}` : t("Add {name}", { name: brand });
-  const footer = connection?.readOnly ? (
-    <div className="flex justify-end">
-      <Button variant="ghost" onClick={onClose}>
-        {t("Close")}
-      </Button>
-    </div>
-  ) : (
+  const title = connection?.name ?? t("Add {name}", { name: brand });
+  const cancel =
+    onClose ??
+    (() => {
+      setDraft(connectionDraft(kind, connection));
+      setTest({ status: "idle" });
+      setError(undefined);
+    });
+  const disabled = locked || !!connection?.readOnly;
+  const downloadStatus = connection?.downloadStatus;
+  const downloadsEnabled = draft.mode === "full" && (draft.handleDownloads ?? true);
+  const foldersMissing = downloadsEnabled && downloadStatus?.folderState === "missing";
+  const filesMissing = !!connection?.realFiles?.unreachable && !connection.realFiles.reachable;
+  const needsMapping = foldersMissing || filesMissing;
+  const updateDownload = (key: keyof DownloadClientSettings, value: string) =>
+    setDraft((prev) => ({
+      ...prev,
+      downloadClient: { ...prev.downloadClient, [key]: value },
+    }));
+  const mappings = (
+    <ArrPathFields
+      draft={draft}
+      update={update}
+      disabled={disabled}
+      readOnly={connection?.readOnly}
+      publicUrl={publicUrl}
+    />
+  );
+  const diagnostics = connection ? <ArrConnectionStatus connection={connection} /> : null;
+  const footer = connection?.readOnly ? null : (
     <IntegrationSetupFooter
-      onCancel={onClose}
+      onCancel={cancel}
       onSave={() => void save()}
       disabled={locked || removing}
       saveDisabled={!ready}
@@ -432,12 +426,7 @@ function ArrConnectionEditor({
           connection={connection}
           disabled={locked || Boolean(connection?.readOnly)}
           onToggle={(handleDownloads) => setDraft((prev) => ({ ...prev, handleDownloads }))}
-          onChange={(key, value) =>
-            setDraft((prev) => ({
-              ...prev,
-              downloadClient: { ...prev.downloadClient, [key]: value },
-            }))
-          }
+          onChange={updateDownload}
         />
       ) : connection?.downloadStatus?.registered || connection?.downloadStatus?.lastError ? (
         <DownloadClientStatus status={connection.downloadStatus} />
@@ -447,12 +436,40 @@ function ArrConnectionEditor({
         disabled={!ready || busy || removing}
         onTest={() => void runTest()}
       />
-      <ArrSyncSettings
-        draft={draft}
-        update={update}
-        disabled={locked || !!connection?.readOnly}
-        ready={ready}
-      />
+      {filesMissing ? diagnostics : null}
+      {needsMapping ? mappings : null}
+      <details className="text-sm">
+        <summary className="cursor-pointer text-fg-muted">{t("Advanced")}</summary>
+        <div className="mt-3 space-y-3">
+          {!filesMissing ? diagnostics : null}
+          {!needsMapping ? mappings : null}
+          {downloadsEnabled ? (
+            <>
+              <Field label={t("Completed folder in Ether")} htmlFor={`${fieldId}-completedPath`}>
+                <Input
+                  id={`${fieldId}-completedPath`}
+                  value={draft.downloadClient.completedPath}
+                  placeholder={connection?.defaultCompletedFolder}
+                  disabled={disabled}
+                  onChange={(e) => updateDownload("completedPath", e.currentTarget.value)}
+                />
+              </Field>
+              {!foldersMissing && !downloadStatus?.folderPath ? (
+                <RemoteFolderField
+                  id={fieldId}
+                  brand={brand}
+                  value={draft.downloadClient.remotePath}
+                  disabled={disabled}
+                  onChange={(value) => updateDownload("remotePath", value)}
+                />
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </details>
+      {draft.mode === "full" ? (
+        <ArrTitleDefaults draft={draft} update={update} disabled={disabled} ready={ready} />
+      ) : null}
       {error ? <MutationError error={error} /> : null}
       {connection && !connection.readOnly ? (
         <div className="border-t border-border pt-4">
@@ -490,15 +507,21 @@ function ArrConnectionEditor({
     </div>
   );
   return initialSetup ? (
-    <Drawer open title={t("Set up {app}", { app: brand })} onClose={onClose} footer={footer}>
+    <Drawer open title={t("Set up {app}", { app: brand })} onClose={cancel} footer={footer}>
       {fields}
     </Drawer>
   ) : (
-    <div className="space-y-4 rounded-lg border border-border p-4">
-      <h3 className="font-semibold">{title}</h3>
+    <section
+      id={connection ? `arr-${connection.id}` : undefined}
+      aria-labelledby={`${fieldId}-heading`}
+      className="space-y-4 rounded-lg border border-border p-4"
+    >
+      <h3 id={`${fieldId}-heading`} className="font-semibold [overflow-wrap:anywhere]">
+        {title}
+      </h3>
       {fields}
       {footer}
-    </div>
+    </section>
   );
 }
 
@@ -509,7 +532,95 @@ interface ArrOption {
   label?: string;
 }
 
-function ArrSyncSettings({
+function ArrPathFields({
+  draft,
+  update,
+  disabled,
+  readOnly,
+  publicUrl,
+}: {
+  draft: ArrDraft;
+  update: (fields: Partial<ArrDraft>) => void;
+  disabled: boolean;
+  readOnly?: boolean;
+  publicUrl?: string;
+}) {
+  const fieldId = useId();
+  const webhookUrl = draft.webhookBaseUrl || publicUrl;
+  const webhookField = (
+    <Field label={t("Ether URL for live updates")} htmlFor={`${fieldId}-webhook`}>
+      <Input
+        id={`${fieldId}-webhook`}
+        type="url"
+        value={draft.webhookBaseUrl ?? ""}
+        placeholder={publicUrl}
+        disabled={disabled}
+        onChange={(e) => update({ webhookBaseUrl: e.target.value })}
+      />
+    </Field>
+  );
+  return (
+    <>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={t("Path in {app}", { app: brands[draft.kind] })} htmlFor={`${fieldId}-arr`}>
+          <Input
+            id={`${fieldId}-arr`}
+            value={draft.arrPath ?? ""}
+            disabled={disabled}
+            onChange={(e) => update({ arrPath: e.target.value })}
+          />
+        </Field>
+        <Field label={t("Path in Ether")} htmlFor={`${fieldId}-ether`}>
+          <Input
+            id={`${fieldId}-ether`}
+            value={draft.etherPath ?? ""}
+            disabled={disabled}
+            onChange={(e) => update({ etherPath: e.target.value })}
+          />
+        </Field>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field
+          label={t("Mount path in {app}", { app: brands[draft.kind] })}
+          htmlFor={`${fieldId}-arr-mount`}
+        >
+          <Input
+            id={`${fieldId}-arr-mount`}
+            value={draft.arrMountPath ?? ""}
+            disabled={disabled}
+            onChange={(e) => update({ arrMountPath: e.target.value })}
+            placeholder="/mnt/zurg"
+          />
+        </Field>
+        <Field label={t("Mount path in Ether")} htmlFor={`${fieldId}-ether-mount`}>
+          <Input
+            id={`${fieldId}-ether-mount`}
+            value={draft.etherMountPath ?? ""}
+            disabled={disabled}
+            onChange={(e) => update({ etherMountPath: e.target.value })}
+            placeholder="/mnt/zurg"
+          />
+        </Field>
+      </div>
+      {draft.mode === "full" ? (
+        webhookUrl ? (
+          <ArrOverride
+            text={t("Ether URL for live updates")}
+            value={webhookUrl}
+            disabled={disabled}
+            readOnly={readOnly}
+          >
+            {webhookField}
+          </ArrOverride>
+        ) : (
+          webhookField
+        )
+      ) : null}
+    </>
+  );
+}
+
+function ArrTitleDefaults({
   draft,
   update,
   disabled,
@@ -557,165 +668,107 @@ function ArrSyncSettings({
     { value: "none", label: t("None") },
   ];
   return (
-    <>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-medium">{t("Defaults for new titles")}</h4>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled || !ready || loading}
+          onClick={() => void load()}
+        >
+          {loading ? t("Loading…") : t("Load options")}
+        </Button>
+      </div>
+      {optionsError ? <MutationError error={optionsError} /> : null}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label={t("Path in {app}", { app: brands[draft.kind] })} htmlFor={`${fieldId}-arr`}>
-          <Input
-            id={`${fieldId}-arr`}
-            value={draft.arrPath ?? ""}
-            disabled={disabled}
-            onChange={(e) => update({ arrPath: e.target.value })}
+        <Field label={t("Root folder")} htmlFor={`${fieldId}-root`}>
+          <ArrPicker
+            id={`${fieldId}-root`}
+            value={draft.rootFolder ?? ""}
+            disabled={disabled || !loaded}
+            options={[
+              {
+                value: draft.rootFolder ?? "",
+                label: draft.rootFolder || t("Choose a folder"),
+              },
+              ...(loaded?.roots ?? [])
+                .filter((option) => option.path && option.path !== draft.rootFolder)
+                .map((option) => ({ value: option.path!, label: option.path! })),
+            ]}
+            onChange={(rootFolder) => update({ rootFolder })}
           />
         </Field>
-        <Field label={t("Path in Ether")} htmlFor={`${fieldId}-ether`}>
-          <Input
-            id={`${fieldId}-ether`}
-            value={draft.etherPath ?? ""}
-            disabled={disabled}
-            onChange={(e) => update({ etherPath: e.target.value })}
+        <Field label={t("Quality profile")} htmlFor={`${fieldId}-quality`}>
+          <ArrPicker
+            id={`${fieldId}-quality`}
+            value={String(draft.qualityProfileId ?? 0)}
+            disabled={disabled || !loaded}
+            options={[
+              { value: "0", label: t("Choose a profile") },
+              ...(loaded?.profiles ?? []).map((option) => ({
+                value: String(option.id),
+                label: option.name ?? String(option.id),
+              })),
+              ...(!loaded && draft.qualityProfileId
+                ? [
+                    {
+                      value: String(draft.qualityProfileId),
+                      label: String(draft.qualityProfileId),
+                    },
+                  ]
+                : []),
+            ]}
+            onChange={(value) => update({ qualityProfileId: Number(value) })}
           />
         </Field>
       </div>
-      {draft.arrPath || draft.etherPath || draft.arrMountPath || draft.etherMountPath ? (
+      {loaded?.tags?.length ? (
+        <fieldset className="flex flex-wrap gap-3" disabled={disabled}>
+          <legend className="mb-1 text-sm font-medium">{t("Tags")}</legend>
+          {loaded.tags
+            .filter((tag) => tag.label !== "ether")
+            .map((tag) => (
+              <label className="flex items-center gap-1.5 text-sm" key={tag.id}>
+                <input
+                  type="checkbox"
+                  checked={draft.tagIds?.includes(tag.id) ?? false}
+                  onChange={(event) =>
+                    update({
+                      tagIds: event.target.checked
+                        ? [...(draft.tagIds ?? []), tag.id]
+                        : draft.tagIds?.filter((id) => id !== tag.id),
+                    })
+                  }
+                />
+                {tag.label}
+              </label>
+            ))}
+        </fieldset>
+      ) : null}
+      {draft.kind === "sonarr" ? (
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field
-            label={t("Mount path in {app}", { app: brands[draft.kind] })}
-            htmlFor={`${fieldId}-arr-mount`}
-          >
-            <Input
-              id={`${fieldId}-arr-mount`}
-              value={draft.arrMountPath ?? ""}
+          <Field label={t("Monitor")} htmlFor={`${fieldId}-monitor`}>
+            <ArrPicker
+              id={`${fieldId}-monitor`}
+              value={draft.monitor ?? "all"}
               disabled={disabled}
-              onChange={(e) => update({ arrMountPath: e.target.value })}
-              placeholder="/mnt/zurg"
+              options={monitors}
+              onChange={(monitor) => update({ monitor })}
             />
           </Field>
-          <Field label={t("Mount path in Ether")} htmlFor={`${fieldId}-ether-mount`}>
-            <Input
-              id={`${fieldId}-ether-mount`}
-              value={draft.etherMountPath ?? ""}
+          <label className="flex items-center gap-2 self-end py-2 text-sm">
+            <input
+              type="checkbox"
+              checked={!!draft.seasonFolder}
               disabled={disabled}
-              onChange={(e) => update({ etherMountPath: e.target.value })}
-              placeholder="/mnt/zurg"
+              onChange={(event) => update({ seasonFolder: event.target.checked })}
             />
-          </Field>
+            {t("Use season folders")}
+          </label>
         </div>
       ) : null}
-      {draft.mode === "full" ? (
-        <>
-          <Field label={t("Ether URL for live updates")} htmlFor={`${fieldId}-webhook`}>
-            <Input
-              id={`${fieldId}-webhook`}
-              type="url"
-              value={draft.webhookBaseUrl ?? ""}
-              disabled={disabled}
-              onChange={(e) => update({ webhookBaseUrl: e.target.value })}
-            />
-          </Field>
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-sm font-medium">{t("Defaults for new titles")}</h4>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!ready || loading}
-                onClick={() => void load()}
-              >
-                {loading ? t("Loading…") : t("Load options")}
-              </Button>
-            </div>
-            {optionsError ? <MutationError error={optionsError} /> : null}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={t("Root folder")} htmlFor={`${fieldId}-root`}>
-                <ArrPicker
-                  id={`${fieldId}-root`}
-                  value={draft.rootFolder ?? ""}
-                  disabled={disabled || !loaded}
-                  options={[
-                    {
-                      value: draft.rootFolder ?? "",
-                      label: draft.rootFolder || t("Choose a folder"),
-                    },
-                    ...(loaded?.roots ?? [])
-                      .filter((option) => option.path && option.path !== draft.rootFolder)
-                      .map((option) => ({ value: option.path!, label: option.path! })),
-                  ]}
-                  onChange={(rootFolder) => update({ rootFolder })}
-                />
-              </Field>
-              <Field label={t("Quality profile")} htmlFor={`${fieldId}-quality`}>
-                <ArrPicker
-                  id={`${fieldId}-quality`}
-                  value={String(draft.qualityProfileId ?? 0)}
-                  disabled={disabled || !loaded}
-                  options={[
-                    { value: "0", label: t("Choose a profile") },
-                    ...(loaded?.profiles ?? []).map((option) => ({
-                      value: String(option.id),
-                      label: option.name ?? String(option.id),
-                    })),
-                    ...(!loaded && draft.qualityProfileId
-                      ? [
-                          {
-                            value: String(draft.qualityProfileId),
-                            label: String(draft.qualityProfileId),
-                          },
-                        ]
-                      : []),
-                  ]}
-                  onChange={(value) => update({ qualityProfileId: Number(value) })}
-                />
-              </Field>
-            </div>
-            {loaded?.tags?.length ? (
-              <fieldset className="flex flex-wrap gap-3" disabled={disabled}>
-                <legend className="mb-1 text-sm font-medium">{t("Tags")}</legend>
-                {loaded.tags
-                  .filter((tag) => tag.label !== "ether")
-                  .map((tag) => (
-                    <label className="flex items-center gap-1.5 text-sm" key={tag.id}>
-                      <input
-                        type="checkbox"
-                        checked={draft.tagIds?.includes(tag.id) ?? false}
-                        onChange={(event) =>
-                          update({
-                            tagIds: event.target.checked
-                              ? [...(draft.tagIds ?? []), tag.id]
-                              : draft.tagIds?.filter((id) => id !== tag.id),
-                          })
-                        }
-                      />
-                      {tag.label}
-                    </label>
-                  ))}
-              </fieldset>
-            ) : null}
-            {draft.kind === "sonarr" ? (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label={t("Monitor")} htmlFor={`${fieldId}-monitor`}>
-                  <ArrPicker
-                    id={`${fieldId}-monitor`}
-                    value={draft.monitor ?? "all"}
-                    disabled={disabled}
-                    options={monitors}
-                    onChange={(monitor) => update({ monitor })}
-                  />
-                </Field>
-                <label className="flex items-center gap-2 self-end py-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={!!draft.seasonFolder}
-                    disabled={disabled}
-                    onChange={(event) => update({ seasonFolder: event.target.checked })}
-                  />
-                  {t("Use season folders")}
-                </label>
-              </div>
-            ) : null}
-          </div>
-        </>
-      ) : null}
-    </>
+    </div>
   );
 }
 
@@ -768,7 +821,6 @@ function DownloadClientFields({
   onChange: (key: keyof DownloadClientSettings, value: string) => void;
 }) {
   const status = connection?.downloadStatus;
-  const [changingAddress, setChangingAddress] = useState(false);
   const brand = brands[kind];
   const address = settings.etherUrl || status?.etherUrl;
   return (
@@ -803,24 +855,15 @@ function DownloadClientFields({
       {connection ? <DownloadClientStatus status={status} /> : null}
       {enabled ? (
         <>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            <p className="break-all text-fg-muted">
-              {address
+          <ArrOverride
+            text={
+              address
                 ? t("Ether address {address}", { address })
-                : t("Ether will find its address when you save.")}
-            </p>
-            {!connection?.readOnly ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={disabled}
-                onClick={() => setChangingAddress((open) => !open)}
-              >
-                {changingAddress ? t("Done") : t("Change")}
-              </Button>
-            ) : null}
-          </div>
-          {changingAddress ? (
+                : t("Ether will find its address when you save.")
+            }
+            disabled={disabled}
+            readOnly={connection?.readOnly}
+          >
             <Field label={t("Ether address for the download client")} htmlFor={`${id}-etherUrl`}>
               <Input
                 id={`${id}-etherUrl`}
@@ -831,14 +874,24 @@ function DownloadClientFields({
                 onChange={(e) => onChange("etherUrl", e.currentTarget.value)}
               />
             </Field>
-          ) : null}
+          </ArrOverride>
           {status?.folderState === "visible" && status.folderPath ? (
-            <p className="break-all text-sm text-fg-muted">
-              {t("{app} sees this folder as {path}", { app: brand, path: status.folderPath })}{" "}
-              <span className="text-success" aria-hidden="true">
-                ✓
-              </span>
-            </p>
+            <ArrOverride
+              text={t("{app} sees this folder as {path}", {
+                app: brand,
+                path: status.folderPath,
+              })}
+              disabled={disabled}
+              readOnly={connection?.readOnly}
+            >
+              <RemoteFolderField
+                id={id}
+                brand={brand}
+                value={settings.remotePath}
+                disabled={disabled}
+                onChange={(value) => onChange("remotePath", value)}
+              />
+            </ArrOverride>
           ) : null}
           {status?.folderState === "missing" ? (
             <div className="space-y-2">
@@ -848,47 +901,117 @@ function DownloadClientFields({
                   { app: brand },
                 )}
               </p>
-              <Field
-                label={t("Completed folder as {app} sees it", { app: brand })}
-                htmlFor={`${id}-remotePath`}
-              >
-                <Input
-                  id={`${id}-remotePath`}
-                  value={settings.remotePath}
-                  disabled={disabled}
-                  onChange={(e) => onChange("remotePath", e.currentTarget.value)}
-                />
-              </Field>
+              <RemoteFolderField
+                id={id}
+                brand={brand}
+                value={settings.remotePath}
+                disabled={disabled}
+                onChange={(value) => onChange("remotePath", value)}
+              />
             </div>
           ) : null}
-          <details className="text-sm">
-            <summary className="cursor-pointer text-fg-muted">{t("Advanced")}</summary>
-            <div className="mt-3 space-y-3">
-              <Field label={t("Completed folder in Ether")} htmlFor={`${id}-completedPath`}>
-                <Input
-                  id={`${id}-completedPath`}
-                  value={settings.completedPath}
-                  placeholder={connection?.defaultCompletedFolder}
-                  disabled={disabled}
-                  onChange={(e) => onChange("completedPath", e.currentTarget.value)}
-                />
-              </Field>
-              {status?.folderState !== "missing" && settings.remotePath ? (
-                <Field
-                  label={t("Completed folder as {app} sees it", { app: brand })}
-                  htmlFor={`${id}-remotePath`}
-                >
-                  <Input
-                    id={`${id}-remotePath`}
-                    value={settings.remotePath}
-                    disabled={disabled}
-                    onChange={(e) => onChange("remotePath", e.currentTarget.value)}
-                  />
-                </Field>
-              ) : null}
-            </div>
-          </details>
         </>
+      ) : null}
+    </div>
+  );
+}
+
+function ArrOverride({
+  text,
+  value,
+  disabled,
+  readOnly,
+  children,
+}: {
+  text: string;
+  value?: string;
+  disabled: boolean;
+  readOnly?: boolean;
+  children: ReactNode;
+}) {
+  const [changing, setChanging] = useState(false);
+  const description = useId();
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <p id={description} className="text-fg-muted [overflow-wrap:anywhere]">
+          {text}
+          {value ? ` · ${value}` : null}
+        </p>
+        {!readOnly ? (
+          <Button
+            size="sm"
+            variant="link"
+            className="h-auto p-0"
+            disabled={disabled}
+            aria-expanded={changing}
+            aria-describedby={description}
+            onClick={() => setChanging((open) => !open)}
+          >
+            {changing ? t("Done") : t("Change")}
+          </Button>
+        ) : null}
+      </div>
+      {changing ? children : null}
+    </div>
+  );
+}
+
+function RemoteFolderField({
+  id,
+  brand,
+  value,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  brand: string;
+  value: string;
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Field
+      label={t("Completed folder as {app} sees it", { app: brand })}
+      htmlFor={`${id}-remotePath`}
+    >
+      <Input
+        id={`${id}-remotePath`}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.currentTarget.value)}
+      />
+    </Field>
+  );
+}
+
+function ArrConnectionStatus({ connection: row }: { connection: Connection }) {
+  return (
+    <div className="space-y-1 text-sm text-fg-muted [overflow-wrap:anywhere]">
+      {row.mode === "full" && !row.disabled ? (
+        <p>
+          {row.liveError || (row.live ? t("Live updates: on") : t("Live updates: off"))}
+          {row.lastEvent
+            ? ` · ${t("Last event {time}", { time: new Date(row.lastEvent * 1000).toLocaleString() })}`
+            : ""}
+        </p>
+      ) : null}
+      {row.arrPath || row.realFiles ? (
+        <p>
+          {row.realFiles
+            ? t("Real files: {reachable} reachable / {unreachable} not reachable", {
+                reachable: row.realFiles.reachable,
+                unreachable: row.realFiles.unreachable,
+              })
+            : t("Real files: no files checked yet")}
+          {row.realFiles?.examplePath
+            ? ` · ${
+                row.realFiles.symlinkTarget
+                  ? t("Symlink target {path} is unreachable", { path: row.realFiles.examplePath })
+                  : t("Could not open {path}", { path: row.realFiles.examplePath })
+              }`
+            : null}
+        </p>
       ) : null}
     </div>
   );

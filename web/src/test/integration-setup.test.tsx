@@ -239,22 +239,24 @@ it("manages multiple Radarr instances inline, and hides the tab after the last i
     "aria-selected",
     "true",
   );
+  const home = within(await screen.findByRole("region", { name: "Home server" }));
+  expect(home.getByLabelText("Name")).toHaveValue("Home server");
+  expect(home.queryByRole("button", { name: /Manage/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add Radarr" }));
-  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Movies archive" } });
-  fireEvent.change(screen.getByLabelText("Server URL"), {
-    target: { value: "http://archive:7878" },
-  });
-  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "arr-key" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const add = within(screen.getByRole("region", { name: "Add Radarr" }));
+  fireEvent.change(add.getByLabelText("Name"), { target: { value: "Movies archive" } });
+  fireEvent.change(add.getByLabelText("Server URL"), { target: { value: "http://archive:7878" } });
+  fireEvent.change(add.getByLabelText("API key"), { target: { value: "arr-key" } });
+  fireEvent.click(add.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("region", { name: "Movies archive" })).toBeVisible();
+  expect(home.getByLabelText("Name")).toBeVisible();
   for (const name of ["Movies archive", "Home server"]) {
-    fireEvent.click(await screen.findByRole("button", { name: `Manage ${name}` }));
+    const row = within(screen.getByRole("region", { name }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByLabelText("Name")).toHaveValue(name);
-    fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove connection" }));
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: `Manage ${name}` })).toBeNull(),
-    );
+    expect(row.getByLabelText("Name")).toHaveValue(name);
+    fireEvent.click(row.getByRole("button", { name: "Remove connection" }));
+    fireEvent.click(row.getByRole("button", { name: "Remove connection" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name })).toBeNull());
   }
   const setup = await screen.findByRole("button", { name: "Set up Radarr" });
   expect(screen.queryByRole("tab", { name: "Radarr" })).toBeNull();
@@ -278,25 +280,24 @@ it("defaults a new Arr connection to read only and saves only the editable setti
   const { fake } = renderApp("/services");
   fireEvent.click(await screen.findByRole("link", { name: "Manage Radarr" }));
   fireEvent.click(await screen.findByRole("button", { name: "Add Radarr" }));
-  expect(screen.getByRole("button", { name: "Connection mode" })).toHaveTextContent("Read only");
-  expect(screen.queryByLabelText("Ether URL for live updates")).toBeNull();
-  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Read-only library" } });
-  fireEvent.change(screen.getByLabelText("Server URL"), {
-    target: { value: "http://archive:7878" },
-  });
-  fireEvent.change(screen.getByLabelText("API key"), { target: { value: "arr-key" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Manage Read-only library" }));
-  fireEvent.click(screen.getByRole("button", { name: "Connection mode" }));
+  const add = within(screen.getByRole("region", { name: "Add Radarr" }));
+  expect(add.getByRole("button", { name: "Connection mode" })).toHaveTextContent("Read only");
+  expect(add.queryByLabelText("Ether URL for live updates")).toBeNull();
+  expect(add.getByLabelText("Path in Radarr")).not.toBeVisible();
+  fireEvent.change(add.getByLabelText("Name"), { target: { value: "Read-only library" } });
+  fireEvent.change(add.getByLabelText("Server URL"), { target: { value: "http://archive:7878" } });
+  fireEvent.change(add.getByLabelText("API key"), { target: { value: "arr-key" } });
+  fireEvent.click(add.getByRole("button", { name: "Save" }));
+  const row = within(await screen.findByRole("region", { name: "Read-only library" }));
+  fireEvent.click(row.getByRole("button", { name: "Connection mode" }));
   fireEvent.click(await screen.findByRole("option", { name: "Full integration" }));
-  fireEvent.change(screen.getByLabelText("Ether URL for live updates"), {
+  fireEvent.click(row.getByText("Advanced", { selector: "summary" }));
+  fireEvent.change(row.getByLabelText("Ether URL for live updates"), {
     target: { value: "http://ether:32400" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Load options" }));
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Quality profile" })).toBeEnabled(),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(row.getByRole("button", { name: "Load options" }));
+  await waitFor(() => expect(row.getByRole("button", { name: "Quality profile" })).toBeEnabled());
+  fireEvent.click(row.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(calls(fake, "PUT", "/arr-integrations/")).toHaveLength(1));
   const payload = calls(fake, "PUT", "/arr-integrations/")[0]?.body;
   expect(payload).toMatchObject({ mode: "full", webhookBaseUrl: "http://ether:32400" });
@@ -305,7 +306,7 @@ it("defaults a new Arr connection to read only and saves only the editable setti
 });
 
 it("defaults Ether downloads on in full mode and saves the switch off", async () => {
-  const { fake } = renderApp("/services/radarr?arr=demo-radarr");
+  const { fake } = renderApp("/services/radarr");
   const toggle = await screen.findByRole("switch", { name: "Ether handles downloads" });
   expect(toggle).toBeChecked();
   expect(screen.getByText("Download client registered", { exact: false })).toBeVisible();
@@ -322,7 +323,7 @@ it("defaults Ether downloads on in full mode and saves the switch off", async ()
 });
 
 it("locks Ether downloads on a connection provisioned by the environment", async () => {
-  renderApp("/services/sonarr?arr=locked", {}, (fake) => {
+  renderApp("/services/sonarr", {}, (fake) => {
     const fetch = fake.fetch;
     fake.fetch = (input, init) =>
       String(input).endsWith("/arr-integrations") && (!init?.method || init.method === "GET")
@@ -348,27 +349,45 @@ it("locks Ether downloads on a connection provisioned by the environment", async
   expect(screen.getByText("Set by the ETHER_ARR_INTEGRATIONS environment variable.")).toBeVisible();
 });
 
-it("shows the detected ARR address and folder with optional overrides", async () => {
-  renderApp("/services/radarr?arr=demo-radarr");
+it("opens the linked connection inline with its detected address and folder", async () => {
+  renderApp("/services/overview?arr=demo-radarr");
   expect(await screen.findByText("Ether address http://ether.example:32400")).toBeVisible();
   expect(
     screen.getByText("Radarr sees this folder as /downloads/ether", { exact: false }),
   ).toBeVisible();
   expect(screen.queryByLabelText("Ether address for the download client")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Change" }));
+  expect(screen.getByLabelText("Path in Radarr")).not.toBeVisible();
+  expect(screen.getByText("Ether URL for live updates", { exact: false })).not.toBeVisible();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Change",
+      description: "Ether address http://ether.example:32400",
+    }),
+  );
   expect(screen.getByLabelText("Ether address for the download client")).toHaveValue("");
   expect(screen.getByLabelText("Completed folder in Ether")).not.toBeVisible();
   fireEvent.click(screen.getByText("Advanced", { selector: "summary" }));
   expect(screen.getByLabelText("Completed folder in Ether")).toBeVisible();
+  expect(screen.getByLabelText("Path in Radarr")).toBeVisible();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Change",
+      description: "Radarr sees this folder as /downloads/ether",
+    }),
+  );
+  expect(screen.getByLabelText("Completed folder as Radarr sees it")).toBeVisible();
 });
 
-it("shows one manual folder field when Sonarr cannot see the mount", async () => {
-  renderApp("/services/sonarr?arr=demo-sonarr");
+it("shows folder guidance and mappings when Sonarr cannot see the mount", async () => {
+  renderApp("/services/sonarr");
   expect(
     await screen.findByText(
       "Share Ether’s completed folder with Sonarr, then enter the folder path it sees.",
     ),
   ).toBeVisible();
   expect(screen.getByLabelText("Completed folder as Sonarr sees it")).toBeVisible();
+  expect(screen.getByLabelText("Path in Sonarr")).toBeVisible();
+  expect(screen.getByLabelText("Mount path in Ether")).toBeVisible();
+  expect(screen.getByText("Ether URL for live updates", { exact: false })).toBeVisible();
   expect(screen.getByLabelText("Completed folder in Ether")).not.toBeVisible();
 });
