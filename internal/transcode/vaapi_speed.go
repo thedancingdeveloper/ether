@@ -18,7 +18,6 @@ import (
 
 const (
 	vaapiMinimumFactor = 1.2
-	vaapiOffloadFactor = 1.5
 	vaapiCPUStreams    = 2
 	vaapiHighCPU       = 75
 	vaapiMinimumHeight = 480
@@ -34,7 +33,6 @@ type vaapiSpeedResult struct {
 	method         vaapiToneMethod
 	cpu, gpu       float64
 	revision       uint64
-	preferGPU      bool
 	softwareDecode bool
 }
 
@@ -142,8 +140,8 @@ func (c *vaapiSpeedCache) measuredLowerUnavailable(key vaapiSpeedKey, vulkanUnav
 	return vaapiSpeedResult{}, false
 }
 
-// A cache belongs to one FFmpeg build and selected render node for the life
-// of the manager, just like the capability probe. Serial measurements avoid
+// Measurements stay in the manager on this node, scoped to the selected
+// device, driver and FFmpeg build at startup. Serial measurements avoid
 // benchmarking routes against other calibration jobs.
 func (c *vaapiSpeedCache) demand(key vaapiSpeedKey) (vaapiSpeedResult, <-chan struct{}) {
 	c.mu.Lock()
@@ -320,8 +318,7 @@ func (c *vaapiSpeedCache) benchmark(ctx context.Context, key vaapiSpeedKey, meth
 	if err != nil {
 		failure = fmt.Errorf("measure CPU route: %w", err)
 	}
-	result := vaapiSpeedResult{method: method, cpu: cpu, revision: revision, softwareDecode: swDecode,
-		preferGPU: m.hw.Name == AccelQSV || GPUVendor(m.hw.Device) == "intel"}
+	result := vaapiSpeedResult{method: method, cpu: cpu, revision: revision, softwareDecode: swDecode}
 	if method != "" && !(method.usesVulkan() && d.vaapiVulkan.unavailable()) {
 		input, chain, _ := vaapiToneGraph(method, m.hw.Device, w, h, true, key.tenBit, false)
 		if m.hw.Name == AccelQSV {
@@ -339,7 +336,8 @@ func (c *vaapiSpeedCache) benchmark(ctx context.Context, key vaapiSpeedKey, meth
 	return result, failure
 }
 
-func (r vaapiSpeedResult) choose(output int, cpuBusy bool, activeCPU, activeGPU int) VAAPIToneDecision {
+func (r vaapiSpeedResult) choose(output int, hostBusy bool, activeCPU, activeGPU int) VAAPIToneDecision {
+	cpuBusy := hostBusy || activeCPU >= vaapiCPUStreams
 	d := VAAPIToneDecision{Route: "cpu", Output: output, CPU: r.cpu, GPU: r.gpu, softwareDecode: r.softwareDecode}
 	// The finite frame-copy and memory bandwidth is shared by both
 	// paths. Reserve headroom against existing work before admitting more.
@@ -351,8 +349,12 @@ func (r vaapiSpeedResult) choose(output int, cpuBusy bool, activeCPU, activeGPU 
 		// cannot sustain the headroom required to admit more work.
 		minimum = 1
 	}
+	// Contention estimates must not reverse the measured ordering unless
+	// the CPU is busy and the adjusted GPU rate can still sustain playback.
+	fasterGPU := r.gpu >= r.cpu && gpu > cpu && gpu >= minimum
+	offload := cpuBusy && gpu >= 1
 	switch {
-	case gpu >= minimum && (r.preferGPU || gpu > cpu || cpu < minimum || cpuBusy && gpu >= vaapiOffloadFactor):
+	case fasterGPU || offload:
 		d.Route, d.method = "gpu", r.method
 	case cpu < minimum && (r.cpu > 0 || r.gpu > 0):
 		d.Route = "unavailable"
@@ -468,7 +470,7 @@ func (m *Manager) checkVAAPITone(s runSpec) error {
 	admission := &vaapiToneAdmission
 	device := vaapiDevice(s.Accel)
 	admission.Lock()
-	choice := result.choose(key.output, hostBusy || admission.cpu >= vaapiCPUStreams, admission.cpu, admission.gpu[device])
+	choice := result.choose(key.output, hostBusy, admission.cpu, admission.gpu[device])
 	admission.Unlock()
 	if choice.Route != "unavailable" {
 		return nil
@@ -536,7 +538,7 @@ func (m *Manager) admitVAAPITone(s *runSpec) func(Process) {
 	admission := &vaapiToneAdmission
 	device := vaapiDevice(s.Accel)
 	admission.Lock()
-	choice := result.choose(key.output, hostBusy || admission.cpu >= vaapiCPUStreams, admission.cpu, admission.gpu[device])
+	choice := result.choose(key.output, hostBusy, admission.cpu, admission.gpu[device])
 	choice.key = key
 	s.vaapiToneDecision = &choice
 	switch choice.Route {

@@ -21,15 +21,19 @@ func TestVAAPIToneAdmission(t *testing.T) {
 		{"cold", 0, 0, false, 0, 0, "cpu"},
 		{"faster CPU", 5.8, 1.38, false, 0, 0, "cpu"},
 		{"busy CPU with GPU headroom", 3, 1.6, true, 0, 0, "gpu"},
-		{"busy CPU with marginal GPU", 3, 1.38, true, 0, 0, "cpu"},
+		{"busy CPU with real-time GPU", 3, 1.05, true, 0, 0, "gpu"},
+		{"HD 530 at 1080p stays on CPU", 40.91 / 30, 27.34 / 30, false, 0, 0, "cpu"},
+		{"HD 530 GPU misses real time under CPU saturation", 40.91 / 30, 27.34 / 30, true, 0, 0, "cpu"},
+		{"slower GPU stays off even if the contention estimate favors it", 1.9, 1.8, false, 0, 1, "cpu"},
+		{"slower GPU stays off when CPU misses headroom but is not saturated", 1.83, 1.8, false, 0, 1, "unavailable"},
 		{"faster GPU", 1.3, 1.4, false, 0, 0, "gpu"},
 		{"GPU contention prefers CPU with spare CPU throughput", 3, 1.79, false, 0, 1, "cpu"},
 		{"second 4K conversion fits on GPU", 1.46, 1.81, false, 0, 1, "gpu"},
 		{"third 4K conversion exhausts shared bandwidth", 1.46, 1.81, false, 0, 2, "unavailable"},
-		{"third 720p conversion can offload", 4.07, 3.48, true, 2, 0, "gpu"},
-		{"GPU contention exhausts headroom", 1.1, 1.5, true, 0, 1, "unavailable"},
+		{"third CPU tone map can offload despite low host-wide CPU load", 4.07, 3.48, false, 2, 0, "gpu"},
+		{"GPU contention pushes offload below real time", 1.1, 1.5, true, 0, 2, "unavailable"},
 		{"only GPU meets floor", 1.1, 1.3, false, 0, 0, "gpu"},
-		{"neither meets floor", 1.1, 1.15, true, 0, 0, "unavailable"},
+		{"neither meets admission floor at idle", 1.1, 1.15, false, 0, 0, "unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := vaapiSpeedResult{cpu: tc.cpu, gpu: tc.gpu, method: vaapiToneVulkanVPP}

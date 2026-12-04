@@ -74,6 +74,17 @@ func TestQSVHardwareToneMapArgsVPPAndOpenCL(t *testing.T) {
 		mustNotContain(t, args, "-init_hw_device", "tonemap_opencl=", "tonemapx=", "zscale=", "hwdownload")
 	})
 
+	t.Run("cold calibration honors CPU admission", func(t *testing.T) {
+		s := baseSpec(info, dec)
+		s.Accel = hw
+		s.Features = qsvHDRTestFeatures(staticQSVToneMapper{m: qsvToneMapVPP})
+		choice := (vaapiSpeedResult{}).choose(720, false, 0, 0)
+		s.vaapiToneDecision = &choice
+		args := buildArgs(s)
+		mustContain(t, args, "tonemapx=", "-c:v h264_qsv")
+		mustNotContain(t, args, "vpp_qsv=", "tonemap_opencl=")
+	})
+
 	t.Run("vaapi_opencl_qsv_interop", func(t *testing.T) {
 		s := baseSpec(info, dec)
 		s.Accel = hw

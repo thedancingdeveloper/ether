@@ -69,7 +69,7 @@ func gpuPipeline(s runSpec, accel string, w, h int, toneMap, tenBit, burn bool) 
 			if v == nil || encodedRange(v) != rangeHDR10 || pictureOf(v).full || v.Interlaced {
 				return nil, nil, false
 			}
-			if d := s.vaapiToneDecision; d != nil && d.Route == "cpu" && (d.CPU > 0 || d.GPU > 0) {
+			if d := s.vaapiToneDecision; d != nil && d.Route == "cpu" {
 				return nil, nil, false
 			}
 			hw := s.Accel
