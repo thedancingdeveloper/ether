@@ -288,7 +288,8 @@ func (i *instance) titleVersionsProjection(ctx context.Context, v *frontend.View
 	}
 	scope := frontend.VersionScope{Viewer: v, Device: dev, Protocol: "vela", Caps: caps}
 	offered := variants
-	if activeReleaseID != "" {
+	// An authored disc scene uses a transient playback identity.
+	if activeReleaseID != "" && !strings.HasPrefix(activeReleaseID, "disc:") {
 		offered = append(append([]frontend.ReleaseVariant(nil), variants...), active.variant())
 	}
 	handles := i.issueVersionHandles(ctx, scope, title.Key, offered)
