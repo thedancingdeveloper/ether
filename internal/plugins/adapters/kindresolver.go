@@ -790,9 +790,9 @@ func (r *KindResolver) kindVersionTarget(ctx context.Context, viewer *core.Viewe
 	return
 }
 
-// AwaitKindSource resolves a playable leaf through the shared flight, without
-// opening bytes or creating a session. Mixed replies can only be reused by the
-// current request, so carry the result into version lookup and the opener.
+// AwaitKindSource prepares a playable leaf without opening bytes or creating a
+// session. If the opener can try the saved winner, defer the search until it
+// needs alternatives. Otherwise carry the resolve result into the opener.
 func (r *KindResolver) AwaitKindSource(ctx context.Context, viewer *core.Viewer, key core.RatingKey, accept []string) (context.Context, error) {
 	ctx = withKindTraceViewer(ctx, viewer)
 	if r == nil || r.items == nil || r.libs == nil || viewer == nil || !key.IsPluginKey() {
@@ -805,9 +805,9 @@ func (r *KindResolver) AwaitKindSource(ctx context.Context, viewer *core.Viewer,
 	// A replay reopens the saved winner instead of searching again (W415).
 	// Resolving first only revived the saved row and was then ignored by the
 	// open, so skip it; the open falls back to a fresh resolve if it fails.
-	if src, ok := r.reopenableSavedWinner(ctx, item, part); ok && !r.isSourceBackingOff(src) {
+	if src, ok := r.reopenableSavedWinner(ctx, item, part); ok {
 		if r.log != nil {
-			r.log.Debug("plex part: reopening saved kind winner without resolve",
+			r.log.Debug("deferring kind resolve for saved winner",
 				"plugin", rec.PluginID,
 				"item", item.ID,
 				"source", logredact.Source(src.ID),
@@ -3081,6 +3081,9 @@ func (r *KindResolver) savedWinnerForOpen(ctx context.Context, item core.KindIte
 	if err != nil || !ok {
 		return src, false, expired, err
 	}
+	// Saving a candidate list can refresh the row TTL without refreshing the
+	// saved source's own expiry.
+	expired = expired || (src.ExpiresAt > 0 && r.now().Unix() >= src.ExpiresAt)
 	if expired {
 		ok = r.canReuseVaultedSource(src)
 	} else {
@@ -3093,14 +3096,12 @@ func (r *KindResolver) savedWinnerForOpen(ctx context.Context, item core.KindIte
 // reopen in step 1, so a caller can skip a resolve whose answer the open would
 // not use. Read errors count as "none".
 func (r *KindResolver) reopenableSavedWinner(ctx context.Context, item core.KindItem, partIdx *int) (core.PlayableSource, bool) {
-	if r == nil || r.items == nil || item.Unavailable != nil {
-		return core.PlayableSource{}, false
-	}
 	src, ok, _, err := r.savedWinnerForOpen(ctx, item, partIdx)
 	if err != nil || !ok {
 		return core.PlayableSource{}, false
 	}
-	return src, true
+	refused := r.refused.get(refusedKey(item.Ref, partIdx), r.refusedNow())
+	return src, !sourceExcluded(src, item.Title, refused) && !r.isSourceBackingOff(src)
 }
 
 func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec pluginitems.KindRecord, lib core.Library, item core.KindItem, partIdx *int, accept, exclude []string) (_ kindstream.ByteSource, winner core.PlayableSource, err error) {
@@ -3176,13 +3177,13 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 	// still has. Respect explicit exclusions and provider backoff.
 	var backingOffCached *core.PlayableSource
 	var cachedBudgetExhausted bool
+	var resolveAfterSavedFailure bool
 	cachedSrc, ok, expired, err := r.savedWinnerForOpen(ctx, item, partIdx)
 	if err != nil {
 		return nil, core.PlayableSource{}, err
 	}
 	if ok {
-		cachedID := playableSourceRelease(cachedSrc, item.Title).ID
-		if slices.Contains(exclude, cachedID) || (cachedSrc.ID != "" && slices.Contains(exclude, cachedSrc.ID)) {
+		if sourceExcluded(cachedSrc, item.Title, exclude) {
 			_ = r.items.InvalidatePartResolution(ctx, item.Ref, partIdx)
 		} else if r.isSourceBackingOff(cachedSrc) {
 			if !expired {
@@ -3225,13 +3226,15 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 				)
 			}
 			cachedBudgetExhausted = errors.Is(oerr, core.ErrBudgetExhausted)
-			if !expired {
-				// Cached source went stale upstream: invalidate and fall through.
-				_ = r.items.InvalidatePartResolution(ctx, item.Ref, partIdx)
-				var grabRefusal *newznab.GrabRefusal
-				if !errors.As(oerr, &grabRefusal) {
-					r.deleteCandidates(fk)
-				}
+			var grabRefusal *newznab.GrabRefusal
+			// A vault miss invalidates the saved row. Keep expired rows on
+			// transient open failures so a later play can still try the vault.
+			if !expired || errors.Is(oerr, core.ErrSourceUnavailable) {
+				_ = r.items.InvalidateExactResolution(ctx, item.Ref, partIdx)
+			}
+			if !errors.As(oerr, &grabRefusal) {
+				r.deleteCandidates(fk)
+				resolveAfterSavedFailure = true
 			}
 		}
 	}
@@ -3239,7 +3242,7 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 	// 2. On failover or provider backoff, try remaining candidates from the
 	// stored candidate list of the original kind resolve before re-calling
 	// the plugin runtime.
-	if len(exclude) > 0 || backingOffCached != nil {
+	if !resolveAfterSavedFailure && (len(exclude) > 0 || backingOffCached != nil) {
 		if stored, hasStored, cerr := r.cachedCandidatesFor(ctx, item, partIdx); cerr == nil && hasStored {
 			cands := r.filterAndOrderCandidates(stored, item.Title, exclude)
 			hasReady := slices.ContainsFunc(cands, func(s core.PlayableSource) bool { return !r.isSourceBackingOff(s) })
@@ -3263,9 +3266,11 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 	if !userFailover {
 		hostRefused = remembered
 	}
+	// A matching outcome from this request can carry a pending fallback.
+	// Keep it even when the persisted winner and candidate cache went stale.
 	if outcome, ok := ctx.Value(kindOpenResultKey{fk}).(kindOpenOutcome); ok && slices.Equal(outcome.exclude, exclude) {
 		result, err = outcome.result, outcome.err
-	} else if len(exclude) > 0 {
+	} else if resolveAfterSavedFailure || len(exclude) > 0 {
 		result, err = r.resolveSourcesFlight(withHostRefused(ctx, hostRefused), rec, lib, item, partIdx, "", accept, exclude)
 	} else {
 		result, err = r.resolveCandidates(ctx, rec, lib, item, partIdx, accept)
@@ -3855,7 +3860,8 @@ func (r *KindResolver) isSourceBackingOff(src core.PlayableSource) bool {
 	if r == nil {
 		return false
 	}
-	if strings.EqualFold(strings.TrimSpace(src.Pattern), kindstream.PatternRelease) && src.Release != nil {
+	src = kindstream.NormalizeNZBSource(src)
+	if (src.Pattern == "" || strings.EqualFold(strings.TrimSpace(src.Pattern), kindstream.PatternRelease)) && src.Release != nil {
 		rel, err := releaseFromHint(*src.Release, "")
 		if err == nil && rel.Protocol == core.ProtocolUsenet && rel.InfoHash == "" && rel.MagnetURL == "" {
 			return r.isUsenetBackingOff()

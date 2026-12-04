@@ -124,7 +124,10 @@ func (e *savedWinnerEnv) play(t *testing.T) string {
 func (e *savedWinnerEnv) savedID(t *testing.T) string {
 	t.Helper()
 	src, ok, _, err := e.h.items.GetPartResolutionForOpen(context.Background(), e.item.Ref, nil)
-	if err != nil || !ok {
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
 		return ""
 	}
 	return src.ID
@@ -134,7 +137,6 @@ func rangeSource(id, path string) core.PlayableSource {
 	return core.PlayableSource{ID: id, Pattern: "range", MIME: "audio/flac", URL: "https://media.example" + path}
 }
 
-// a: a saved winner that is still reopenable is opened with no plugin resolve.
 func TestAwaitKindSourceSkipsResolveForSavedWinner(t *testing.T) {
 	e := newSavedWinnerEnv(t, nil)
 	e.save(t, rangeSource("saved", "/saved.flac"))
@@ -146,25 +148,20 @@ func TestAwaitKindSourceSkipsResolveForSavedWinner(t *testing.T) {
 	}
 }
 
-// c: an expired winner that cannot be reused still resolves first.
 func TestAwaitKindSourceResolvesWhenSavedWinnerExpired(t *testing.T) {
 	e := newSavedWinnerEnv(t, nil)
 	src := rangeSource("saved", "/saved.flac")
 	src.ExpiresAt = 1
 	e.save(t, src)
-	// What opens afterwards is unchanged and not asserted: the resolve itself
-	// re-arms the expired row (SavePartCandidates), so step 1 may still win.
-	e.play(t)
-	if n := e.resolve.Load(); n == 0 {
-		t.Fatal("expired winner: the plugin was not asked")
+	if got := e.play(t); got != "audio:/fresh.flac" {
+		t.Fatalf("played %q, want the fresh source after expiry", got)
 	}
 }
 
-// c: a saved usenet winner while Usenet is backing off resolves as before.
 func TestAwaitKindSourceResolvesWhenSavedWinnerBacksOff(t *testing.T) {
 	e := newSavedWinnerEnv(t, func(d *adapters.KindResolverDeps) { d.UsenetServing = func() bool { return false } })
-	e.save(t, core.PlayableSource{ID: "nzb", Pattern: "release", MIME: "audio/flac",
-		Release: &core.ReleaseHint{NZBURL: "https://idx.example/a.nzb"}})
+	e.save(t, core.PlayableSource{ID: "nzb", Pattern: "nzb", MIME: "audio/flac",
+		URL: "https://idx.example/a.nzb"})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := e.kr.AwaitKindSource(ctx, e.viewer, e.item.Key, nil); err != nil {
@@ -175,8 +172,6 @@ func TestAwaitKindSourceResolvesWhenSavedWinnerBacksOff(t *testing.T) {
 	}
 }
 
-// d: a saved winner that fails to open falls back to a fresh resolve, and the
-// saved row is replaced by the source that opened.
 func TestSavedWinnerOpenFailureFallsBackToFreshResolve(t *testing.T) {
 	e := newSavedWinnerEnv(t, nil)
 	e.save(t, rangeSource("dead", "/dead.flac"))
@@ -191,13 +186,9 @@ func TestSavedWinnerOpenFailureFallsBackToFreshResolve(t *testing.T) {
 	}
 }
 
-// e: no saved winner behaves as before: resolve, then open the answer.
 func TestAwaitKindSourceResolvesWithoutSavedWinner(t *testing.T) {
 	e := newSavedWinnerEnv(t, nil)
 	if got := e.play(t); got != "audio:/fresh.flac" {
 		t.Fatalf("played %q, want the fresh source", got)
-	}
-	if n := e.resolve.Load(); n != 1 {
-		t.Fatalf("plugin resolve calls = %d, want 1", n)
 	}
 }

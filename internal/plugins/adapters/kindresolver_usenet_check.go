@@ -618,6 +618,7 @@ func (s *usenetObservedArchiveSource) ArchiveVolumes() ([]core.MediaSource, stri
 // usenetPlaybackFailed reports whether src names a Usenet NZB whose cached
 // verdict records a permanent playback failure.
 func (r *KindResolver) usenetPlaybackFailed(src core.PlayableSource) bool {
+	src = kindstream.NormalizeNZBSource(src)
 	if r == nil || src.Release == nil {
 		return false
 	}
