@@ -16,6 +16,7 @@ import org.dvb.event.UserEventListener;
 import org.dvb.event.UserEventRepository;
 import org.havi.ui.HScene;
 import org.havi.ui.HSceneFactory;
+import org.havi.ui.event.HMouseCapabilities;
 
 public class Menu implements Xlet, UserEventListener {
     private HScene scene;
@@ -27,14 +28,26 @@ public class Menu implements Xlet, UserEventListener {
         scene = HSceneFactory.getInstance().getDefaultHScene();
         card = new Card();
         card.setBounds(0, 0, 1920, 1080);
-        card.addMouseListener(new MouseAdapter() {
+        scene.add(card);
+        // With direct pointer support the hit target is an offset child
+        // distinct from the component that owns keyboard focus.
+        boolean directPointer = HMouseCapabilities.getInputDeviceSupported();
+        Component target = card;
+        if (directPointer) {
+            target = new Component() {};
+            target.setBounds(30, 30, 40, 40);
+            scene.add(target, 0);
+        }
+        target.addMouseListener(new MouseAdapter() {
             public void mousePressed(MouseEvent event) {
-                color = Color.RED;
-                caption = "Pointer received";
-                card.repaint();
+                int want = directPointer ? 20 : 50;
+                if (event.getX() == want && event.getY() == want) {
+                    color = Color.RED;
+                    caption = "Pointer received";
+                    card.repaint();
+                }
             }
         });
-        scene.add(card);
         UserEventRepository keys = new UserEventRepository("Fixture");
         keys.addAllArrowKeys();
         EventManager.getInstance().addUserEventListener(this, keys);

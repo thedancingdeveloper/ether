@@ -114,3 +114,77 @@ replace(java + "Libbluray.java", '            case 406: key = HRcEvent.VK_COLORE
             case 425: key = HRcEvent.VK_TRACK_NEXT; break;
             case 461: key = KeyEvent.VK_ESCAPE; break;
             case 19: key = KeyEvent.VK_PAUSE; break;''')
+
+# Xlets may register their mouse handlers only when HAVi reports a device.
+replace("src/libbluray/bdj/java/org/havi/ui/event/HMouseCapabilities.java",
+        "        return false;", "        return true;")
+
+file = "src/libbluray/bdj/java/java/awt/BDJHelper.java"
+replace(file, """        Component focusOwner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getGlobalFocusOwner();
+        if (focusOwner != null) {
+            EventQueue eq = BDToolkit.getEventQueue(focusOwner);
+            if (eq != null) {
+                long when = System.currentTimeMillis();
+                try {
+                    eq.postEvent(new MouseEvent(focusOwner, id, when, mouseMask, mouseX, mouseY,
+                                                (id == MouseEvent.MOUSE_CLICKED) ? 1 : 0, false, button));
+                    return true;
+                } catch (Exception e) {
+                    logger.error("postMouseEvent failed: " + e);
+                }
+            }
+        }
+        return false;""", """        Component focusOwner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getGlobalFocusOwner();
+        if (focusOwner == null) {
+            return false;
+        }
+        EventQueue eq = BDToolkit.getEventQueue(focusOwner);
+        if (eq == null) {
+            return false;
+        }
+        final Component focus = focusOwner;
+        final int x = mouseX, y = mouseY, modifiers = mouseMask;
+        final long when = System.currentTimeMillis();
+        final int eventId = id, eventButton = button;
+        eq.postEvent(new InvocationEvent(Toolkit.getDefaultToolkit(), new Runnable() {
+            public void run() {
+                // Resolve the target in the Xlet's event queue. The wire coordinates
+                // are in the root graphics plane, not relative to keyboard focus.
+                Component root = focus;
+                while (root.getParent() != null) {
+                    root = root.getParent();
+                }
+                Component target = root instanceof Container
+                        ? ((Container) root).findComponentAt(x, y) : null;
+                long mask = eventId == MouseEvent.MOUSE_MOVED
+                        ? AWTEvent.MOUSE_MOTION_EVENT_MASK : AWTEvent.MOUSE_EVENT_MASK;
+                while (target != null && target != root) {
+                    boolean listening = eventId == MouseEvent.MOUSE_MOVED
+                            ? target.getMouseMotionListeners().length != 0
+                            : target.getMouseListeners().length != 0;
+                    if (listening || (target.eventMask & mask) != 0) {
+                        int localX = x, localY = y;
+                        for (Component c = target; c != root; c = c.getParent()) {
+                            localX -= c.getX();
+                            localY -= c.getY();
+                        }
+                        target.dispatchEvent(new MouseEvent(target, eventId, when, modifiers, localX, localY,
+                                eventId == MouseEvent.MOUSE_CLICKED ? 1 : 0, false, eventButton));
+                        return;
+                    }
+                    target = target.getParent();
+                }
+            }
+        }));
+        return true;""")
+replace(java + "Libbluray.java", """                if ((param & 0x40000000) != 0) {
+                    result = java.awt.BDJHelper.postMouseEvent(MouseEvent.MOUSE_CLICKED) || result;
+                }
+                if ((param & 0x20000000) != 0) {
+                    result = java.awt.BDJHelper.postMouseEvent(MouseEvent.MOUSE_RELEASED) || result;
+                }""", """                if ((param & 0x20000000) != 0) {
+                    result = java.awt.BDJHelper.postMouseEvent(MouseEvent.MOUSE_RELEASED) || result;
+                }
+                if ((param & 0x40000000) != 0) {
+                    result = java.awt.BDJHelper.postMouseEvent(MouseEvent.MOUSE_CLICKED) || result;
+                }""")

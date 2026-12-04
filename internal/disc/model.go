@@ -194,11 +194,12 @@ type DiscStream struct {
 type DiscKey string
 
 type DiscInput struct {
-	IdempotencyKey  string   `json:"idempotencyKey"`
-	Revision        uint64   `json:"revision"`
-	Action          string   `json:"action"`
-	Button          string   `json:"button,omitempty"`
-	Key             DiscKey  `json:"key,omitempty"`
+	IdempotencyKey string  `json:"idempotencyKey"`
+	Revision       uint64  `json:"revision"`
+	Action         string  `json:"action"`
+	Button         string  `json:"button,omitempty"`
+	Key            DiscKey `json:"key,omitempty"`
+	// Pointer coordinates are normalized to the displayed picture after fitting it in the view.
 	X               *float64 `json:"x,omitempty"`
 	Y               *float64 `json:"y,omitempty"`
 	Kind            string   `json:"kind,omitempty"`

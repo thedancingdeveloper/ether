@@ -169,8 +169,15 @@ func (s *Service) Feature() DiscMenusFeature {
 	return DiscMenusFeature{Available: len(formats) > 0, Version: 1, Formats: formats}
 }
 
+func shutdownState() DiscState {
+	return DiscState{Mode: Ended, Reason: "server_shutdown", Message: "The server is shutting down. Reopen the disc menu when it is available."}
+}
+
 func (s *Service) Close() {
 	s.mu.Lock()
+	for _, ss := range s.sessions {
+		ss.setState(shutdownState())
+	}
 	s.cancel()
 	s.mu.Unlock()
 	s.wg.Wait()
@@ -313,6 +320,9 @@ func (s *Service) run(ss *session) {
 	defer s.wg.Done()
 	defer close(ss.done)
 	defer func() {
+		if s.ctx.Err() != nil {
+			ss.setState(shutdownState())
+		}
 		ss.cancel()
 		s.releaseResources(ss)
 		s.mu.Lock()
@@ -340,6 +350,7 @@ func (s *Service) run(ss *session) {
 			case <-ss.touch:
 				timer.Reset(s.opts.Idle)
 			default:
+				ss.setState(DiscState{Mode: Ended, Reason: "idle_timeout", Message: "The disc menu session timed out. Reopen the disc menu to continue."})
 				return
 			}
 		case <-ss.touch:
@@ -583,8 +594,16 @@ func (s *Service) releaseResources(ss *session) {
 func (ss *session) setState(state DiscState) {
 	ss.stateMu.Lock()
 	defer ss.stateMu.Unlock()
-	if state.Mode == "" || reflect.DeepEqual(ss.value.State, state) {
+	if state.Mode == "" || ss.value.State.Mode == Ended || reflect.DeepEqual(ss.value.State, state) {
 		return
+	}
+	if state.Mode == Ended {
+		if state.Reason == "" {
+			state.Reason = "error"
+		}
+		if state.Message == "" {
+			state.Message = "The disc menu session ended. Reopen the disc menu to continue."
+		}
 	}
 	if scene := state.Scene; scene != nil && (scene.Layers == nil || scene.Buttons == nil) {
 		copy := *scene
@@ -603,7 +622,7 @@ func (ss *session) setState(state DiscState) {
 	ss.value.State = state
 	ss.value.Title = state.Title
 	if ss.log != nil {
-		ss.log.Debug("disc state revision published", "format", ss.value.Format, "revision", ss.value.Revision, "mode", state.Mode)
+		ss.log.Debug("disc state revision published", "format", ss.value.Format, "revision", ss.value.Revision, "mode", state.Mode, "reason", state.Reason)
 	}
 	close(ss.changed)
 	ss.changed = make(chan struct{})
@@ -646,13 +665,12 @@ func (s *Service) Poll(ctx context.Context, owner Owner, id string, after *uint6
 	timer := time.NewTimer(s.opts.Poll)
 	defer timer.Stop()
 	for {
+		if s.ctx.Err() != nil {
+			ss.setState(shutdownState())
+		}
+		canceled := ss.ctx.Err() != nil
 		value, changed := ss.snapshot()
-		if ss.ctx.Err() != nil {
-			// A superseded session publishes its terminal state before it is
-			// canceled; deliver that to a subscriber still waiting on it.
-			if after != nil && value.Revision > *after && value.State.Mode == Ended {
-				return value, nil
-			}
+		if canceled && (value.State.Mode != Ended || (after != nil && value.Revision <= *after)) {
 			return DiscSession{}, ErrNotFound
 		}
 		if after == nil || value.Revision > *after {
@@ -732,6 +750,7 @@ func (s *Service) Delete(ctx context.Context, owner Owner, id string) {
 	if ss == nil || ss.owner != owner {
 		return
 	}
+	ss.setState(DiscState{Mode: Ended, Reason: "closed", Message: "The disc menu session was closed."})
 	ss.cancel()
 	select {
 	case <-ss.done:

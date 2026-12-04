@@ -90,5 +90,7 @@ for member in jre/bin/java.exe jre/bin/server/jvm.dll \
   test -s "$stage/$member" || { echo "Missing Windows BD-J bundle member: $member" >&2; exit 1; }
 done
 archive=ether-bdj-windows-amd64.tar.gz
+# This bundle reports a mouse device and dispatches pointer input by location.
+touch "$stage/pointer-input-v1"
 tar -czf "$out/$archive" -C "$stage" .
 (cd "$out" && sha256sum "$archive" > "$archive.sha256")

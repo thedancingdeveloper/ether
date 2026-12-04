@@ -607,8 +607,8 @@ func TestStreamToPlayHandoffAndPopup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stop key: %v", err)
 	}
-	if endedState.Mode != disc.Ended || endedState.Reason != "stopped" {
-		t.Fatalf("expected ended/stopped, got %+v", endedState)
+	if endedState.Mode != disc.Ended || endedState.Reason != "runtime_exited" || endedState.Message == "" {
+		t.Fatalf("expected ended/runtime_exited, got %+v", endedState)
 	}
 }
 
@@ -1033,4 +1033,63 @@ func httpGetBytes(t *testing.T, url string) []byte {
 		t.Fatalf("GET %s status %d: %s", url, resp.StatusCode, fmt.Sprintf("%q", string(body)))
 	}
 	return body
+}
+
+type pointerTestSidecar struct{ *FakeSidecar }
+
+func (pointerTestSidecar) SupportsPointer() bool { return true }
+
+func TestPointerPressHitsPlayInFittedPortraitPicture(t *testing.T) {
+	ctx := t.Context()
+	fake := NewFakeSidecar(FakeSidecarConfig{Width: 1280, Height: 720})
+	eng := NewEngine(func() Sidecar { return pointerTestSidecar{fake} },
+		WithEncoderDisabled(true), WithPlaySwitchDebounce(time.Millisecond))
+	t.Cleanup(func() { _ = eng.Close() })
+	notify := make(chan struct{}, 1)
+	played := -1
+	state, err := eng.Start(ctx, disc.Disc{
+		Context: ctx,
+		Request: disc.DiscSessionRequest{Viewport: disc.Viewport{Width: 800, Height: 1200}, Pointer: true},
+		Notify: func() {
+			select {
+			case notify <- struct{}{}:
+			default:
+			}
+		},
+		Playback: func(_ context.Context, target disc.PlaybackTarget) (disc.PlaybackPlan, error) {
+			played = *target.Playlist
+			return disc.PlaybackPlan{"sessionId": "play"}, nil
+		},
+	})
+	if err != nil || state.Stream == nil || !state.Stream.Pointer || state.Stream.Width != 800 || state.Stream.Height != 450 {
+		t.Fatalf("start = %+v, %v", state, err)
+	}
+	if _, err := eng.Input(ctx, disc.DiscInput{Action: "key", Key: "down"}); err != nil || fake.Focus() != 1 {
+		t.Fatalf("focus = %d, key error = %v", fake.Focus(), err)
+	}
+	// Vela subtracts the 375px letterbox before normalizing the touch.
+	x, y := 120.0/800, (545.0-375)/450
+	state, err = eng.Input(ctx, disc.DiscInput{Action: "pointer", Kind: "press", X: &x, Y: &y})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pointers, _ := fake.RecordedInputs()
+	if len(pointers) != 1 || pointers[0].X != 192 || pointers[0].Y != 272 || fake.Focus() != 0 {
+		t.Fatalf("pointer routed to %+v, focus = %d", pointers, fake.Focus())
+	}
+	timeout := time.After(time.Second)
+	for state.Mode != disc.Play {
+		select {
+		case <-timeout:
+			t.Fatal("tap on Play did not hand off")
+		case <-notify:
+			state, err = eng.Advance(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if played != 800 {
+		t.Fatalf("tap handed off playlist %d, want 800", played)
+	}
 }

@@ -55,8 +55,9 @@ func Factory(cfg Config) stream.SidecarFactory {
 
 // Sidecar is a single-use stream.Sidecar.
 type Sidecar struct {
-	config Config
-	proc   *process
+	config  Config
+	proc    *process
+	pointer bool
 }
 
 var _ stream.Sidecar = (*Sidecar)(nil)
@@ -67,6 +68,7 @@ type event struct {
 }
 
 type process struct {
+	lifetime   context.Context
 	ctx        context.Context
 	cancel     context.CancelFunc
 	in         *os.File
@@ -152,9 +154,10 @@ func (s *Sidecar) Start(ctx context.Context, d disc.Disc, feed stream.Feed) erro
 	if session == nil {
 		session = context.Background()
 	}
-	session, cancel := context.WithCancel(session)
+	lifetime := session
+	session, cancel := context.WithCancel(lifetime)
 	p := &process{
-		ctx: session, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}),
+		lifetime: lifetime, ctx: session, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}),
 		pong: make(chan struct{}, 1), closing: make(chan struct{}), events: make(chan event, 8),
 	}
 	var temp string
@@ -229,6 +232,8 @@ func (s *Sidecar) Start(ctx context.Context, d disc.Disc, feed stream.Feed) erro
 	if err == nil {
 		select {
 		case <-p.ready:
+			_, markerErr := os.Stat(filepath.Join(bundle, "pointer-input-v1"))
+			s.pointer = markerErr == nil
 			go p.watch()
 			return nil
 		case <-startup.Done():
@@ -346,6 +351,9 @@ func (p *process) dispatch(feed stream.Feed) {
 		}
 	}
 	<-p.done
+	if p.lifetime.Err() != nil {
+		return
+	}
 	select {
 	case <-p.closing:
 		return
@@ -431,6 +439,9 @@ func (s *Sidecar) SendKey(ctx context.Context, ev stream.KeyEvent) error {
 	}
 	return nil
 }
+
+// SupportsPointer reports whether the started runtime delivers BD-J mouse events.
+func (s *Sidecar) SupportsPointer() bool { return s.pointer }
 
 func (s *Sidecar) SendPointer(ctx context.Context, ev stream.PointerEvent) error {
 	if ev.X < 0 || ev.X >= maxWidth || ev.Y < 0 || ev.Y >= maxHeight {

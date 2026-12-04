@@ -117,6 +117,8 @@ cp "$JAVA_HOME/release" "$stage/licenses/OpenJDK-release"
 mkdir -p "$stage/source"
 cp "$work/libbluray-1.3.4.tar.bz2" "$work/freetype-2.14.2.tar.xz" \
   "$here/prepare.py" "$here/host.c" "$stage/source/"
+# This bundle reports a mouse device and dispatches pointer input by location.
+touch "$stage/pointer-input-v1"
 tar -czf "$out/ether-bdj-$platform.tar.gz" -C "$stage" .
 (cd "$out" && if command -v sha256sum >/dev/null 2>&1; then
   sha256sum "ether-bdj-$platform.tar.gz" > "ether-bdj-$platform.tar.gz.sha256"

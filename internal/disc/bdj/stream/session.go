@@ -133,6 +133,7 @@ type Session struct {
 	stateDirty       bool
 	stateSignal      chan struct{}
 	closed           bool
+	pointer          bool
 	feeder           *playlistFeeder
 	currentPlaylist  int
 	playlistInfo     *PlaylistInfo
@@ -472,15 +473,11 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 		s.mu.Lock()
 		s.cancelHandoffTimerLocked("sidecar exited")
 		s.mode = disc.Ended
-		reason := "stopped"
-		if ev.Error != "" {
-			reason = "error"
+		message := "The Blu-ray menu runtime exited. Reopen the disc menu to retry."
+		if ev.Error != "" && s.log != nil {
+			s.log.WarnContext(ctx, "BD-J menu runtime exited", "error", ev.Error)
 		}
-		s.state = disc.DiscState{
-			Mode:    disc.Ended,
-			Reason:  reason,
-			Message: ev.Error,
-		}
+		s.state = disc.DiscState{Mode: disc.Ended, Reason: "runtime_exited", Message: message}
 		s.stateDirty = true
 		s.signalStateLocked()
 		s.mu.Unlock()
@@ -767,6 +764,7 @@ func (s *Session) HandleInput(ctx context.Context, in disc.DiscInput) (disc.Disc
 		return disc.DiscState{}, errors.New("bdj/stream: session closed")
 	}
 	curMode := s.mode
+	pointer := s.pointer
 	if curMode == disc.Play && (in.Action == "playback" ||
 		(in.Action == "key" && (in.Key == "popupMenu" || in.Key == "topMenu" || in.Key == "back"))) {
 		s.menuRequested = true
@@ -799,10 +797,29 @@ func (s *Session) HandleInput(ctx context.Context, in disc.DiscInput) (disc.Disc
 		}
 
 	case "pointer":
-		// libbluray tells Xlets there is no mouse (HMouseCapabilities), and
-		// disc frameworks drive focus from the remote only: a forwarded tap
-		// is acknowledged and changes nothing. Streams advertise no pointer.
-		return disc.DiscState{}, fmt.Errorf("bdj/stream: BD-J menus take no pointer input: %w", disc.ErrInvalid)
+		if !pointer || curMode != disc.Stream || in.X == nil || in.Y == nil {
+			return disc.DiscState{}, disc.ErrInvalid
+		}
+		nx, ny := *in.X, *in.Y
+		kind := PointerKind(in.Kind)
+		if !(nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1) || (kind != PointerMove && kind != PointerPress) {
+			return disc.DiscState{}, disc.ErrInvalid
+		}
+		// Vela normalizes to the fitted video rectangle, excluding viewport
+		// letterboxing. The encoder scales the entire graphics plane to
+		// that picture even when the background video has its own bars.
+		w, h := s.canvas.Dimensions()
+		x, y := min(int(nx*float64(w)), w-1), min(int(ny*float64(h)), h-1)
+		seq := s.inputSeq.Add(1)
+		if s.log != nil {
+			s.log.DebugContext(ctx, "BD-J pointer mapped", "input", seq, "kind", kind,
+				"x_normalized", nx, "y_normalized", ny, "plane_x", x, "plane_y", y,
+				"plane_width", w, "plane_height", h)
+		}
+		s.metrics.RecordInput(seq, now)
+		err = s.sink.SendPointer(ctx, PointerEvent{
+			Seq: seq, X: x, Y: y, NormX: nx, NormY: ny, Kind: kind, SentAt: now,
+		})
 
 	case "playback":
 		pos := 0.0
@@ -967,9 +984,10 @@ func (s *Session) buildStreamStateLocked() disc.DiscState {
 	return disc.DiscState{
 		Mode: disc.Stream,
 		Stream: &disc.DiscStream{
-			Plan:   plan,
-			Width:  s.outW,
-			Height: s.outH,
+			Plan:    plan,
+			Width:   s.outW,
+			Height:  s.outH,
+			Pointer: s.pointer,
 		},
 		Title: cloneTitle(s.title),
 	}
@@ -1074,6 +1092,14 @@ func (e *Engine) Start(ctx context.Context, d disc.Disc) (disc.DiscState, error)
 		_ = sess.Close()
 		_ = sc.Close()
 		return disc.DiscState{}, fmt.Errorf("bdj/stream: start sidecar: %w", err)
+	}
+	if capable, ok := sc.(interface{ SupportsPointer() bool }); ok && d.Request.Pointer && capable.SupportsPointer() {
+		sess.mu.Lock()
+		sess.pointer = true
+		if sess.state.Stream != nil {
+			sess.state.Stream.Pointer = true
+		}
+		sess.mu.Unlock()
 	}
 	e.mu.Lock()
 	e.sidecar = sc
