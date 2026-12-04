@@ -757,7 +757,7 @@
       "role": "playback",
       "class": "mobile",
       "preset": "htpc",
-      "audio": ["aac", "ac3", "eac3", "mp3", "flac", "opus", "vorbis", "pcm"],
+      "audio": ["aac", "ac3", "eac3", "dts", "dtshd", "mp3", "flac", "opus", "vorbis", "pcm"],
       "match": {"all": [
         {"any": [
           {"field": "product", "op": "equals", "value": "stremio"},
@@ -771,6 +771,7 @@
       "role": "playback",
       "class": "mobile",
       "preset": "apple",
+      "audio": ["aac", "ac3", "eac3", "dts", "dtshd", "mp3", "flac", "alac", "opus"],
       "dolbyVision": false,
       "match": {"all": [
         {"field": "product", "op": "equals", "value": "nuvio"},
