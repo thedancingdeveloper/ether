@@ -1,6 +1,7 @@
 package vela
 
 import (
+	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"golang.org/x/text/language"
 )
@@ -95,6 +96,8 @@ var autoSelectionMessages = map[frontend.AutoSelectionReason][20]string{
 		"Automaattinen valinta valitsi lähteen toistoasetusten ja saatavuuden perusteella.",
 		"Automatická volba vybrala zdroj podle nastavení přehrávání a dostupnosti.",
 	},
+	core.AutoEncoderBusy:     {"Ether selected a version that can play without video encoding because all video encoder slots were occupied."},
+	core.AutoEncoderDisabled: {"Ether selected a version that can play without video encoding because video transcoding is disabled."},
 	frontend.AutoSourceBelow4K: {
 		"Ether selected a source below 4K based on playback preferences and availability.",
 		"Ether hat anhand der Wiedergabeeinstellungen und der Verfügbarkeit eine Quelle unterhalb von 4K ausgewählt.",
@@ -125,5 +128,9 @@ func autoSelectionReason(code frontend.AutoSelectionReason, languages string) ob
 		return nil
 	}
 	_, locale := language.MatchStrings(downloadLocaleMatcher, languages)
-	return object{"code": code, "message": messages[locale]}
+	message := messages[locale]
+	if message == "" {
+		message = messages[0]
+	}
+	return object{"code": code, "message": message}
 }

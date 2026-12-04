@@ -82,7 +82,6 @@ func (s *Service) resolveReadyAuto(ctx context.Context, req core.ResolveRequest,
 		}
 	}
 	videoOff, _ := s.transcodeSettingsFor(req.Client)
-	allowReplacement := videoOff || s.resolverCfg().PreferDirectVersions != "off"
 	var ready []int
 	for i, c := range ranked {
 		if attempt.Err() != nil {
@@ -94,7 +93,7 @@ func (s *Service) resolveReadyAuto(ctx context.Context, req core.ResolveRequest,
 		}
 		isPrepared := prepared != nil && prepared.Release.ID == c.rel.ID && len(prepared.NZB) > 0
 		if !isPrepared && prepared != nil && (c.rel.Info.Edition != baseline.rel.Info.Edition ||
-			c.trackPreference < baseline.trackPreference || !allowReplacement) {
+			c.trackPreference < baseline.trackPreference) {
 			continue
 		}
 		if !isPrepared && !c.verified && !s.candidateKnownCached(c) && vault.KeyOf(c.rel) == "" {
@@ -108,12 +107,12 @@ func (s *Service) resolveReadyAuto(ctx context.Context, req core.ResolveRequest,
 		}
 		if selection.Decide != nil {
 			d := selection.Decide(probe, &core.Resolution{Release: c.rel, Title: req.Title.Key})
-			if d.Kind == "" || !d.VideoCopy ||
-				!(d.Kind == core.DecisionDirectPlay && selection.Options.DirectPlay ||
-					d.Kind != core.DecisionDirectPlay && selection.Options.DirectStream) {
+			if d.Kind == "" || videoOff && d.EncodesVideo(probe) ||
+				d.Kind == core.DecisionDirectPlay && !selection.Options.DirectPlay ||
+				d.VideoCopy && d.Kind != core.DecisionDirectPlay && !selection.Options.DirectStream {
 				continue
 			}
-		} else if c.videoPenalty != 0 || c.audio == audioConverts {
+		} else if videoOff && c.videoPenalty != 0 {
 			continue
 		}
 		ready = append(ready, i)
@@ -136,7 +135,9 @@ func (s *Service) resolveReadyAuto(ctx context.Context, req core.ResolveRequest,
 		}
 		*trace = local
 		trace.Discovery = append(trace.Discovery, DiscoveryTrace{Path: "ready-local", Count: len(ready)})
-		return s.acceptResolution(ctx, req.Title.Key, ranked, i, payload, trace)
+		res := s.acceptResolution(ctx, req.Title.Key, ranked, i, payload, trace)
+		res.SelectionDetail = "Auto started the highest-ranked eligible source ready before live discovery finished"
+		return res
 	}
 	return nil
 }

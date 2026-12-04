@@ -911,6 +911,17 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	} else if !selectedDisc && remembered != "" && release == "" && !prepareExact {
 		release, prepareExact, rememberedFallback = remembered, true, true
 	}
+	// A client can echo the release it was shown as Auto after an owner
+	// changes the pin. Re-select before making a new exact source binding.
+	autoRelease := ((chosen != nil && chosen.Auto) || req.Intent.AutoVersion) && !slotSelector && detail == nil
+	if release != "" && !selectedDisc && !discStart && req.ExpectedSourceETag == "" && (autoRelease || rememberedFallback) {
+		if pins, ok := b.deps.Playback.(interface {
+			AutomaticSourceMatchesPin(*core.Title, *core.User, core.ClientCaps, string) bool
+		}); ok && !pins.AutomaticSourceMatchesPin(title, v, req.Caps, release) {
+			release, prepareExact, rememberedFallback = "", false, false
+			req.Intent.ExactVersion = false
+		}
+	}
 	offered := b.shownVersionOffer(req.Protocol, v.ID, req.Device.ID, versionHandle)
 	if slotSelector {
 		ctx = core.WithVersionVariantOffer(ctx, release, offered, offeredAudioLanguage(req.Intent, offered.Info))
@@ -938,9 +949,6 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 		ctx = core.WithExplicitPlay(ctx)
 	}
 	var ps *core.PlaySession
-	// autoRelease: the handle names Auto's release, so the session may play
-	// another release in its place (a fallback now, a failover later).
-	autoRelease := ((chosen != nil && chosen.Auto) || req.Intent.AutoVersion) && !slotSelector && detail == nil
 	automatic := detail == nil && (release == "" || autoRelease || rememberedFallback)
 	prepStarted := time.Now()
 	if selectedDisc {

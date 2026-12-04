@@ -502,10 +502,14 @@ func slotLabel(v versionSlot) string {
 	}
 }
 
-// slotAutoWithSource is shared by menu labels and admission. Precedence in the Auto
-// slot: viewer remembered choice (title, then show profile), then owner pin,
-// then previously played release, then owner quality rules.
+// slotAutoWithSource mirrors the preferred pin and viewer choice order in Resolve.
 func (s *Service) slotAutoWithSource(req core.ResolveRequest, strict, pool []candidate, titleVC, showVC *ViewerChoice) (core.Release, bool) {
+	autoReq := req
+	autoReq.Prefer = ""
+	pin, _ := s.pinForResolve(autoReq)
+	if pin != nil && pin.Fallback && s.preferenceEligible(req.Title.Key, pin.Release) && slotCandidate(strict, pool, pin.Release.ID) {
+		return pin.Release, false
+	}
 	if titleVC != nil {
 		for _, c := range pool {
 			if c.rel.ID == titleVC.Release.ID {
@@ -523,11 +527,8 @@ func (s *Service) slotAutoWithSource(req core.ResolveRequest, strict, pool []can
 			return matched[0].rel, true
 		}
 	}
-	autoReq := req
-	autoReq.Prefer = ""
 	videoOff, _ := s.transcodeSettingsFor(req.Client)
-	if pin, _ := s.pinForResolve(autoReq); pin != nil && ((!videoOff && !pin.Fallback) || slotCandidate(strict, pool, pin.Release.ID)) {
-		// A preferred pin wins Auto only when it is an eligible candidate.
+	if pin != nil && !pin.Fallback && (!videoOff || slotCandidate(strict, pool, pin.Release.ID)) {
 		return pin.Release, false
 	}
 	if req.PlayedRelease != "" && !core.IsExplicitVersionSlotSelector(req.PlayedSelector) &&

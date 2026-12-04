@@ -488,44 +488,20 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 	if playback && channel == "" {
 		planCtx = frontend.WithPlaybackDelivery(planCtx)
 	}
-	// Auto skips a video transcode: when the automatic pick would re-encode
-	// video for this device and a ranked alternative would not, play the
-	// first alternative that avoids it (up to maxAutoTranscodeTrials). The
-	// choice is made from estimated plans first so the release about to be
-	// skipped is never opened and probed.
-	var plan frontend.PlayPlan
-	err = nil
-	planned, triedAlternatives := false, false
-	if playback && !versionRequested && len(variants) > 1 {
-		estimate := planBase
-		estimate.Intent.Estimate = true
-		if guess, e := i.host.Sessions.Plan(r.Context(), estimate); e == nil && videoTranscode(guess) {
-			triedAlternatives = true
-			if release := i.avoidVideoTranscode(r.Context(), planBase, variants); release != "" {
-				if alt, p, handle, ok := i.autoSwitchPlan(planCtx, r, scope, planBase, release); ok {
-					planBase, plan, planned = alt, p, true
-					autoSwitchedRelease, version = release, handle
-				}
-			}
-		}
-	}
-	if !planned {
+	plan, err := i.host.Sessions.Plan(planCtx, planBase)
+	if err != nil && errors.Is(err, frontend.ErrVideoTranscodingDisabled) && detailSource != "" && version == "" {
+		detailSource = ""
+		planBase.DetailSource, planBase.ExpectedSourceETag = "", ""
+		planBase.Intent.AudioSet, planBase.Intent.SubtitleSet = false, false
+		planBase.Intent.Options.AudioStream, planBase.Intent.Options.SubtitleStream = -1, -1
+		planBase.Intent.Options.BurnSubtitles = false
 		plan, err = i.host.Sessions.Plan(planCtx, planBase)
-		if err != nil && errors.Is(err, frontend.ErrVideoTranscodingDisabled) && detailSource != "" && version == "" {
-			detailSource = ""
-			planBase.DetailSource, planBase.ExpectedSourceETag = "", ""
-			planBase.Intent.AudioSet, planBase.Intent.SubtitleSet = false, false
-			planBase.Intent.Options.AudioStream, planBase.Intent.Options.SubtitleStream = -1, -1
-			planBase.Intent.Options.BurnSubtitles = false
-			plan, err = i.host.Sessions.Plan(planCtx, planBase)
-		}
 	}
 	var incompatible *frontend.NoCompatiblePathError
 	if playback && version == "" && errors.As(err, &incompatible) && len(variants) > 1 && !variants[0].Pinned {
 		planBase, plan, autoSwitchedRelease, version = i.tryCompatibleRelease(planCtx, r, scope, planBase, variants)
 		if version != "" {
 			err = nil
-			triedAlternatives = true
 		}
 	}
 	if err != nil {
@@ -545,16 +521,6 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 	if playback && (plan.Estimated || (channel == "" && plan.Media.Estimated)) {
 		i.playbackInfoFailure(w, r, v, "plan", frontend.ErrNotAvailable)
 		return
-	}
-	// The estimate can miss a transcode the probed media reveals: check the
-	// real plan too.
-	if playback && !versionRequested && !triedAlternatives && videoTranscode(plan) && len(variants) > 1 {
-		if release := i.avoidVideoTranscode(r.Context(), planBase, variants); release != "" {
-			if alt, p, handle, ok := i.autoSwitchPlan(planCtx, r, scope, planBase, release); ok {
-				planBase, plan = alt, p
-				autoSwitchedRelease, version = release, handle
-			}
-		}
 	}
 	if !allowed && plan.Decision.Kind == "transcode" {
 		i.playbackInfoFailure(w, r, v, "transcoding disabled", frontend.ErrNotAvailable)

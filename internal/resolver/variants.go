@@ -64,7 +64,7 @@ func (s *Service) variants(ctx context.Context, req core.ResolveRequest, max int
 	}
 	if !ok || len(results) == 0 {
 		playedRel, hasPlayed := s.playedReleaseForSlots(req)
-		if titleVC == nil && !hasPlayed {
+		if titleVC == nil && !hasPlayed && !hasOwnerPin {
 			return nil, nil
 		}
 		if titleVC != nil {

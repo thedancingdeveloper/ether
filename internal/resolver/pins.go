@@ -401,12 +401,9 @@ func (s *Service) PinnedReleaseID(req core.ResolveRequest) string {
 // not blocklisted, not inside the brief failed-health window and not rejected
 // for the title. Playback resolves an eligible preference before reusing warm
 // or remembered sources and before racing alternates; once it is excluded or
-// ineligible, ordinary choices are admitted. A viewer title choice keeps its
-// precedence. A viewer show choice does not hide the preference: Resolve uses
-// the preference whenever that choice matches no candidate, and a session the
-// show choice put elsewhere is not on its preference, so it never returns to it.
+// ineligible, ordinary choices are admitted.
 func (s *Service) PreferredRelease(req core.ResolveRequest) (string, bool) {
-	if req.Title == nil || s.viewerTitleChoiceForResolve(req, nil) != nil {
+	if req.Title == nil {
 		return "", false
 	}
 	pin, _ := s.pinForResolve(req)
@@ -428,13 +425,6 @@ func (s *Service) preferenceEligible(key core.RatingKey, rel core.Release) bool 
 // matches no candidate leaves the pin in charge, so it keeps the pin here, as
 // does a viewer title choice the request excludes.
 func (s *Service) pinFlightKey(req core.ResolveRequest) string {
-	exclude := make(map[string]bool, len(req.Exclude))
-	for _, id := range req.Exclude {
-		exclude[id] = true
-	}
-	if s.viewerTitleChoiceForResolve(req, exclude) != nil {
-		return ""
-	}
 	pin, _ := s.pinForResolve(req)
 	switch {
 	case pin == nil:

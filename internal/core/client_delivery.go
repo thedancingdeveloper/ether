@@ -23,6 +23,8 @@ const (
 	AutoResumeSource       AutoSelectionReason = "resume_source"
 	AutoSourceSelection    AutoSelectionReason = "source_selection"
 	AutoSourceBelow4K      AutoSelectionReason = "source_below_4k"
+	AutoEncoderBusy        AutoSelectionReason = "encoder_busy"
+	AutoEncoderDisabled    AutoSelectionReason = "encoder_disabled"
 )
 
 // UploadBudgetReason identifies the configured per-stream allowance.

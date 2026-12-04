@@ -235,7 +235,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		!s.caps.Download && s.caps.BroadcastBitrateKbps == 0 && !m.hasAuthoritativeAutoChoice(s, res.Release.ID) {
 		if checker, ok := m.deps.Resolver.(interface {
 			RecheckPreparedAuto(context.Context, core.ResolveRequest, *core.Resolution) (*core.Resolution, error)
-		}); ok && hdrAuto && !s.isKind() {
+		}); ok && !s.isKind() {
 			u := m.effectiveResolveUser(ctx, s.user)
 			req := core.ResolveRequest{Title: s.title, Client: s.caps, User: &u, Prefer: s.prefer}
 			m.mu.Lock()
@@ -259,7 +259,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 					}
 					cached = nil
 				}
-				res, fromResume = next, false
+				res, fromResume = next, fromResume && cached != nil
 			} else {
 				copy := *res
 				copy.SelectionDetail = "the new source check could not confirm a replacement, so playback reused the prepared release"
@@ -371,7 +371,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 		if s.offlineOriginal == nil {
 			m.startGenerationFills(g)
 		}
-		if s.caps.Protocol == "vela" {
+		if g.res != nil && (s.caps.Protocol == "vela" || g.res.SelectionDetail != "" || len(tried) > 0) {
 			m.recordSourceSelection(s, g, profile, tried)
 		}
 		return g, nil
@@ -511,15 +511,6 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				reuseAudioVerdict = rankedPool.Reusable
 			}
 			if err == nil && len(tried) == 0 && s.prefer != "" && !s.exact && !isSlot && !res.MatchesVersion(s.prefer) {
-				// The picked version fell back to normal ranking. Play the
-				// automatic choice the warm-up (or resume) already holds, so
-				// the opening prefetch is not wasted on another release, and
-				// stop asking for the pick on every open.
-				if !hdrAuto {
-					if auto, autoCached, autoResume := m.preparedResolution(ctx, s, profile, original, ""); auto != nil && !prefersFreshQualitySource(s, auto, autoCached) {
-						res, cached, fromResume = auto, autoCached, autoResume
-					}
-				}
 				m.notePreferenceStale(ctx, s, res.Release.ID, "picked version was unavailable; resolver selected Auto")
 			}
 			if err != nil {
@@ -2629,12 +2620,12 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 			Level:   "warn",
 			Failing: true,
 			Message: "Switched to lower-bitrate release " + releaseLabel(g.res.Release),
-			Detail:  timelineOpenedDetail(newInfo, g.res.Release, g.src.Size()),
+			Detail:  strings.TrimPrefix(fo.reason+" · "+timelineOpenedDetail(newInfo, g.res.Release, g.src.Size()), " · "),
 		})
 		m.emitSourceFailover(s, cur, g, true, fo.reason)
 		m.emitEvent("downfailover", s, nil)
 	} else {
-		detail := timelineOpenedDetail(newInfo, g.res.Release, g.src.Size())
+		detail := strings.TrimPrefix(fo.reason+" · "+timelineOpenedDetail(newInfo, g.res.Release, g.src.Size()), " · ")
 		if remuxSwitch {
 			if detail != "" {
 				detail += " · switching to remux"
@@ -2652,6 +2643,7 @@ func (m *Manager) failoverWith(ctx context.Context, s *session, observed *genera
 		m.emitEvent("failover", s, nil)
 	}
 	log.Info("failed over", "release", g.res.Release.Name, "size", g.src.Size(), "duration", newInfo.Duration, "remuxSwitch", remuxSwitch,
+		"reason", fo.reason, "chosen_score", g.res.Release.Score, "previous_score", cur.res.Release.Score,
 		"candidateBps", int64(replacementBps(g, oldInfo.Duration)), "measuredSourceBps", int64(fo.sourceBps), "sourceBudgetBps", int64(maxSourceBps))
 	if remuxSwitch {
 		return g, errRequireRemux
@@ -2923,7 +2915,7 @@ func (m *Manager) resumeResolution(ctx context.Context, userID int64, key core.R
 		m.log.Warn("stored nzb unreadable; resolving afresh", "release", rec.releaseID, "err", err)
 		return nil
 	}
-	m.log.Debug("reusing stored release", "key", key, "release", rec.release.Name)
+	m.log.Debug("loaded stored release for playback consideration", "key", key, "release", rec.release.Name)
 	return &core.Resolution{Title: key, Release: rec.release, NZB: nzb, HealthVerified: rec.healthVerified, ResolvedAt: rec.updatedAt, VersionSelector: rec.versionSelector}
 }
 

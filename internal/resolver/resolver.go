@@ -1151,7 +1151,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		)
 	}
 	defer func() {
-		if resolved != nil && req.Client.Protocol == "vela" {
+		if resolved != nil && (req.Client.Protocol == "vela" || failedPreference != "") {
 			copy := *resolved
 			if choiceReason == "" && core.IsExplicitVersionSlotSelector(selector) && slotRelease == resolved.Release.ID {
 				choiceReason = "the version you picked"
@@ -1194,41 +1194,8 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		exclude[id] = true
 	}
 
-	// Precedence in the Auto slot: viewer choice, then owner pin, then owner
-	// quality rules. A viewer choice retains full safety gates and falls back
-	// silently when unhealthy, blocklisted or unavailable.
-	titleVC := s.viewerTitleChoiceForResolve(req, exclude)
-	if titleVC != nil {
-		sreq := s.numberedRequest(ctx, s.searchRequest(ctx, t), true)
-		if s.pinRejectReason(titleVC.Release, sreq, req.Client, exclude) == "" {
-			vResults := withRelease(nil, titleVC.Release)
-			vReq := req
-			vReq.Prefer, vReq.PreferredOnly = titleVC.Release.ID, true
-			rankProfile := profile
-			if s.resolverCfg().OfferHigherVersions {
-				if relaxed, ok := relaxedVariantProfile(profile, req.Client); ok {
-					rankProfile = relaxed
-				}
-			}
-			if cands, _, rankErr := s.rankCandidatesLocal(ctx, vReq, sreq, rankProfile, vResults, &trace, "", false); rankErr == nil && len(cands) > 0 {
-				if out, vErr := s.resolvePreferred(ctx, vReq, nil, cands, &trace, 1); vErr == nil && out.resolution != nil {
-					if autoVersion(req.Prefer) {
-						selector, slotRelease = req.Prefer, titleVC.Release.ID
-					}
-					choiceReason = "your saved version choice"
-					return out.resolution, nil
-				}
-			}
-		}
-	}
-
-	showVC := s.viewerShowChoiceForResolve(req)
-
-	// The owner's pin for this title, when it applies to this request
-	// (pins.go). It is authoritative, including when it cannot be played,
-	// unless a viewer's show-level episode choice matches a healthy candidate.
-	// A preferred pin (Fallback) is tried the same way, but when it cannot be
-	// used this request continues as ordinary Auto without it.
+	// A preferred pin leads Auto unless it already failed. A strict pin
+	// retains its existing precedence relative to saved viewer choices.
 	pin, pinNote := s.pinForResolve(req)
 	if pin != nil {
 		core.NotePrivate(ctx, []core.Release{pin.Release}) // a stored pin's privacy counts after a restart
@@ -1302,13 +1269,40 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		ctx = context.WithValue(ctx, skipPreferenceKey{}, id)
 		return nil, nil, false
 	}
-	if pin != nil && (showVC == nil || s.profileMatchesRelease(showVC.Profile, pin.Release)) {
-		if !pin.Fallback {
-			return resolveOwnerPin()
-		}
+	// A preferred pin leads Auto. Saved viewer choices remain fallbacks.
+	if pin != nil && pin.Fallback {
 		if res, err, done := preferOwnerPin(); done {
 			return res, err
 		}
+	}
+	titleVC := s.viewerTitleChoiceForResolve(req, exclude)
+	if titleVC != nil {
+		sreq := s.numberedRequest(ctx, s.searchRequest(ctx, t), true)
+		if s.pinRejectReason(titleVC.Release, sreq, req.Client, exclude) == "" {
+			vResults := withRelease(nil, titleVC.Release)
+			vReq := req
+			vReq.Prefer, vReq.PreferredOnly = titleVC.Release.ID, true
+			rankProfile := profile
+			if s.resolverCfg().OfferHigherVersions {
+				if relaxed, ok := relaxedVariantProfile(profile, req.Client); ok {
+					rankProfile = relaxed
+				}
+			}
+			if cands, _, rankErr := s.rankCandidatesLocal(ctx, vReq, sreq, rankProfile, vResults, &trace, "", false); rankErr == nil && len(cands) > 0 {
+				if out, vErr := s.resolvePreferred(ctx, vReq, nil, cands, &trace, 1); vErr == nil && out.resolution != nil {
+					if autoVersion(req.Prefer) {
+						selector, slotRelease = req.Prefer, titleVC.Release.ID
+					}
+					choiceReason = "your saved version choice"
+					return out.resolution, nil
+				}
+			}
+		}
+	}
+
+	showVC := s.viewerShowChoiceForResolve(req)
+	if pin != nil && (showVC == nil || s.profileMatchesRelease(showVC.Profile, pin.Release)) {
+		return resolveOwnerPin()
 	}
 
 	ctx, inconclusive := withUnverifiedPool(ctx)
@@ -1339,7 +1333,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		localFiles = provider.ArrFileReleases(ctx, sreq)
 	}
 	preferLocal := len(localFiles) > 0 && s.resolverCfg().PreferLocalFiles
-	library, hit, retry, libErr := s.libraryCandidates(ctx, req, sreq, profile, fp, &trace, forgotten || hdrAuto || preferLocal)
+	library, hit, retry, libErr := s.libraryCandidates(ctx, req, sreq, profile, fp, &trace, forgotten || hdrAuto || preferLocal || playbackSearch(ctx) && core.IsAutoVersionSelector(req.Prefer))
 	library = append(library, localFiles...)
 	if libErr != nil {
 		trace.Err = libErr.Error()
@@ -1375,7 +1369,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		early.startFeed()
 		// A locally verified feed answer can avoid a search. A slow feed
 		// gets only 100ms head start, then keeps checking alongside search.
-		if !hdrAuto && len(library) == 0 && len(discovered) > 0 && !early.disabled && !early.deferValidation {
+		if !playbackSearch(ctx) && !hdrAuto && len(library) == 0 && len(discovered) > 0 && !early.disabled && !early.deferValidation {
 			deadline := time.NewTimer(100 * time.Millisecond)
 			tick := time.NewTicker(5 * time.Millisecond)
 		feedWait:
@@ -3072,6 +3066,10 @@ func (s *Service) rankPass(ctx context.Context, env rankEnv, req core.ResolveReq
 	}
 	if !inferAddonOrder && len(ordered) > 0 && core.IsAutoVersionSelector(req.Prefer) {
 		mode := rcfg.PreferDirectVersions
+		if !videoOff && !menu && playbackSearch(ctx) {
+			// Encoder capacity is checked against the measured primary at open.
+			mode = "off"
+		}
 		if videoOff && menu {
 			// Menus keep video-ineligible candidates for display. Auto
 			// playback already filtered them before applying the device's
