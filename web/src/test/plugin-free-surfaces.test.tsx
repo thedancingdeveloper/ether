@@ -1,5 +1,5 @@
 import { fireEvent, screen, within } from "@testing-library/react";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { renderAppWith, type ExtraRoute } from "./routes";
 
 const noPlugins: ExtraRoute = (method, path) => {
@@ -80,7 +80,12 @@ describe("Console surfaces without installed plugins", () => {
     }).toMatchSnapshot();
   });
 
-  it("preserves the standard indexer category controls", async () => {
+  it("preserves the standard indexer category controls", async ({ onTestFinished }) => {
+    // The mock usage totals and the reset countdown both depend on the date.
+    vi.setSystemTime(new Date("2026-12-04T01:00:00Z"));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     renderAppWith("/sources/indexers", noPlugins);
     const indexers = await screen.findByRole("region", { name: "Indexers" }, wait);
     const [edit] = await within(indexers).findAllByRole("button", { name: /^Edit / });
