@@ -147,7 +147,9 @@ func TestRepeatedPlaylistStaysInMenuStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	state, err := s.Advance(t.Context())
-	if err != nil || state.Mode != "" || s.State().Mode != disc.Stream {
+	// The playlist opens navigation, so Advance may publish the stream state;
+	// it must never hand off to a title.
+	if err != nil || state.Mode == disc.Play || s.State().Mode != disc.Stream || !s.State().NavigationReady {
 		t.Fatalf("Advance = %q, %v, current mode %q", state.Mode, err, s.State().Mode)
 	}
 }
@@ -681,17 +683,21 @@ func TestPlayHandoffFailureStaysInStreamMode(t *testing.T) {
 	defer sess.Close()
 
 	_ = sess.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventPlaylist, Playlist: 800, DurationSeconds: 3600, MainFeature: true})
-	select {
-	case <-notifyCh:
-	case <-time.After(1 * time.Second):
-		t.Fatalf("expected handoff notification")
-	}
-	adv, err := sess.Advance(ctx)
-	if err != nil {
-		t.Fatalf("Advance: %v", err)
-	}
-	if adv.Mode != "" {
-		t.Fatalf("expected unchanged stream mode on Playback error, got %q", adv.Mode)
+	// The playlist selection first opens navigation (one notification), then
+	// the debounced handoff fires (a second). Neither may leave stream mode.
+	for range 2 {
+		select {
+		case <-notifyCh:
+		case <-time.After(1 * time.Second):
+			t.Fatalf("expected handoff notification")
+		}
+		adv, err := sess.Advance(ctx)
+		if err != nil {
+			t.Fatalf("Advance: %v", err)
+		}
+		if adv.Mode == disc.Play {
+			t.Fatalf("Playback error must not hand off to play mode")
+		}
 	}
 	if sess.State().Mode != disc.Stream {
 		t.Fatalf("session mode = %q, want stream", sess.State().Mode)
