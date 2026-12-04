@@ -268,14 +268,18 @@ replace(file, "    BDJ_EVENT_LAST             = 18,", """    BDJ_EVENT_TOUCH    
 file = "src/libbluray/bdj/bdj.c"
 replace(file, '        /* 18 */ "MOUSE",', '        /* 18 */ "MOUSE",\n        /* 19 */ "TOUCH",')
 
-file = "src/libbluray/bdj/native/org_videolan_Libbluray.c"
-replace(file, "#define CC (char*)", """BD_PRIVATE void bd_report_touch(BLURAY *bd, unsigned strategy, const int *bounds, unsigned count);
+replace("src/libbluray/bluray_internal.h", "struct bd_argb_buffer_s;",
+        """struct bd_argb_buffer_s;
+BD_PRIVATE void bd_report_touch(struct bluray *bd, unsigned strategy, const int *bounds, unsigned count);""")
 
-static void JNICALL reportTouchN(JNIEnv *env, jclass cls, jlong ptr, jint strategy, jintArray rectangles)
+file = "src/libbluray/bdj/native/org_videolan_Libbluray.c"
+replace(file, "#define CC (char*)", """static void JNICALL reportTouchN(JNIEnv *env, jclass cls, jlong ptr, jint strategy, jintArray rectangles)
 {
+    if (!ptr || !rectangles || strategy < 0 || strategy > 4)
+        return;
     jsize length = (*env)->GetArrayLength(env, rectangles);
     jint bounds[64];
-    if (!ptr || strategy < 0 || strategy > 4 || length > 64 || length % 4)
+    if (length > 64 || length % 4)
         return;
     (*env)->GetIntArrayRegion(env, rectangles, 0, length, bounds);
     if (!(*env)->ExceptionCheck(env))
