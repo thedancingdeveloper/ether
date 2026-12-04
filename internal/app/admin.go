@@ -206,6 +206,9 @@ func (a *App) buildAdmin() http.Handler {
 		},
 		RemoteStatus: func(context.Context) any { return a.registrar.Status() },
 		SystemLoad:   func(context.Context) any { return a.load.Snapshot() },
+		RetestHardware: func() {
+			a.transcoder.RetestHardware()
+		},
 		HWAccelStatus: func(context.Context) any {
 			if a.transcoder == nil {
 				return map[string]string{"error": "ffmpeg not found"}
@@ -236,6 +239,7 @@ func (a *App) buildAdmin() http.Handler {
 				hw["colour"] = cap.Colour
 			}
 			hw["filtersProbed"] = cap.FiltersProbed
+			hw["hardwareVerdicts"] = a.transcoder.HardwareVerdicts()
 			return hw
 		},
 		DatabaseCheck:         a.checkDatabase,

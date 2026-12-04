@@ -1763,7 +1763,7 @@ func planFilterChain(s runSpec, v *core.StreamInfo, pic picturePlan, accel strin
 
 	hardwareDeinterlace := (accel == AccelAMF && s.Accel.AMFDeinterlace != "" && s.gpuDecodeRoute(v) == "d3d11va") ||
 		(accel == AccelQSV && s.Accel.QSVDeinterlace)
-	gpuOff := !decodeOK || (v.Interlaced && !hardwareDeinterlace) || s.PictureCrop != nil || pic.pad || pic.convert != "" || (pic.tonemap && pic.tenBit && !p010CUDA)
+	gpuOff := (v.Interlaced && !hardwareDeinterlace) || s.PictureCrop != nil || pic.pad || pic.convert != "" || (pic.tonemap && pic.tenBit && !p010CUDA)
 	dv5 := pic.tonemap && v.DolbyVision && v.DolbyVisionProfile == 5
 	gpuInput, gpuFilters, gpuOK := gpuPipeline(s, accel, pic.w, pic.h, pic.tonemap, pic.tenBit, burn)
 	if accel == AccelVAAPI && pic.tonemap && !dv5 && pic.convert == "" && pic.w > 0 && pic.h > 0 {
@@ -1812,8 +1812,11 @@ func planFilterChain(s runSpec, v *core.StreamInfo, pic picturePlan, accel strin
 		if pic.setSAR != "" {
 			chain = append(chain, pic.setSAR)
 		}
+		if accel == AccelQSV && slices.Contains(gpuFilters, "hwdownload") {
+			return inputArgs, chain, false
+		}
 		hwFrames = true
-	case accel == AccelVideoToolbox && pic.tonemap && !dv5 && !gpuOff && !burn && s.Features.hasFilter("scale_vt"):
+	case accel == AccelVideoToolbox && decodeOK && pic.tonemap && !dv5 && !gpuOff && !burn && s.Features.hasFilter("scale_vt"):
 		// Decode, tone-map and scale on the GPU.
 		inputArgs = append(inputArgs, "-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld")
 		chain = append(chain, fmt.Sprintf("scale_vt=w=%d:h=%d:color_matrix=bt709:color_primaries=bt709:color_transfer=bt709", pic.w, pic.h))
@@ -1842,7 +1845,7 @@ func planFilterChain(s runSpec, v *core.StreamInfo, pic picturePlan, accel strin
 	case accel == AccelNVENC && decodeOK:
 		inputArgs = append(inputArgs, "-hwaccel", "cuda")
 	case accel == AccelQSV && s.Features.hwaccels["qsv"] && decodeOK:
-		inputArgs = append(inputArgs, "-hwaccel", "qsv")
+		inputArgs = append(inputArgs, qsvSoftwareFilterInput(s.gpuDecodeRoute(v))...)
 	case accel == AccelAMF && decodeOK:
 		route := s.gpuDecodeRoute(v)
 		inputArgs = append(inputArgs, "-hwaccel", route)

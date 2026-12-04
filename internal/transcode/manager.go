@@ -44,14 +44,15 @@ var ErrImageSubtitle = errors.New("transcode: bitmap subtitles cannot be convert
 type Option func(*options)
 
 type options struct {
-	cpuLoad        func() float64
-	decodeDB       *sql.DB
-	runtimeDir     string
-	runner         Runner
-	finder         *finder
-	detectHW       bool
-	idleTimeout    time.Duration
-	segmentTimeout time.Duration
+	cpuLoad                           func() float64
+	decodeDB                          *sql.DB
+	capabilityNode, capabilityVersion string
+	runtimeDir                        string
+	runner                            Runner
+	finder                            *finder
+	detectHW                          bool
+	idleTimeout                       time.Duration
+	segmentTimeout                    time.Duration
 	// segmentPadLimit bounds padding a slow segment (segment_padding.go).
 	segmentPadLimit time.Duration
 	stallTimeout    time.Duration
@@ -147,6 +148,11 @@ func WithRuntimeDir(dir string) Option { return func(o *options) { o.runtimeDir 
 
 // WithDecodeStore persists device decode capability results across restarts.
 func WithDecodeStore(db *sql.DB) Option { return func(o *options) { o.decodeDB = db } }
+
+// WithCapabilityIdentity scopes persistent probes to this Ether node and release.
+func WithCapabilityIdentity(node, version string) Option {
+	return func(o *options) { o.capabilityNode, o.capabilityVersion = node, version }
+}
 
 // WithCPULoad supplies the latest host CPU percentage without triggering sampling.
 func WithCPULoad(f func() float64) Option { return func(o *options) { o.cpuLoad = f } }
@@ -374,6 +380,7 @@ func New(cfg config.Transcode, logger *slog.Logger, opts ...Option) (*Manager, e
 	if m.feat, err = probeFeatures(ctx, m.runner, m.ffmpeg, !cfg.VideoEncodeBlocked()); err != nil {
 		return nil, err
 	}
+	m.feat.goos = f.goos
 	// FFmpeg build identity: detects the patched segment-clock encoder, independent of client frontend.
 	m.feat.jellyfinSegmentClock = strings.Contains(strings.ToLower(m.version), "jellyfin")
 	if !m.feat.hasEncoder("libx264") {
@@ -420,17 +427,22 @@ func New(cfg config.Transcode, logger *slog.Logger, opts ...Option) (*Manager, e
 	}
 	decode := newDecodeProbeCache(m.runner, m.ffmpeg, m.ffprobe, m.tempDir, m.feat.encoders)
 	decode.db, decode.log = o.decodeDB, m.log
+	decode.now, decode.goos = o.now, f.goos
+	decode.node, decode.etherVersion = o.capabilityNode, o.capabilityVersion
+	if o.capabilityVersion != "" {
+		decode.identity = func(ctx context.Context) string { return capabilityDeviceIdentity(ctx, m.runner, m.ffmpeg, m.hw) }
+	}
 	m.feat.decode = decode
-	qsvTM := newQSVToneMapCache(m.runner, m.ffmpeg, m.ffprobe, m.tempDir, m.feat.encoders)
-	qsvTM.db, qsvTM.log, qsvTM.onChange = o.decodeDB, m.log, o.onChange
-	m.feat.qsvToneMap = qsvTM
+	m.feat.qsvToneMap = &qsvToneMapCache{decode}
 	if m.hw.Name == AccelVAAPI && !m.hw.NoGPUTonemap && m.feat.hwaccels["vulkan"] && m.feat.hasFilter("libplacebo") {
 		m.feat.vaapiVulkan = vaapiVulkanStateFor(m.hw, m.log)
 		detector.vaapiVulkan = m.feat.vaapiVulkan
 	}
-	m.feat.vaapiToneMap = newVAAPIToneMapper(detector, m.feat, m.hw, m.ffprobe, m.tempDir)
-	if m.feat.vaapiToneMap != nil {
-		m.feat.vaapiMeasured = true
+	probeDetector := detector
+	probeDetector.background = true
+	m.feat.vaapiToneMap = newVAAPIToneMapper(decode, probeDetector, m.feat, m.hw, m.ffprobe, m.tempDir)
+	if (m.hw.Name == AccelQSV && m.feat.hasEncoder("libx265")) || m.feat.vaapiToneMap != nil {
+		m.feat.vaapiMeasured = m.hw.Name == AccelVAAPI
 		m.vaapiSpeed = newVAAPISpeedCache(m)
 	}
 	m.cleanStale()
@@ -443,6 +455,9 @@ func New(cfg config.Transcode, logger *slog.Logger, opts ...Option) (*Manager, e
 	m.log.Info("transcoder ready", "ffmpeg", m.ffmpeg, "ffprobe", m.ffprobe, "version", m.version,
 		"hwaccel", m.hw.Name, "encoders", m.hw.Encoders, "tempDir", m.tempDir)
 
+	if o.capabilityVersion != "" && (m.hw.Name == AccelQSV || m.hw.Name == AccelVAAPI) {
+		decode.supports(m.hw, &main10DecodeSample)
+	}
 	m.wg.Add(1)
 	go m.reaper()
 	if !cfg.VideoEncodeBlocked() {
@@ -1815,6 +1830,9 @@ func (m *Manager) reaper() {
 			return
 		case <-t.C:
 			m.reapIdle(m.now())
+			if cache, ok := m.feat.decode.(*decodeProbeCache); ok {
+				cache.retryExpired()
+			}
 		}
 	}
 }
@@ -1897,9 +1915,6 @@ func (m *Manager) Close() error {
 		m.vaapiSpeed.close()
 	}
 	if cache, ok := m.feat.decode.(*decodeProbeCache); ok {
-		cache.close()
-	}
-	if cache, ok := m.feat.qsvToneMap.(*qsvToneMapCache); ok {
 		cache.close()
 	}
 	textCueDone := m.textCues.close()

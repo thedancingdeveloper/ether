@@ -261,6 +261,7 @@ type Deps struct {
 	CatalogBarsChanged  func(prev, next config.Catalog)
 	RemoteStatus        StatusFunc // "remote" — remote access
 	HWAccelStatus       StatusFunc // "hwaccel" — transcoding hardware
+	RetestHardware      func()
 
 	// CacheRestartRequired reports whether the saved folder/storage differs
 	// from the running cache, including changes made during initial setup.
@@ -651,6 +652,7 @@ func (h *Handler) routes() *route.Mux {
 	api("GET /api/system/load", h.handleSystemLoad)
 	api("GET /api/status", h.handleWidget)
 	api("GET /api/status/{name}", h.handleStatus)
+	api("POST /api/status/hwaccel/retest", h.handleHardwareRetest)
 	api("POST /api/status/database/check", h.handleDatabaseCheck)
 	api("GET /api/maintenance", h.handleMaintenance)
 	api("POST /api/maintenance/{task}", h.handleMaintenance)

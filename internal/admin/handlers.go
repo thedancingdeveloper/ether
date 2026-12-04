@@ -1074,6 +1074,20 @@ func (h *Handler) handleDatabaseCompact(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"value": value})
 }
 
+func (h *Handler) handleHardwareRetest(w http.ResponseWriter, r *http.Request) {
+	access, _ := RequestAccess(r.Context())
+	if !access.Owner {
+		writeError(w, http.StatusForbidden, "owner_required", "sign in as the owner to test transcoding hardware")
+		return
+	}
+	if h.deps.RetestHardware == nil {
+		writeError(w, http.StatusNotImplemented, "not_implemented", "hardware testing is unavailable")
+		return
+	}
+	h.deps.RetestHardware()
+	writeJSON(w, http.StatusAccepted, map[string]bool{"accepted": true})
+}
+
 func (h *Handler) handleDatabaseCheck(w http.ResponseWriter, r *http.Request) {
 	access, _ := RequestAccess(r.Context())
 	if !access.Owner {
