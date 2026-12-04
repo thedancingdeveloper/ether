@@ -179,6 +179,15 @@ func TestDiscInputNavigationNotReady(t *testing.T) {
 	}
 }
 
+func TestDiscWarmMenuUnavailable(t *testing.T) {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/vela/v0/disc-sessions/test/input", nil)
+	(&instance{}).discProblem(w, r, nil, disc.WarmMenuUnavailable{})
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"warm_menu_unavailable"`) {
+		t.Fatalf("warm menu outcome: status=%d body=%s", w.Code, w.Body)
+	}
+}
+
 func TestDiscSessionHTTP(t *testing.T) {
 	ctx := t.Context()
 	discMenusEnabled := true

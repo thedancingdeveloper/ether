@@ -70,6 +70,7 @@ type fixtureFeed struct {
 	text   chan struct{}
 	exits  chan string
 	touch  chan stream.TouchUpdate
+	menu   chan stream.MediaEvent
 }
 
 func (f fixtureFeed) PushOverlay(_ context.Context, ev stream.OverlayUpdate) error {
@@ -104,8 +105,11 @@ func (f fixtureFeed) PushTouch(_ context.Context, update stream.TouchUpdate) err
 }
 
 func (f fixtureFeed) PushMediaEvent(_ context.Context, ev stream.MediaEvent) error {
-	if ev.Kind == stream.MediaEventExited {
+	switch ev.Kind {
+	case stream.MediaEventExited:
 		f.exits <- ev.Error
+	case stream.MediaEventMenuControls, stream.MediaEventMenuInput:
+		f.menu <- ev
 	}
 	return nil
 }
@@ -152,7 +156,10 @@ func TestBundledSidecar(t *testing.T) {
 func exerciseSidecar(t *testing.T, bundle, folder string, source disc.Source) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	feed := fixtureFeed{make(chan [4]byte, 16), make(chan struct{}, 1), make(chan string, 1), make(chan stream.TouchUpdate, 4)}
+	feed := fixtureFeed{
+		colors: make(chan [4]byte, 16), text: make(chan struct{}, 1), exits: make(chan string, 1),
+		touch: make(chan stream.TouchUpdate, 4), menu: make(chan stream.MediaEvent, 16),
+	}
 	s := &Sidecar{config: Config{
 		Bundle:    bundle,
 		LocalPath: func(context.Context, disc.Disc) (string, error) { return folder, nil },
@@ -202,6 +209,35 @@ func exerciseSidecar(t *testing.T, bundle, folder string, source disc.Source) {
 		t.Fatal(err)
 	}
 	waitColor([4]byte{0, 255, 0, 255})
+	waitMenuEvent := func(matches func(stream.MediaEvent) bool) {
+		t.Helper()
+		for {
+			select {
+			case ev := <-feed.menu:
+				if matches(ev) {
+					return
+				}
+			case failure := <-feed.exits:
+				t.Fatal(failure)
+			case <-ctx.Done():
+				t.Fatal("missing native BD-J menu event")
+			}
+		}
+	}
+	waitMenuEvent(func(ev stream.MediaEvent) bool {
+		return ev.Kind == stream.MediaEventMenuControls && ev.TopMenu && ev.TopMenuMasked &&
+			ev.PopupAvailable && !ev.PopupMasked
+	})
+	if err := s.SendKey(ctx, stream.KeyEvent{Key: "topMenu"}); err != nil {
+		t.Fatal(err)
+	}
+	waitMenuEvent(func(ev stream.MediaEvent) bool {
+		return ev.Kind == stream.MediaEventMenuInput && ev.MenuKey == "topMenu" && ev.MenuResult == stream.MenuInputMasked
+	})
+	if err := s.SendKey(ctx, stream.KeyEvent{Key: "popupMenu"}); err != nil {
+		t.Fatal(err)
+	}
+	waitColor([4]byte{0, 200, 255, 255})
 	if err := s.SendPointer(ctx, stream.PointerEvent{X: 50, Y: 50, Kind: stream.PointerPress}); err != nil {
 		t.Fatal(err)
 	}

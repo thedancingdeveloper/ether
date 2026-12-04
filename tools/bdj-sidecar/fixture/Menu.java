@@ -12,6 +12,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import javax.tv.xlet.Xlet;
 import javax.tv.xlet.XletContext;
+import org.bluray.ui.event.HRcEvent;
 import org.dvb.event.EventManager;
 import org.dvb.event.UserEvent;
 import org.dvb.event.UserEventListener;
@@ -68,6 +69,7 @@ public class Menu implements Xlet, UserEventListener {
         scene.add(focusTarget, 0);
         UserEventRepository keys = new UserEventRepository("Fixture");
         keys.addAllArrowKeys();
+        keys.addKey(HRcEvent.VK_POPUP_MENU);
         EventManager.getInstance().addUserEventListener(this, keys);
     }
 
@@ -86,8 +88,13 @@ public class Menu implements Xlet, UserEventListener {
     }
 
     public void userEventReceived(UserEvent event) {
-        color = Color.GREEN;
-        caption = "Key received";
+        if (event.getCode() == HRcEvent.VK_POPUP_MENU) {
+            color = Color.ORANGE;
+            caption = "Popup key received";
+        } else {
+            color = Color.GREEN;
+            caption = "Key received";
+        }
         card.repaint();
     }
 

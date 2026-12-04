@@ -438,6 +438,7 @@ func (i *instance) discAsset(w http.ResponseWriter, r *http.Request) {
 func (i *instance) discProblem(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, err error) {
 	var stale frontend.DiscStaleRevision
 	var notReady frontend.DiscNavigationNotReady
+	var warmMenuUnavailable frontend.DiscWarmMenuUnavailable
 	var wireErr *discWireError
 	switch {
 	case errors.As(err, &stale):
@@ -447,6 +448,11 @@ func (i *instance) discProblem(w http.ResponseWriter, r *http.Request, v *fronte
 		send(w, http.StatusTooEarly, object{"error": object{
 			"class": "conflict", "code": "navigation_not_ready", "message": "Disc navigation is still starting.",
 			"retry": object{"allowed": true},
+		}})
+	case errors.As(err, &warmMenuUnavailable):
+		send(w, http.StatusConflict, object{"error": object{
+			"class": "conflict", "code": "warm_menu_unavailable",
+			"message": "The disc menu did not open during playback. Reopen the disc menu.",
 		}})
 	case errors.Is(err, frontend.ErrDiscNotFound):
 		problem(w, 404, "not-found", "not_found")

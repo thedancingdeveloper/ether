@@ -178,6 +178,20 @@ func readNavigation(data []byte) (stream.MediaEvent, error) {
 		ev.Kind, ev.Seek = stream.MediaEventTime, true
 		ev.PTS = int64(param) * 2
 		ev.PositionSeconds = float64(ev.PTS) / 90000
+	case 0xfffe: // effective menu controls
+		ev.Kind = stream.MediaEventMenuControls
+		ev.TopMenuMasked, ev.PopupMasked = flags&8 != 0, flags&16 != 0
+	case 0xfffd: // native menu key result
+		ev.Kind = stream.MediaEventMenuInput
+		switch param >> 8 {
+		case 10:
+			ev.MenuKey = "topMenu"
+		case 11:
+			ev.MenuKey = "popupMenu"
+		default:
+			return ev, errors.New("unknown BD-J menu key")
+		}
+		ev.MenuResult = stream.MenuInputResult(param & 0xff)
 	case 0xffff: // host clock
 		ev.Kind = stream.MediaEventTime
 	case 25, 26: // BD_EVENT_STILL, BD_EVENT_STILL_TIME

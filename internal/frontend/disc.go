@@ -44,6 +44,8 @@ type (
 	TitleDisc          = disc.TitleDisc
 )
 
+type DiscWarmMenuUnavailable = disc.WarmMenuUnavailable
+
 type DiscNavigationNotReady = disc.NavigationNotReady
 
 const (

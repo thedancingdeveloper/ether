@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1259,6 +1260,115 @@ func TestWarmBackCallsAuthoredTopMenuOnRetainedSidecar(t *testing.T) {
 	keys, _, _ := fake.RecordedInputs()
 	if len(keys) != 1 || keys[0].Key != "topMenu" {
 		t.Fatalf("sidecar keys = %v, want a single topMenu", keys)
+	}
+}
+
+type warmMenuFake struct {
+	*FakeSidecar
+	topRejected, popupResponds bool
+	keys                       []disc.DiscKey
+}
+
+func (f *warmMenuFake) SendKey(ctx context.Context, ev KeyEvent) error {
+	f.keys = append(f.keys, ev.Key)
+	switch {
+	case ev.Key == "topMenu" && f.topRejected:
+		return f.feed.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventMenuInput, MenuKey: ev.Key, MenuResult: MenuInputMasked})
+	case ev.Key == "popupMenu" && f.popupResponds:
+		// Some authored menus switch playlists before drawing any overlay.
+		return f.feed.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventPlaylist, Playlist: 2, DurationSeconds: 10})
+	default:
+		return nil
+	}
+}
+
+func TestWarmMenuFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		controls                   MediaEvent
+		topRejected, popupResponds bool
+		keys                       []disc.DiscKey
+	}{
+		{
+			name:          "masked top skips to popup",
+			controls:      MediaEvent{TopMenu: true, TopMenuMasked: true, PopupAvailable: true},
+			popupResponds: true, keys: []disc.DiscKey{"popupMenu"},
+		},
+		{
+			name:          "absent top skips to popup",
+			controls:      MediaEvent{PopupAvailable: true},
+			popupResponds: true, keys: []disc.DiscKey{"popupMenu"},
+		},
+		{
+			name:        "native mask changed after last snapshot",
+			controls:    MediaEvent{TopMenu: true, PopupAvailable: true},
+			topRejected: true, popupResponds: true, keys: []disc.DiscKey{"topMenu", "popupMenu"},
+		},
+		{
+			name:          "silent top falls back to popup",
+			controls:      MediaEvent{TopMenu: true, PopupAvailable: true},
+			popupResponds: true, keys: []disc.DiscKey{"topMenu", "popupMenu"},
+		},
+		{
+			name:     "neither command changes navigation",
+			controls: MediaEvent{TopMenu: true, PopupAvailable: true},
+			keys:     []disc.DiscKey{"topMenu", "popupMenu"},
+		},
+		{
+			name:     "both masked",
+			controls: MediaEvent{TopMenu: true, TopMenuMasked: true, PopupAvailable: true, PopupMasked: true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				fake := &warmMenuFake{
+					FakeSidecar: NewFakeSidecar(FakeSidecarConfig{Width: 320, Height: 180, MenuPlaylist: 1}),
+					topRejected: tc.topRejected, popupResponds: tc.popupResponds,
+				}
+				eng := NewEngine(func() Sidecar { return fake }, WithEncoderDisabled(true))
+				defer eng.Close()
+				if _, err := eng.Start(ctx, disc.Disc{
+					Format: disc.BDJ, Context: ctx,
+					Request: disc.DiscSessionRequest{Start: "topMenu"},
+					Stream:  func(http.Handler) (string, error) { return "/menu/", nil },
+				}); err != nil {
+					t.Fatal(err)
+				}
+				s := eng.Session()
+				s.mu.Lock()
+				s.mode = disc.Play
+				s.state = disc.DiscState{Mode: disc.Play, NavigationReady: true, Menus: &disc.DiscMenus{}}
+				s.currentPlaylist = 0
+				s.mu.Unlock()
+				tc.controls.Kind = MediaEventMenuControls
+				if err := s.PushMediaEvent(ctx, tc.controls); err != nil {
+					t.Fatal(err)
+				}
+
+				// rc.51 Vela sends topMenu for the Back gesture.
+				state, err := eng.Input(ctx, disc.DiscInput{Action: "key", Key: "topMenu"})
+				if tc.popupResponds {
+					if err != nil || state.Mode != disc.Stream {
+						t.Fatalf("warm menu returned mode %s, error %v", state.Mode, err)
+					}
+				} else {
+					var unavailable disc.WarmMenuUnavailable
+					if !errors.As(err, &unavailable) {
+						t.Fatalf("warm menu error = %v, want WarmMenuUnavailable", err)
+					}
+					if err := s.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventMenu, MenuActive: true}); err != nil {
+						t.Fatal(err)
+					}
+					if state := s.State(); state.Mode != disc.Play {
+						t.Fatalf("late menu event changed state to %s", state.Mode)
+					}
+				}
+				if !slices.Equal(fake.keys, tc.keys) {
+					t.Fatalf("sent keys %v, want %v", fake.keys, tc.keys)
+				}
+			})
+		})
 	}
 }
 

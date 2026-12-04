@@ -48,6 +48,31 @@ replace("src/libbluray/bluray.c", "static int _try_play_title(BLURAY *bd, unsign
 replace("src/libbluray/bluray.h", "int  bd_play(BLURAY *bd);",
         "int  bd_play(BLURAY *bd);\nint bd_play_from(BLURAY *bd, unsigned title);")
 
+# Snapshot the effective UO mask (title, playlist, and graphics controller).
+# Upstream's UO change event only carries menu_call and title_search.
+replace("src/libbluray/bluray.h", "int bd_play_from(BLURAY *bd, unsigned title);",
+        """int bd_play_from(BLURAY *bd, unsigned title);
+#define BD_MENU_UO_TOP_MASKED   1u
+#define BD_MENU_UO_POPUP_MASKED 2u
+#define BD_MENU_UO_BDJ          4u
+unsigned bd_menu_uo_state(BLURAY *bd);""")
+replace("src/libbluray/bluray.c", "int bd_menu_call(BLURAY *bd, int64_t pts)",
+        """unsigned bd_menu_uo_state(BLURAY *bd)
+{
+    bd_mutex_lock(&bd->mutex);
+    const int bdj = bd->title_type == title_bdj;
+    const int popup_open = !bdj && (bd->gc_status & GC_STATUS_POPUP) &&
+                          (bd->gc_status & GC_STATUS_MENU_OPEN);
+    const int popup_masked = popup_open ? bd->uo_mask.popup_off : bd->uo_mask.popup_on;
+    unsigned state = (bd->uo_mask.menu_call ? BD_MENU_UO_TOP_MASKED : 0) |
+                     (popup_masked ? BD_MENU_UO_POPUP_MASKED : 0) |
+                     (bdj ? BD_MENU_UO_BDJ : 0);
+    bd_mutex_unlock(&bd->mutex);
+    return state;
+}
+
+int bd_menu_call(BLURAY *bd, int64_t pts)""")
+
 java = "src/libbluray/bdj/java/org/videolan/"
 replace("src/libbluray/bdj/java/java/awt/BDGraphicsBase.java",
         "        if ((sw == 0) || (sh == 0) || (dw == 0) || (dh == 0))",

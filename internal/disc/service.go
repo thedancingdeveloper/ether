@@ -32,6 +32,11 @@ var (
 	ErrBackgroundUnavailable = errors.New("disc menu background video unavailable")
 )
 
+// WarmMenuUnavailable indicates that the retained runtime could not open an authored menu.
+type WarmMenuUnavailable struct{}
+
+func (WarmMenuUnavailable) Error() string { return "warm disc menu unavailable" }
+
 // NavigationNotReady indicates a retryable input rejection before BD-J navigation starts.
 type NavigationNotReady struct{}
 
