@@ -34,7 +34,8 @@ type bodyFlight struct {
 
 	// raised: a stream queued this read-ahead past its connections
 	// (core.ReadAheadRaised). Set at creation under bodyMu.
-	raised bool
+	raised     bool
+	raisedSlot bool // registered against the pool raised-flight limit
 
 	// front closes when a tail's earlier reply arrives; made only for a
 	// caller that waits on it. Guarded by bodyMu.
@@ -92,17 +93,39 @@ func (p *pool) bodyOnce(ctx context.Context, key bodyKey, speculative bool, prog
 	if err := p.bodyAdmission.Acquire(ctx, prio); err != nil {
 		return nil, 0, err
 	}
+	raised := prio == core.PriorityReadahead && core.ReadAheadRaised(ctx)
 	p.bodyMu.Lock()
 	f := p.joinBodyLocked(key, speculative)
+	for f == nil && raised && p.raisedBodies >= p.raisedBodyLimit() {
+		if p.raisedChanged == nil {
+			p.raisedChanged = make(chan struct{})
+		}
+		changed := p.raisedChanged
+		p.bodyMu.Unlock()
+		select {
+		case <-ctx.Done():
+			p.bodyAdmission.Release(prio)
+			return nil, 0, ctx.Err()
+		case <-p.ctx.Done():
+			p.bodyAdmission.Release(prio)
+			return nil, 0, ErrPoolClosed
+		case <-changed:
+		}
+		p.bodyMu.Lock()
+		f = p.joinBodyLocked(key, speculative)
+	}
 	if f != nil {
 		p.bodyAdmission.Release(prio)
 	} else {
 		p.mu.Lock()
-		if p.closed {
+		if err := ctx.Err(); p.closed || raised && err != nil {
+			if p.closed {
+				err = ErrPoolClosed
+			}
 			p.mu.Unlock()
 			p.bodyMu.Unlock()
 			p.bodyAdmission.Release(prio)
-			return nil, 0, ErrPoolClosed
+			return nil, 0, err
 		}
 		base := context.Background()
 		if until := burstUntil(ctx); time.Now().Before(until) {
@@ -113,7 +136,10 @@ func (p *pool) bodyOnce(ctx context.Context, key bodyKey, speculative bool, prog
 		if progress != nil {
 			f.reportProgress(progress)
 		}
-		f.raised = prio == core.PriorityReadahead && core.ReadAheadRaised(ctx)
+		if raised {
+			f.raised, f.raisedSlot = true, true
+			p.raisedBodies++
+		}
 		p.bodyFlights[key] = f
 		p.bodyQueue[prio] = append(p.bodyQueue[prio], f)
 		if p.bodyWorkers[prio] < p.targetLocked() {
@@ -125,6 +151,25 @@ func (p *pool) bodyOnce(ctx context.Context, key bodyKey, speculative bool, prog
 	}
 	p.bodyMu.Unlock()
 	return p.waitBody(ctx, key, f)
+}
+
+// raisedBodyLimit bounds the local share even when enough stream work
+// was admitted to fill multiple providers and routing concentrates it here.
+func (p *pool) raisedBodyLimit() int {
+	size := p.sem.stats().Size
+	n := max(1, size-1)
+	if size >= 2 && p.o.BodyPipelineDepth >= 2 && p.pipelinePays() {
+		return n * 2
+	}
+	return n
+}
+
+// signalRaisedLocked wakes callers waiting to register a raised flight.
+func (p *pool) signalRaisedLocked() {
+	if p.raisedChanged != nil {
+		close(p.raisedChanged)
+		p.raisedChanged = nil
+	}
 }
 
 func (p *pool) bodyKeyFor(id string, groups []string, prio core.Priority) bodyKey {
@@ -266,6 +311,10 @@ func (p *pool) completeBody(f *bodyFlight, part *yenc.Part, err error) {
 	if p.bodyFlights[f.key] == f {
 		delete(p.bodyFlights, f.key)
 	}
+	if f.raisedSlot {
+		p.raisedBodies--
+		p.signalRaisedLocked()
+	}
 	f.part, f.err = part, err
 	f.cancel()
 	close(f.done)
@@ -352,7 +401,7 @@ func (p *pool) bodyWorker(prio core.Priority) {
 				depth = 1
 			}
 		}
-		if depth > 1 && extra > 0 && prio == core.PriorityReadahead {
+		if depth > 1 && extra > 0 && prio == core.PriorityReadahead && (f.raised || p.raisedBodies > 0) {
 			// Leave the oldest queued work for a socket's first reply.
 			// A raised tail is the furthest speculative work in the queue.
 			for i := len(q) - 1; i >= spare; i-- {
@@ -558,6 +607,7 @@ func (p *pool) wakeBodyWorkers() {
 		return
 	}
 	p.startBodyWorkersLocked()
+	p.signalRaisedLocked()
 }
 
 // bodyMu and mu must be held; Add stays serialized with pool close/Wait.

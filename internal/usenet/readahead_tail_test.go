@@ -448,3 +448,49 @@ func TestHedgeFailingAfterSupersedeNotCharged(t *testing.T) {
 		t.Fatalf("superseded hedge charged: %+v", st)
 	}
 }
+
+func TestRaisedAdmissionIsProviderLocal(t *testing.T) {
+	r := newTailRig(t, 2, false)
+	ctx := core.WithReadAheadRaised(context.Background())
+	fetch := func(ctx context.Context, id string) <-chan error {
+		out := make(chan error, 1)
+		go func() {
+			_, _, err := r.p.body(ctx, id, nil, core.PriorityReadahead, nil)
+			out <- err
+		}()
+		return out
+	}
+	a := fetch(ctx, "<a@test>")
+	r.waitStarted(t) // its only speculative socket stays occupied
+	b := fetch(ctx, "<b@test>")
+	waitFor := func(check func() bool) {
+		t.Helper()
+		for {
+			r.p.bodyMu.Lock()
+			ok := check()
+			r.p.bodyMu.Unlock()
+			if ok {
+				return
+			}
+			runtime.Gosched()
+		}
+	}
+	waitFor(func() bool { return r.p.raisedBodies == 2 })
+	excessCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	excess := fetch(excessCtx, "<excess@test>")
+	waitFor(func() bool { return r.p.raisedChanged != nil })
+	cancel()
+	if err := <-excess; !errors.Is(err, context.Canceled) {
+		t.Fatalf("extra admission: %v, want cancellation", err)
+	}
+	r.releaseA()
+	for _, reply := range []<-chan error{a, b} {
+		if err := <-reply; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := r.s.BodyRequests("excess@test"); n != 0 {
+		t.Fatalf("over-budget BODY reached the provider %d times", n)
+	}
+}

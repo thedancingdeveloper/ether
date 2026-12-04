@@ -35,6 +35,8 @@ type pool struct {
 	bodyClaimed   [numPriorities]int // workers holding a dequeued flight
 	bodyFlights   map[bodyKey]*bodyFlight
 	bodyAdmission *prioSem
+	raisedBodies  int           // registered raised flights, guarded by bodyMu
+	raisedChanged chan struct{} // closed on completion or capacity changes
 	bodyBatches   atomic.Int64
 	bodyPipelined atomic.Int64
 	key           string // unique per pool instance (provider id + generation)
