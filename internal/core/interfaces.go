@@ -689,6 +689,8 @@ type SearchRequest struct {
 	Fresh bool `json:"-"`
 	// Category is an explicit Newznab category list for a generic plugin search.
 	Category string
+	// CategoryKey selects an owner override for the calling plugin kind.
+	CategoryKey string
 	// Lookup is an optional typed lookup on a category search; only plugin
 	// sources that declared its type read it (additive).
 	Lookup        *SourceLookup

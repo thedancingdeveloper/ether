@@ -42,6 +42,12 @@ import { RatingSources, type RatingSettings } from "../metadata/Ratings";
 import { SimklSettings } from "./SimklIntegration";
 import { MDBListSettings } from "./MDBListIntegration";
 import { PlexServersManager, PlexServersCard, usePlexServers } from "./PlexServers";
+import {
+  ContentIntegrationCards,
+  ContentIntegrationPanel,
+  contentServiceTab,
+  type ContentService,
+} from "./ContentIntegrations";
 import { LanguageFeatures } from "./LanguageFeatures";
 import { LanguageModelSettings } from "./LanguageModel";
 import {
@@ -598,8 +604,19 @@ export function ConnectedServices({
     void catalogue.reload();
   };
   useStreamEvent("plugins.changed", reloadPlugins);
+  const contentServices = (catalogue.data ?? []).filter(
+    (source): source is ContentService => !!source.service,
+  );
+  const serviceKinds = new Set(
+    contentServices.map((source) => `${source.pluginId}:${source.kindKey}`),
+  );
   const cataloguePlugins = catalogueGroups(
-    (catalogue.data ?? []).filter((source) => source.pluginId),
+    (catalogue.data ?? []).filter(
+      (source) =>
+        source.pluginId &&
+        !source.service &&
+        !serviceKinds.has(`${source.pluginId}:${source.kindKey}`),
+    ),
   );
   const descriptors = registry.descriptors.filter(isPluginDescriptor);
   const subtitlePlugins = (installed.data?.plugins ?? []).flatMap((plugin) => {
@@ -635,6 +652,9 @@ export function ConnectedServices({
   );
 
   const pluginTabs = [
+    ...contentServices
+      .filter((source) => source.service.configured)
+      .map((source) => ({ key: contentServiceTab(source.id), label: source.name })),
     ...cataloguePlugins
       .filter((plugin) => plugin.enabled)
       .map((plugin) => ({
@@ -684,6 +704,7 @@ export function ConnectedServices({
   const subtitle = visibleSubtitlePlugins.find(
     (plugin) => plugin.enabled && subtitleTab(plugin.id) === tab,
   );
+  const activeContent = contentServices.find((source) => contentServiceTab(source.id) === tab);
   const activePlugin =
     subtitle ??
     cataloguePlugins.find((plugin) => plugin.enabled && catalogueTab(plugin.id) === tab);
@@ -1176,6 +1197,8 @@ export function ConnectedServices({
                 <ServiceOverview
                   catalogue={catalogue}
                   cataloguePlugins={cataloguePlugins}
+                  contentServices={contentServices}
+                  reloadContentServices={() => void catalogue.reload()}
                   subtitlePlugins={visibleSubtitlePlugins}
                   builtinSubtitles={builtinSubtitles}
                   pluginBusy={pluginBusy}
@@ -1305,6 +1328,13 @@ export function ConnectedServices({
         </IntegrationTab>
       ) : null}
       {tab === "radarr" || tab === "sonarr" ? <ArrIntegrations tab={tab} {...arr} /> : null}
+      {activeContent ? (
+        <ContentIntegrationPanel
+          key={`${activeContent.id}:${JSON.stringify(activeContent.service.values)}`}
+          source={activeContent}
+          reload={() => void catalogue.reload()}
+        />
+      ) : null}
       {activePlugin ? (
         <section className="space-y-4">
           <InstalledPluginDrawer
@@ -1465,6 +1495,8 @@ function serviceConfigured(service: Service, saved: Obj) {
 function ServiceOverview({
   catalogue,
   cataloguePlugins,
+  contentServices,
+  reloadContentServices,
   subtitlePlugins,
   builtinSubtitles,
   pluginBusy,
@@ -1486,6 +1518,8 @@ function ServiceOverview({
 }: {
   catalogue: ReturnType<typeof useAsync<Awaited<ReturnType<typeof librariesApi.catalogueSources>>>>;
   cataloguePlugins: ReturnType<typeof catalogueGroups>;
+  contentServices: ContentService[];
+  reloadContentServices: () => void;
   subtitlePlugins: PluginSummary[];
   builtinSubtitles: string[];
   pluginBusy: string | null;
@@ -1533,7 +1567,11 @@ function ServiceOverview({
       <IntegrationGroup
         title={t("Catalogues")}
         footer={
-          <div className="space-y-2">
+          <div className="space-y-4">
+            <ContentIntegrationCards
+              services={contentServices.filter((source) => source.service.role === "catalog")}
+              reload={reloadContentServices}
+            />
             <Button variant="secondary" onClick={() => setAddingSource(true)}>
               <Plus size={14} />
               {t("Stremio add-on")}
@@ -1647,7 +1685,12 @@ function ServiceOverview({
         />
       </IntegrationGroup>
       <>
-        <IntegrationGroup title={t("Artwork and ratings")} footer={posterSavedNote}>
+        <ContentIntegrationCards
+          groupTitle={t("Metadata")}
+          services={contentServices.filter((source) => source.service.role === "enrichment")}
+          reload={reloadContentServices}
+          footer={posterSavedNote}
+        >
           {posterCards}
           {ownerPosters}
           <IntegrationAppCard
@@ -1674,7 +1717,7 @@ function ServiceOverview({
               ) : null
             }
           />
-        </IntegrationGroup>
+        </ContentIntegrationCards>
       </>
       <IntegrationGroup
         title={t("Subtitle providers")}

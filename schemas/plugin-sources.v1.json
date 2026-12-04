@@ -30,6 +30,10 @@
           "type": "string",
           "description": "Comma-separated Newznab category IDs (1000–8999) or standard family names. Applied to generic indexer_search; when query is empty, requests recent releases. Stremio add-ons and source plugins are asked only when the plugin declared one of the categories in ether.contributes.source.search."
         },
+        "mediaKind": {
+          "type": "string",
+          "description": "The calling plugin's media kind for indexer_search, used instead of category. Ether applies the kind's declared defaults and per-indexer owner overrides."
+        },
         "lookup": {
           "type": "object",
           "required": [

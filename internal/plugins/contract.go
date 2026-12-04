@@ -306,6 +306,7 @@ type Contributes struct {
 	Events         *EventsMeta          `json:"events,omitempty"`
 	FlowActions    []FlowActionMeta     `json:"flowActions,omitempty"`
 	Integration    *IntegrationMeta     `json:"integration,omitempty"`
+	Integrations   []ContentIntegration `json:"integrations,omitempty"`
 	ListSources    []ListSourceMeta     `json:"listSources,omitempty"`
 	RankingSteps   []RankingStepMeta    `json:"rankingSteps,omitempty"`
 	RuleConditions []RuleConditionMeta  `json:"ruleConditions,omitempty"`
@@ -637,18 +638,19 @@ type CommandMeta struct {
 
 // MediaKindMeta declares one content kind (spec §2.1).
 type MediaKindMeta struct {
-	Key     string             `json:"key"` // ^[a-z][a-z0-9-]{0,31}$, unique in the plugin
-	Label   string             `json:"label"`
-	Media   string             `json:"media,omitempty"` // video|music|audiobook|book|podcast|photo
-	Library KindLibraryDecl    `json:"library,omitzero"`
-	Levels  []KindLevel        `json:"levels"`           // 1..5, first is the root
-	Fields  []KindField        `json:"fields,omitempty"` //
-	Art     []KindArt          `json:"art,omitempty"`    // roles beyond poster/backdrop/thumb/logo
-	Present core.Presentations `json:"present,omitzero"`
-	Browse  KindBrowseDecl     `json:"browse"`
-	Sync    KindSyncDecl       `json:"sync"`
-	Cache   KindCacheDecl      `json:"cache,omitempty"`
-	Match   KindMatchDecl      `json:"match,omitempty"`
+	Key              string             `json:"key"` // ^[a-z][a-z0-9-]{0,31}$, unique in the plugin
+	SearchCategories []int              `json:"searchCategories,omitempty"`
+	Label            string             `json:"label"`
+	Media            string             `json:"media,omitempty"` // video|music|audiobook|book|podcast|photo
+	Library          KindLibraryDecl    `json:"library,omitzero"`
+	Levels           []KindLevel        `json:"levels"`           // 1..5, first is the root
+	Fields           []KindField        `json:"fields,omitempty"` //
+	Art              []KindArt          `json:"art,omitempty"`    // roles beyond poster/backdrop/thumb/logo
+	Present          core.Presentations `json:"present,omitzero"`
+	Browse           KindBrowseDecl     `json:"browse"`
+	Sync             KindSyncDecl       `json:"sync"`
+	Cache            KindCacheDecl      `json:"cache,omitempty"`
+	Match            KindMatchDecl      `json:"match,omitempty"`
 	// Related: the plugin serves POST /ether/v1/kinds/{kind}/related for its
 	// items ({item, purpose, limit} -> {label?, items: KindItem[]}): "similar"
 	// for a detail row (an artist's "Fans also like"), "continuation" for what

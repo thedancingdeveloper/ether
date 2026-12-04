@@ -2169,9 +2169,10 @@ func (r *KindResolver) resolveIndexerSearch(ctx context.Context, pluginID string
 
 	ceiling := r.streamCeilingDuration()
 	searchReq := core.SearchRequest{
-		Title:    query,
-		Category: category,
-		Lookup:   q.Lookup,
+		Title:       query,
+		Category:    category,
+		CategoryKey: q.CategoryKey,
+		Lookup:      q.Lookup,
 	}
 	opts := core.IndexerSearchOptions{
 		FirstResults:      q.FirstResults,

@@ -2978,6 +2978,45 @@ replies to `init` with an error code `play_required` in that case so the
 embedder can retry once under a new Play ticket. A payload that cannot fit
 in the media cache returns `source_too_large`.
 
+## Integrations
+
+A content plugin can use `ether.contributes.integrations` to declare
+catalogues and enrichment providers alongside built-in metadata integrations.
+Each service has a unique `key`, a `role` of `catalog` or `enrichment`, a
+`label`, a one-line `description`, and the plugin's declared `mediaKinds`.
+A `logo` may name a package-relative image. Use `requiredFields` and
+`settings` to reference keys in the plugin's settings schema. Set a field's
+kind to `secret` and declare it under `permissions.secrets` for credentials.
+These fields appear only under Integrations. An optional `testRoute` under
+`/ether/v1/setup/` can test the saved connection and returns `{ok: boolean}`.
+
+Set `defaultEnabled: true` for a keyless source enabled on install.
+A credentialed source becomes eligible when all its required fields have
+values. The host publishes effective state as the boolean setting
+`integration.<key>.enabled`. The normal plugin settings and secret APIs
+continue to supply the values to the plugin. A local source, such as a
+granted folder, can use `local: true` to appear only in the library source
+picker. Enrichment providers do not appear in that picker.
+
+An operator may set an environment override using
+`ETHER_PLUGIN_<PLUGIN_ID>_<SETTING_KEY>`. Ether uppercases both segments
+and replaces dots with `_DOT_` and hyphens with `_DASH_`. This also works
+for the enable setting. Environment values take precedence, are marked as
+locked in the console, and are never returned for secrets.
+
+A plugin can publish an optional compact JSON object in its own KV key
+`integration.<key>.status` with `count`, `lastSync` (RFC 3339), and
+`health` (`loading`, `ok`, or `error`). Record completion at the end of
+the catalogue job, then refresh on the normal schedule. For viewer-driven
+initial loading, see [first-open catalogue preparation](plugin-screens.md#first-open-catalogue-preparation).
+
+A media kind may declare `searchCategories` (up to 16 standard numeric
+indexer categories). The owner's indexer category controls show the kind
+and its defaults. In an `indexer_search` query, pass `mediaKind` (the key
+of this plugin's kind) in place of `category` to apply the kind defaults
+and the owner's per-indexer override. These controls do not invoke providers
+or change the behaviour of movie and TV categories.
+
 
 ## Source: docs/plugin-screens.md
 
@@ -3053,6 +3092,11 @@ The normal per-plugin action runner deduplicates the job route and enforces
 its existing concurrency and execution limits. This hook runs on view reads,
 not on installation or bootstrap. Keep the view useful during preparation
 by returning an explicit loading state and a refresh interval.
+
+An authenticated `scope: "viewer"` source may also use
+`ether.kinds.browse(kind, query)` to page through a declared kind it owns.
+For example, set `parentId` and pass the returned `nextCursor` to paginate
+children through the same indexed, viewer-authorized library projection.
 
 
 ## Source: internal/config/plugins.go#OfficialCatalogueURL
@@ -3941,6 +3985,7 @@ type KindMatchResponse struct {
 | `kind` | `string` | emitted (validation may require a value) | indexer_search\|indexer_search_results\|indexer_search_cancel\|indexers\|debrid\|debrid_check\|debrid_acquire\|release_files\|usenet_check\|nzb_request |
 | `query` | `string` | may be omitted (see validation for conditions) |  |
 | `category` | `string` | may be omitted (see validation for conditions) | Category accepts comma-separated Newznab IDs or standard family names. When set with an empty Query, indexer_search requests recent releases. |
+| `mediaKind` | `string` | may be omitted (see validation for conditions) |  |
 | `lookup` | `*SourceLookup` | may be omitted (see validation for conditions) | Lookup, on an indexer_search with a Category, adds a typed lookup (e.g. {type: "album", fields: {artist, title}}) for plugin sources that declared it. Every other indexer searches Query alone. |
 | `profile` | `string` | may be omitted (see validation for conditions) | Profile names the quality profile to score video release names against on indexer_search; empty uses the owner's default profile. |
 | `infoHashes` | `[]string` | may be omitted (see validation for conditions) |  |
@@ -3976,7 +4021,9 @@ type SourceQuery struct {
 	Query string `json:"query,omitempty"`
 	// Category accepts comma-separated Newznab IDs or standard family names.
 	// When set with an empty Query, indexer_search requests recent releases.
-	Category string `json:"category,omitempty"`
+	Category    string `json:"category,omitempty"`
+	MediaKind   string `json:"mediaKind,omitempty"`
+	CategoryKey string `json:"-"`
 	// Lookup, on an indexer_search with a Category, adds a typed lookup
 	// (e.g. {type: "album", fields: {artist, title}}) for plugin sources that
 	// declared it. Every other indexer searches Query alone.
@@ -7454,6 +7501,7 @@ type PackStyle struct {
 | `events` | `*EventsMeta` | may be omitted (see validation for conditions) |  |
 | `flowActions` | `[]FlowActionMeta` | may be omitted (see validation for conditions) |  |
 | `integration` | `*IntegrationMeta` | may be omitted (see validation for conditions) |  |
+| `integrations` | `[]ContentIntegration` | may be omitted (see validation for conditions) |  |
 | `listSources` | `[]ListSourceMeta` | may be omitted (see validation for conditions) |  |
 | `rankingSteps` | `[]RankingStepMeta` | may be omitted (see validation for conditions) |  |
 | `ruleConditions` | `[]RuleConditionMeta` | may be omitted (see validation for conditions) |  |
@@ -7487,6 +7535,7 @@ type Contributes struct {
 	Events         *EventsMeta          `json:"events,omitempty"`
 	FlowActions    []FlowActionMeta     `json:"flowActions,omitempty"`
 	Integration    *IntegrationMeta     `json:"integration,omitempty"`
+	Integrations   []ContentIntegration `json:"integrations,omitempty"`
 	ListSources    []ListSourceMeta     `json:"listSources,omitempty"`
 	RankingSteps   []RankingStepMeta    `json:"rankingSteps,omitempty"`
 	RuleConditions []RuleConditionMeta  `json:"ruleConditions,omitempty"`
@@ -8202,6 +8251,7 @@ type CommandMeta struct {
 | Field | Go type | Wire presence | Description |
 |---|---|---|---|
 | `key` | `string` | emitted (validation may require a value) | ^[a-z][a-z0-9-]{0,31}$, unique in the plugin |
+| `searchCategories` | `[]int` | may be omitted (see validation for conditions) |  |
 | `label` | `string` | emitted (validation may require a value) |  |
 | `media` | `string` | may be omitted (see validation for conditions) | video\|music\|audiobook\|book\|podcast\|photo |
 | `library` | `KindLibraryDecl` | may be omitted (see validation for conditions) |  |
@@ -8223,18 +8273,19 @@ type CommandMeta struct {
 ``````
 // MediaKindMeta declares one content kind (spec §2.1).
 type MediaKindMeta struct {
-	Key     string             `json:"key"` // ^[a-z][a-z0-9-]{0,31}$, unique in the plugin
-	Label   string             `json:"label"`
-	Media   string             `json:"media,omitempty"` // video|music|audiobook|book|podcast|photo
-	Library KindLibraryDecl    `json:"library,omitzero"`
-	Levels  []KindLevel        `json:"levels"`           // 1..5, first is the root
-	Fields  []KindField        `json:"fields,omitempty"` //
-	Art     []KindArt          `json:"art,omitempty"`    // roles beyond poster/backdrop/thumb/logo
-	Present core.Presentations `json:"present,omitzero"`
-	Browse  KindBrowseDecl     `json:"browse"`
-	Sync    KindSyncDecl       `json:"sync"`
-	Cache   KindCacheDecl      `json:"cache,omitempty"`
-	Match   KindMatchDecl      `json:"match,omitempty"`
+	Key              string             `json:"key"` // ^[a-z][a-z0-9-]{0,31}$, unique in the plugin
+	SearchCategories []int              `json:"searchCategories,omitempty"`
+	Label            string             `json:"label"`
+	Media            string             `json:"media,omitempty"` // video|music|audiobook|book|podcast|photo
+	Library          KindLibraryDecl    `json:"library,omitzero"`
+	Levels           []KindLevel        `json:"levels"`           // 1..5, first is the root
+	Fields           []KindField        `json:"fields,omitempty"` //
+	Art              []KindArt          `json:"art,omitempty"`    // roles beyond poster/backdrop/thumb/logo
+	Present          core.Presentations `json:"present,omitzero"`
+	Browse           KindBrowseDecl     `json:"browse"`
+	Sync             KindSyncDecl       `json:"sync"`
+	Cache            KindCacheDecl      `json:"cache,omitempty"`
+	Match            KindMatchDecl      `json:"match,omitempty"`
 	// Related: the plugin serves POST /ether/v1/kinds/{kind}/related for its
 	// items ({item, purpose, limit} -> {label?, items: KindItem[]}): "similar"
 	// for a detail row (an artist's "Fans also like"), "continuation" for what
@@ -13437,7 +13488,7 @@ func (h *host) Settings(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return NonSecretSettings(row.Settings, row.Schema, settingsSecrets(r)), nil
+	return runtimeContentSettings(r, row), nil
 }
 ``````
 
@@ -13480,8 +13531,12 @@ func (h *host) checkSecretAccess(ctx context.Context, name string) (Record, erro
 
 ``````
 func (h *host) SecretGet(ctx context.Context, name string) (string, error) {
-	if _, err := h.checkSecretAccess(ctx, name); err != nil {
+	r, err := h.checkSecretAccess(ctx, name)
+	if err != nil {
 		return "", err
+	}
+	if _, value := contentEnvironment(r.Manifest, name); value != "" {
+		return value, nil
 	}
 	row, err := h.m.store.requestSettings(ctx, h.plugin)
 	if err != nil {
@@ -20949,13 +21004,18 @@ func ValidKindEmptyField(decl MediaKindMeta, field string) bool {
 // authenticated viewer may call it; the viewer comes solely from the host
 // context, never from guest input.
 func (h *host) KindBrowse(ctx context.Context, kindKey string, q core.KindBrowseRequest) (core.KindPage, error) {
-	_, decl, err := h.kindCheck(ctx, kindKey, CapFrontendAdapter)
+	viewerID := screenSourceViewer(ctx, h.plugin)
+	capability := CapScreens
+	if viewerID <= 0 {
+		capability = CapFrontendAdapter
+		viewerID, _ = ViewerFromContext(ctx)
+	}
+	_, decl, err := h.kindCheck(ctx, kindKey, capability)
 	if err != nil {
 		return core.KindPage{}, err
 	}
-	viewerID, ok := ViewerFromContext(ctx)
-	if !ok || viewerID <= 0 {
-		return core.KindPage{}, fmt.Errorf("%w: kinds.browse requires an authenticated frontend adapter viewer", ErrPermissionDenied)
+	if viewerID <= 0 {
+		return core.KindPage{}, fmt.Errorf("%w: kinds.browse requires an authenticated viewer", ErrPermissionDenied)
 	}
 	if q.ParentID != "" && !ValidExternalID(q.ParentID) {
 		return core.KindPage{}, &ValidationError{Fields: []FieldError{{
@@ -21255,6 +21315,19 @@ func (h *host) ResolveSourcesWithResult(ctx context.Context, q core.SourceQuery)
 	need := "search"
 	switch q.Kind {
 	case "indexer_search":
+		if q.MediaKind != "" {
+			i := slices.IndexFunc(man.Ether.Contributes.MediaKinds, func(k MediaKindMeta) bool { return k.Key == q.MediaKind })
+			if i < 0 || len(man.Ether.Contributes.MediaKinds[i].SearchCategories) == 0 || q.Category != "" {
+				return core.SourceResolveResult{}, &ValidationError{Fields: []FieldError{{Field: "mediaKind", Message: "must name a kind with declared search categories and be used without category"}}}
+			}
+			ids := man.Ether.Contributes.MediaKinds[i].SearchCategories
+			categories := make([]string, len(ids))
+			for i, id := range ids {
+				categories[i] = strconv.Itoa(id)
+			}
+			q.Category = strings.Join(categories, ",")
+			q.CategoryKey = r.ID + ":" + q.MediaKind
+		}
 		if strings.TrimSpace(q.Query) == "" && strings.TrimSpace(q.Category) == "" {
 			return core.SourceResolveResult{}, &ValidationError{Fields: []FieldError{{
 				Field:   "query",
@@ -29215,6 +29288,7 @@ func validateContributes(m Manifest, add func(string, string)) {
 		}
 	}
 	validateMediaKinds(m, add, label)
+	validateContentIntegrations(c, add, label)
 	validateFrontendAdapters(m, add, label)
 	validateLiveFeeds(m, add, label)
 	validateSetup(e, add, label)
@@ -40790,6 +40864,18 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.contributes.integration.connect` | `any` | true | {"enum":["fields","device_code","none"]} |
 | `ether.contributes.integration.logo` | `string` | false | {} |
 | `ether.contributes.integration.test` | `boolean` | false | {} |
+| `ether.contributes.integrations` | `array` | false | {"maxItems":32} |
+| `ether.contributes.integrations[].defaultEnabled` | `boolean` | false | {} |
+| `ether.contributes.integrations[].description` | `string` | true | {"maxLength":160} |
+| `ether.contributes.integrations[].key` | `string` | true | {"pattern":"^[a-z][a-z0-9-]{0,31}$"} |
+| `ether.contributes.integrations[].label` | `string` | true | {"maxLength":40} |
+| `ether.contributes.integrations[].local` | `boolean` | false | {} |
+| `ether.contributes.integrations[].logo` | `string` | false | {} |
+| `ether.contributes.integrations[].mediaKinds` | `array` | true | {"minItems":1} |
+| `ether.contributes.integrations[].requiredFields` | `array` | false | {"maxItems":24} |
+| `ether.contributes.integrations[].role` | `any` | true | {"enum":["catalog","enrichment"]} |
+| `ether.contributes.integrations[].settings` | `array` | false | {"maxItems":24} |
+| `ether.contributes.integrations[].testRoute` | `string` | false | {} |
 | `ether.contributes.listSources` | `array` | false | {} |
 | `ether.contributes.listSources[].catalog` | `string` | true | {} |
 | `ether.contributes.listSources[].hint` | `string` | false | {"maxLength":120} |
@@ -40949,6 +41035,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.contributes.mediaKinds[].related` | `object` | false | {} |
 | `ether.contributes.mediaKinds[].related.continuation` | `boolean` | false | {} |
 | `ether.contributes.mediaKinds[].related.similar` | `boolean` | false | {} |
+| `ether.contributes.mediaKinds[].searchCategories` | `array` | false | {"maxItems":16} |
 | `ether.contributes.mediaKinds[].sync` | `object` | false | {} |
 | `ether.contributes.mediaKinds[].sync.mode` | `string` | false | {} |
 | `ether.contributes.mediaKinds[].sync.refresh` | `string` | false | {} |
@@ -41697,9 +41784,35 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
               ],
               "type": "object"
             },
+            "integrations": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "required": ["key", "role", "label", "description", "mediaKinds"],
+                "properties": {
+                  "key": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"},
+                  "role": {"enum": ["catalog", "enrichment"]},
+                  "label": {"type": "string", "maxLength": 40},
+                  "description": {"type": "string", "maxLength": 160},
+                  "logo": {"type": "string"},
+                  "mediaKinds": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+                  "requiredFields": {"type": "array", "maxItems": 24, "items": {"type": "string"}},
+                  "settings": {"type": "array", "maxItems": 24, "items": {"type": "string"}},
+                  "testRoute": {"type": "string"},
+                  "defaultEnabled": {"type": "boolean"},
+                  "local": {"type": "boolean"}
+                }
+              }
+            },
             "mediaKinds": {
               "items": {
                 "properties": {
+                  "searchCategories": {
+                    "type": "array",
+                    "maxItems": 16,
+                    "items": {"type": "integer", "minimum": 1000, "maximum": 8999}
+                  },
                   "art": {
                     "items": {
                       "properties": {
@@ -43501,6 +43614,10 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
         "category": {
           "type": "string",
           "description": "Comma-separated Newznab category IDs (1000–8999) or standard family names. Applied to generic indexer_search; when query is empty, requests recent releases. Stremio add-ons and source plugins are asked only when the plugin declared one of the categories in ether.contributes.source.search."
+        },
+        "mediaKind": {
+          "type": "string",
+          "description": "The calling plugin's media kind for indexer_search, used instead of category. Ether applies the kind's declared defaults and per-indexer owner overrides."
         },
         "lookup": {
           "type": "object",
@@ -83446,6 +83563,19 @@ export interface CommandMeta {
 }
 
 export interface Contributes {
+  integrations?: {
+    key: string;
+    role: "catalog" | "enrichment";
+    label: string;
+    description: string;
+    logo?: string;
+    mediaKinds: string[];
+    requiredFields?: string[];
+    settings?: string[];
+    testRoute?: string;
+    defaultEnabled?: boolean;
+    local?: boolean;
+  }[];
   source?: SourceMeta;
   channels?: ChannelsMeta;
   subtitles?: SubtitlesMeta;
@@ -83909,6 +84039,7 @@ export interface KindBrowseExpand {
 
 /** One declared content kind; each kind becomes its own library. */
 export interface MediaKindMeta {
+  searchCategories?: number[];
   key: string;
   label: string;
   media?: MediaClass;
@@ -84178,6 +84309,8 @@ export interface NZBIdentity {
 }
 
 export interface SourceQuery {
+  /** Caller-owned media kind whose search categories Ether should use. */
+  mediaKind?: string;
   kind:
     | "indexer_search"
     | "indexer_search_results"

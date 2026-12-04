@@ -100,6 +100,7 @@ function LibrarySourceRow({
 }
 
 function pickerDescription(source: CatalogueSource) {
+  if (source.service) return source.service.description;
   switch (source.id) {
     case "tmdb-movies":
       return t("Every movie on TMDB");
@@ -288,6 +289,39 @@ export function NewLibraryDrawer({
             <ErrorPanel error={registry.error} onRetry={() => void registry.reload()} />
           ) : null}
           {[
+            ...new Set(
+              sources
+                .filter((source) => source.service && source.service.role === "catalog")
+                .map((source) => source.kindLabel ?? source.owner),
+            ),
+          ].map((label) => {
+            const rows = sources.filter(
+              (source) =>
+                source.service?.role === "catalog" &&
+                (source.kindLabel ?? source.owner) === label &&
+                `${source.name} ${label} ${source.service.description}`
+                  .toLocaleLowerCase()
+                  .includes(query),
+            );
+            if (!rows.length) return null;
+            return (
+              <section key={label} aria-label={label} className="space-y-2">
+                <h3 className="text-sm font-medium text-fg-muted">{label}</h3>
+                {rows.map((source) => (
+                  <LibrarySourceRow
+                    key={source.id}
+                    icon={<SourceIcon source={source} />}
+                    title={sourceName(source)}
+                    description={pickerDescription(source)}
+                    singleLine
+                    disabled={busy}
+                    onClick={() => void pick(source)}
+                  />
+                ))}
+              </section>
+            );
+          })}
+          {[
             { label: t("Included with Ether"), groups: ["builtin", "collection"] },
             { label: t("Lists and discovery"), groups: ["list"] },
             { label: t("Integrations"), groups: ["arr"] },
@@ -297,6 +331,7 @@ export function NewLibraryDrawer({
             const rows = sources.filter(
               (source) =>
                 groups.includes(source.group) &&
+                !source.service &&
                 !source.parameters &&
                 `${sourceName(source)} ${source.owner} ${pickerDescription(source)}`
                   .toLocaleLowerCase()

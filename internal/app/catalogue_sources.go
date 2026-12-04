@@ -8,7 +8,9 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/extend"
 	"github.com/braedonsaunders/ether/internal/libraries"
+	"github.com/braedonsaunders/ether/internal/plugins"
 	"github.com/braedonsaunders/ether/internal/tvdb"
+	"slices"
 )
 
 type catalogueSource struct {
@@ -26,13 +28,16 @@ type catalogueSource struct {
 	// Listed is how many items the last sync read from the list and
 	// Limit the most it could read; Listed reaching Limit means the list
 	// was cut off at the plugin's "Titles per list" limit.
-	Listed    int                `json:"listed,omitempty"`
-	Limit     int                `json:"limit,omitempty"`
-	Health    string             `json:"health"`
-	Enabled   bool               `json:"enabled"`
-	PluginID  string             `json:"pluginId,omitempty"`
-	KindKey   string             `json:"kindKey,omitempty"`
-	Libraries []catalogueLibrary `json:"libraries"`
+	Listed           int                               `json:"listed,omitempty"`
+	Limit            int                               `json:"limit,omitempty"`
+	Health           string                            `json:"health"`
+	Enabled          bool                              `json:"enabled"`
+	PluginID         string                            `json:"pluginId,omitempty"`
+	KindKey          string                            `json:"kindKey,omitempty"`
+	KindLabel        string                            `json:"kindLabel,omitempty"`
+	SearchCategories []int                             `json:"searchCategories,omitempty"`
+	Service          *plugins.ContentIntegrationStatus `json:"service,omitempty"`
+	Libraries        []catalogueLibrary                `json:"libraries"`
 }
 type catalogueLibrary struct {
 	ID   core.LibraryID `json:"id"`
@@ -106,8 +111,16 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 				continue
 			}
 			if e := rec.Manifest.EffectiveEther(); e != nil {
+				var services []plugins.ContentIntegrationStatus
+				if picker || includeDisabled {
+					services, err = c.app.pluginsRT.mgr.ContentIntegrationStatuses(r.Context(), rec, r.URL.Query().Get("locale"))
+					if err != nil {
+						c.app.log.Debug("plugin integrations unavailable", "plugin", rec.ID, "error", err)
+					}
+				}
 				for _, kind := range e.Contributes.MediaKinds {
-					src := catalogueSource{ID: "plugin:" + rec.ID + ":" + kind.Key, Name: c.catalogueLabel(r.Context(), rec.ID, kind.Label, rec.Name), Owner: rec.Name, Group: "plugin", PluginID: rec.ID, KindKey: kind.Key, MediaTypes: []string{kind.Key}, Enabled: rec.Enabled, Health: "unknown", Libraries: []catalogueLibrary{}}
+					label := c.catalogueLabel(r.Context(), rec.ID, kind.Label, rec.Name)
+					src := catalogueSource{ID: "plugin:" + rec.ID + ":" + kind.Key, Name: c.catalogueLabel(r.Context(), rec.ID, kind.Label, rec.Name), Owner: rec.Name, Group: "plugin", PluginID: rec.ID, KindKey: kind.Key, KindLabel: label, SearchCategories: kind.SearchCategories, MediaTypes: []string{kind.Key}, Enabled: rec.Enabled, Health: "unknown", Libraries: []catalogueLibrary{}}
 					if kind.Library.Name != "" {
 						src.Name = c.catalogueLabel(r.Context(), rec.ID, kind.Library.Name, src.Name)
 					}
@@ -136,7 +149,35 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 							}
 						}
 					}
-					out = append(out, src)
+					// Keep one kind row for existing management and indexer controls.
+					// In the picker, named catalogue services take its place.
+					hasCatalog := slices.ContainsFunc(services, func(service plugins.ContentIntegrationStatus) bool {
+						return service.Role == "catalog" && slices.Contains(service.MediaKinds, kind.Key)
+					})
+					if !picker || !hasCatalog {
+						out = append(out, src)
+					}
+					for _, service := range services {
+						if !slices.Contains(service.MediaKinds, kind.Key) ||
+							picker && (service.Role != "catalog" || !service.Enabled) || !picker && service.Local {
+							continue
+						}
+						entry := src
+						entry.ID += ":" + service.Key
+						entry.Name, entry.Logo = service.Label, service.Logo
+						if entry.Logo == "" {
+							entry.Logo = src.Logo
+						}
+						entry.Enabled, entry.Health, entry.ItemCount = service.Enabled, service.Health, service.ItemCount
+						entry.LastError = ""
+						// The catalogue registry is also used by the picker.
+						// Settings and locks belong only to the owner Integrations view.
+						if picker {
+							service.Fields, service.Values, service.Locks = nil, nil, nil
+						}
+						entry.Service = &service
+						out = append(out, entry)
+					}
 				}
 			}
 			// Offer exactly the lists the plugin registers as list sources, so

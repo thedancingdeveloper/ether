@@ -457,8 +457,9 @@ type Indexer struct {
 	Priority   int    `json:"priority"`
 	Enabled    bool   `json:"enabled"`
 	// Categories override; empty uses Newznab defaults (2000 movies, 5000 TV).
-	MovieCategories []int `json:"movieCategories"`
-	TVCategories    []int `json:"tvCategories"`
+	MovieCategories []int            `json:"movieCategories"`
+	TVCategories    []int            `json:"tvCategories"`
+	KindCategories  map[string][]int `json:"kindCategories,omitempty"`
 	// Protocol is "usenet" (Newznab, the default when empty) or "torrent"
 	// (Torznab; results stream through a debrid provider).
 	Protocol string `json:"protocol,omitempty"`

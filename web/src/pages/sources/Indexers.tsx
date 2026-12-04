@@ -43,6 +43,7 @@ import type {
   SiteDefinition,
   SiteTestResult,
 } from "../../lib/types";
+import { librariesApi } from "../libraries/api";
 import { useResolver } from "../releases/resolverDraft";
 import { LANGUAGE_TAGS } from "../libraries/browser/CatalogPickers";
 import { REGIONAL_TRACK_TAGS } from "../setup/language";
@@ -338,6 +339,7 @@ export function IndexerList({
   const { boot, dashboard, refreshDashboard } = useApp();
   const isFileSource = (id: string) => boot.sourcesFile?.indexers?.includes(id) ?? false;
   const config = useAsync(() => api.getConfig(), [version]);
+  const categorySources = useAsync((signal) => librariesApi.catalogueSources(signal), [version]);
   const requestUsage = useAsync(
     (signal) => apiFetch<UsageReport>("/indexer-usage", { signal }),
     [version, dashboard],
@@ -1210,6 +1212,35 @@ export function IndexerList({
                       placeholder="5000, 5040"
                     />
                   </SettingsRow>
+                  {(categorySources.data ?? [])
+                    .filter((source) => !source.service && source.searchCategories?.length)
+                    .map((source) => {
+                      const key = `${source.pluginId}:${source.kindKey}`;
+                      const label = t("{kind} categories", {
+                        kind: source.kindLabel ?? source.name,
+                      });
+                      return (
+                        <SettingsRow
+                          key={key}
+                          stacked
+                          title={label}
+                          description={t("Empty uses the catalogue’s standard categories.")}
+                        >
+                          <ListInput
+                            numeric
+                            ariaLabel={label}
+                            value={draft.kindCategories?.[key] ?? null}
+                            onChange={(v) => {
+                              const kindCategories = { ...draft.kindCategories };
+                              if (v.length) kindCategories[key] = v as number[];
+                              else delete kindCategories[key];
+                              set({ kindCategories });
+                            }}
+                            placeholder={source.searchCategories?.join(", ")}
+                          />
+                        </SettingsRow>
+                      );
+                    })}
                 </SettingsSection>
               )}
             </MoreOptions>

@@ -18,13 +18,19 @@ func WithScreenViewer(ctx context.Context, pluginID string, viewerID int64) cont
 	return context.WithValue(ctx, screenViewerKey{}, screenViewer{pluginID, viewerID})
 }
 
-func (h *host) ownItemHistory(ctx context.Context, r Record, g Grants, viewerID int64, limit, offset int) (json.RawMessage, error) {
+func screenSourceViewer(ctx context.Context, pluginID string) int64 {
 	scope, _ := ctx.Value(screenViewerKey{}).(screenViewer)
-	returnPath := strings.TrimPrefix(callPathFromContext(ctx), "/ether/v1/screens/")
-	_, source, isSource := strings.Cut(returnPath, "/sources/")
+	path := callPathFromContext(ctx)
+	_, source, isSource := strings.Cut(path, "/sources/")
+	if scope.pluginID == pluginID && isViewerScreenPath(path) && isSource && source != "" && !strings.Contains(source, "/") {
+		return scope.viewerID
+	}
+	return 0
+}
+
+func (h *host) ownItemHistory(ctx context.Context, r Record, g Grants, viewerID int64, limit, offset int) (json.RawMessage, error) {
 	if err := h.deny(r, g, "viewers.watch_history", "own_items", func(string) bool {
-		return viewerID > 0 && scope.pluginID == r.ID && scope.viewerID == viewerID &&
-			isViewerScreenPath(callPathFromContext(ctx)) && isSource && source != "" && !strings.Contains(source, "/")
+		return viewerID > 0 && screenSourceViewer(ctx, r.ID) == viewerID
 	}); err != nil {
 		return nil, err
 	}

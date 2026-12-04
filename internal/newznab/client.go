@@ -1785,11 +1785,14 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 	ctx, _ = core.WithPrivateHashes(ctx)
 	ctx, cancelBudget := c.withSearchBudget(ctx)
 	defer cancelBudget()
+	cfg := c.Config()
+	if override := cfg.KindCategories[req.CategoryKey]; req.CategoryKey != "" && len(override) > 0 {
+		req.Category = joinCats(override)
+	}
 	cats, err := core.SearchCategories(req.Category)
 	if err != nil {
 		return nil, err
 	}
-	cfg := c.Config()
 	if namedAnimeSource(cfg) && !isAnimeSearch(req) {
 		return nil, nil
 	}

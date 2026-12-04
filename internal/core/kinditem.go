@@ -511,7 +511,9 @@ type SourceQuery struct {
 	Query string `json:"query,omitempty"`
 	// Category accepts comma-separated Newznab IDs or standard family names.
 	// When set with an empty Query, indexer_search requests recent releases.
-	Category string `json:"category,omitempty"`
+	Category    string `json:"category,omitempty"`
+	MediaKind   string `json:"mediaKind,omitempty"`
+	CategoryKey string `json:"-"`
 	// Lookup, on an indexer_search with a Category, adds a typed lookup
 	// (e.g. {type: "album", fields: {artist, title}}) for plugin sources that
 	// declared it. Every other indexer searches Query alone.

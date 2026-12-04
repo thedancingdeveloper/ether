@@ -50,21 +50,22 @@ type sourcesFile struct {
 		Providers []debridSourceEntry `json:"providers"`
 	} `json:"debrid"`
 	Indexers []struct {
-		ID              string  `json:"id"`
-		Name            string  `json:"name"`
-		URL             string  `json:"url"`
-		APIKey          string  `json:"apiKey"`
-		APIKeyFile      *string `json:"apiKeyFile"`
-		DailyLimit      int     `json:"dailyLimit"`
-		DailyGrabs      int     `json:"dailyGrabs"`
-		Priority        int     `json:"priority"`
-		Enabled         *bool   `json:"enabled"`
-		MovieCategories []int   `json:"movieCategories"`
-		TVCategories    []int   `json:"tvCategories"`
-		Protocol        string  `json:"protocol"`
-		Kind            string  `json:"kind"`
-		Language        string  `json:"language"`
-		TimeoutSeconds  int     `json:"timeoutSeconds"`
+		ID              string           `json:"id"`
+		Name            string           `json:"name"`
+		URL             string           `json:"url"`
+		APIKey          string           `json:"apiKey"`
+		APIKeyFile      *string          `json:"apiKeyFile"`
+		DailyLimit      int              `json:"dailyLimit"`
+		DailyGrabs      int              `json:"dailyGrabs"`
+		Priority        int              `json:"priority"`
+		Enabled         *bool            `json:"enabled"`
+		MovieCategories []int            `json:"movieCategories"`
+		TVCategories    []int            `json:"tvCategories"`
+		KindCategories  map[string][]int `json:"kindCategories"`
+		Protocol        string           `json:"protocol"`
+		Kind            string           `json:"kind"`
+		Language        string           `json:"language"`
+		TimeoutSeconds  int              `json:"timeoutSeconds"`
 	} `json:"indexers"`
 }
 
@@ -194,7 +195,7 @@ func readSourcesFile(path string) (Config, error) {
 		cfg.Indexers = append(cfg.Indexers, Indexer{
 			ID: p.ID, Name: p.Name, URL: p.URL, APIKey: key, Kind: p.Kind, Protocol: p.Protocol,
 			Priority: p.Priority, Enabled: sourceEnabled(p.Enabled), MovieCategories: p.MovieCategories,
-			TVCategories: p.TVCategories, DailyLimit: p.DailyLimit, DailyGrabs: p.DailyGrabs, Language: p.Language,
+			TVCategories: p.TVCategories, KindCategories: p.KindCategories, DailyLimit: p.DailyLimit, DailyGrabs: p.DailyGrabs, Language: p.Language,
 			TimeoutSeconds: p.TimeoutSeconds,
 		})
 	}

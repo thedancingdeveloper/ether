@@ -33,6 +33,7 @@ export interface Indexer {
   enabled: boolean;
   movieCategories: number[] | null;
   tvCategories: number[] | null;
+  kindCategories?: Record<string, number[]>;
   /** "usenet" (Newznab, the default when empty or absent) or "torrent" (Torznab). */
   protocol?: IndexerProtocol | "";
   /**

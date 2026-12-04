@@ -2068,3 +2068,42 @@ can use only already cached materializations and return 409
 replies to `init` with an error code `play_required` in that case so the
 embedder can retry once under a new Play ticket. A payload that cannot fit
 in the media cache returns `source_too_large`.
+
+## Integrations
+
+A content plugin can use `ether.contributes.integrations` to declare
+catalogues and enrichment providers alongside built-in metadata integrations.
+Each service has a unique `key`, a `role` of `catalog` or `enrichment`, a
+`label`, a one-line `description`, and the plugin's declared `mediaKinds`.
+A `logo` may name a package-relative image. Use `requiredFields` and
+`settings` to reference keys in the plugin's settings schema. Set a field's
+kind to `secret` and declare it under `permissions.secrets` for credentials.
+These fields appear only under Integrations. An optional `testRoute` under
+`/ether/v1/setup/` can test the saved connection and returns `{ok: boolean}`.
+
+Set `defaultEnabled: true` for a keyless source enabled on install.
+A credentialed source becomes eligible when all its required fields have
+values. The host publishes effective state as the boolean setting
+`integration.<key>.enabled`. The normal plugin settings and secret APIs
+continue to supply the values to the plugin. A local source, such as a
+granted folder, can use `local: true` to appear only in the library source
+picker. Enrichment providers do not appear in that picker.
+
+An operator may set an environment override using
+`ETHER_PLUGIN_<PLUGIN_ID>_<SETTING_KEY>`. Ether uppercases both segments
+and replaces dots with `_DOT_` and hyphens with `_DASH_`. This also works
+for the enable setting. Environment values take precedence, are marked as
+locked in the console, and are never returned for secrets.
+
+A plugin can publish an optional compact JSON object in its own KV key
+`integration.<key>.status` with `count`, `lastSync` (RFC 3339), and
+`health` (`loading`, `ok`, or `error`). Record completion at the end of
+the catalogue job, then refresh on the normal schedule. For viewer-driven
+initial loading, see [first-open catalogue preparation](plugin-screens.md#first-open-catalogue-preparation).
+
+A media kind may declare `searchCategories` (up to 16 standard numeric
+indexer categories). The owner's indexer category controls show the kind
+and its defaults. In an `indexer_search` query, pass `mediaKind` (the key
+of this plugin's kind) in place of `category` to apply the kind defaults
+and the owner's per-indexer override. These controls do not invoke providers
+or change the behaviour of movie and TV categories.

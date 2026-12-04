@@ -295,6 +295,21 @@ export interface LibrarySyncResponse {
   sync?: LibrarySync;
 }
 
+export interface ContentIntegration {
+  key: string;
+  role: "catalog" | "enrichment";
+  description: string;
+  configured: boolean;
+  local?: boolean;
+  itemCount?: number;
+  lastSync?: string;
+  testRoute?: string;
+  requiredFields?: string[];
+  fields?: Record<string, unknown>[];
+  values?: Record<string, unknown>;
+  locks?: Record<string, string>;
+}
+
 export interface CatalogueSource {
   logo?: string;
   lastError?: string;
@@ -315,6 +330,9 @@ export interface CatalogueSource {
   limit?: number;
   pluginId?: string;
   kindKey?: string;
+  kindLabel?: string;
+  searchCategories?: number[];
+  service?: ContentIntegration;
   libraries: { id: number; name: string }[];
 }
 

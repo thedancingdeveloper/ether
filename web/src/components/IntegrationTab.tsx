@@ -8,6 +8,7 @@ import { t } from "../i18n";
 export function IntegrationTab({
   id,
   name,
+  logo,
   enabled,
   ready = true,
   statusLabel,
@@ -22,6 +23,7 @@ export function IntegrationTab({
 }: {
   id: string;
   name: string;
+  logo?: ReactNode;
   enabled: boolean;
   ready?: boolean;
   statusLabel?: string;
@@ -38,7 +40,7 @@ export function IntegrationTab({
     <div className="space-y-5">
       <header className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-surface p-5">
         <div className="flex size-14 shrink-0 items-center justify-center rounded-xl bg-bg-subtle">
-          <IntegrationMark id={id} />
+          {logo ?? <IntegrationMark id={id} />}
         </div>
         <div className="min-w-0 flex-1 space-y-1.5">
           <h2 className="text-lg font-semibold text-fg">{name}</h2>

@@ -554,9 +554,10 @@ func (r *KindResolver) startStreamingIndexerSearch(ctx context.Context, pluginID
 
 	if active > 0 {
 		searchReq := core.SearchRequest{
-			Title:    query,
-			Category: category,
-			Lookup:   q.Lookup,
+			Title:       query,
+			Category:    category,
+			CategoryKey: q.CategoryKey,
+			Lookup:      q.Lookup,
 		}
 		onArrived := func(batch []core.Release) {
 			if len(batch) == 0 {

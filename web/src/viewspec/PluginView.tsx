@@ -176,7 +176,11 @@ export function PluginView({
         };
         setDoc(loaded);
         onDocRef.current?.(loaded);
-        if (typeof res.nextRefreshSec === "number" && Number.isFinite(res.nextRefreshSec) && res.nextRefreshSec > 0) {
+        if (
+          typeof res.nextRefreshSec === "number" &&
+          Number.isFinite(res.nextRefreshSec) &&
+          res.nextRefreshSec > 0
+        ) {
           nextRefresh = setTimeout(refresh, Math.min(60, Math.max(5, res.nextRefreshSec)) * 1000);
         }
       })

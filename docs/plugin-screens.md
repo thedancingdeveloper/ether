@@ -70,3 +70,8 @@ The normal per-plugin action runner deduplicates the job route and enforces
 its existing concurrency and execution limits. This hook runs on view reads,
 not on installation or bootstrap. Keep the view useful during preparation
 by returning an explicit loading state and a refresh interval.
+
+An authenticated `scope: "viewer"` source may also use
+`ether.kinds.browse(kind, query)` to page through a declared kind it owns.
+For example, set `parentId` and pass the returned `nextCursor` to paginate
+children through the same indexed, viewer-authorized library projection.

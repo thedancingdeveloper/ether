@@ -276,7 +276,7 @@ describe("Settings", () => {
       "href",
       "/services/tmdb",
     );
-    const artwork = screen.getByRole("region", { name: "Artwork and ratings" });
+    const artwork = screen.getByRole("region", { name: "Metadata" });
     const posters = await within(artwork).findByRole("listitem", { name: "PostersPlus" }, WAIT);
     const ratings = within(artwork).getByRole("listitem", { name: "OMDb and MDBList" });
     expect(posters.parentElement).toBe(ratings.parentElement);
