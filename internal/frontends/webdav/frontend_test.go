@@ -351,3 +351,77 @@ func TestRegisteredRoutesMatchMountedRouter(t *testing.T) {
 		t.Fatalf("inventory=%v routes=%v", got, routes)
 	}
 }
+
+type recordDeviceLazy struct {
+	devices []string
+}
+
+func (*recordDeviceLazy) Issue(context.Context, string, frontend.PlanRequest) (string, error) {
+	return "", errors.New("unexpected bearer issuance")
+}
+func (*recordDeviceLazy) ServeHTTP(http.ResponseWriter, *http.Request) {
+	panic("unexpected bearer serving")
+}
+func (r *recordDeviceLazy) ServeAuthenticated(w http.ResponseWriter, _ *http.Request, _ string, req frontend.PlanRequest) {
+	r.devices = append(r.devices, req.Device.ID)
+	w.WriteHeader(http.StatusPartialContent)
+	_, _ = w.Write([]byte("ok"))
+}
+
+func TestWebDAVGETScopesDeviceIDPerItem(t *testing.T) {
+	movies := []frontend.Title{
+		{Key: frontend.RatingKey(1000000000000042), Type: "movie", Title: "Alpha", Year: 2024},
+		{Key: frontend.RatingKey(1000000000000099), Type: "movie", Title: "Beta", Year: 2025},
+	}
+	rec := &recordDeviceLazy{}
+	host := frontend.Host{
+		Identity: frontendtest.Identity{ResolveFunc: func(_ context.Context, token string) (*frontend.Viewer, error) {
+			if token != "grant" {
+				return nil, errors.New("bad grant")
+			}
+			return &frontend.Viewer{ID: 7}, nil
+		}},
+		Experience: frontendtest.Experience{
+			ViewsFunc: func(context.Context, *frontend.Viewer) ([]frontend.View, error) {
+				return []frontend.View{{ID: "movies", Type: "movie"}}, nil
+			},
+			LibraryItemsFunc: func(context.Context, *frontend.Viewer, frontend.Device, string, frontend.ItemQuery) (frontend.Page, error) {
+				return frontend.Page{Items: movies, Total: len(movies)}, nil
+			},
+		},
+		Sessions:     frontendtest.Sessions{},
+		LazyStreams:  rec,
+		Capabilities: frontendtest.Capabilities{},
+		ClientIP:     func(*http.Request) (netip.Addr, bool) { return netip.MustParseAddr("192.168.1.5"), true },
+	}
+	inst, err := (Frontend{}).Mount(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{
+		"/webdav/Movies/Alpha%20%282024%29/Alpha%20%282024%29.mkv",
+		"/webdav/Movies/Alpha%20%282024%29/Alpha%20%282024%29.mkv",
+		"/webdav/Movies/Beta%20%282025%29/Beta%20%282025%29.mkv",
+	} {
+		req := httptest.NewRequest(http.MethodGet, p, nil)
+		req.SetBasicAuth("7", "grant")
+		req.Header.Set("Range", "bytes=0-1")
+		w := httptest.NewRecorder()
+		inst.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusPartialContent {
+			t.Fatalf("path=%s status=%d", p, w.Code)
+		}
+	}
+	if len(rec.devices) != 3 {
+		t.Fatalf("got %d calls, want 3", len(rec.devices))
+	}
+	if rec.devices[0] != rec.devices[1] {
+		t.Fatalf("same file got different device IDs: %q vs %q", rec.devices[0], rec.devices[1])
+	}
+	if rec.devices[0] == rec.devices[2] {
+		t.Fatalf("different files shared device ID %q", rec.devices[0])
+	}
+	if !strings.HasPrefix(rec.devices[0], "webdav-") || !strings.HasPrefix(rec.devices[2], "webdav-") {
+		t.Fatalf("unexpected device ID prefix: %v", rec.devices)
+	}
+}
