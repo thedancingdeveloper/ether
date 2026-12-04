@@ -372,6 +372,10 @@ export function RulesPanel({
   const visible =
     preview.data?.visible ?? Math.max(0, (preview.data?.total ?? 0) - (preview.data?.hidden ?? 0));
 
+  const kind = pluginLibrary?.kind;
+  const conditionLevel = kind?.library.catalogueField
+    ? (kind.levels.find((level) => level.launchable)?.key ?? kind.levels.at(-1)?.key)
+    : undefined;
   const renderCondition = (
     rule: Rule,
     j: number,
@@ -385,8 +389,9 @@ export function RulesPanel({
         onChange={change}
         onRemove={remove}
         renderChild={renderCondition}
-        kind={pluginLibrary?.kind}
+        kind={kind}
         libraryId={pluginLibrary?.id}
+        level={conditionLevel}
       />
     ) : (
       <RuleRow

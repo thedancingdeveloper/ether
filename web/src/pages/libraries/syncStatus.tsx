@@ -86,7 +86,7 @@ export function formatCatalogueHierarchy(library: Library): string | null {
     ? t("{titles} across {count} {groups}", {
         titles,
         count: formatNumber(containerCount, 0),
-        groups: label,
+        groups: label.toLocaleLowerCase(),
       })
     : titles;
 }

@@ -211,6 +211,7 @@ export interface KindLevel {
   label: string;
   labelPlural?: string;
   role?: MediaRole;
+  launchable?: boolean;
   playable?: boolean;
   container?: boolean;
 }
