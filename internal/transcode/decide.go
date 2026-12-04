@@ -1077,6 +1077,7 @@ func Decide(info core.MediaInfo, caps core.ClientCaps, opts core.DecideOptions, 
 		}
 	}
 	d.ToneMap = v != nil && encodedRange(v) != rangeSDR && !keepHDR
+	codecHeight := minPositive(heightCap, srcH)
 	if d.ToneMap {
 		heightCap = minPositive(heightCap, opts.ToneMapMaxHeight)
 		bitrateCap = minPositive(bitrateCap, opts.ToneMapMaxBitrateKbps)
@@ -1092,7 +1093,7 @@ func Decide(info core.MediaInfo, caps core.ClientCaps, opts core.DecideOptions, 
 		codec = "hevc"
 	case !supportsH264 && supportsHEVC && pol.HEVCEncoder:
 		codec = "hevc"
-	case supportsHEVC && pol.HEVCHardware && minPositive(heightCap, srcH) > 1080:
+	case supportsHEVC && pol.HEVCHardware && codecHeight > 1080:
 		codec = "hevc"
 	}
 
@@ -1234,6 +1235,9 @@ func hdr10BaseReason(v *core.StreamInfo, caps core.ClientCaps, opts core.DecideO
 	if !hasHDR10Base(v, caps) {
 		return ""
 	}
+	if v.DolbyVisionProfile == 8 && v.DolbyVisionCompatibilityID == 6 {
+		return "Dolby Vision profile 8 carries Blu-ray signaling: delivering its HDR10 base layer"
+	}
 	if opts.DirectPlay && caps.DolbyVision && !caps.DolbyVisionBaseOnly &&
 		(caps.OwnerPlayback.DV || caps.OwnerPlayback.DVProfiles) && supportsDVStream(caps, v) {
 		return ""
@@ -1277,13 +1281,24 @@ func hasHDR10Base(v *core.StreamInfo, caps core.ClientCaps) bool {
 	if v == nil || v.Codec != "hevc" || !v.DolbyVision || v.ColorTransfer != "smpte2084" || !caps.HDR10 {
 		return false
 	}
-	// Blu-ray profile 7 has an HDR10 base with compatibility id 6; profile
-	// 8.1 uses id 1. Neither requires decoding or reducing that base picture.
-	if !(v.DolbyVisionProfile == 7 && v.DolbyVisionCompatibilityID == 6) &&
-		!(v.DolbyVisionProfile == 8 && v.DolbyVisionCompatibilityID == 1) {
+	if v.DolbyVisionBLPresent != nil && !*v.DolbyVisionBLPresent {
 		return false
 	}
-	return v.DolbyVisionBLPresent == nil || *v.DolbyVisionBLPresent
+	switch v.DolbyVisionProfile {
+	case 7:
+		return v.DolbyVisionCompatibilityID == 6
+	case 8:
+		if v.DolbyVisionCompatibilityID == 1 {
+			return true
+		}
+		// Some Blu-ray remuxes retain the profile 7 compatibility ID after
+		// conversion to single-layer profile 8. Require independent HDR10
+		// signal evidence before stripping the Dolby Vision metadata.
+		return v.DolbyVisionCompatibilityID == 6 && v.DolbyVisionBLPresent != nil &&
+			v.DolbyVisionELPresent != nil && !*v.DolbyVisionELPresent &&
+			v.BitDepth == 10 && v.ColorPrimaries == "bt2020" && v.ColorSpace == "bt2020nc"
+	}
+	return false
 }
 
 // HasHDR10Base is hasHDR10Base for callers outside the package.

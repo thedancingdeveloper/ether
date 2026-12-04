@@ -113,11 +113,12 @@ func (b *Broker) qualityBitrateCap(ctx context.Context, s *brokerSession, viewer
 }
 
 // Use a single H.264 decoder across an SDR adaptive presentation when the
-// client accepts it. HEVC stays available for native playback and supported HDR.
+// client accepts it. Preserve the negotiated codec for HDR sources, including
+// those already planned as a tone-mapped encode.
 func (b *Broker) adaptiveVideoDecision(ps *core.PlaySession, s *brokerSession, d core.Decision) core.Decision {
 	v := ps.Info.Video()
 	if s.public.Protocol != "vela" || v == nil || d.VideoCodec != "hevc" || !s.caps.SupportsVideo("h264") ||
-		(v.DolbyVision || v.ColorTransfer == "smpte2084" || v.ColorTransfer == "arib-std-b67") && !d.ToneMap {
+		v.DolbyVision || v.ColorTransfer == "smpte2084" || v.ColorTransfer == "arib-std-b67" {
 		return d
 	}
 	caps := s.caps

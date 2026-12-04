@@ -164,9 +164,13 @@ func (c *vaapiSpeedCache) demand(key vaapiSpeedKey) (vaapiSpeedResult, <-chan st
 					"encoder", key.encoder, "tenBit", key.tenBit, "fullRange", key.full,
 					"input", key.input, "output", key.output, "err", failure)
 			}
-			if key.input == 2160 && key.output == 720 && max(result.cpu, result.gpu) >= vaapiMinimumFactor {
+			if key.input == 2160 && (key.output == 720 || key.output == 1080) && max(result.cpu, result.gpu) >= vaapiMinimumFactor {
 				higher := key
-				higher.output = 1080
+				if key.output == 720 {
+					higher.output = 1080
+				} else {
+					higher.output = 2160
+				}
 				c.demand(higher)
 			}
 			return
@@ -319,7 +323,7 @@ func (m *Manager) vaapiToneKeyFor(s runSpec) (vaapiSpeedKey, bool) {
 // has already measured this VAAPI tone-map resolution class (or a smaller one)
 // below real-time admission even when idle, so Manager.Decide steps down
 // instead of returning a decision that admitVAAPITone will reject at encoder
-// start. Use the same step down for an unproven 4K-to-1080p route.
+// start. Use the same step down for unproven 4K and 1080p outputs from 4K.
 func (m *Manager) vaapiToneMapCap(info core.MediaInfo, d core.Decision) int {
 	s := runSpec{Info: info, Decision: d, Accel: m.hw, Features: m.feat}
 	key, ok := m.vaapiToneKeyFor(s)
@@ -328,9 +332,9 @@ func (m *Manager) vaapiToneMapCap(info core.MediaInfo, d core.Decision) int {
 	}
 	vulkanOff := m.feat.vaapiVulkan.unavailable()
 	_, unavailable := m.vaapiSpeed.measuredLowerUnavailable(key, vulkanOff)
-	if !unavailable && key.input == 2160 && key.output == 1080 {
+	if !unavailable && key.input == 2160 && key.output >= 1080 {
 		// An uncalibrated VAAPI tone-map starts on the CPU. Use the
-		// cheaper rung until this source class has a proven 1080p route.
+		// cheaper rung until this output has a proven real-time route.
 		result, measured := m.vaapiSpeed.measured(key)
 		gpu := result.gpu >= vaapiMinimumFactor && (!vulkanOff || !result.method.usesVulkan())
 		unavailable = !measured || (result.cpu < vaapiMinimumFactor && !gpu)

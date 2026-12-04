@@ -99,11 +99,21 @@ func TestManagerDecideStepsDownSlowVAAPIToneMap(t *testing.T) {
 		output:       1080,
 	}
 
-	t.Run("cold cache leaves 4K decision untouched", func(t *testing.T) {
+	t.Run("cold cache steps 4K down through unproven 1080p", func(t *testing.T) {
 		m := newMgr(nil, false)
 		d := m.Decide(hdrInfo(3840, 2160), sdrCaps, opts)
-		if !d.ToneMap || d.MaxHeight != 2160 {
-			t.Fatalf("got ToneMap=%v MaxHeight=%d, want true 2160", d.ToneMap, d.MaxHeight)
+		if !d.ToneMap || d.MaxHeight != 720 {
+			t.Fatalf("got ToneMap=%v MaxHeight=%d, want true 720", d.ToneMap, d.MaxHeight)
+		}
+	})
+
+	t.Run("cold HEVC route keeps the negotiated codec at a lower resolution", func(t *testing.T) {
+		m := newMgr(nil, false)
+		caps := sdrCaps
+		caps.VideoCodecs = []string{"h264", "hevc"}
+		d := m.Decide(hdrInfo(3840, 2160), caps, opts)
+		if !d.ToneMap || d.MaxHeight != 720 || d.VideoCodec != "hevc" {
+			t.Fatalf("want 720p HEVC SDR, got %+v", d)
 		}
 	})
 
@@ -192,13 +202,14 @@ func TestManagerDecideStepsDownSlowVAAPIToneMap(t *testing.T) {
 		}
 	})
 
-	t.Run("disabled Vulkan measurement does not cap CPU fallback", func(t *testing.T) {
+	t.Run("disabled Vulkan measurement still requires a proven CPU route", func(t *testing.T) {
 		m := newMgr(map[vaapiSpeedKey]vaapiSpeedResult{
-			key2160: {method: vaapiToneVulkanVPP, cpu: 0.69, gpu: 0.59},
+			key2160: {method: vaapiToneVulkanVPP, cpu: 0.69, gpu: 1.8},
+			key1080: {method: vaapiToneVulkanVPP, cpu: 1.5, gpu: 1.8},
 		}, true)
 		d := m.Decide(hdrInfo(3840, 2160), sdrCaps, opts)
-		if !d.ToneMap || d.MaxHeight != 2160 {
-			t.Fatalf("got ToneMap=%v MaxHeight=%d, want true 2160", d.ToneMap, d.MaxHeight)
+		if !d.ToneMap || d.MaxHeight != 1080 {
+			t.Fatalf("got ToneMap=%v MaxHeight=%d, want true 1080", d.ToneMap, d.MaxHeight)
 		}
 	})
 }
