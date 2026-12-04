@@ -1782,15 +1782,17 @@ func (s *Service) pluginSearchItems(ctx context.Context, v *core.User, query str
 		}
 	}
 	var out []core.Title
-	seen := make(map[core.RatingKey]bool)
+	at := make(map[core.RatingKey]int)
 	for _, group := range hits {
 		for _, item := range group {
-			if !seen[item.Key] {
-				seen[item.Key] = true
-				best = max(best, item.SearchScore)
-				item.SearchScore = unscopedPluginScore(item.SearchScore)
-				out = append(out, item)
+			best = max(best, item.SearchScore)
+			item.SearchScore = unscopedPluginScore(item.SearchScore)
+			if idx, seen := at[item.Key]; seen {
+				out[idx].SearchScore = max(out[idx].SearchScore, item.SearchScore)
+				continue
 			}
+			at[item.Key] = len(out)
+			out = append(out, item)
 		}
 	}
 	if len(out) > 1 {

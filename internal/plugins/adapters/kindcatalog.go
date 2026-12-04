@@ -3343,27 +3343,18 @@ func scorePluginSearchHit(t core.Title, raw core.KindItem, query string) float64
 		base = 0.90
 	default:
 		qTokens := searchWords(query)
-		allInTitle := false
-		if len(qTokens) > 0 {
-			tWords := searchWords(t.Title)
-			allInTitle = len(tWords) > 0
-			for _, qt := range qTokens {
-				found := false
-				for _, tw := range tWords {
-					if strings.HasPrefix(tw, qt) {
-						found = true
-						break
-					}
-				}
-				if !found {
-					allInTitle = false
-					break
-				}
-			}
-		}
-		if allInTitle {
+		tWords := searchWords(t.Title)
+		switch {
+		case len(qTokens) > 1 &&
+			strings.Contains(" "+strings.Join(tWords, " ")+" ", " "+strings.Join(qTokens, " ")+" "):
+			base = 0.89
+		case len(qTokens) > 0 && pluginTitleHasTerms(tWords, qTokens):
 			base = 0.85
-		} else {
+		case len(qTokens) > 1:
+			// FTS can satisfy other terms through indexed fields or credits.
+			// A title hit carries more weight than those partial matches.
+			base = 0.35
+		default:
 			base = 0.60
 		}
 	}
@@ -3389,6 +3380,15 @@ func scorePluginSearchHit(t core.Title, raw core.KindItem, query string) float64
 		}
 	}
 	return base
+}
+
+func pluginTitleHasTerms(title, query []string) bool {
+	for _, term := range query {
+		if !slices.ContainsFunc(title, func(word string) bool { return strings.HasPrefix(word, term) }) {
+			return false
+		}
+	}
+	return true
 }
 
 func mapBrowseSort(sortBy core.SortOrder, desc bool) string {

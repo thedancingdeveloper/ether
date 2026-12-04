@@ -2282,7 +2282,7 @@ func (s *Service) search(ctx context.Context, viewer *core.Viewer, device core.D
 		return frontend.SearchPage{}, false, pluginErr
 	}
 	confident := pluginBest >= pluginNamedScore || namesTitle(query, items)
-	aiMerged := false
+	var aiItems []core.Title
 	if ds, ok := s.d.Search.Vibe.Source.(core.DescriptiveSearcher); ok && s.d.Protocol != "vela" && !unified {
 		if confident || !IsDescriptiveQuery(query, items, ds.DescriptiveSearchAvailable()) || len(types) == 0 {
 			if prev, superseded := s.ensureSearchGate().supersede(v, core.SearchClientFrom(ctx), query); superseded {
@@ -2298,7 +2298,7 @@ func (s *Service) search(ctx context.Context, viewer *core.Viewer, device core.D
 				return frontend.SearchPage{}, false, err
 			}
 			if handled && len(aiRaw) > 0 {
-				aiItems := make([]core.Title, 0, len(aiRaw))
+				aiItems = make([]core.Title, 0, len(aiRaw))
 				for _, title := range aiRaw {
 					if !s.visible(ctx, v, &title) {
 						continue
@@ -2311,8 +2311,6 @@ func (s *Service) search(ctx context.Context, viewer *core.Viewer, device core.D
 						aiItems = append(aiItems, title)
 					}
 				}
-				items = mergeAIAndKeyword(aiItems, items)
-				aiMerged = true
 			}
 		}
 	} else if !unified && s.d.Protocol != "vela" && len(items) == 0 && len(pluginHits) == 0 && len(types) > 0 && !core.IsShortSearch(query) {
@@ -2323,19 +2321,8 @@ func (s *Service) search(ctx context.Context, viewer *core.Viewer, device core.D
 			return frontend.SearchPage{}, false, err
 		}
 	}
-	if len(pluginHits) > 0 {
-		// Interleave by relevance: a plugin title or cast member match must
-		// not land behind every loose catalogue match.
-		items = append(items, pluginHits...)
-		if !aiMerged {
-			sort.SliceStable(items, func(i, j int) bool {
-				if items[i].SearchScore != items[j].SearchScore {
-					return items[i].SearchScore > items[j].SearchScore
-				}
-				return items[i].Popularity > items[j].Popularity
-			})
-		}
-	}
+	items = mergeKeywordSearch(query, items, pluginHits)
+	items = mergeAIAndKeyword(aiItems, items)
 	if err = s.sortTitles(ctx, items, q); err != nil {
 		return frontend.SearchPage{}, false, err
 	}
