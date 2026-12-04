@@ -3029,6 +3029,21 @@ in the media cache returns `source_too_large`.
 
 ## Integrations
 
+A kind can opt in to selecting individual catalogues by setting
+`library.catalogueField` to a declared indexed `string` or `strings` field.
+Write the contributing integration keys into that field on each item.
+The library selects one or more of its kind's catalogue integrations through
+**Titles come from**. Containers also appear when a descendant belongs to a
+chosen catalogue and passes the library's rules. Existing libraries that only
+named the kind are initialized with its default-on catalogues. Explicit owner
+selections survive plugin upgrades.
+
+A catalogue integration can declare a same-plugin `job` such as
+`/ether/job/prepare-catalogue`. Ether starts it when someone browses a library
+using that integration, and uses the runner's status for an active or failed
+first import. Keep resumable cursors in plugin storage. Scheduled refreshes
+continue to yield during playback.
+
 A content plugin can use `ether.contributes.integrations` to declare
 catalogues and enrichment providers alongside built-in metadata integrations.
 Each service has a unique `key`, a `role` of `catalog` or `enrichment`, a
@@ -3137,7 +3152,7 @@ An authenticated screen source may return an optional top-level
 `nextRefreshSec`. A plugin management page can return the same fields
 beside `spec` and `data`. Ether accepts a local job name beginning with a
 lowercase letter, with up to 64 lowercase letters, digits, and hyphens.
-The normal per-plugin action runner deduplicates the job route and enforces
+The normal per-plugin action runner deduplicates the job route. A view request advances an existing queued job even while playback is active, with each step bounded to one minute. The runner enforces
 its existing concurrency and execution limits. This hook runs on view reads,
 not on installation or bootstrap. Keep the view useful during preparation
 by returning an explicit loading state and a refresh interval.
@@ -6072,6 +6087,7 @@ const (
 	ActionJobConcurrency   = 2
 	ResolverJobConcurrency = 4
 	actionJobMinDelay      = 100 * time.Millisecond
+	viewJobStepLimit       = time.Minute
 	jobErrorBodyLimit      = 300
 	jobHistoryLimit        = 16
 	jobLabelLimit          = 1024
@@ -6136,6 +6152,7 @@ type actionJob struct {
 	cancel      context.CancelFunc
 	done        chan struct{}
 	interactive atomic.Bool
+	viewDemand  atomic.Bool
 }
 ``````
 
@@ -6628,7 +6645,7 @@ func (m *Manager) QueueViewJob(pluginID string, body json.RawMessage) {
 	if !ok || !validViewJobName(name) {
 		return
 	}
-	if err := m.startActionJob(pluginID, body); err != nil {
+	if _, err := m.startPluginJob(pluginID, body, nil, "", true); err != nil {
 		m.log.Debug("plugins: view job deferred", "plugin", pluginID, "err", err)
 	}
 }
@@ -6665,7 +6682,15 @@ func (m *Manager) startActionJob(pluginID string, body json.RawMessage) error {
 
 ``````
 func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessage, suffix string) (*actionJob, error) {
-	return m.startJob(pluginID, body, initial, suffix, false)
+	return m.startJob(pluginID, body, initial, suffix, false, false)
+}
+``````
+
+## Source: internal/plugins/action_jobs.go#*Manager.startPluginJob
+
+``````
+func (m *Manager) startPluginJob(pluginID string, body, initial json.RawMessage, suffix string, viewDemand bool) (*actionJob, error) {
+	return m.startJob(pluginID, body, initial, suffix, false, viewDemand)
 }
 ``````
 
@@ -6673,8 +6698,9 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 
 ``````
 // startJob shares route deduplication and the action job cap between scheduled
-// and manual work. Only the owner action handler can promote a background job.
-func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffix string, interactive bool) (*actionJob, error) {
+// and manual work. Only the owner action handler can promote a background job;
+// a viewer opening a view may promote its bounded preparation job.
+func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffix string, interactive, viewDemand bool) (*actionJob, error) {
 	var out struct {
 		Job   string          `json:"job"`
 		Label json.RawMessage `json:"label"`
@@ -6705,6 +6731,9 @@ func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffi
 		job := old.(*actionJob)
 		if interactive {
 			job.interactive.Store(true)
+		}
+		if viewDemand {
+			job.viewDemand.Store(true)
 		}
 		return job, nil
 	}
@@ -6763,6 +6792,7 @@ func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffi
 	ctx, cancel := context.WithTimeout(context.Background(), m.runtimeCeilings(pluginID).deadline)
 	j := &actionJob{cancel: cancel, done: make(chan struct{}), status: ActionJobStatus{Path: path, Label: label, State: "running", Started: time.Now().UTC(), TotalLimitMS: m.runtimeCeilings(pluginID).deadline.Milliseconds(), AttemptLimit: ActionJobAttempts}}
 	j.interactive.Store(interactive || isResolver)
+	j.viewDemand.Store(viewDemand)
 	m.jobs.Store(key, j)
 	go func() {
 		runtime.LockOSThread() // Do not unlock: this lowered-priority thread is discarded on return.
@@ -6783,7 +6813,7 @@ func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffi
 		// A manual action may promote an already queued run of the same route.
 		// Check its priority again while waiting and before dispatching each step.
 		busy := func() bool {
-			return !j.interactive.Load() && m.deps.Busy != nil && m.deps.Busy()
+			return !j.interactive.Load() && !j.viewDemand.Load() && m.deps.Busy != nil && m.deps.Busy()
 		}
 		err := runActionJobWithHook(ctx, j, ActionJobAttempts, func(ctx context.Context, token json.RawMessage) (Response, error) {
 			if err := wasm.WaitBackground(ctx, busy); err != nil {
@@ -6798,11 +6828,17 @@ func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffi
 				payload["continuation"] = token
 			}
 			encoded, _ := json.Marshal(payload)
-			foreground := j.interactive.Load()
-			if !foreground {
-				ctx = WithBackgroundCall(ctx)
+			callCtx := ctx
+			viewing := j.viewDemand.Load()
+			foreground := j.interactive.Load() || viewing
+			if viewing {
+				var cancelStep context.CancelFunc
+				callCtx, cancelStep = context.WithTimeout(callCtx, viewJobStepLimit)
+				defer cancelStep()
+			} else if !foreground {
+				callCtx = WithBackgroundCall(callCtx)
 			}
-			return m.Call(ctx, pluginID, Request{Method: "POST", Path: path, Body: encoded, Foreground: foreground})
+			return m.Call(callCtx, pluginID, Request{Method: "POST", Path: path, Body: encoded, Foreground: foreground})
 		}, nil, redact)
 		if err != nil {
 			state := "error"
@@ -8434,6 +8470,7 @@ const MaxKindLibraryTabs = 50
 
 | Field | Go type | Wire presence | Description |
 |---|---|---|---|
+| `catalogueField` | `string` | may be omitted (see validation for conditions) | indexed string or strings field containing catalogue integration keys |
 | `name` | `string` | emitted (validation may require a value) | default name; the owner may rename it after |
 | `icon` | `string` | may be omitted (see validation for conditions) | package-relative SVG or PNG shown in Integrations and Libraries |
 | `card` | `string` | may be omitted (see validation for conditions) | poster (default)\|landscape\|square |
@@ -8448,13 +8485,14 @@ const MaxKindLibraryTabs = 50
 ``````
 // KindLibraryDecl is the optional library created for a kind on install.
 type KindLibraryDecl struct {
-	Name        string             `json:"name"`                  // default name; the owner may rename it after
-	Icon        string             `json:"icon,omitempty"`        // package-relative SVG or PNG shown in Integrations and Libraries
-	Card        string             `json:"card,omitempty"`        // poster (default)|landscape|square
-	DateDisplay string             `json:"dateDisplay,omitempty"` // year (default)|date
-	Experience  string             `json:"experience,omitempty"`  // watch|listen|read|gallery|live or another id; defaults by media class
-	Tabs        []KindLibraryTab   `json:"tabs,omitempty"`        // up to 50; defaults to Recommended + Library
-	Shelves     []KindLibraryShelf `json:"shelves,omitempty"`     // up to 40; default Recommended shelves
+	CatalogueField string             `json:"catalogueField,omitempty"` // indexed string or strings field containing catalogue integration keys
+	Name           string             `json:"name"`                     // default name; the owner may rename it after
+	Icon           string             `json:"icon,omitempty"`           // package-relative SVG or PNG shown in Integrations and Libraries
+	Card           string             `json:"card,omitempty"`           // poster (default)|landscape|square
+	DateDisplay    string             `json:"dateDisplay,omitempty"`    // year (default)|date
+	Experience     string             `json:"experience,omitempty"`     // watch|listen|read|gallery|live or another id; defaults by media class
+	Tabs           []KindLibraryTab   `json:"tabs,omitempty"`           // up to 50; defaults to Recommended + Library
+	Shelves        []KindLibraryShelf `json:"shelves,omitempty"`        // up to 40; default Recommended shelves
 }
 ``````
 

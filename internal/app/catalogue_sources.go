@@ -38,6 +38,7 @@ type catalogueSource struct {
 	SearchCategories []int                             `json:"searchCategories,omitempty"`
 	Service          *plugins.ContentIntegrationStatus `json:"service,omitempty"`
 	Libraries        []catalogueLibrary                `json:"libraries"`
+	Selectable       bool                              `json:"selectable,omitempty"`
 }
 type catalogueLibrary struct {
 	ID   core.LibraryID `json:"id"`
@@ -101,6 +102,7 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 	out = append(out, libraryCatalogueSources(libs, picker)...)
 	if c.app.pluginsRT != nil && c.app.pluginsRT.mgr != nil {
 		includeDisabled := r.URL.Query().Get("includeDisabled") == "true"
+		librarySources := r.URL.Query().Get("librarySources") == "true"
 		recs, err := c.app.pluginsRT.mgr.List(r.Context())
 		if err != nil {
 			libError(w, 500, "Could not list plugins")
@@ -114,7 +116,7 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 			}
 			if e != nil {
 				var services []plugins.ContentIntegrationStatus
-				if picker || includeDisabled {
+				if picker || includeDisabled || librarySources {
 					services, err = c.app.pluginsRT.mgr.ContentIntegrationStatuses(r.Context(), rec, r.URL.Query().Get("locale"))
 					if err != nil {
 						c.app.log.Debug("plugin integrations unavailable", "plugin", rec.ID, "error", err)
@@ -161,11 +163,15 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 					}
 					for _, service := range services {
 						if !slices.Contains(service.MediaKinds, kind.Key) ||
-							picker && (service.Role != "catalog" || !service.Enabled) || !picker && service.Local {
+							picker && (service.Role != "catalog" || !service.Enabled) ||
+							librarySources && (kind.Library.CatalogueField == "" || service.Role != "catalog") ||
+							!picker && !librarySources && service.Local {
 							continue
 						}
 						entry := src
-						entry.ID += ":" + service.Key
+						entry.ID = core.PluginCatalogueSourceID(rec.ID, kind.Key, service.Key)
+						entry.SearchCategories = nil
+						entry.Selectable = kind.Library.CatalogueField != "" && service.Role == "catalog"
 						entry.Name, entry.Logo = service.Label, service.Logo
 						if entry.Logo == "" {
 							entry.Logo = src.Logo
@@ -174,7 +180,7 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 						entry.LastError = ""
 						// The catalogue registry is also used by the picker.
 						// Settings and locks belong only to the owner Integrations view.
-						if picker {
+						if !includeDisabled {
 							service.Fields, service.Values, service.Locks = nil, nil, nil
 						}
 						entry.Service = &service
@@ -219,7 +225,7 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 			out[i].LastError = tvdb.ErrKeyRequired.Error()
 		}
 		for _, lib := range libs {
-			if out[i].Group == "plugin" && lib.PluginID == out[i].PluginID && lib.KindKey == out[i].KindKey {
+			if out[i].Group == "plugin" && out[i].Service == nil && lib.PluginID == out[i].PluginID && lib.KindKey == out[i].KindKey {
 				out[i].Libraries = append(out[i].Libraries, catalogueLibrary{lib.ID, lib.Name})
 				continue
 			}

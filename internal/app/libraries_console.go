@@ -927,12 +927,16 @@ func (c *librariesConsole) handleItems(w http.ResponseWriter, r *http.Request) {
 				libError(w, 400, "Invalid filter")
 				return
 			}
-			policy, err = items.CompilePolicy(r.Context(), lib.ID, specs, p.Get("ruleFallback"))
+			policy, err = items.PreviewPolicy(r.Context(), lib, specs, p.Get("ruleFallback"))
 			if err != nil {
 				libError(w, 400, "Invalid filter")
 				return
 			}
 			hidden = mode == "hidden"
+		}
+		catalogueLoading, catalogueFailed := false, false
+		if p.Get("ruleVisibility") == "" && p.Get("cursor") == "" && c.app.pluginsRT != nil && c.app.pluginsRT.mgr != nil && lib.PluginID != "" {
+			catalogueLoading, catalogueFailed = c.app.pluginsRT.mgr.PrepareLibraryCatalogues(r.Context(), lib)
 		}
 		facets := parseFacets(r)
 		if q := strings.TrimSpace(p.Get("q")); q != "" {
@@ -948,6 +952,7 @@ func (c *librariesConsole) handleItems(w http.ResponseWriter, r *http.Request) {
 			}
 			libJSON(w, http.StatusOK, map[string]any{
 				"items": kindDTOs(page.Items), "total": page.Total, "nextCursor": page.NextCursor,
+				"catalogueLoading": catalogueLoading, "catalogueFailed": catalogueFailed,
 			})
 			return
 		}
@@ -968,6 +973,7 @@ func (c *librariesConsole) handleItems(w http.ResponseWriter, r *http.Request) {
 		}
 		out := map[string]any{
 			"items": kindDTOs(page.Items), "total": page.Total, "nextCursor": page.NextCursor,
+			"catalogueLoading": catalogueLoading, "catalogueFailed": catalogueFailed,
 		}
 		if p.Get("ruleVisibility") == "" && p.Get("parent") == "" && len(facets) > 0 && c.app.pluginsRT != nil && c.app.pluginsRT.kindCatalog != nil {
 			if c.app.pluginsRT.kindCatalog.MaybeExpand(r.Context(), lib, frontend.ItemQuery{Filter: core.Filter{Facets: facets}}) {

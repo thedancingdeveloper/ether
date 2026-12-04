@@ -2120,6 +2120,21 @@ in the media cache returns `source_too_large`.
 
 ## Integrations
 
+A kind can opt in to selecting individual catalogues by setting
+`library.catalogueField` to a declared indexed `string` or `strings` field.
+Write the contributing integration keys into that field on each item.
+The library selects one or more of its kind's catalogue integrations through
+**Titles come from**. Containers also appear when a descendant belongs to a
+chosen catalogue and passes the library's rules. Existing libraries that only
+named the kind are initialized with its default-on catalogues. Explicit owner
+selections survive plugin upgrades.
+
+A catalogue integration can declare a same-plugin `job` such as
+`/ether/job/prepare-catalogue`. Ether starts it when someone browses a library
+using that integration, and uses the runner's status for an active or failed
+first import. Keep resumable cursors in plugin storage. Scheduled refreshes
+continue to yield during playback.
+
 A content plugin can use `ether.contributes.integrations` to declare
 catalogues and enrichment providers alongside built-in metadata integrations.
 Each service has a unique `key`, a `role` of `catalog` or `enrichment`, a

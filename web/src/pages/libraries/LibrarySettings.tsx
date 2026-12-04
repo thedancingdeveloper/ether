@@ -580,7 +580,12 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
         : Promise.resolve([]),
     [library.source],
   );
-  const registry = useAsync((signal) => librariesApi.catalogueSources(signal), []);
+  const pluginCatalogue =
+    library.source === "plugin" && Boolean(library.kind?.library.catalogueField);
+  const registry = useAsync(
+    (signal) => librariesApi.catalogueSources(signal, { librarySources: pluginCatalogue }),
+    [pluginCatalogue],
+  );
   const cache = useAsync(
     (signal) =>
       library.source === "plugin" ? librariesApi.cache(library.id, signal) : Promise.resolve(null),

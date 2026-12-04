@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestContentIntegrationConfigurationVisibility(t *testing.T) {
@@ -68,5 +69,35 @@ func TestViewJobNameIsLocal(t *testing.T) {
 	}
 	if !validViewJobName("prepare-catalogue-2") {
 		t.Fatal("local job rejected")
+	}
+}
+
+func TestViewJobRunsOnDemandWhilePlaybackIsBusy(t *testing.T) {
+	env := newTestEnv(t)
+	rec := env.installHello(t, "1.0.0")
+	env.m.deps.Busy = func() bool { return true }
+	path := "/ether/job/prepare-catalogue"
+	env.fake.mu.Lock()
+	env.fake.routes[path] = func(req Request) (Response, error) {
+		if !req.Foreground {
+			t.Error("viewer-demanded step was not foreground")
+		}
+		return Response{Status: 200, Body: json.RawMessage(`{"done":true}`)}, nil
+	}
+	env.fake.mu.Unlock()
+	raw := json.RawMessage(`{"job":"/ether/job/prepare-catalogue"}`)
+	job, err := env.m.startResolverJob(rec.ID, raw, nil, "")
+	if err != nil || job == nil {
+		t.Fatalf("schedule job: %v", err)
+	}
+	t.Cleanup(job.cancel)
+	env.m.QueueViewJob(rec.ID, raw)
+	select {
+	case <-job.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("catalogue job did not leave the background gate")
+	}
+	if status := job.snapshot(); status.State != "done" || status.Attempts != 1 {
+		t.Fatalf("unexpected promoted job: %+v", status)
 	}
 }

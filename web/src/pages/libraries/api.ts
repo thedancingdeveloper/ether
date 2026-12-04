@@ -227,6 +227,7 @@ export interface MediaKind {
   label: string;
   media?: MediaClass;
   library: {
+    catalogueField?: string;
     name: string;
     icon?: string;
     card?: LibraryCardShape;
@@ -333,6 +334,7 @@ export interface CatalogueSource {
   kindLabel?: string;
   searchCategories?: number[];
   service?: ContentIntegration;
+  selectable?: boolean;
   libraries: { id: number; name: string }[];
 }
 
@@ -477,11 +479,12 @@ export const librariesApi = {
     ),
   catalogueSources: (
     signal?: AbortSignal,
-    options?: { includeDisabled?: boolean; picker?: boolean },
+    options?: { includeDisabled?: boolean; picker?: boolean; librarySources?: boolean },
   ) => {
     const query = new URLSearchParams();
     if (options?.includeDisabled) query.set("includeDisabled", "true");
     if (options?.picker) query.set("picker", "true");
+    if (options?.librarySources) query.set("librarySources", "true");
     return apiFetch<{ sources: CatalogueSource[] }>(
       `/libraries/catalogue-sources${query.size ? `?${query}` : ""}`,
       { signal },
@@ -565,10 +568,13 @@ export const librariesApi = {
     apiFetch<Library>(`/libraries/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   remove: (id: number) => apiFetch<void>(`/libraries/${id}`, { method: "DELETE" }),
   items: (id: number, params: Record<string, string>, signal?: AbortSignal) =>
-    apiFetch<{ items: KindItem[]; total: number; nextCursor?: string }>(
-      `/libraries/${id}/items?${new URLSearchParams(params)}`,
-      { method: "POST", signal },
-    ),
+    apiFetch<{
+      items: KindItem[];
+      total: number;
+      nextCursor?: string;
+      catalogueLoading?: boolean;
+      catalogueFailed?: boolean;
+    }>(`/libraries/${id}/items?${new URLSearchParams(params)}`, { method: "POST", signal }),
   live: (id: number, params: Record<string, string>, signal?: AbortSignal) =>
     apiFetch<LibraryLivePage>(`/libraries/${id}/live?${new URLSearchParams(params)}`, {
       method: "POST",

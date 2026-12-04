@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,14 +100,23 @@ func (a *App) resolveCatalogueSource(ctx context.Context, id string) (catalogueS
 		return catalogueSourceRef{}, fmt.Errorf("%s is turned off; turn it on in Plugins to use its catalogue sources", rec.Name)
 	}
 	if parts[0] == "plugin" {
+		kind, service, named := strings.Cut(parts[2], ":")
 		if e := rec.Manifest.EffectiveEther(); e != nil {
 			for _, k := range e.Contributes.MediaKinds {
-				if k.Key == parts[2] {
+				if k.Key != kind {
+					continue
+				}
+				if !named && k.Library.CatalogueField == "" {
+					return catalogueSourceRef{typ: "plugin:" + id}, nil
+				}
+				if named && k.Library.CatalogueField != "" && slices.ContainsFunc(e.Contributes.Integrations, func(d plugins.ContentIntegration) bool {
+					return d.Key == service && d.Role == "catalog" && slices.Contains(d.MediaKinds, kind)
+				}) {
 					return catalogueSourceRef{typ: "plugin:" + id}, nil
 				}
 			}
 		}
-		return catalogueSourceRef{}, fmt.Errorf("%s no longer offers the content kind %q; it may have changed in an update", rec.Name, parts[2])
+		return catalogueSourceRef{}, fmt.Errorf("%s no longer offers the catalogue source %q", rec.Name, parts[2])
 	}
 	cl, ok := rec.Manifest.CatalogueList(parts[2])
 	if !ok {
@@ -158,8 +168,9 @@ func (a *App) validateCatalogueSources(ctx context.Context, lib core.Library, id
 			return err
 		}
 		if lib.Source == core.LibraryPlugin {
-			if len(ids) != 1 || id != "plugin:"+lib.PluginID+":"+lib.KindKey {
-				return fmt.Errorf("plugin libraries use their own content kind")
+			_, named := core.PluginCatalogueSourceKey(id, lib.PluginID, lib.KindKey)
+			if !named && (len(ids) != 1 || id != "plugin:"+lib.PluginID+":"+lib.KindKey) {
+				return fmt.Errorf("choose catalogue sources from this library's content kind")
 			}
 		} else if sourceType != string(typ) {
 			return fmt.Errorf("choose sources with the same media type")

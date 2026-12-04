@@ -25,6 +25,7 @@ const (
 	ActionJobConcurrency   = 2
 	ResolverJobConcurrency = 4
 	actionJobMinDelay      = 100 * time.Millisecond
+	viewJobStepLimit       = time.Minute
 	jobErrorBodyLimit      = 300
 	jobHistoryLimit        = 16
 	jobLabelLimit          = 1024
@@ -55,6 +56,7 @@ type actionJob struct {
 	cancel      context.CancelFunc
 	done        chan struct{}
 	interactive atomic.Bool
+	viewDemand  atomic.Bool
 }
 
 func (j *actionJob) snapshot() ActionJobStatus { j.mu.Lock(); defer j.mu.Unlock(); return j.status }
@@ -458,7 +460,7 @@ func (m *Manager) QueueViewJob(pluginID string, body json.RawMessage) {
 	if !ok || !validViewJobName(name) {
 		return
 	}
-	if err := m.startActionJob(pluginID, body); err != nil {
+	if _, err := m.startPluginJob(pluginID, body, nil, "", true); err != nil {
 		m.log.Debug("plugins: view job deferred", "plugin", pluginID, "err", err)
 	}
 }
@@ -483,12 +485,17 @@ func (m *Manager) startActionJob(pluginID string, body json.RawMessage) error {
 }
 
 func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessage, suffix string) (*actionJob, error) {
-	return m.startJob(pluginID, body, initial, suffix, false)
+	return m.startJob(pluginID, body, initial, suffix, false, false)
+}
+
+func (m *Manager) startPluginJob(pluginID string, body, initial json.RawMessage, suffix string, viewDemand bool) (*actionJob, error) {
+	return m.startJob(pluginID, body, initial, suffix, false, viewDemand)
 }
 
 // startJob shares route deduplication and the action job cap between scheduled
-// and manual work. Only the owner action handler can promote a background job.
-func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffix string, interactive bool) (*actionJob, error) {
+// and manual work. Only the owner action handler can promote a background job;
+// a viewer opening a view may promote its bounded preparation job.
+func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffix string, interactive, viewDemand bool) (*actionJob, error) {
 	var out struct {
 		Job   string          `json:"job"`
 		Label json.RawMessage `json:"label"`
@@ -519,6 +526,9 @@ func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffi
 		job := old.(*actionJob)
 		if interactive {
 			job.interactive.Store(true)
+		}
+		if viewDemand {
+			job.viewDemand.Store(true)
 		}
 		return job, nil
 	}
@@ -577,6 +587,7 @@ func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffi
 	ctx, cancel := context.WithTimeout(context.Background(), m.runtimeCeilings(pluginID).deadline)
 	j := &actionJob{cancel: cancel, done: make(chan struct{}), status: ActionJobStatus{Path: path, Label: label, State: "running", Started: time.Now().UTC(), TotalLimitMS: m.runtimeCeilings(pluginID).deadline.Milliseconds(), AttemptLimit: ActionJobAttempts}}
 	j.interactive.Store(interactive || isResolver)
+	j.viewDemand.Store(viewDemand)
 	m.jobs.Store(key, j)
 	go func() {
 		runtime.LockOSThread() // Do not unlock: this lowered-priority thread is discarded on return.
@@ -597,7 +608,7 @@ func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffi
 		// A manual action may promote an already queued run of the same route.
 		// Check its priority again while waiting and before dispatching each step.
 		busy := func() bool {
-			return !j.interactive.Load() && m.deps.Busy != nil && m.deps.Busy()
+			return !j.interactive.Load() && !j.viewDemand.Load() && m.deps.Busy != nil && m.deps.Busy()
 		}
 		err := runActionJobWithHook(ctx, j, ActionJobAttempts, func(ctx context.Context, token json.RawMessage) (Response, error) {
 			if err := wasm.WaitBackground(ctx, busy); err != nil {
@@ -612,11 +623,17 @@ func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffi
 				payload["continuation"] = token
 			}
 			encoded, _ := json.Marshal(payload)
-			foreground := j.interactive.Load()
-			if !foreground {
-				ctx = WithBackgroundCall(ctx)
+			callCtx := ctx
+			viewing := j.viewDemand.Load()
+			foreground := j.interactive.Load() || viewing
+			if viewing {
+				var cancelStep context.CancelFunc
+				callCtx, cancelStep = context.WithTimeout(callCtx, viewJobStepLimit)
+				defer cancelStep()
+			} else if !foreground {
+				callCtx = WithBackgroundCall(callCtx)
 			}
-			return m.Call(ctx, pluginID, Request{Method: "POST", Path: path, Body: encoded, Foreground: foreground})
+			return m.Call(callCtx, pluginID, Request{Method: "POST", Path: path, Body: encoded, Foreground: foreground})
 		}, nil, redact)
 		if err != nil {
 			state := "error"

@@ -27,6 +27,7 @@ import { RulesPanel, type VisibilityRule } from "./browser/LibraryVisibility";
 import { AddStremioCatalogue, SourceIcon, sourceOwner } from "./CatalogueSources";
 import { useStreamEvent } from "../../lib/stream";
 import { LibraryMetadataSource } from "./LibraryMetadataSource";
+import { TitlesComeFrom } from "./TitlesComeFrom";
 import { libraryListSourceID, LibraryListSourceFields } from "./LibraryListSource";
 import { isSourceComplete, newSourceFromDescriptor } from "../../lib/rules";
 import type { Source } from "../../lib/contract";
@@ -136,6 +137,9 @@ export function NewLibraryDrawer({
   const [listSource, setListSource] = useState<CatalogueSource | null>(null);
   const [selected, setSelected] = useState<CatalogueSource | null>(null);
   const [adding, setAdding] = useState(false);
+  const [pluginChoice, setPluginChoice] = useState<{ library: Library; sources: string[] } | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const registry = useAsync(
     (signal) => librariesApi.catalogueSources(signal, { picker: true }),
@@ -146,6 +150,42 @@ export function NewLibraryDrawer({
   });
   const query = search.trim().toLocaleLowerCase();
   const sources = registry.data ?? [];
+  if (pluginChoice) {
+    const save = async () => {
+      setBusy(true);
+      try {
+        await librariesApi.patch(pluginChoice.library.id, { sources: pluginChoice.sources });
+        onPluginOpened(pluginChoice.library.id);
+      } catch (error) {
+        toast.error(errorMessage(error));
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <Drawer
+        open
+        title={pluginChoice.library.name}
+        onClose={onClose}
+        footer={
+          <div className="flex justify-between gap-2">
+            <Button variant="ghost" onClick={() => setPluginChoice(null)}>
+              {t("Back")}
+            </Button>
+            <Button disabled={busy} onClick={() => void save()}>
+              {t("Save")}
+            </Button>
+          </div>
+        }
+      >
+        <TitlesComeFrom
+          library={pluginChoice.library}
+          sources={pluginChoice.sources}
+          onChange={(next) => setPluginChoice({ ...pluginChoice, sources: next })}
+        />
+      </Drawer>
+    );
+  }
   if (adding)
     return (
       <AddStremioCatalogue
@@ -205,6 +245,11 @@ export function NewLibraryDrawer({
       const setup = await librariesApi.ensurePluginSetup(source.pluginId, source.kindKey);
       const libId = setup.libraries.find((lib) => lib.kindKey === source.kindKey)?.id;
       if (!setup.steps.length) {
+        if (libId && source.selectable) {
+          const library = await librariesApi.get(libId);
+          setPluginChoice({ library, sources: [source.id] });
+          return;
+        }
         onPluginOpened(libId);
         return;
       }

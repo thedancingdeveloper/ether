@@ -66,7 +66,7 @@ An authenticated screen source may return an optional top-level
 `nextRefreshSec`. A plugin management page can return the same fields
 beside `spec` and `data`. Ether accepts a local job name beginning with a
 lowercase letter, with up to 64 lowercase letters, digits, and hyphens.
-The normal per-plugin action runner deduplicates the job route and enforces
+The normal per-plugin action runner deduplicates the job route. A view request advances an existing queued job even while playback is active, with each step bounded to one minute. The runner enforces
 its existing concurrency and execution limits. This hook runs on view reads,
 not on installation or bootstrap. Keep the view useful during preparation
 by returning an explicit loading state and a refresh interval.

@@ -100,7 +100,7 @@ describe("Console surfaces without installed plugins", () => {
           label: field.getAttribute("aria-label"),
           placeholder: field.getAttribute("placeholder"),
         })),
-      copy: copyOf(drawer),
+      copy: copyOf(drawer).replace(/resets in \d+ (hours?|minutes?)/, "resets soon"),
     }).toMatchSnapshot();
   });
 });

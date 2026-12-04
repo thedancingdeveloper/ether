@@ -256,6 +256,20 @@ func (c *KindCatalog) syncPlugin(ctx context.Context, r plugins.Record) {
 			c.log.Warn("upsert plugin library failed", "plugin", r.ID, "kind", k.Key, "err", err)
 			continue
 		}
+		if k.Library.CatalogueField != "" &&
+			(len(lib.Sources) == 0 || len(lib.Sources) == 1 && lib.Sources[0] == "plugin:"+r.ID+":"+k.Key) {
+			var sources []string
+			for _, integration := range r.Manifest.EffectiveEther().Contributes.Integrations {
+				if integration.Role == "catalog" && integration.DefaultEnabled && slices.Contains(integration.MediaKinds, k.Key) {
+					sources = append(sources, core.PluginCatalogueSourceID(r.ID, k.Key, integration.Key))
+				}
+			}
+			if len(sources) > 0 {
+				if err := c.libs.SetSources(ctx, lib.ID, sources); err != nil {
+					c.log.Warn("attach plugin catalogue sources failed", "plugin", r.ID, "kind", k.Key, "err", err)
+				}
+			}
+		}
 		// Reconcile HOW each app sees the library from the current manifest
 		// and kind shape while honoring the owner's sticky on/off switches
 		// (lib.PresentOverrides). This heals pre-W170 stale rows on startup

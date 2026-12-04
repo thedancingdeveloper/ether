@@ -7,7 +7,7 @@ import { ErrorPanel, PosterSkeletons } from "../../components/feedback";
 import { ToolbarPicker } from "../../components/ToolbarPicker";
 import { t, tn } from "../../i18n";
 import { formatNumber } from "../../lib/format";
-import { useAsync, useDebouncedValue } from "../../lib/hooks";
+import { useAsync, useDebouncedValue, useInterval } from "../../lib/hooks";
 import { artUrl, formatItemDate, librariesApi, type KindItem, type Library } from "./api";
 import { CatalogSearch } from "./browser/CatalogSearch";
 import { CatalogueResults } from "./browser/CatalogueResults";
@@ -83,6 +83,7 @@ export function PluginBrowse({
 
   const requestKey = JSON.stringify([
     library.id,
+    library.sources,
     debouncedQuery,
     parent,
     sort,
@@ -111,6 +112,7 @@ export function PluginBrowse({
   };
 
   const currentPage = page.data?.requestKey === requestKey ? page.data : null;
+  useInterval(() => void page.reload(), currentPage?.catalogueLoading ? 5000 : null);
   const more = extraPages.key === requestKey ? extraPages : null;
   const shown = [...(currentPage?.items ?? []), ...(more?.items ?? [])];
   const nextCursor = more ? more.cursor : (currentPage?.nextCursor ?? "");
@@ -226,6 +228,15 @@ export function PluginBrowse({
         </div>
       ) : (
         <>
+          {currentPage?.catalogueLoading ? (
+            <p role="status" className="px-5 pt-4 text-sm text-fg-muted">
+              {t("Loading catalogue…")}
+            </p>
+          ) : currentPage?.catalogueFailed ? (
+            <p role="status" className="px-5 pt-4 text-sm text-danger">
+              {t("Catalog could not be loaded")}
+            </p>
+          ) : null}
           <section className="catalog-query" aria-label={t("Catalog filters")}>
             <div className="catalog-query-search">
               {kind?.browse.search ? (
@@ -327,7 +338,8 @@ export function PluginBrowse({
             </div>
             {page.error ? (
               <ErrorPanel error={page.error} onRetry={() => void page.reload()} />
-            ) : page.loading && !currentPage ? (
+            ) : (page.loading && !currentPage) ||
+              (currentPage?.catalogueLoading && !shown.length) ? (
               <PosterSkeletons count={12} className="catalog-grid" />
             ) : currentPage && !shown.length ? (
               <EmptyState

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/braedonsaunders/ether/internal/core"
 )
 
 // ContentIntegration contributes a catalogue or a service that enriches one.
@@ -23,6 +25,7 @@ type ContentIntegration struct {
 	RequiredFields []string `json:"requiredFields,omitempty"`
 	Settings       []string `json:"settings,omitempty"`
 	TestRoute      string   `json:"testRoute,omitempty"`
+	Job            string   `json:"job,omitempty"`
 	DefaultEnabled bool     `json:"defaultEnabled,omitempty"`
 	Local          bool     `json:"local,omitempty"`
 }
@@ -67,6 +70,12 @@ func validateContentIntegrations(c Contributes, add func(string, string), label 
 				add(at+".testRoute", "must be a plugin setup route")
 			}
 		}
+		if d.Job != "" {
+			name, ok := strings.CutPrefix(d.Job, "/ether/job/")
+			if d.Role != "catalog" || !ok || !validViewJobName(name) {
+				add(at+".job", "must be a catalogue job route in this plugin")
+			}
+		}
 		if d.Logo != "" && unsafePath(d.Logo) {
 			add(at+".logo", "must be a package-relative file")
 		}
@@ -74,6 +83,20 @@ func validateContentIntegrations(c Contributes, add func(string, string), label 
 			add(at+".settings", "must name at most 24 plugin settings fields")
 		}
 	}
+	for i, kind := range c.MediaKinds {
+		if kind.Library.CatalogueField == "" {
+			continue
+		}
+		field := kind.Library.CatalogueField
+		if !slices.ContainsFunc(kind.Fields, func(f KindField) bool {
+			return f.Key == field && f.Indexed && (f.Type == "string" || f.Type == "strings")
+		}) || !slices.ContainsFunc(c.Integrations, func(d ContentIntegration) bool {
+			return d.Role == "catalog" && slices.Contains(d.MediaKinds, kind.Key)
+		}) {
+			add(fmt.Sprintf("ether.contributes.mediaKinds[%d].library.catalogueField", i), "must name an indexed string field on a kind with catalogue integrations")
+		}
+	}
+
 }
 
 func validateIntegrationFiles(man Manifest, schema json.RawMessage, files map[string][]byte) error {
@@ -260,6 +283,16 @@ func (m *Manager) contentIntegrationStatus(ctx context.Context, rec Record, row 
 			status.Health = summary.Health
 		}
 	}
+	if d.Job != "" && status.Enabled && (status.Health == "unknown" || status.Health == "loading") {
+		if running, ok := m.jobs.Load(rec.ID + "|" + d.Job); ok {
+			switch running.(*actionJob).snapshot().State {
+			case "running":
+				status.Health = "loading"
+			case "error":
+				status.Health = "error"
+			}
+		}
+	}
 	if d.Logo != "" && m.store.hasFile(ctx, rec.ID, rec.Version, d.Logo) {
 		status.Logo = pluginIconURL(rec, "integration", d.Key)
 	} else {
@@ -267,6 +300,48 @@ func (m *Manager) contentIntegrationStatus(ctx context.Context, rec Record, row 
 	}
 
 	return status
+}
+
+// PrepareLibraryCatalogues starts declared catalogue work on the library's
+// browse path. A recently finished attempt is left visible before retrying.
+func (m *Manager) PrepareLibraryCatalogues(ctx context.Context, lib core.Library) (loading, failed bool) {
+	rec, err := m.Get(ctx, lib.PluginID)
+	if err != nil || !rec.Enabled {
+		return false, false
+	}
+	row, err := m.store.settings(ctx, rec.ID)
+	if err != nil {
+		return false, false
+	}
+	settings := runtimeContentSettings(rec, row)
+	jobs := make(map[string]bool)
+	for _, d := range contentIntegrations(rec.Manifest) {
+		if d.Job == "" || !slices.Contains(d.MediaKinds, lib.KindKey) ||
+			!slices.Contains(lib.Sources, core.PluginCatalogueSourceID(rec.ID, lib.KindKey, d.Key)) {
+			continue
+		}
+		on, _ := settings[d.enabledKey()].(bool)
+		if on {
+			jobs[d.Job] = true
+		}
+	}
+	for path := range jobs {
+		if current, ok := m.jobs.Load(rec.ID + "|" + path); ok {
+			state := current.(*actionJob).snapshot()
+			if state.State == "done" || state.State != "running" && time.Since(state.Finished) < time.Minute {
+				failed = failed || state.State == "error"
+				continue
+			}
+		}
+		body, _ := json.Marshal(map[string]string{"job": path})
+		m.QueueViewJob(rec.ID, body)
+		if current, ok := m.jobs.Load(rec.ID + "|" + path); ok {
+			state := current.(*actionJob).snapshot()
+			loading = loading || state.State == "running"
+			failed = failed || state.State == "error"
+		}
+	}
+	return loading, failed
 }
 
 func (m *Manager) ContentIntegrationStatuses(ctx context.Context, rec Record, locale string) ([]ContentIntegrationStatus, error) {
