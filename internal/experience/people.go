@@ -470,6 +470,14 @@ func (s *Service) people(ctx context.Context, viewer *core.Viewer, device core.D
 		return nil, nil
 	}
 
+	if q.ViewID != "" {
+		catalogue, err := s.libraryPeople(ctx, viewer, q, terms, exact)
+		if err != nil {
+			return nil, err
+		}
+		return mergePeopleLists(catalogue, pluginMatches, exact, q.Limit), nil
+	}
+
 	var result []frontend.PersonDetail
 	var err error
 	if (len(terms) > 0 || strings.TrimSpace(q.Query) == "") && s.d.PeopleIndex != nil && s.d.PersonCreditsMany != nil && s.d.peopleVisibleTitles != nil {

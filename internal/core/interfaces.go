@@ -104,6 +104,12 @@ type FilterGroup struct {
 	Children         []FilterGroup `json:"children,omitempty"`
 }
 
+// LibraryPersonCredit identifies an indexed credit within a library page's scope.
+type LibraryPersonCredit struct {
+	PersonID int64
+	Key      RatingKey
+}
+
 // Filter narrows a browse or a smart collection. Zero values mean "any".
 type Filter struct {
 	// Topic matches a bounded local keyword/overview candidate set.

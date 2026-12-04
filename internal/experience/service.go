@@ -121,7 +121,8 @@ type ServiceDeps struct {
 	// of browsing titles.
 	CountBrowsable func(context.Context, core.MediaType) (int, error)
 	// CreditItems enumerates cached credit-title keys without browsing or hydration.
-	CreditItems func(context.Context, core.RatingKey, int) ([]core.RatingKey, error)
+	CreditItems        func(context.Context, core.RatingKey, int) ([]core.RatingKey, error)
+	LibraryPeopleIndex func(context.Context, core.Filter, []string, int) ([]core.LibraryPersonCredit, error)
 	// PeopleIndex lists credited people with a name word starting with every
 	// term, most credited first. PersonCredits lists a person's most popular
 	// credited titles of the given types. With both, people searches use the
@@ -629,28 +630,11 @@ func (s *Service) LibraryItems(ctx context.Context, viewer *core.Viewer, device 
 	var library *Library
 	var stored *core.Library
 	if s.d.PluginLibraries != nil {
-		lib, err := s.d.PluginLibraries.Library(ctx, core.LibraryID(id))
+		lib, mt, err := s.browseLibraryScope(ctx, v, viewID)
 		if err != nil {
-			return core.Page{}, core.ErrNotFound
+			return core.Page{}, err
 		}
 		stored = &lib
-		// A collection library is browsed typed whatever protocol
-		// presentations it has yet (a new library is console-only and
-		// opts into apps later, §15.3); every other source must be
-		// published to the protocol asking.
-		mt := filterMediaType(lib)
-		if lib.Source != core.LibraryCollection {
-			var ok bool
-			mt, _, ok = s.publishedLibrary(ctx, lib)
-			if !ok {
-				return core.Page{}, core.ErrNotFound
-			}
-		} else if lib.Hidden {
-			return core.Page{}, core.ErrNotFound
-		}
-		if !v.AllowsLibrary(lib.ID) {
-			return core.Page{}, core.ErrNotFound
-		}
 		if lib.Source == core.LibraryPlugin {
 			if q.IndexedOnly && q.CatalogueOnly {
 				return core.Page{Items: []core.Title{}, TotalExact: true}, nil
@@ -3133,6 +3117,40 @@ func (s *Service) Similar(ctx context.Context, viewer *core.Viewer, device core.
 	if err != nil {
 		return frontend.SearchPage{}, err
 	}
+	if q.SearchView != "" && len(candidates) > 0 {
+		lib, mt, err := s.browseLibraryScope(ctx, v, q.SearchView)
+		if err != nil {
+			return frontend.SearchPage{}, err
+		}
+		if lib.Source == core.LibraryPlugin {
+			return frontend.SearchPage{TotalExact: true, Continuation: frontend.ContinuationExhausted}, nil
+		}
+		f, err := s.indexedLibraryFilter(ctx, v, lib, mt)
+		if err != nil {
+			return frontend.SearchPage{}, err
+		}
+		var keys []core.RatingKey
+		for _, title := range candidates {
+			if title.Type == mt {
+				keys = append(keys, title.Key)
+			}
+		}
+		if f.IncludeKeys == nil {
+			f.IncludeKeys = keys
+		}
+		if len(f.IncludeKeys) == 0 {
+			return frontend.SearchPage{TotalExact: true, Continuation: frontend.ContinuationExhausted}, nil
+		}
+		page, err := s.d.Browse(ctx, core.BrowseQuery{Filter: f, Limit: len(f.IncludeKeys), NoTotal: true})
+		if err != nil {
+			return frontend.SearchPage{}, err
+		}
+		allowed := make(map[core.RatingKey]bool, len(page.Items))
+		for _, title := range page.Items {
+			allowed[title.Key] = true
+		}
+		candidates = slices.DeleteFunc(slices.Clone(candidates), func(t core.Title) bool { return !allowed[t.Key] })
+	}
 	items := make([]core.Title, 0, len(candidates))
 	for _, title := range candidates {
 		ok, err := s.matchesUserQuery(ctx, v, title, q)
@@ -3269,13 +3287,9 @@ func (s *Service) FacetsAtLevel(ctx context.Context, viewer *core.Viewer, device
 			return nil, core.ErrNotFound
 		}
 		switch lib.Source {
-		case core.LibraryPlugin, core.LibraryCollection:
-			if lib.Source == core.LibraryPlugin {
-				return s.pluginLibraryFacetsAtLevel(ctx, viewer, lib, level, name)
-			}
-			// A collection library's facet values are counted over the same
-			// SQL semi-join as its page, then the walk stays the last word.
-		case core.LibraryCatalog:
+		case core.LibraryPlugin:
+			return s.pluginLibraryFacetsAtLevel(ctx, viewer, lib, level, name)
+		case core.LibraryCatalog, core.LibraryCollection:
 			if out, ok, err := s.filterLibraryFacets(ctx, viewer, lib, name); err != nil || ok {
 				return out, err
 			}
@@ -3902,7 +3916,7 @@ func (s *Service) ResolveFacet(ctx context.Context, viewer *core.Viewer, device 
 			if found, ok, err := s.resolvePersonFacet(ctx, viewer, viewID, id, tmdb); err != nil || ok {
 				return found, err
 			}
-		} else if isBuiltinView && s.d.PersonByFacetID != nil {
+		} else if s.d.PersonByFacetID != nil {
 			// The person vocabulary names every credited person: an id it
 			// does not know is no one's.
 			return core.FacetValue{}, core.ErrNotFound

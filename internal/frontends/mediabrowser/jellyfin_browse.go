@@ -572,8 +572,8 @@ func (i *instance) writeBoxSets(w http.ResponseWriter, r *http.Request, viewer *
 		jsonReply(w, i.queryResult([]any{}, 0, q.Offset))
 		return
 	}
-	page, err := i.host.Experience.Collections(r.Context(), viewer, device(r), frontend.CollectionQuery{Query: q.Filter.Query, Offset: q.Offset, Limit: q.Limit})
-	if errors.Is(err, frontend.ErrNotAvailable) {
+	page, err := i.host.Experience.Collections(r.Context(), viewer, device(r), frontend.CollectionQuery{ViewID: collectionView(r), IndexedOnly: collectionView(r) != "", Query: q.Filter.Query, Offset: q.Offset, Limit: q.Limit})
+	if errors.Is(err, frontend.ErrNotAvailable) || errors.Is(err, frontend.ErrNotFound) {
 		jsonReply(w, i.queryResult([]any{}, 0, q.Offset))
 		return
 	}

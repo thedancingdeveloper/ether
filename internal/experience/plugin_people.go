@@ -214,6 +214,9 @@ func (s *Service) pluginPeopleForScope(ctx context.Context, viewer *core.Viewer,
 
 	byID := make(map[int64]visiblePerson)
 	for _, lib := range libs {
+		if q.ViewID != "" && q.ViewID != strconv.FormatInt(int64(lib.ID), 10) {
+			continue
+		}
 		matches, err := ppl.SearchPeople(ctx, lib, q.Query, itemQ, limit, personCreditLimit)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {

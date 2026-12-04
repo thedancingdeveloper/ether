@@ -790,7 +790,7 @@ func (i *instance) personalLibraryRows(ctx context.Context, v *frontend.Viewer, 
 // parameter when present. scoped is false when ParentId is absent or names the
 // root folder; valid is false when duplicate ParentId parameters are supplied.
 func parseLibraryParentView(r *http.Request) (viewID string, scoped bool, valid bool) {
-	values := route.Query(r.URL.Query(), "ParentId")
+	values := libraryParents(r)
 	if len(values) == 0 {
 		return "", false, true
 	}

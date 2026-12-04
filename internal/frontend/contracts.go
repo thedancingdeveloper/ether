@@ -926,6 +926,8 @@ type CollectionPage struct {
 
 // PageQuery defaults nonpositive Limit to 50 and caps it at 500.
 type PageQuery struct {
+	// NamesOnly skips sample-title reads on catalogue facet pages.
+	NamesOnly     bool
 	Offset, Limit int
 	Query         string
 	Level         string

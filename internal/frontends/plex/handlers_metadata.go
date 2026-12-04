@@ -1500,6 +1500,29 @@ func (s *Server) sectionCollections(w http.ResponseWriter, r *http.Request, sec 
 			size = defaultUnpagedLimit
 		}
 	}
+	if s.sectionHasLibraryScope(ctx, sec, pr.User) {
+		cq := frontend.CollectionQuery{ViewID: sec.IDString(), Limit: size, Offset: offset, IndexedOnly: true}
+		if hasFilter {
+			// Only the scoped source may provide candidates for title filters.
+			cq.Query, cq.Offset, cq.Limit = q.Get("title"), 0, defaultUnpagedLimit
+		}
+		page, err := s.exp().Collections(ctx, pr.User, plexDevice(pr), cq)
+		if err != nil && !errors.Is(err, frontend.ErrNotFound) && !errors.Is(err, frontend.ErrNotAvailable) {
+			s.writeErr(w, r, err)
+			return
+		}
+		if hasFilter {
+			page.Items = filterCollectionTitles(page.Items, q)
+			page.Total = len(page.Items)
+			lo, hi := pr.window(page.Total)
+			page.Items = page.Items[lo:hi]
+		}
+		mc.Metadata = s.collectionRows(ctx, page.Items)
+		mc.Size = len(mc.Metadata)
+		mc.SetPage(offset, page.Total)
+		s.write(w, r, mc)
+		return
+	}
 	// Catalogue collections are typed by movie or show and belong to the
 	// built-in libraries. A plugin library has none of them.
 	if !hasFilter && s.collections() != nil && sec.PluginID == "" {

@@ -8,20 +8,12 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend/kit/paging"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
-func facetView(r *http.Request) string {
-	values := route.Query(r.URL.Query(), "ParentId")
-	if len(values) == 1 {
-		if n, e := ids.ParseGUID(ids.View, values[0]); e == nil {
-			return ids.Decimal(n)
-		}
-	}
-	return ""
-}
 func (i *instance) facets(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		v, _, err := i.viewer(r)
@@ -33,22 +25,18 @@ func (i *instance) facets(kind string) http.HandlerFunc {
 			http.Error(w, "Unavailable", 503)
 			return
 		}
-		if kind == "person" {
-			// Without a term this is the most credited visible people: the
-			// person facet walked every credited title in the library.
-			term := ""
-			if terms := route.Query(r.URL.Query(), "SearchTerm"); len(terms) == 1 {
-				term = strings.TrimSpace(terms[0])
-			}
-			if _, ok := i.host.Experience.(frontend.PeopleReader); ok {
-				i.searchPersons(w, r, v, term)
-				return
-			}
-		}
 		// Ether keeps no favorites for people, genres or studios.
 		if favoritesRequested(r) {
 			jsonReply(w, i.queryResult([]any{}, 0, queryInt(r, "StartIndex", 0)))
 			return
+		}
+		term := strings.TrimSpace(firstQuery(r, "SearchTerm"))
+		if kind == "person" {
+			// Read indexed credits even when the client supplies no name.
+			if _, ok := i.host.Experience.(frontend.PeopleReader); ok {
+				i.searchPersons(w, r, v, term)
+				return
+			}
 		}
 		queryKind := kind
 		if kind == "musicgenre" {
@@ -67,7 +55,9 @@ func (i *instance) facets(kind string) http.HandlerFunc {
 				}
 			}
 		}
-		if levelHint != "" {
+		if term != "" {
+			page, total, err = i.searchFacetValues(r, v, viewID, levelHint, queryKind, term, offset, limit)
+		} else if levelHint != "" {
 			if lp, ok := i.host.Experience.(frontend.LevelFacetPager); ok {
 				page, total, err = lp.FacetPageAtLevel(r.Context(), v, device(r), viewID, levelHint, queryKind, offset, limit)
 			} else if lr, ok := i.host.Experience.(frontend.LevelFacetReader); ok {
@@ -96,7 +86,7 @@ func (i *instance) facets(kind string) http.HandlerFunc {
 			return
 		}
 		items := make([]any, 0, len(page))
-		typeName := map[string]string{"genre": "Genre", "musicgenre": "MusicGenre", "studio": "Studio", "person": "Person"}[kind]
+		typeName := map[string]string{"genre": "Genre", "musicgenre": "MusicGenre", "studio": "Studio", "person": "Person", "tag": "Tag"}[kind]
 		for _, facet := range page {
 			id := facet.ID
 			if kind != "person" && i.protocol == "emby" {
@@ -110,20 +100,61 @@ func (i *instance) facets(kind string) http.HandlerFunc {
 	}
 }
 
+// searchFacetValues searches the scoped facet vocabulary before pagination.
+func (i *instance) searchFacetValues(r *http.Request, v *frontend.Viewer, viewID, level, kind, term string, offset, limit int) ([]frontend.FacetValue, int, error) {
+	ctx := r.Context()
+	if reader, ok := i.host.Experience.(frontend.LibraryFacetCollections); ok && viewID != "" && (kind == "studio" || kind == "genre") {
+		page, err := reader.LibraryFacetCollections(ctx, v, device(r), viewID, kind, "name", frontend.PageQuery{
+			NamesOnly: true, Query: term, Level: level, Offset: offset, Limit: limit,
+		})
+		if err == nil {
+			values := make([]frontend.FacetValue, 0, len(page.Items))
+			for _, item := range page.Items {
+				values = append(values, frontend.FacetValue{ID: frontend.FacetID(kind, item.ID), Key: item.ID, Title: item.Name})
+			}
+			total := len(values)
+			if total > 0 {
+				total += max(offset, 0)
+			}
+			if page.More {
+				total++
+			}
+			return values, total, nil
+		}
+		if !errors.Is(err, frontend.ErrNotFound) {
+			return nil, 0, err
+		}
+	}
+	var values []frontend.FacetValue
+	var err error
+	if pager, ok := i.host.Experience.(frontend.FacetPager); ok {
+		// Keep global and optional-provider fallback vocabulary reads
+		// bounded. The scoped catalogue search above handles deep pages.
+		values, _, err = pager.FacetPage(ctx, v, device(r), viewID, kind, 0, 200)
+	} else {
+		values, err = i.host.Experience.Facets(ctx, v, device(r), viewID, kind)
+	}
+	term = strings.ToLower(term)
+	values = slices.DeleteFunc(slices.Clone(values), func(f frontend.FacetValue) bool {
+		return !strings.Contains(strings.ToLower(f.Title), term)
+	})
+	return paging.Slice(values, offset, limit), len(values), err
+}
+
 // searchPersons answers /Persons?searchTerm= from the people-name index:
 // the people whose names match, visible to the viewer through at least one
 // credited title, at most 100.
 func (i *instance) searchPersons(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, term string) {
 	reader, ok := i.host.Experience.(frontend.PeopleReader)
 	if !ok || utf8.RuneCountInString(term) > 200 {
-		http.Error(w, "Unavailable", 503)
+		jsonReply(w, i.queryResult([]any{}, 0, queryInt(r, "StartIndex", 0)))
 		return
 	}
 	offset, limit := max(queryInt(r, "StartIndex", 0), 0), queryInt(r, "Limit", 50)
 	if limit <= 0 {
 		limit = 50
 	}
-	people, err := reader.People(r.Context(), v, device(r), frontend.PeopleQuery{Query: term, Limit: min(offset+limit, 100)})
+	people, err := reader.People(r.Context(), v, device(r), frontend.PeopleQuery{ViewID: facetView(r), Query: term, Limit: min(offset+limit, 100)})
 	if err != nil {
 		// A browse list answers empty, never an error the app shows (#421).
 		i.logFacetFailure("person", err)

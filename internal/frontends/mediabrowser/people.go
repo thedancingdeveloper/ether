@@ -347,7 +347,7 @@ func (i *instance) personSearchHints(r *http.Request, v *frontend.Viewer, term s
 	if limit <= 0 {
 		limit = 50
 	}
-	people, err := reader.People(r.Context(), v, device(r), frontend.PeopleQuery{Query: term, Limit: min(offset+limit, 100)})
+	people, err := reader.People(r.Context(), v, device(r), frontend.PeopleQuery{ViewID: facetView(r), Query: term, Limit: min(offset+limit, 100)})
 	if err != nil {
 		return nil, 0, err
 	}

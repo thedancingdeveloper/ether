@@ -266,7 +266,7 @@ func (i *instance) upcomingEpisodes(w http.ResponseWriter, r *http.Request) {
 		q.Limit = upcomingEpisodesMax
 	}
 	var page frontend.Page
-	if parent := route.Query(r.URL.Query(), "parentId"); len(parent) > 0 {
+	if parent := libraryParents(r); len(parent) > 0 {
 		if len(parent) != 1 || parent[0] == "" {
 			http.Error(w, "Bad Request", 400)
 			return
@@ -569,14 +569,15 @@ func (i *instance) years(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unavailable", 503)
 		return
 	}
-	facets, err := i.host.Experience.Facets(r.Context(), v, device(r), facetView(r), "year")
-	if err != nil {
-		http.Error(w, "Unavailable", 503)
-		return
-	}
 	offset, limit := queryInt(r, "StartIndex", 0), queryInt(r, "Limit", 50)
 	if limit <= 0 {
 		limit = 50
+	}
+	facets, err := i.host.Experience.Facets(r.Context(), v, device(r), facetView(r), "year")
+	if err != nil {
+		i.logFacetFailure("year", err)
+		jsonReply(w, i.queryResult([]any{}, 0, offset))
+		return
 	}
 	items := make([]any, 0, len(facets))
 	for _, facet := range facets {

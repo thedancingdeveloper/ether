@@ -836,12 +836,13 @@ func (u *User) AllowsLibrary(id LibraryID) bool {
 // CatalogFacetCollectionsQuery requests a paged facet listing over catalogue
 // titles matching Filter.
 type CatalogFacetCollectionsQuery struct {
-	Filter Filter
-	Facet  string // genre|studio|network|country|language|contentRating|year|decade|franchise|tag|keyword|director|writer|resolution|hdr|audioLanguage|rating|runtime|addedMonth
-	Order  string // count (default) | name
-	Query  string // optional folded search string
-	Offset int
-	Limit  int
+	NamesOnly bool
+	Filter    Filter
+	Facet     string // genre|studio|network|country|language|contentRating|year|decade|franchise|tag|keyword|director|writer|resolution|hdr|audioLanguage|rating|runtime|addedMonth
+	Order     string // count (default) | name
+	Query     string // optional folded search string
+	Offset    int
+	Limit     int
 }
 
 // CatalogFacetCollection is one facet bucket in a catalogue library's

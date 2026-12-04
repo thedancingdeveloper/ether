@@ -1694,23 +1694,18 @@ func (s *Service) filterLibraryFacets(ctx context.Context, viewer *core.Viewer, 
 	if !v.AllowsLibrary(lib.ID) {
 		return nil, false, core.ErrNotFound
 	}
-	mt, _, ok := s.publishedLibrary(ctx, lib)
-	if !ok {
-		return nil, false, core.ErrNotFound
+	_, mt, err := s.browseLibraryScope(ctx, v, strconv.FormatInt(int64(lib.ID), 10))
+	if err != nil {
+		return nil, false, err
 	}
-	ex := s.d.PageExclusions(ctx, v, mt)
-	if ex.Err != nil {
-		return nil, false, ex.Err
+	f, err := s.indexedLibraryFilter(ctx, v, lib, mt)
+	if err != nil {
+		return nil, false, err
 	}
-	base := s.libraryBrowseFilter(ctx, v, lib, core.Filter{Type: mt})
-	filter, fits, none := viewerBrowseFilter(base, v, ex, mt)
-	if !fits {
-		return nil, false, nil
-	}
-	if none {
+	if f.IncludeKeys != nil && len(f.IncludeKeys) == 0 {
 		return []core.FacetValue{}, true, nil
 	}
-	vals, err := s.d.FacetFilter(ctx, filter, sqlFacet)
+	vals, err := s.d.FacetFilter(ctx, f, sqlFacet)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1932,7 +1927,7 @@ func (s *Service) LibraryFacetCollections(ctx context.Context, viewer *core.View
 	if err != nil {
 		return frontend.FacetCollectionPage{}, err
 	}
-	lib, mt, err := s.publishedLibraryByViewID(ctx, v, viewID)
+	lib, mt, err := s.browseLibraryScope(ctx, v, viewID)
 	if err != nil {
 		return frontend.FacetCollectionPage{}, core.ErrNotFound
 	}
@@ -1977,6 +1972,9 @@ func (s *Service) LibraryFacetCollections(ctx context.Context, viewer *core.View
 		return out, nil
 	}
 
+	if lib.Source == core.LibraryCollection && lib.CollectionID <= 0 {
+		return frontend.FacetCollectionPage{}, nil
+	}
 	canonFacet, ok := core.NormalizeCatalogueTabFacet(core.TabCollections, field)
 	if !ok || canonFacet == "" {
 		return frontend.FacetCollectionPage{}, core.ErrNotFound
@@ -1993,12 +1991,13 @@ func (s *Service) LibraryFacetCollections(ctx context.Context, viewer *core.View
 		return frontend.FacetCollectionPage{Items: []frontend.FacetCollection{}}, nil
 	}
 	raw, err := catReader.LibraryFacetCollections(ctx, core.CatalogFacetCollectionsQuery{
-		Filter: filter,
-		Facet:  canonFacet,
-		Order:  order,
-		Query:  page.Query,
-		Offset: page.Offset,
-		Limit:  page.Limit,
+		Filter:    filter,
+		Facet:     canonFacet,
+		Order:     order,
+		Query:     page.Query,
+		Offset:    page.Offset,
+		Limit:     page.Limit,
+		NamesOnly: page.NamesOnly,
 	})
 	if err != nil {
 		return frontend.FacetCollectionPage{}, err

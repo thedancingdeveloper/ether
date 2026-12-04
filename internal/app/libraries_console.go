@@ -412,6 +412,9 @@ func (a *App) libraryRecommendationMembers(ctx context.Context, id core.LibraryI
 	if lib.Source != core.LibraryBuiltin && lib.Source != core.LibraryCatalog && lib.Source != core.LibraryCollection {
 		return nil, 0, false, nil
 	}
+	if lib.Source == core.LibraryCollection && lib.CollectionID <= 0 {
+		return map[core.RatingKey]bool{}, lib.UpdatedAt.UnixNano(), true, nil
+	}
 	if core.IsBuiltinLibrary(lib.ID) && !core.HasLibraryScopedRules(lib.Rules) {
 		return nil, 0, false, nil
 	}

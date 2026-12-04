@@ -19,9 +19,10 @@ const (
 var ErrPeopleQuery = errors.New("frontend: invalid people query")
 
 type PeopleQuery struct {
-	Query string
-	Limit int
-	Scope PeopleScope
+	ViewID string
+	Query  string
+	Limit  int
+	Scope  PeopleScope
 	// PluginResultsOnly retains only plugin people from the combined search's page.
 	PluginResultsOnly bool
 }

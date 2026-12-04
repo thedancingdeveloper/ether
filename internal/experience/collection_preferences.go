@@ -3,7 +3,6 @@ package experience
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -162,47 +161,16 @@ func (s *Service) Collections(ctx context.Context, viewer *core.Viewer, _ core.D
 }
 
 func (s *Service) viewCollections(ctx context.Context, v *core.User, q frontend.CollectionQuery) (frontend.CollectionPage, error) {
-	id, err := strconv.Atoi(q.ViewID)
+	lib, typ, err := s.browseLibraryScope(ctx, v, q.ViewID)
 	if err != nil {
-		return frontend.CollectionPage{}, core.ErrNotFound
+		return frontend.CollectionPage{}, err
 	}
-	var typ core.MediaType
+	if lib.Source == core.LibraryPlugin || lib.Source == core.LibraryCollection && lib.CollectionID <= 0 {
+		return frontend.CollectionPage{}, nil
+	}
 	var stored *core.Library
 	if s.d.PluginLibraries != nil {
-		lib, err := s.d.PluginLibraries.Library(ctx, core.LibraryID(id))
-		if err != nil {
-			return frontend.CollectionPage{}, core.ErrNotFound
-		}
 		stored = &lib
-		mt := filterMediaType(lib)
-		if lib.Source != core.LibraryCollection {
-			var ok bool
-			mt, _, ok = s.publishedLibrary(ctx, lib)
-			if !ok {
-				return frontend.CollectionPage{}, core.ErrNotFound
-			}
-		} else if lib.Hidden {
-			return frontend.CollectionPage{}, core.ErrNotFound
-		}
-		if !v.AllowsLibrary(lib.ID) {
-			return frontend.CollectionPage{}, core.ErrNotFound
-		}
-		if lib.Source == core.LibraryPlugin {
-			return frontend.CollectionPage{Items: []core.Collection{}, Total: 0}, nil
-		}
-		typ = mt
-	} else {
-		var found bool
-		for _, lib := range s.libraries() {
-			if lib.ID == id {
-				typ = lib.Type
-				found = true
-				break
-			}
-		}
-		if !found || !SectionAllowed(v, id) {
-			return frontend.CollectionPage{}, core.ErrNotFound
-		}
 	}
 	if typ != core.TypeMovie && typ != core.TypeShow {
 		return frontend.CollectionPage{Items: []core.Collection{}, Total: 0}, nil
@@ -585,8 +553,12 @@ func (s *Service) visibleOwnedBatch(ctx context.Context, v *core.User, typ core.
 	prober, canAnswer := s.d.Collections.(visibleProber)
 	probeInLibrary := stored == nil || stored.ID == core.LibraryMovies || stored.ID == core.LibraryShows
 	var unchecked, needScopedItems []core.Collection
+	scoped := stored != nil && filterHasLibraryScope(s.libraryBrowseFilter(ctx, v, *stored, core.Filter{}))
 	for _, c := range eligible {
-		if counts[ownedCountID(c)] > 0 {
+		if scoped && counter != nil && ownedCountID(c) != 0 {
+			continue
+		}
+		if q.IndexedOnly && scoped {
 			continue
 		}
 		if probeInLibrary || canAnswer && prober.AnswersVisible(c.Key) {
@@ -693,6 +665,9 @@ func (s *Service) ownedMemberBatchCounter(ctx context.Context, v *core.User, sto
 	}
 	return func(cols []core.Collection) (map[int64]int, error) {
 		if s.d.CollectionMemberCounts == nil {
+			if f.CollectionMembers != 0 {
+				return nil, core.ErrNotAvailable
+			}
 			counts := make(map[int64]int)
 			for _, c := range cols {
 				if id := ownedCountID(c); id != 0 {
@@ -739,11 +714,8 @@ func (s *Service) ownedMemberFilter(ctx context.Context, v *core.User, stored *c
 		return core.Filter{}, false, nil
 	}
 	base := core.Filter{Type: typ, LocalOnly: true}
-	if stored != nil && stored.ID != core.LibraryMovies && stored.ID != core.LibraryShows {
+	if stored != nil {
 		base = s.libraryBrowseFilter(ctx, v, *stored, base)
-		if base.CollectionMembers != 0 {
-			return core.Filter{}, false, nil // a collection library keeps the exact path
-		}
 	}
 	var ex LibraryPageExclusions
 	if s.d.PageExclusions != nil {
@@ -808,9 +780,7 @@ func (s *Service) combineOwnedPageWithFranchises(ctx context.Context, v *core.Us
 func (s *Service) franchiseScope(ctx context.Context, v *core.User, stored *core.Library) (base core.Filter, extraLibs []core.Library, anyAllowed, fits bool, err error) {
 	base = core.Filter{Type: core.TypeMovie, LocalOnly: true}
 	if stored != nil {
-		if stored.ID != core.LibraryMovies && stored.ID != core.LibraryShows {
-			base = s.libraryBrowseFilter(ctx, v, *stored, base)
-		}
+		base = s.libraryBrowseFilter(ctx, v, *stored, base)
 	} else {
 		unrestricted, libs := s.movieSectionLibraries(ctx, v)
 		if !unrestricted {
@@ -845,7 +815,7 @@ func (s *Service) franchiseFilterUnrestricted(v *core.User, f core.Filter, extra
 	if len(extraLibs) > 0 || strings.TrimSpace(query) != "" {
 		return false
 	}
-	if f.CollectionMembers != 0 || len(f.ExtraRules) > 0 || f.ExtraFallback != "" || len(f.CatalogueSources) > 0 {
+	if filterHasLibraryScope(f) {
 		return false
 	}
 	if f.MaxContentRating != "" || f.MinContentRating != "" || len(f.ContentRatings) > 0 || len(f.ExcludeContentRatings) > 0 {
@@ -1032,7 +1002,7 @@ func (s *Service) pageFranchises(ctx context.Context, v *core.User, stored *core
 	// collection's own size, so one grouped query answers the page without
 	// walking catalog_franchises.
 	canSmallFilter := len(extraLibs) == 0 && len(base.IncludeCollectionNames) == 0 && len(base.ExcludeCollectionNames) == 0 &&
-		(base.CollectionMembers != 0 || len(base.ExtraRules) > 0 || base.ExtraFallback != "" || len(base.CatalogueSources) > 0)
+		filterHasLibraryScope(base)
 	trySmallFilter := func() ([]core.Collection, int, bool, error) {
 		reqLimit := limit
 		if existsOnly || reqLimit <= 0 {
