@@ -781,7 +781,9 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 			return frontend.PlayPlan{}, core.ErrNotFound
 		}
 		versionHandle, req.Version = normalizeVersionHandle(req.Version), release
-		chosen = &core.ReleaseVariant{ID: release}
+		if !core.IsExplicitVersionSlotSelector(release) {
+			chosen = &core.ReleaseVariant{ID: release}
+		}
 	} else if req.Intent.ExactVersion {
 		if req.Version == "" || b.deps.DB == nil {
 			return frontend.PlayPlan{}, core.ErrNotAvailable
@@ -801,15 +803,8 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 			}
 		}
 		if errors.Is(err, core.ErrNotFound) {
-			// An id names one release. When this viewer is no longer offered
-			// it (the release went away), Vela rejects with ErrVersionUnavailable
-			// rather than silently substituting Auto; legacy surfaces fall back.
 			if parent, _, lerr := h.lookupRow(ctx, scope, req.Version); lerr == nil && parent == req.Item {
-				if req.Protocol == "vela" {
-					return frontend.PlayPlan{}, core.ErrVersionUnavailable
-				}
-				item, release, err = parent, "", nil
-				req.Intent.ExactVersion = false
+				return frontend.PlayPlan{}, core.ErrVersionUnavailable
 			}
 		}
 		if err != nil {
@@ -834,10 +829,12 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 				break
 			}
 		}
-		if chosen == nil && versionHandle != "" && len(variants) > 0 {
-			chosen = &core.ReleaseVariant{ID: req.Version, Auto: true, Info: variants[0].Info}
+		if chosen == nil && versionHandle != "" {
+			offer := b.shownVersionOffer(req.Protocol, v.ID, req.Device.ID, versionHandle)
+			offer.ID = req.Version
+			chosen = &offer
 		}
-		if chosen != nil && chosen.Availability == core.VersionUnavailable && req.Protocol == "vela" && !core.IsExplicitVersionSlotSelector(chosen.ID) {
+		if chosen != nil && chosen.Availability == core.VersionUnavailable && !core.IsAutoVersionSelector(req.Version) && !core.IsExplicitVersionSlotSelector(req.Version) {
 			return frontend.PlayPlan{}, core.ErrVersionUnavailable
 		}
 		if chosen == nil {
@@ -882,13 +879,16 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	}
 	release := ""
 	prepareExact := req.Intent.ExactVersion || autoDiscRelease
-	slotSelector := false
+	selector := req.Version
 	if chosen != nil {
-		if req.Protocol == "vela" && chosen.Auto {
+		if selector != "" && core.IsAutoVersionSelector(selector) {
 			prepareExact = false
 			req.Intent.ExactVersion = false
 		} else {
-			release = chosen.ID
+			release = selector
+			if release == "" {
+				release = chosen.ID
+			}
 		}
 	}
 	if discStart && release != "" {
@@ -897,12 +897,13 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 			discAttempt.expected = chosen.DiscFormat
 		}
 	}
-	// A configured version slot (tier/alternative/distinct) is a logical
-	// selector. Playback receives the offered release as the reference
-	// for choosing an equivalent replacement.
+	offered := b.shownVersionOffer(req.Protocol, v.ID, req.Device.ID, versionHandle)
 	if core.IsExplicitVersionSlotSelector(release) {
-		slotSelector = true
-		prepareExact = false
+		facts := versionDeliveryFacts(chosen, offered)
+		release = core.ExactVersionRelease(release, facts)
+		if release == "" || facts.Availability == core.VersionUnavailable {
+			return frontend.PlayPlan{}, core.ErrVersionUnavailable
+		}
 	}
 	discSelection, selectedDisc := ctx.Value(discSelectionKey{}).(core.KindInput)
 	rememberedFallback := false
@@ -913,7 +914,7 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	}
 	// A client can echo the release it was shown as Auto after an owner
 	// changes the pin. Re-select before making a new exact source binding.
-	autoRelease := ((chosen != nil && chosen.Auto) || req.Intent.AutoVersion) && !slotSelector && detail == nil
+	autoRelease := req.Intent.AutoVersion && detail == nil
 	if release != "" && !selectedDisc && !discStart && req.ExpectedSourceETag == "" && (autoRelease || rememberedFallback) {
 		if pins, ok := b.deps.Playback.(interface {
 			AutomaticSourceMatchesPin(*core.Title, *core.User, core.ClientCaps, string) bool
@@ -921,10 +922,6 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 			release, prepareExact, rememberedFallback = "", false, false
 			req.Intent.ExactVersion = false
 		}
-	}
-	offered := b.shownVersionOffer(req.Protocol, v.ID, req.Device.ID, versionHandle)
-	if slotSelector {
-		ctx = core.WithVersionVariantOffer(ctx, release, offered, offeredAudioLanguage(req.Intent, offered.Info))
 	}
 	previous, existed := playback.SessionForSurface(string(req.Protocol), v.ID, req.Caps.ClientID, req.Item, release, prepareExact)
 	if detail != nil {
@@ -967,14 +964,8 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 		}
 	} else {
 		ps, err = playback.PrepareSurface(ctx, v, req.Item, req.Caps, release, prepareExact)
-		// If the remembered release (or a non-detail MediaSourceId handle when
-		// no ExpectedSourceETag was pinned) is no longer available or changed,
-		// fall back cleanly to the next healthy candidate instead of failing
-		// replay with "not available yet: playback: source revision changed".
-		// A disc open selected a concrete authored-disc offer above. Never turn
-		// a stale disc source into an ordinary video fallback: capture would then
-		// report ErrUnsupported and Vela would mislabel it feature_unavailable.
-		if err != nil && !discStart && detail == nil && req.ExpectedSourceETag == "" && !slotSelector && (rememberedFallback || autoRelease || errors.Is(err, core.ErrSourceChanged)) {
+		// Only automatic choices can reopen on a different release.
+		if err != nil && !discStart && detail == nil && req.ExpectedSourceETag == "" && (rememberedFallback || autoRelease) {
 			if fallbackPS, fallbackErr := playback.PrepareSurface(ctx, v, req.Item, req.Caps, "", false); fallbackErr == nil && fallbackPS != nil {
 				ps, err = fallbackPS, nil
 				prepareExact, rememberedFallback = false, false
@@ -1003,6 +994,9 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	if err != nil {
 		if detail != nil && (errors.Is(err, core.ErrNotFound) || errors.Is(err, core.ErrSourceChanged)) {
 			return frontend.PlayPlan{}, frontend.ErrSourceGone
+		}
+		if req.Intent.ExactVersion && !autoRelease {
+			err = exactVersionOpenError(err)
 		}
 		return frontend.PlayPlan{}, err
 	}
@@ -1033,14 +1027,11 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 			planErr = fmt.Errorf("release %s: %w", ps.Resolution.Release.ID, planErr)
 		}
 	}()
-	if req.Intent.ExactVersion && !slotSelector && !ps.Resolution.MatchesVersion(req.Version) {
+	if req.Intent.ExactVersion && !ps.Resolution.MatchesVersion(release) {
 		if !existed || previous == nil || previous.ID != ps.ID {
 			b.deps.Playback.Stop(ps.ID)
 		}
-		if req.Protocol == "vela" {
-			return frontend.PlayPlan{}, core.ErrVersionUnavailable
-		}
-		return frontend.PlayPlan{}, core.ErrNotAvailable
+		return frontend.PlayPlan{}, core.ErrVersionUnavailable
 	}
 	if detail != nil && (ps.Resolution == nil || ps.Resolution.Release.ID != detail.release) {
 		if !existed || previous == nil || previous.ID != ps.ID {

@@ -284,7 +284,11 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 	if itemIDError != nil {
 		if target, _, _, e := i.resolveSource(r, scope, wireID); e == nil && target != 0 {
 			key, versionFromItem = target, wireID
-		} else if staleItem, ok := i.resolveStaleSource(r, scope, wireID); ok && staleItem != 0 {
+		} else if staleItem, staleVersion := i.resolveStaleSource(r, scope, wireID); staleItem != 0 {
+			if staleVersion {
+				http.Error(w, "Version unavailable", http.StatusConflict)
+				return
+			}
 			key = staleItem
 		}
 		if key == 0 && versionFromItem == "" {
@@ -438,7 +442,11 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 		target, kind, tag, e := i.resolveSourceFor(r, scope, key, version)
 		if e != nil || target != key || (versionFromItem != "" && !sameVersionHandle(version, versionFromItem)) {
 			if versionFromItem == "" {
-				if staleItem, ok := i.resolveStaleSource(r, scope, version); ok && staleItem == key {
+				if staleItem, staleVersion := i.resolveStaleSource(r, scope, version); staleItem == key {
+					if staleVersion {
+						http.Error(w, "Version unavailable", http.StatusConflict)
+						return
+					}
 					version = ""
 				} else {
 					http.NotFound(w, r)
@@ -505,7 +513,9 @@ func (i *instance) playbackInfo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		if i.protocol == "jellyfin" {
+		if errors.Is(err, frontend.ErrVersionUnavailable) {
+			http.Error(w, "Version unavailable", http.StatusConflict)
+		} else if i.protocol == "jellyfin" {
 			i.playbackInfoFailure(w, r, v, "plan", err)
 		} else if frontend.WritePlaybackSourceProblem(w, err, r.Header.Get("Accept-Language")) {
 			return
@@ -1680,7 +1690,11 @@ func (i *instance) streamAlias(w http.ResponseWriter, r *http.Request) {
 				} else {
 					version = r.PathValue("id")
 				}
-			} else if staleItem, ok := i.resolveStaleSource(r, versionScope, r.PathValue("id")); ok && staleItem != 0 {
+			} else if staleItem, staleVersion := i.resolveStaleSource(r, versionScope, r.PathValue("id")); staleItem != 0 {
+				if staleVersion {
+					http.Error(w, "Version unavailable", http.StatusConflict)
+					return
+				}
 				key = staleItem
 			}
 		}
@@ -1751,7 +1765,11 @@ func (i *instance) streamAlias(w http.ResponseWriter, r *http.Request) {
 				}
 				target, kind, tag, e := i.resolveSourceFor(r, versionScope, key, sourceIDs[0])
 				if e != nil || target != key {
-					if staleItem, ok := i.resolveStaleSource(r, versionScope, sourceIDs[0]); ok && staleItem == key {
+					if staleItem, staleVersion := i.resolveStaleSource(r, versionScope, sourceIDs[0]); staleItem == key {
+						if staleVersion {
+							http.Error(w, "Version unavailable", http.StatusConflict)
+							return
+						}
 						// Stale MediaSourceId for this item and viewer: map to
 						// the current source for (key, viewer) instead of 404.
 					} else {

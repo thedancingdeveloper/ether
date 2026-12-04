@@ -122,25 +122,19 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 			}
 		}
 	}
-	slotSelector := core.IsExplicitVersionSlotSelector(targetSelector)
+	selector := targetSelector
 	offered := b.shownVersionOffer(s.public.Protocol, viewer.ID, s.public.Device.ID, normalizeVersionHandle(versionHandle))
-	if chosen != nil && chosen.Availability == core.VersionUnavailable && !slotSelector {
+	offered = versionDeliveryFacts(chosen, offered)
+	isAuto := core.IsAutoVersionSelector(selector)
+	exact := !isAuto
+	targetSelector = core.ExactVersionRelease(selector, offered)
+	if exact && (targetSelector == "" || offered.Availability == core.VersionUnavailable) {
 		return frontend.PlayPlan{}, core.ErrVersionUnavailable
-	}
-	isAuto := targetSelector == core.KindAutoVersionID || (chosen != nil && chosen.Auto && chosen.ID == targetSelector)
-	exact := !isAuto && !slotSelector
-	if isAuto {
-		targetSelector = ""
 	}
 
 	entry, ok := b.bindings.Get(sessionID)
 	if !ok {
 		return frontend.PlayPlan{}, core.ErrNotAvailable
-	}
-	if slotSelector {
-		var selection frontend.PlayIntent
-		carryVersionTracks(s, entry.Info, offered.Info, false, &selection)
-		ctx = core.WithVersionVariantOffer(ctx, targetSelector, offered, offeredAudioLanguage(selection, offered.Info))
 	}
 	opts := s.versionAdmission.opts
 	opts.AudioStream, opts.SubtitleStream = -1, -1
@@ -160,7 +154,6 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 		},
 	}
 	if !core.IsAutoVersionSelector(targetSelector) {
-		offered = versionDeliveryFacts(chosen, offered)
 		if _, err := b.checkVersionDelivery(planReq, offered, s.clientCap); err != nil {
 			return frontend.PlayPlan{}, err
 		}
@@ -229,10 +222,8 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 			}
 		case errors.As(err, new(*core.RequiredAudioLanguageError)):
 			return frontend.PlayPlan{}, err
-		case errors.Is(err, core.ErrNotAvailable), errors.Is(err, core.ErrReleaseRejected), errors.Is(err, core.ErrArticleMissing), errors.Is(err, core.ErrArchiveUnstreamable):
-			return frontend.PlayPlan{}, core.ErrVersionUnavailable
 		default:
-			return frontend.PlayPlan{}, err
+			return frontend.PlayPlan{}, exactVersionOpenError(err)
 		}
 	}
 	if ps == nil {
@@ -401,6 +392,12 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 	committed = true
 	b.mu.Unlock()
 
+	if exact {
+		if binder, ok := b.deps.Playback.(core.SourceBinder); ok {
+			binder.BindSource(ps.ID, core.SourceBindingExplicit)
+		}
+	}
+
 	planReq.Intent.AudioSet = planReq.Intent.AudioSet && entry.Requested.AudioSet
 	entry.PlayID, entry.Requested, entry.Decision, entry.Info = ps.ID, planReq.Intent, dec, ps.Info
 	entry.Caps, entry.Opts, entry.Offset, entry.Started, entry.UpdatedAt = planReq.Caps, planReq.Intent.Options, position, false, b.deps.Now()
@@ -496,4 +493,16 @@ func admittedAutoReason(res *core.Resolution) core.AutoSelectionReason {
 		return core.AutoSourceSelection
 	}
 	return ""
+}
+
+func exactVersionOpenError(err error) error {
+	switch {
+	case errors.Is(err, core.ErrPreparing), errors.Is(err, core.ErrPrepareSlow):
+		return err
+	case errors.Is(err, core.ErrNotFound), errors.Is(err, core.ErrNotAvailable), errors.Is(err, core.ErrSourceChanged),
+		errors.Is(err, core.ErrNotCached), errors.Is(err, core.ErrReleaseRejected), errors.Is(err, core.ErrArticleMissing), errors.Is(err, core.ErrArchiveUnstreamable):
+		return core.ErrVersionUnavailable
+	default:
+		return err
+	}
 }

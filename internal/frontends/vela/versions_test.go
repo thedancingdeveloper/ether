@@ -669,6 +669,17 @@ func TestPluginVersionsEndpointW152ShapeAndClearChoice(t *testing.T) {
 	}
 }
 
+type versionHealthEditionsFake struct {
+	*versionsEditionsFake
+	failed string
+}
+
+func (f *versionHealthEditionsFake) VersionSourceUnavailable(_ frontend.RatingKey, release frontend.Release) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.failed == release.ID
+}
+
 type playingReleaseSessionsFake struct {
 	*versionsSessionsFake
 	playing frontend.Release
@@ -694,12 +705,10 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 	rel4K := frontend.Release{ID: "rel-4k", Name: "Example.2160p.REMUX", Info: frontend.ReleaseInfo{Height: 2160, Source: frontend.Source("remux"), VideoCodec: "hevc"}}
 	rel1080 := frontend.Release{ID: "rel-1080", Name: "/srv/media/example/versions/Example.1080p.mkv", Protocol: "local", Info: frontend.ReleaseInfo{Height: 1080, Source: frontend.Source("webdl"), VideoCodec: "hevc"}}
 	rel720 := frontend.Release{ID: "rel-720", Name: "Plugin source: 720p", Info: frontend.ReleaseInfo{Height: 720, Source: frontend.Source("webdl"), VideoCodec: "h264"}}
-	editions := &versionsEditionsFake{slots: []frontend.ReleaseVariant{
+	editions := &versionHealthEditionsFake{versionsEditionsFake: &versionsEditionsFake{slots: []frontend.ReleaseVariant{
 		{ID: frontend.KindAutoVersionID, Label: "Auto · 4K Remux", Auto: true, Availability: frontend.VersionCached, Release: rel4K},
 		{ID: rel4K.ID, Availability: frontend.VersionCached, Release: rel4K},
-		{ID: rel1080.ID, Availability: frontend.VersionCached, Release: rel1080},
-		{ID: rel720.ID, Availability: frontend.VersionCached, Release: rel720},
-	}}
+	}}}
 	handles := &versionsHandlesFake{item: movieKey, toUUID: map[string]string{frontend.KindAutoVersionID: hAuto, rel4K.ID: h4K, rel1080.ID: h1080, rel720.ID: h720}}
 	base := &versionsSessionsFake{}
 	sess := &playingReleaseSessionsFake{versionsSessionsFake: base, playing: rel1080}
@@ -752,7 +761,7 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil {
 		t.Fatalf("GET versions %d: %s", w.Code, w.Body.String())
 	}
-	if len(list.Versions) != 4 || list.Versions[0]["id"] != hAuto || list.Versions[1]["id"] != h4K || list.Versions[1]["resolution"] != "4K" {
+	if len(list.Versions) != 2 || list.Versions[0]["id"] != hAuto || list.Versions[1]["id"] != h4K || list.Versions[1]["resolution"] != "4K" {
 		t.Fatalf("versions = %+v, want Auto then an explicit 4K row", list.Versions)
 	}
 	if list.Versions[0]["label"] != "Auto (best available)" || list.PlayingVersionID != nil || list.PlayingLabel != "" {
@@ -781,7 +790,37 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 		t.Fatal("Auto and the selected playback path must name the admitted source")
 	}
 
-	// A mid-stream failover to 720p moves playing on the next snapshot.
+	// A warm menu reports a recorded source failure even when the same
+	// active release continues playing and the catalogue still lists it.
+	editions.mu.Lock()
+	editions.failed = rel4K.ID
+	editions.mu.Unlock()
+	checkHealth := func(versions []object) {
+		t.Helper()
+		for _, row := range versions {
+			if row["id"] == h4K && row["availability"] == "unavailable" &&
+				row["sourceAvailability"] == "unavailable" && row["deliveryEligibility"] == "ineligible" &&
+				row["unavailableReason"] == "source_unavailable" {
+				return
+			}
+		}
+		t.Fatalf("failed version still advertised as ready: %+v", versions)
+	}
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, velaReq("GET", "/vela/v0/titles/"+movieGUID+"/versions", ""))
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &list) != nil {
+		t.Fatalf("GET versions after failure %d: %s", w.Code, w.Body.String())
+	}
+	checkHealth(list.Versions)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, velaReq("GET", "/vela/v0/sessions/"+plan.SessionID, ""))
+	var afterFailure struct{ Plan versionsShape }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &afterFailure) != nil {
+		t.Fatalf("snapshot after failure %d: %s", w.Code, w.Body.String())
+	}
+	checkHealth(afterFailure.Plan.Versions)
+
+	// A mid-stream failover gets a concrete handle even outside the menu.
 	sess.mu.Lock()
 	sess.playing = rel720
 	sess.mu.Unlock()
@@ -796,6 +835,15 @@ func TestVelaVersionsReportPlayingReleaseAfterFallback(t *testing.T) {
 	}
 	if snap.Plan.SelectedVersionID != hAuto || snap.Plan.PlayingVersionID == nil || *snap.Plan.PlayingVersionID != h720 || !strings.HasPrefix(snap.Plan.PlayingLabel, "720p") || snap.Plan.Revision <= plan.Revision {
 		t.Fatalf("after failover selected=%q playing=%v/%q revision %d->%d", snap.Plan.SelectedVersionID, snap.Plan.PlayingVersionID, snap.Plan.PlayingLabel, plan.Revision, snap.Plan.Revision)
+	}
+	for _, row := range snap.Plan.Versions {
+		if row["id"] == h720 {
+			t.Fatal("the exact playing handle should work independently of the menu")
+		}
+	}
+	target, err := handles.Resolve(context.Background(), frontend.VersionScope{}, *snap.Plan.PlayingVersionID)
+	if err != nil || target.Release != rel720.ID {
+		t.Fatalf("playing handle resolved to %+v, %v", target, err)
 	}
 	if selectedPlaybackPath(object{"selectedPathId": snap.Plan.SelectedPathID}, snap.Plan.Paths)["releaseName"] != snap.Plan.PlayingLabel {
 		t.Fatal("selected playback path must name the replacement source")

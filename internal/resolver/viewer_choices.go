@@ -604,6 +604,11 @@ func (s *Service) SetLocalCacheLookup(fn func(releaseID string) bool) {
 	s.cfgMu.Unlock()
 }
 
+// VersionSourceUnavailable checks only recorded failures and rejections.
+func (s *Service) VersionSourceUnavailable(titleKey core.RatingKey, rel core.Release) bool {
+	return rel.ID != "" && (s.isBadRelease(rel) || s.recentlyFailedRelease(rel) || (titleKey.Valid() && s.rejectedFor(titleKey, rel)))
+}
+
 func (s *Service) classifyVariantAvailability(ctx context.Context, titleKey core.RatingKey, rel core.Release, placeholder, searchWarm bool) (core.VersionAvailability, string) {
 	if placeholder {
 		if searchWarm {
@@ -611,7 +616,7 @@ func (s *Service) classifyVariantAvailability(ctx context.Context, titleKey core
 		}
 		return core.VersionFetch, ""
 	}
-	if s.isBadRelease(rel) || s.recentlyFailedRelease(rel) || (titleKey.Valid() && s.rejectedFor(titleKey, rel)) {
+	if s.VersionSourceUnavailable(titleKey, rel) {
 		return core.VersionUnavailable, "Release is unavailable"
 	}
 	s.cfgMu.RLock()

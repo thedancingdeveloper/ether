@@ -114,6 +114,19 @@ func TestBrokerSwitchVersionSuccessPreparingAndUnavailable(t *testing.T) {
 	initialPlayID := b.sessions[sess.ID].playID
 	b.mu.Unlock()
 
+	// The active Auto release can receive a concrete handle with no version row.
+	const activeRelease = "unlisted-active"
+	basePB.mu.Lock()
+	basePB.sessions[initialPlayID].Resolution = &core.Resolution{Release: core.Release{ID: activeRelease}}
+	basePB.mu.Unlock()
+	playingHandle, err := handles.Issue(ctx, scope, item, activeRelease)
+	if err != nil {
+		t.Fatalf("issue playing handle: %v", err)
+	}
+	if target, err := handles.Resolve(ctx, scope, playingHandle); err != nil || target.Release != activeRelease {
+		t.Fatalf("resolve playing handle = %+v, %v", target, err)
+	}
+
 	// 1. Slow/uncached version refuses with ErrPreparing and leaves active session untouched!
 	pb.onSwitch = func(release string, exact bool) (*core.PlaySession, error) {
 		return nil, &core.PreparingError{RetryAfter: 5 * time.Second}
@@ -177,7 +190,7 @@ func TestBrokerSwitchVersionSuccessPreparingAndUnavailable(t *testing.T) {
 	}
 }
 
-func TestBrokerPlanAndSwitchExplicitSlotFailoverAndStepDown(t *testing.T) {
+func TestBrokerPlanAndSwitchExplicitSlotRejectsSubstitution(t *testing.T) {
 	ctx := context.Background()
 	db := store.OpenTest(t)
 	viewer := &core.Viewer{ID: 1, Username: "viewer"}
@@ -190,9 +203,7 @@ func TestBrokerPlanAndSwitchExplicitSlotFailoverAndStepDown(t *testing.T) {
 	slot1080 := core.VersionSelectorPrefix + "eyJrIjoidGllciIsImgiOjEwODB9"
 	variants := []core.ReleaseVariant{
 		{ID: core.VersionSelectorPrefix + "eyJrIjoiYXV0byJ9", Auto: true, Release: core.Release{ID: "uhd1"}, Availability: core.VersionInstant, Info: core.MediaInfo{Container: "mkv", Duration: time.Hour}},
-		// First copy behind the 1080p slot is marked unavailable; the slot must
-		// still run playback failover across backup copies instead of failing closed.
-		{ID: slot1080, Release: core.Release{ID: "hd1"}, Availability: core.VersionUnavailable, Info: core.MediaInfo{Container: "mkv", Duration: time.Hour}},
+		{ID: slot1080, Release: core.Release{ID: "hd1"}, Availability: core.VersionInstant, Info: core.MediaInfo{Container: "mkv", Duration: time.Hour}},
 	}
 
 	basePB := &fakePlayback{sessions: map[string]*core.PlaySession{}, limit: 4}
@@ -232,11 +243,10 @@ func TestBrokerPlanAndSwitchExplicitSlotFailoverAndStepDown(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Plan on an explicit slot with a stepped-down 720p release must pass exact=false
-	// and accept the lower-tier fallback rather than rejecting it or jumping to Auto.
+	// Reject a backend that returns a different release even in exact mode.
 	pb.onPrepare = func(release string, exact bool) (*core.PlaySession, error) {
-		if release != slot1080 || exact {
-			t.Fatalf("Plan PrepareSurface got release=%q exact=%v; want (%q, false)", release, exact, slot1080)
+		if release != "hd1" || !exact {
+			t.Fatalf("Plan PrepareSurface got release=%q exact=%v; want (hd1, true)", release, exact)
 		}
 		ps := &core.PlaySession{
 			ID:         "play-stepdown-sd1",
@@ -255,8 +265,8 @@ func TestBrokerPlanAndSwitchExplicitSlotFailoverAndStepDown(t *testing.T) {
 		Protocol: "jellyfin", Viewer: viewer, Device: dev, Item: item, Caps: caps, Version: issued[slot1080],
 		Intent: frontend.PlayIntent{ExactVersion: true, Options: core.DecideOptions{DirectPlay: true, DirectStream: true}},
 	})
-	if err != nil || plan.ReleaseID != "sd1" {
-		t.Fatalf("Plan(slot1080 step-down) = %+v, %v; want release sd1", plan, err)
+	if !errors.Is(err, core.ErrVersionUnavailable) {
+		t.Fatalf("Plan(slot1080 step-down) = %+v, %v; want version unavailable", plan, err)
 	}
 
 	// 2. Plan on an explicit slot that hits ErrSourceChanged must NOT silently fall back to Auto.
@@ -277,8 +287,8 @@ func TestBrokerPlanAndSwitchExplicitSlotFailoverAndStepDown(t *testing.T) {
 		}
 	}
 
-	// 3. SwitchVersion on an explicit slot (Vela) runs with exact=false even when the
-	// first copy is marked unavailable, and accepts a backup copy / step-down.
+	// An explicit switch leaves the admitted Auto session intact if a backend
+	// returns a different copy of the same tier.
 	pb.onPrepare = nil
 	autoPlan, err := b.Plan(ctx, frontend.PlanRequest{
 		Protocol: "jellyfin", Viewer: viewer, Device: dev, Item: item, Caps: caps,
@@ -292,8 +302,8 @@ func TestBrokerPlanAndSwitchExplicitSlotFailoverAndStepDown(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	pb.onSwitch = func(release string, exact bool) (*core.PlaySession, error) {
-		if release != slot1080 || exact {
-			t.Fatalf("SwitchVersion PrepareWithin got release=%q exact=%v; want (%q, false)", release, exact, slot1080)
+		if release != "hd1" || !exact {
+			t.Fatalf("SwitchVersion PrepareWithin got release=%q exact=%v; want (hd1, true)", release, exact)
 		}
 		ps := &core.PlaySession{
 			ID:         "play-slot-hd2",
@@ -310,7 +320,11 @@ func TestBrokerPlanAndSwitchExplicitSlotFailoverAndStepDown(t *testing.T) {
 	}
 	access := frontend.SessionAccess{Viewer: viewer, Device: dev, Protocol: "jellyfin"}
 	switched, err := b.SwitchVersion(ctx, access, sess.ID, issued[slot1080], 5*time.Minute)
-	if err != nil || switched.ReleaseID != "hd2" {
-		t.Fatalf("SwitchVersion(slot1080) = %+v, %v; want hd2", switched, err)
+	if !errors.Is(err, core.ErrVersionUnavailable) {
+		t.Fatalf("SwitchVersion(slot1080) = %+v, %v; want version unavailable", switched, err)
+	}
+	live, _, err := b.access(ctx, access, sess.ID)
+	if err != nil || live.playID == "play-slot-hd2" {
+		t.Fatalf("original session was replaced: %+v, %v", live, err)
 	}
 }

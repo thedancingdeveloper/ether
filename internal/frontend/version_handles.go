@@ -84,6 +84,11 @@ type VersionSlots interface {
 	VersionSlots(context.Context, core.ResolveRequest, int, bool) ([]core.ReleaseVariant, error)
 }
 
+// VersionSourceHealth exposes already-recorded source failures without probing.
+type VersionSourceHealth interface {
+	VersionSourceUnavailable(core.RatingKey, core.Release) bool
+}
+
 // VersionChoices inspects and clears a viewer's remembered version choice
 // (stored beside owner pins in the resolver).
 type VersionChoices interface {

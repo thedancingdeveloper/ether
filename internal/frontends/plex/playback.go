@@ -94,6 +94,9 @@ func playbackMessage(err error) string {
 	if msg := frontend.PlaybackSourceProblemText(err); msg != "" {
 		return msg
 	}
+	if errors.Is(err, frontend.ErrVersionUnavailable) {
+		return "This version isn't available right now. Pick another version."
+	}
 	var bedtime *frontend.ErrBedtime
 	if errors.As(err, &bedtime) {
 		return bedtime.Error()
@@ -156,6 +159,8 @@ func (s *Server) writeStartErr(w http.ResponseWriter, r *http.Request, pr *Reque
 	status := http.StatusBadRequest
 	w.Header().Del("Retry-After")
 	switch {
+	case errors.Is(err, frontend.ErrVersionUnavailable):
+		status = http.StatusConflict
 	case errors.Is(err, frontend.ErrNotFound), errors.Is(err, frontend.ErrNotAvailable):
 		status = http.StatusNotFound
 	case errors.Is(err, frontend.ErrUnauthorized):
@@ -3708,7 +3713,12 @@ func (s *Server) handlePart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unlockOwner()
-	source := s.plexSources().Part(pr.User.ID, pr.ClientID, key, releaseID)
+	partRelease, err := s.issuedRelease(s.playIdentityFor(pr, key), releaseID)
+	if err != nil {
+		s.writePartErr(w, r, pr, err)
+		return
+	}
+	source := s.plexSources().Part(pr.User.ID, pr.ClientID, key, partRelease)
 	ps, ok := source.Session, source.Matches
 	live, anonymousContinuation := source.PreviousID, source.AnonymousContinuation
 	if anonymousContinuation {
@@ -3753,7 +3763,7 @@ func (s *Server) handlePart(w http.ResponseWriter, r *http.Request) {
 		}
 		s.observeClientAdmission(pr, caps)
 		// A restart after a track change keeps the release being watched.
-		ps, err = s.prepareIssuedVersion(ctx, pr, key, caps, releaseID, s.selections.get(pr.User.ID, int64(key)).audioStream)
+		ps, err = s.prepareIssuedVersion(ctx, pr, key, caps, releaseID)
 		if playbackAdmissionInterrupted(w, r, ctx) {
 			return
 		}
@@ -3762,8 +3772,6 @@ func (s *Server) handlePart(w http.ResponseWriter, r *http.Request) {
 			s.writePartErr(w, r, pr, err)
 			return
 		}
-		// The picked version fell back: the playback kept the session that
-		// already plays the automatic choice, so this read continues it.
 		ok = live != "" && ps.ID == live
 		if !ok {
 			s.observePlaybackDecision(ctx, pr, &playRequest{key: key, caps: caps, partReleaseID: releaseID, requestedPart: id}, ps)
@@ -3882,7 +3890,7 @@ func (s *Server) handlePart(w http.ResponseWriter, r *http.Request) {
 // Part acquisition failures distinguish an absent provider file from a failed
 // upstream transport; the conversion start routes retain their own contract.
 func (s *Server) writePartErr(w http.ResponseWriter, r *http.Request, pr *Request, err error) {
-	if errors.Is(err, frontend.ErrNotFound) || errors.Is(err, frontend.ErrNotAvailable) || errors.Is(err, frontend.ErrUnauthorized) || errors.Is(err, frontend.ErrStreamLimit) || errors.Is(err, frontend.ErrPrepareSlow) || errors.Is(err, frontend.ErrPreparing) || errors.Is(err, frontend.ErrDownloadQueued) || errors.Is(err, frontend.ErrJobsBusy) || errors.Is(err, frontend.ErrArchiveUnstreamable) || errors.As(err, new(*frontend.IndexersPausedError)) {
+	if errors.Is(err, frontend.ErrVersionUnavailable) || errors.Is(err, frontend.ErrNotFound) || errors.Is(err, frontend.ErrNotAvailable) || errors.Is(err, frontend.ErrUnauthorized) || errors.Is(err, frontend.ErrStreamLimit) || errors.Is(err, frontend.ErrPrepareSlow) || errors.Is(err, frontend.ErrPreparing) || errors.Is(err, frontend.ErrDownloadQueued) || errors.Is(err, frontend.ErrJobsBusy) || errors.Is(err, frontend.ErrArchiveUnstreamable) || errors.As(err, new(*frontend.IndexersPausedError)) {
 		s.writeStartErr(w, r, pr, err)
 		return
 	}

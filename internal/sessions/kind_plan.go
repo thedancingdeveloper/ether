@@ -75,11 +75,7 @@ func (b *Broker) planKind(ctx context.Context, req frontend.PlanRequest, v *core
 		item, release, verr := h.resolveRecord(ctx, scope, req.Version)
 		if errors.Is(verr, core.ErrNotFound) {
 			if parent, _, lerr := h.lookupRow(ctx, scope, req.Version); lerr == nil && parent == req.Item {
-				if req.Protocol == "vela" {
-					return frontend.PlayPlan{}, core.ErrVersionUnavailable
-				}
-				item, release, verr = parent, "", nil
-				req.Intent.ExactVersion = false
+				return frontend.PlayPlan{}, core.ErrVersionUnavailable
 			}
 		}
 		if verr != nil {
@@ -116,7 +112,12 @@ func (b *Broker) planKind(ctx context.Context, req frontend.PlanRequest, v *core
 				return frontend.PlayPlan{}, core.ErrVersionUnavailable
 			}
 			if chosen == nil {
-				return frontend.PlayPlan{}, core.ErrNotFound
+				if versionHandle == "" {
+					return frontend.PlayPlan{}, core.ErrNotFound
+				}
+				offer := b.shownVersionOffer(req.Protocol, v.ID, req.Device.ID, versionHandle)
+				offer.ID = req.Version
+				chosen = &offer
 			}
 		} else {
 			chosen = &core.ReleaseVariant{ID: req.Version}
@@ -189,8 +190,8 @@ func (b *Broker) planKind(ctx context.Context, req frontend.PlanRequest, v *core
 
 	ps, err := kindPlayback.PrepareKind(ctx, v, *in, req.Caps)
 	if err != nil {
-		if req.Intent.ExactVersion && req.Protocol == "vela" && errors.Is(err, core.ErrNotAvailable) && !errors.Is(err, core.ErrPreparing) {
-			return frontend.PlayPlan{}, core.ErrVersionUnavailable
+		if prepareExact {
+			err = exactVersionOpenError(err)
 		}
 		return frontend.PlayPlan{}, err
 	}
@@ -202,10 +203,7 @@ func (b *Broker) planKind(ctx context.Context, req frontend.PlanRequest, v *core
 		if !existed {
 			b.deps.Playback.Stop(ps.ID)
 		}
-		if req.Protocol == "vela" {
-			return frontend.PlayPlan{}, core.ErrVersionUnavailable
-		}
-		return frontend.PlayPlan{}, core.ErrNotAvailable
+		return frontend.PlayPlan{}, core.ErrVersionUnavailable
 	}
 	b.acquirePlanSource(ps.ID, !existed)
 	stored := false

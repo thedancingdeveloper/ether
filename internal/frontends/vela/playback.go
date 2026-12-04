@@ -72,6 +72,7 @@ type playSession struct {
 	// versionsCold: the version menu was built before the title's search
 	// finished; snapshots rebuild it from the cached results until it is not.
 	versionsCold      bool
+	versionSources    []versionHealthRow
 	qualityRungs      map[string]string
 	scope             string
 	media             frontend.MediaInfo
@@ -529,7 +530,7 @@ func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *fro
 			// optional version menu on a subsequent session snapshot.
 			ps.versionsCold = i.versionsAvailable()
 		} else {
-			ps.versionsCold = i.attachPlaybackVersions(r.Context(), v, dev, item, clientCaps, ps.active, p)
+			ps.versionsCold, ps.versionSources = i.attachPlaybackVersions(r.Context(), v, dev, item, clientCaps, ps.active, p)
 		}
 	}
 	i.refreshInitialTrickplay(r.Context(), i.access(r, v), s.ID, ps)
@@ -675,6 +676,7 @@ func (i *instance) snapshot(w http.ResponseWriter, r *http.Request) {
 	i.pollOriginalRecovery(r.Context(), v, requestDevice(r), r.PathValue("id"), s)
 	i.refreshColdVersions(r, v, s)
 	i.pollPlayingRelease(r.Context(), v, requestDevice(r), r.PathValue("id"), s)
+	i.refreshVersionHealth(s)
 	i.refreshSessionLiveEvent(r.Context(), v, s)
 	i.refreshSessionTrickplay(r.Context(), i.access(r, v), r.PathValue("id"), s)
 	s.mu.Lock()
@@ -693,7 +695,7 @@ func (i *instance) refreshColdVersions(r *http.Request, v *frontend.Viewer, s *p
 		return
 	}
 	versionPlan := object{}
-	stillCold := i.attachPlaybackVersions(r.Context(), v, requestDevice(r), item, caps, active, versionPlan)
+	stillCold, sources := i.attachPlaybackVersions(r.Context(), v, requestDevice(r), item, caps, active, versionPlan)
 	if _, ok := versionPlan["versions"]; !ok {
 		return
 	}
@@ -713,7 +715,7 @@ func (i *instance) refreshColdVersions(r *http.Request, v *frontend.Viewer, s *p
 		applyVersionPlan(s.plan, versionPlan)
 		s.publish("plan")
 	}
-	s.versionsCold = stillCold
+	s.versionsCold, s.versionSources = stillCold, sources
 }
 func stale(w http.ResponseWriter, s *playSession, source, seek uint64) bool {
 	if source == s.source && seek == s.seek {
@@ -1259,13 +1261,14 @@ func (i *instance) command(w http.ResponseWriter, r *http.Request) {
 			active := s.active
 			versionPlan := object{}
 			cold := false
+			var sources []versionHealthRow
 			if !s.port(w, func() {
-				cold = i.attachPlaybackVersions(r.Context(), v, dev, item, caps, active, versionPlan)
+				cold, sources = i.attachPlaybackVersions(r.Context(), v, dev, item, caps, active, versionPlan)
 			}) {
 				return
 			}
 			applyVersionPlan(s.plan, versionPlan)
-			s.versionsCold = cold
+			s.versionsCold, s.versionSources = cold, sources
 		}
 	case "replan":
 		ok, changed := i.replanLiveSession(w, r, v, s, id, b.MaxHeight)
@@ -1594,6 +1597,7 @@ func (i *instance) events(w http.ResponseWriter, r *http.Request) {
 	if s == nil {
 		return
 	}
+	i.refreshVersionHealth(s)
 	s.mu.Lock()
 	preview := s.plan["purpose"] == "preview"
 	s.mu.Unlock()
