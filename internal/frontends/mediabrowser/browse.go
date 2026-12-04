@@ -1541,6 +1541,12 @@ func (i *instance) items(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid navigation anchor", http.StatusBadRequest)
 		return
 	}
+	if len(parent) == 1 {
+		if id, e := ids.ParseGUID(ids.View, parent[0]); e == nil && ids.PersonalView(id) {
+			i.writePersonalItems(w, r, v, id, q)
+			return
+		}
+	}
 	if err := i.resolveFilters(r, v, &q); err != nil {
 		i.replyItems(w, r, i.queryResult([]any{}, 0, q.Offset))
 		return
@@ -1613,9 +1619,6 @@ func (i *instance) items(w http.ResponseWriter, r *http.Request) {
 		page, err = i.host.Experience.LibraryItems(r.Context(), v, device(r), viewID, q)
 	} else if unscopedLibraryRequest(r) {
 		page, err = i.host.Experience.LibraryItems(r.Context(), v, device(r), "", q)
-	} else if id, e := ids.ParseGUID(ids.View, parent[0]); e == nil && ids.PersonalView(id) {
-		i.writePersonalItems(w, r, v, id)
-		return
 	} else if id, e := ids.ParseGUID(ids.View, parent[0]); e == nil {
 		// SortBy=Random: a bounded random window of the library, shuffled so
 		// the request stays O(1) independent of library size. The reply still

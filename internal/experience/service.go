@@ -102,6 +102,8 @@ type ServiceDeps struct {
 	// whether the rules that apply to them (their own or the household's)
 	// judge titles on their facts. Optional; ExportPolicy stamps it.
 	ViewerRules func(*core.User) (revision int64, judged bool)
+	// MatchTitleKeys intersects a materialized row with indexed filters.
+	MatchTitleKeys func(context.Context, core.Filter) (map[core.RatingKey]bool, error)
 	// FacetFilter counts a facet's values over the browsable titles matching
 	// a filter in SQL. With PageExclusions, library facet lists use it
 	// instead of walking the library. Optional.

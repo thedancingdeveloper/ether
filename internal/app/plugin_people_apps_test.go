@@ -20,6 +20,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/ids"
 	"github.com/braedonsaunders/ether/internal/identity"
 	"github.com/braedonsaunders/ether/internal/plextv"
 	"github.com/braedonsaunders/ether/internal/plugins"
@@ -486,6 +487,21 @@ func TestPluginPeopleSearchAndThumbsAcrossApps(t *testing.T) {
 		code, data = doReq(http.MethodGet, "/jellyfin/Items?Recursive=true&PersonIds="+url.QueryEscape(personID), "", jfHdr)
 		if code != 200 || json.Unmarshal(data, &itemsRes) != nil || len(itemsRes.Items) != 2 {
 			t.Fatalf("Jellyfin /Items?PersonIds=%s expected 2 titles: %d %s", personID, code, data)
+		}
+
+		pluginParent, err := ids.GUID(ids.View, int64(libID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, data = doReq(http.MethodGet, "/jellyfin/Persons?SearchTerm=Elena+Vance&ParentId="+pluginParent, "", jfHdr)
+		if code != 200 || json.Unmarshal(data, &personsRes) != nil || len(personsRes.Items) != 1 || personsRes.Items[0].ID != personID {
+			t.Fatalf("Jellyfin scoped plugin person facet: %d %s", code, data)
+		}
+		code, data = doReq(http.MethodGet, "/jellyfin/Items?Recursive=true&ParentId="+pluginParent+"&PersonIds="+url.QueryEscape(personsRes.Items[0].ID), "", jfHdr)
+		if code != 200 || json.Unmarshal(data, &itemsRes) != nil || len(itemsRes.Items) != 2 ||
+			(itemsRes.Items[0].Name != "Northern Drift" && itemsRes.Items[1].Name != "Northern Drift") ||
+			(itemsRes.Items[0].Name != "Southern Tide" && itemsRes.Items[1].Name != "Southern Tide") {
+			t.Fatalf("Jellyfin scoped plugin credit matches: %d %s", code, data)
 		}
 
 		code, imgBytes := doReq(http.MethodGet, fmt.Sprintf("/jellyfin/Items/%s/Images/Primary?tag=%s", personID, url.QueryEscape(tag)), "", jfHdr)

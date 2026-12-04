@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -718,8 +719,41 @@ func (i *instance) writePersonalFolder(w http.ResponseWriter, r *http.Request, v
 	http.NotFound(w, r)
 }
 
+// personalShelfTitles is the membership shared by Items and its facets.
+func personalShelfTitles(shelf personalShelf) []frontend.Title {
+	if shelf.row.RankedTop10 {
+		return shelf.titles[:min(10, len(shelf.titles))]
+	}
+	return shelf.titles
+}
+
+func personalShelfKeys(shelf personalShelf) []frontend.RatingKey {
+	titles := personalShelfTitles(shelf)
+	keys := make([]frontend.RatingKey, 0, len(titles))
+	for _, title := range titles {
+		keys = append(keys, title.Key)
+	}
+	return keys
+}
+
 func (i *instance) personalTitlePage(r *http.Request, v *frontend.Viewer, shelf personalShelf, q frontend.ItemQuery) ([]frontend.Title, int, error) {
 	titles := append([]frontend.Title(nil), shelf.titles...)
+	f := q.Filter
+	if f.Person != 0 || len(f.Genres) > 0 || f.Studio != "" || len(f.Tags) > 0 || f.YearFrom != 0 || f.YearTo != 0 || len(f.Years) > 0 || len(f.ContentRatings) > 0 {
+		reader, ok := i.host.Experience.(frontend.TitleSetFilterReader)
+		if !ok {
+			return nil, 0, nil
+		}
+		// Keep the existing order and paginate after intersecting the indexed
+		// matches with the row. Ranked rows expose only their top ten titles.
+		titles = titles[:len(personalShelfTitles(shelf))]
+		matched, err := reader.MatchTitleSet(r.Context(), v, personalShelfKeys(shelf), f)
+		if err != nil {
+			return nil, 0, err
+		}
+		titles = slices.DeleteFunc(titles, func(title frontend.Title) bool { return !matched[title.Key] })
+	}
+
 	if len(q.Types) > 0 || q.Watched != nil || q.Favorite != nil || q.FilterByProviderIDs {
 		keys := make([]frontend.RatingKey, 0, len(titles))
 		for _, title := range titles {
@@ -927,7 +961,7 @@ func (i *instance) flushPersonalCredits() {
 	}
 }
 
-func (i *instance) writePersonalItems(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, number int64) {
+func (i *instance) writePersonalItems(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, number int64, q frontend.ItemQuery) {
 	shelf, ok := i.personalByNumber(r, v, number)
 	if !ok {
 		// A personalised view id read from an earlier /UserViews can rotate out
@@ -939,9 +973,10 @@ func (i *instance) writePersonalItems(w http.ResponseWriter, r *http.Request, v 
 		i.replyItems(w, r, i.queryResult([]any{}, 0, offset))
 		return
 	}
-	q := itemQuery(r)
-	if err := navigationQuery(r, &q, false); err != nil {
-		http.Error(w, "Invalid navigation anchor", http.StatusBadRequest)
+	if err := i.resolveItemFacetFilters(r, &q, func(kind, id string) (frontend.FacetValue, error) {
+		return i.resolvePersonalFacet(r, v, shelf, kind, id)
+	}); err != nil {
+		i.replyItems(w, r, i.queryResult([]any{}, 0, q.Offset))
 		return
 	}
 	if personalCollectionCount(shelf.row) > 0 {

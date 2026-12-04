@@ -187,6 +187,7 @@ func (i *instance) queryFilters(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unavailable", 503)
 		return
 	}
+	shelf, personal := i.personalFacetShelf(r, v)
 	// A cold aggregate or unavailable index must not hold a library page.
 	// All five indexed lookups share one small request budget.
 	ctx, cancel := context.WithTimeout(r.Context(), 250*time.Millisecond)
@@ -197,7 +198,9 @@ func (i *instance) queryFilters(w http.ResponseWriter, r *http.Request) {
 	read := func(kind string) []frontend.FacetValue {
 		var values []frontend.FacetValue
 		var err error
-		if reader, ok := i.host.Experience.(frontend.FilterFacetReader); ok {
+		if personal {
+			values, err = i.personalFacetValues(ctx, v, shelf, kind)
+		} else if reader, ok := i.host.Experience.(frontend.FilterFacetReader); ok {
 			values, err = reader.FilterFacets(ctx, v, device(r), facetView(r), kind)
 		} else {
 			values, err = i.host.Experience.Facets(ctx, v, device(r), facetView(r), kind)

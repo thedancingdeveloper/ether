@@ -1727,6 +1727,14 @@ type FilterFacetReader interface {
 	FilterFacets(context.Context, *Viewer, Device, string, string) ([]FacetValue, error)
 }
 
+// TitleSetFilterReader applies indexed catalogue filters to the authorized keys
+// of a materialized row. Callers retain responsibility for row order and access.
+type TitleSetFilterReader interface {
+	MatchTitleSet(context.Context, *Viewer, []RatingKey, Filter) (map[RatingKey]bool, error)
+	TitleSetFacets(context.Context, *Viewer, []RatingKey, string) ([]FacetValue, error)
+	TitleSetPersonKey(context.Context, string) (int64, error)
+}
+
 // StreamDecisionReader returns the admitted decision after an authorized restart.
 type StreamDecisionReader interface {
 	StreamDecision(context.Context, SessionAccess, string) (core.Decision, error)

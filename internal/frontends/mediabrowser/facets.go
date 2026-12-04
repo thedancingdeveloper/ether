@@ -55,7 +55,17 @@ func (i *instance) facets(kind string) http.HandlerFunc {
 				}
 			}
 		}
-		if term != "" {
+		if shelf, personal := i.personalFacetShelf(r, v); personal {
+			var values []frontend.FacetValue
+			values, err = i.personalFacetValues(r.Context(), v, shelf, queryKind)
+			if term != "" {
+				folded := strings.ToLower(term)
+				values = slices.DeleteFunc(values, func(f frontend.FacetValue) bool {
+					return !strings.Contains(strings.ToLower(f.Title), folded)
+				})
+			}
+			page, total = paging.Slice(values, offset, limit), len(values)
+		} else if term != "" {
 			page, total, err = i.searchFacetValues(r, v, viewID, levelHint, queryKind, term, offset, limit)
 		} else if levelHint != "" {
 			if lp, ok := i.host.Experience.(frontend.LevelFacetPager); ok {
@@ -180,6 +190,12 @@ func (i *instance) logFacetFailure(kind string, err error) {
 
 func (i *instance) resolveFilters(r *http.Request, v *frontend.Viewer, q *frontend.ItemQuery) error {
 	view := facetView(r)
+	return i.resolveItemFacetFilters(r, q, func(kind, id string) (frontend.FacetValue, error) {
+		return i.resolveFacetFilter(r, v, view, kind, id)
+	})
+}
+
+func (i *instance) resolveItemFacetFilters(r *http.Request, q *frontend.ItemQuery, resolve func(string, string) (frontend.FacetValue, error)) error {
 	for _, field := range []struct {
 		name, kind string
 		allowKey   bool
@@ -205,7 +221,10 @@ func (i *instance) resolveFilters(r *http.Request, v *frontend.Viewer, q *fronte
 						continue
 					}
 				}
-				facet, e := i.resolveFacetFilter(r, v, view, field.kind, id)
+				if folded := strings.ToLower(id); guidLike(folded) {
+					id = strings.ReplaceAll(folded, "-", "")
+				}
+				facet, e := resolve(field.kind, id)
 				if e != nil {
 					return e
 				}
@@ -236,7 +255,7 @@ func (i *instance) resolveFilters(r *http.Request, v *frontend.Viewer, q *fronte
 				}
 				pid := frontend.PluginPersonID(name)
 				fid := frontend.FacetID("person", strconv.FormatInt(pid, 10))
-				facet, e := i.host.Experience.ResolveFacet(r.Context(), v, device(r), view, "person", fid)
+				facet, e := resolve("person", fid)
 				if e != nil {
 					return e
 				}
@@ -249,6 +268,51 @@ func (i *instance) resolveFilters(r *http.Request, v *frontend.Viewer, q *fronte
 		}
 	}
 	return nil
+}
+
+func (i *instance) personalFacetShelf(r *http.Request, v *frontend.Viewer) (personalShelf, bool) {
+	number, err := ids.ParseGUID(ids.View, firstLibraryParent(r))
+	if err != nil || !ids.PersonalView(number) {
+		return personalShelf{}, false
+	}
+	shelf, _ := i.personalByNumber(r, v, number)
+	return shelf, true
+}
+
+func (i *instance) personalFacetValues(ctx context.Context, v *frontend.Viewer, shelf personalShelf, kind string) ([]frontend.FacetValue, error) {
+	reader, ok := i.host.Experience.(frontend.TitleSetFilterReader)
+	if !ok {
+		return nil, nil
+	}
+	return reader.TitleSetFacets(ctx, v, personalShelfKeys(shelf), kind)
+}
+
+func (i *instance) resolvePersonalFacet(r *http.Request, v *frontend.Viewer, shelf personalShelf, kind, id string) (frontend.FacetValue, error) {
+	ctx := r.Context()
+	if kind == "person" {
+		if reader, ok := i.host.Experience.(frontend.TitleSetFilterReader); ok {
+			key, err := reader.TitleSetPersonKey(ctx, id)
+			return frontend.FacetValue{Key: strconv.FormatInt(key, 10)}, err
+		}
+		return frontend.FacetValue{}, frontend.ErrNotFound
+	}
+	if _, err := strconv.ParseInt(id, 10, 32); err == nil && i.protocol == "emby" {
+		refKind, name, err := i.embyFacetRef(ctx, id)
+		if err != nil || (refKind != kind && !(kind == "genre" && refKind == "musicgenre")) {
+			return frontend.FacetValue{}, frontend.ErrNotFound
+		}
+		id = frontend.FacetID(kind, name)
+	}
+	values, err := i.personalFacetValues(ctx, v, shelf, kind)
+	if err != nil {
+		return frontend.FacetValue{}, err
+	}
+	for _, facet := range values {
+		if facet.ID == id {
+			return facet, nil
+		}
+	}
+	return frontend.FacetValue{}, frontend.ErrNotFound
 }
 
 func (i *instance) resolveFacetFilter(r *http.Request, viewer *frontend.Viewer, view, kind, id string) (frontend.FacetValue, error) {

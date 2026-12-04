@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
-	"github.com/braedonsaunders/ether/internal/frontend/kit/ids"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/paging"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
 )
@@ -337,22 +336,10 @@ func personTypesOnly(q frontend.ItemQuery) (only bool, excluded bool) {
 
 func (i *instance) peopleQuery(r *http.Request, v *frontend.Viewer, term string, limit int) frontend.PeopleQuery {
 	q := frontend.PeopleQuery{ViewID: facetView(r), Query: term, Limit: limit}
-	number, err := ids.ParseGUID(ids.View, firstLibraryParent(r))
-	if err != nil || !ids.PersonalView(number) {
-		return q
-	}
-	// Personal library IDs name viewer-owned home rows. Resolve the same
-	// shelf as Items and send only its title keys to the credit index.
-	q.ViewID = ""
-	q.ItemKeys = []frontend.RatingKey{}
-	if shelf, ok := i.personalByNumber(r, v, number); ok {
-		titles := shelf.titles
-		if shelf.row.RankedTop10 {
-			titles = titles[:min(10, len(titles))]
-		}
-		for _, title := range titles {
-			q.ItemKeys = append(q.ItemKeys, title.Key)
-		}
+	if shelf, personal := i.personalFacetShelf(r, v); personal {
+		// A personal view names an authorized row, so query its keys.
+		q.ViewID = ""
+		q.ItemKeys = personalShelfKeys(shelf)
 	}
 	return q
 }

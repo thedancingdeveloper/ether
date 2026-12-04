@@ -649,6 +649,7 @@ func TestSiloPortraitRejectsStaleMovieThumbBeforeEpochCapture(t *testing.T) {
 type fixedPeopleShelf struct {
 	frontend.Experience
 	frontend.PeopleReader
+	frontend.TitleSetFilterReader
 	titles []frontend.Title
 }
 
@@ -666,21 +667,43 @@ func TestJellyfinPeopleSearchInFixedOrderPersonalLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	vin := []core.Person{{TMDB: 12835, Name: "Vin Diesel"}}
 	movies := []frontend.Title{
-		{Key: core.MovieKey(9799), Type: core.TypeMovie, Title: "The Fast and the Furious", Released: time.Unix(1, 0), Cast: []core.Person{{TMDB: 12835, Name: "Vin Diesel"}}},
-		{Key: core.MovieKey(1), Type: core.TypeMovie, Title: "Outside the library", Released: time.Unix(1, 0), Cast: []core.Person{{TMDB: 42, Name: "Vin Outside"}}},
+		{Key: core.MovieKey(2), Type: core.TypeMovie, Title: "Uncredited", Year: 2003, Released: time.Unix(1, 0), Genres: []string{"Comedy"}, Studios: []string{"Other Studio"}, ContentRating: "PG"},
+		{Key: core.MovieKey(9799), Type: core.TypeMovie, Title: "The Fast and the Furious", Year: 2001, Released: time.Unix(1, 0), Genres: []string{"Action"}, Studios: []string{"Universal"}, ContentRating: "PG-13", Cast: vin},
+		{Key: core.MovieKey(1), Type: core.TypeMovie, Title: "Outside the library", Year: 2010, Released: time.Unix(1, 0), Genres: []string{"Drama"}, Studios: []string{"Outside Studio"}, ContentRating: "R", Cast: append([]core.Person{{TMDB: 42, Name: "Vin Outside"}}, vin...)},
 	}
 	for _, movie := range movies {
 		if err := a.catalog.UpsertTitle(ctx, movie, true); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := a.catalog.SetTitleTags(ctx, movies[1].Key, []string{"street racing"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.catalog.SetTitleTags(ctx, movies[2].Key, []string{"outside"}); err != nil {
+		t.Fatal(err)
+	}
+	present := core.Presentations{MediaBrowser: &core.MediaBrowserPresentation{CollectionType: "movies"}}
+	rule, err := a.libraries.Create(ctx, "Action", core.TypeMovie, libraryRules(core.Filter{Type: core.TypeMovie, Genres: []string{"Action"}}), "hide", present)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const collectionID = 771
+	if _, err := a.db.ExecContext(ctx, `INSERT INTO collections_members(spec_id,pos,key,shared) VALUES (?,0,?,1),(?,1,?,1)`,
+		collectionID, movies[0].Key, collectionID, movies[1].Key); err != nil {
+		t.Fatal(err)
+	}
+	fixed, err := a.libraries.CreateCollection(ctx, "Fixed Catalogue Order", collectionID, core.TypeMovie, present)
+	if err != nil {
+		t.Fatal(err)
+	}
 	exp, err := a.newSurfaceExperience("jellyfin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	inst, err := (mediabrowser.Jellyfin{MachineID: "test"}).Mount(ctx, frontend.Host{
-		Experience: fixedPeopleShelf{Experience: exp, PeopleReader: exp.(frontend.PeopleReader), titles: movies[:1]},
+		Experience: fixedPeopleShelf{Experience: exp, PeopleReader: exp.(frontend.PeopleReader), TitleSetFilterReader: exp.(frontend.TitleSetFilterReader), titles: movies[:2]},
 		Identity: frontendtest.Identity{ResolveFunc: func(context.Context, string) (*frontend.Viewer, error) {
 			return viewer, nil
 		}},
@@ -697,16 +720,64 @@ func TestJellyfinPeopleSearchInFixedOrderPersonalLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/Persons?ParentId="+parent+"&SearchTerm=Vin", nil)
-	r.Header.Set("X-Emby-Token", "grant")
-	r.Header.Set("X-Emby-Device-Id", "ipad")
-	inst.Handler().ServeHTTP(w, r)
-	var page struct {
-		Items            []struct{ Name string }
-		TotalRecordCount int
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("X-Emby-Token", "grant")
+		r.Header.Set("X-Emby-Device-Id", "ipad")
+		inst.Handler().ServeHTTP(w, r)
+		return w
 	}
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil || page.TotalRecordCount != 1 || len(page.Items) != 1 || page.Items[0].Name != "Vin Diesel" {
-		t.Fatalf("want only Vin Diesel in the fixed-order library, got %d %s", w.Code, w.Body)
+	type item struct {
+		ID   string `json:"Id"`
+		Name string
+	}
+	readPage := func(path string) ([]item, int) {
+		t.Helper()
+		w := get(path)
+		var page struct {
+			Items            []item
+			TotalRecordCount int
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil {
+			t.Fatalf("%s returned %d %s", path, w.Code, w.Body)
+		}
+		return page.Items, page.TotalRecordCount
+	}
+	assertMatch := func(parent, filter string) {
+		t.Helper()
+		path := "/Items?Recursive=true&IncludeItemTypes=Movie&Limit=1&ParentId=" + parent + "&" + filter
+		items, total := readPage(path)
+		if total != 1 || len(items) != 1 || items[0].ID != ids.RatingKeyGUID(movies[1].Key) {
+			t.Fatalf("%s: want only %s, got %d %+v", path, movies[1].Title, total, items)
+		}
+	}
+
+	ruleID, _ := ids.GUID(ids.View, int64(rule.ID))
+	fixedID, _ := ids.GUID(ids.View, int64(fixed.ID))
+	for _, id := range []string{parent, ruleID, fixedID} {
+		people, total := readPage("/Persons?ParentId=" + id + "&SearchTerm=Vin")
+		if total != 1 || len(people) != 1 || people[0].Name != "Vin Diesel" || people[0].ID != core.FacetID("person", "12835") {
+			t.Fatalf("want only Vin Diesel in %s, got %d %+v", id, total, people)
+		}
+		assertMatch(id, "PersonIds="+people[0].ID)
+	}
+	w := get("/Items/Filters2?ParentId=" + parent)
+	var filters struct {
+		Genres, Studios       []item
+		Tags, OfficialRatings []string
+		Years                 []int
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &filters) != nil ||
+		len(filters.Genres) != 2 || len(filters.Studios) != 2 || len(filters.OfficialRatings) != 2 ||
+		len(filters.Years) != 2 || len(filters.Tags) != 1 || filters.Tags[0] != "street racing" {
+		t.Fatalf("want only personal library facets, got %d %s", w.Code, w.Body)
+	}
+	for _, filter := range []string{
+		"Genres=Action", "GenreIds=" + core.FacetID("genre", "Action"),
+		"Studios=Universal", "StudioIds=" + core.FacetID("studio", "Universal"),
+		"Tags=street+racing", "Years=2001", "OfficialRatings=PG-13",
+	} {
+		assertMatch(parent, filter)
 	}
 }
