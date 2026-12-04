@@ -73,6 +73,9 @@ func (a *App) prepareArrFile(ctx context.Context, release core.Release) ([]byte,
 	failure := unreachableArrFile{}
 	if err != nil {
 		failure.path = f.Name()
+		if a.log != nil {
+			a.log.Debug("Arr STRM could not open a playable source", "connection", row.ID, "path", f.Name())
+		}
 	}
 	a.arrFileChecks.record(row, raw, failure)
 	if err != nil {

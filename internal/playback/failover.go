@@ -1179,6 +1179,19 @@ func (m *Manager) openGeneration(ctx context.Context, s *session, res *core.Reso
 	if m.titleReleaseRejected(ctx, s.ident.key, res.Release) {
 		return nil, core.ErrReleaseRejected
 	}
+	// A cached Arr payload may contain the previous URL of a replaced STRM
+	// file. Reopen the mapped file when starting a playback generation.
+	if strings.HasPrefix(res.Release.GUID, "arr-file:") && m.deps.FetchNZB != nil {
+		payload, err := m.deps.FetchNZB(ctx, res.Release)
+		if err != nil {
+			return nil, fmt.Errorf("refresh mapped Arr file %s: %w", res.Release.Name, err)
+		}
+		if !bytes.Equal(payload, res.NZB) {
+			fresh := *res
+			fresh.NZB = payload
+			res, cached = &fresh, nil
+		}
+	}
 	// Recheck at the shared open boundary, including failover and old
 	// cached alternates. A mismatch is request-specific, not a bad release.
 	if !releaseMatchesTitle(res.Release, s.title) || !payloadMatchesTitle(res.NZB, s.title) {

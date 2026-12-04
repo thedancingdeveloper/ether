@@ -41,8 +41,14 @@ func arrMappingKey(row config.ArrIntegration) string {
 func (a *App) checkArrFile(row config.ArrIntegration, raw string) (*os.File, error) {
 	f, err := openMappedArrFile(row, raw)
 	var failed unreachableArrFile
-	if err == nil && !arrStreamLink(raw) && !arrStreamLink(f.Name()) || errors.As(err, &failed) {
+	switch {
+	case err == nil && !arrStreamLink(raw) && !arrStreamLink(f.Name()):
 		a.arrFileChecks.record(row, raw, failed)
+	case errors.As(err, &failed):
+		a.arrFileChecks.record(row, raw, failed)
+		if a.log != nil {
+			a.log.Debug("Mapped Arr file is unreachable", "connection", row.ID, "path", failed.path, "symlink_target", failed.symlink)
+		}
 	}
 	return f, err
 }
