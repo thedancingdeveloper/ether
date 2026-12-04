@@ -74,6 +74,9 @@ replace(java + "BDJSecurityManager.java", '''        String enable = System.getP
             return;
         deny(perm);''', "        deny(perm);")
 file = "src/libbluray/bdj/bdj.c"
+replace(file, '      option[n++].optionString = str_dup("--add-exports=java.base/org.dvb.ui=java.desktop");',
+        '''      option[n++].optionString = str_dup("--add-exports=java.base/org.dvb.ui=java.desktop");
+      option[n++].optionString = str_dup("--add-exports=java.base/org.havi.ui=java.desktop");''')
 replace(file, '        "jre/lib/jli", "lib/jli",', '        "lib", "jre/lib/jli", "lib/jli",')
 replace(file, '("-Xms256M");', '("-Xms32M");')
 replace(file, '("-Xss2048k");', '''("-Xss512k");
@@ -204,7 +207,10 @@ replace("src/libbluray/bdj/java/java/awt/BDJHelper.java",
         }
         StringBuffer tree = new StringBuffer("ETHER_BDJ_TOUCH_TREE ");
         appendTouchTree(tree, root, focus, 0, 0, 0, 32);
-        System.err.println(tree.toString());
+        tree.append('\\n');
+        byte[] line = tree.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        System.err.write(line, 0, line.length);
+        System.err.flush();
     }
 
     private static int appendTouchTree(StringBuffer tree, Component component, Component focus,
