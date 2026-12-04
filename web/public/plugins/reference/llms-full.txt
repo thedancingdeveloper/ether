@@ -6846,6 +6846,7 @@ type ScheduleEntry struct {
 | `ai` | `string` | may be omitted (see validation for conditions) | AI lets a plugin send bounded completion requests to the owner's configured language model (actions/jobs/sync only, never viewer paths). ""\|none\|complete\|complete+search |
 | `storage` | `StoragePermission` | may be omitted (see validation for conditions) | Storage lets a plugin retain durable blobs within its per-plugin quota. ""\|none\|durable |
 | `media` | `string` | may be omitted (see validation for conditions) | Media lets a plugin probe container metadata via media.probe from jobs, actions, and background sync (never viewer or client request paths). ""\|none\|probe |
+| `aiolib` | `string` | may be omitted (see validation for conditions) | AIOLib lets a plugin manage collection-backed Ether libraries and AIO Library monitors through libraries.* and aiolib.monitors.* (jobs, actions, and background sync only, never viewer paths). "read" lists; "write" also ensures libraries and upserts monitors. ""\|none\|read\|write |
 | `secrets` | `[]string` | may be omitted (see validation for conditions) |  |
 
 
@@ -6870,7 +6871,12 @@ type Permissions struct {
 	Storage StoragePermission `json:"storage,omitempty" yaml:"storage,omitempty"` // ""|none|durable
 	// Media lets a plugin probe container metadata via media.probe from jobs,
 	// actions, and background sync (never viewer or client request paths).
-	Media   string   `json:"media,omitempty" yaml:"media,omitempty"` // ""|none|probe
+	Media string `json:"media,omitempty" yaml:"media,omitempty"` // ""|none|probe
+	// AIOLib lets a plugin manage collection-backed Ether libraries and AIO
+	// Library monitors through libraries.* and aiolib.monitors.* (jobs,
+	// actions, and background sync only, never viewer paths). "read" lists;
+	// "write" also ensures libraries and upserts monitors.
+	AIOLib string `json:"aiolib,omitempty" yaml:"aiolib,omitempty"` // ""|none|read|write
 	Secrets []string `json:"secrets,omitempty" yaml:"secrets,omitempty"`
 }
 ``````
@@ -10541,6 +10547,12 @@ func PermissionSheet(man Manifest) (lines []string, needsViewers, needsFolders b
 	if normLevel(p.Media) == "probe" {
 		lines = append(lines, "Probes media container metadata")
 	}
+	switch normLevel(p.AIOLib) {
+	case "read":
+		lines = append(lines, AIOLibReadPermissionLine)
+	case "write":
+		lines = append(lines, AIOLibWritePermissionLine)
+	}
 	for _, k := range man.Ether.Contributes.MediaKinds {
 		if !k.HasLibrary() {
 			continue
@@ -10666,6 +10678,14 @@ func (m *Manager) permissionDiff(cur, next Manifest) []string {
 	}
 	if raised(a.Media, b.Media) {
 		added = append(added, "Probes media container metadata")
+	}
+	aiolibLevel := map[string]int{"none": 0, "read": 1, "write": 2}
+	if aiolibLevel[normLevel(b.AIOLib)] > aiolibLevel[normLevel(a.AIOLib)] {
+		if normLevel(b.AIOLib) == "write" {
+			added = append(added, AIOLibWritePermissionLine)
+		} else {
+			added = append(added, AIOLibReadPermissionLine)
+		}
 	}
 	aiLevel := map[string]int{"none": 0, "complete": 1, "complete+search": 2}
 	if aiLevel[normLevel(b.AI)] > aiLevel[normLevel(a.AI)] {
@@ -13776,7 +13796,9 @@ func (m *Manager) applyInverse(ctx context.Context, e JournalEntry) error {
 			return err
 		}
 		return nil
-	case "badges.set", "badges.clear":
+	case "badges.set", "badges.clear", "libraries.ensure", "aiolib.monitors.upsert":
+		// Additive: Ether never deletes a library, monitor or media on undo, so
+		// these are journalled for the activity log only.
 		return nil
 	default:
 		return fmt.Errorf("plugins: no inverse for journal op %q", e.Op)
@@ -22854,6 +22876,33 @@ func (b hostBridge) CallHost(ctx context.Context, name string, raw json.RawMessa
 			return nil, &wasm.Fault{Code: "bad_arguments", Message: "viewerId, titleId and watched are required"}
 		}
 		return result(nil, b.h.SetWatchState(ctx, viewerID, str(1), *watched))
+	case "libraries.list", "libraries.ensure", "aiolib.monitors.list", "aiolib.monitors.upsert":
+		ah, ok := b.h.(aiolibHost)
+		if !ok {
+			return nil, &wasm.Fault{Code: "unavailable", Message: "this plugin is not bound to the AIO Library"}
+		}
+		switch name {
+		case "libraries.list":
+			v, err := ah.LibrariesList(ctx)
+			return result(v, err)
+		case "aiolib.monitors.list":
+			v, err := ah.AIOLibMonitorsList(ctx)
+			return result(v, err)
+		case "libraries.ensure":
+			var req AIOLibEnsureRequest
+			if err := aiolibArg(args, &req); err != nil {
+				return nil, err
+			}
+			v, err := ah.LibrariesEnsure(ctx, req)
+			return result(v, err)
+		default:
+			var req AIOLibMonitorUpsertRequest
+			if err := aiolibArg(args, &req); err != nil {
+				return nil, err
+			}
+			v, err := ah.AIOLibMonitorsUpsert(ctx, req)
+			return result(v, err)
+		}
 	case "collections.upsert":
 		var col json.RawMessage
 		if len(args) > 0 {
@@ -23186,6 +23235,33 @@ func RuntimeLimitsFor(m Manifest) wasm.Limits {
 ``````
 // GrantedRuntimeLimits reports the default-policy grant for standalone tools.
 func GrantedRuntimeLimits(m Manifest) *RuntimeLimits { return (&Manager{}).grantedRuntimeLimits(m) }
+``````
+
+## Source: internal/plugins/hosted.go#aiolibHost
+
+``````
+// aiolibHost is the optional Host extension behind the libraries.* and
+// aiolib.monitors.* calls.
+type aiolibHost interface {
+	LibrariesList(ctx context.Context) ([]AIOLibLibrary, error)
+	LibrariesEnsure(ctx context.Context, req AIOLibEnsureRequest) (AIOLibEnsureResult, error)
+	AIOLibMonitorsList(ctx context.Context) ([]AIOLibMonitor, error)
+	AIOLibMonitorsUpsert(ctx context.Context, req AIOLibMonitorUpsertRequest) (AIOLibMonitorUpsertResult, error)
+}
+``````
+
+## Source: internal/plugins/hosted.go#aiolibArg
+
+``````
+func aiolibArg(args []json.RawMessage, v any) error {
+	if len(args) != 1 {
+		return &wasm.Fault{Code: "bad_arguments", Message: "takes one request object"}
+	}
+	if err := json.Unmarshal(args[0], v); err != nil {
+		return &wasm.Fault{Code: "bad_arguments", Message: "request must be an object: " + err.Error()}
+	}
+	return nil
+}
 ``````
 
 ## Source: internal/plugins/kit/check.go#Check
@@ -27992,6 +28068,7 @@ func validatePermissions(p Permissions, add func(string, string)) {
 	level("ether.permissions.ai", normLevel(p.AI), "none", "complete", "complete+search")
 	level("ether.permissions.storage", normLevel(string(p.Storage)), "none", "durable")
 	level("ether.permissions.media", normLevel(p.Media), "none", "probe")
+	level("ether.permissions.aiolib", normLevel(p.AIOLib), "none", "read", "write")
 	level("ether.permissions.viewers.identity", normLevel(p.Viewers.Identity), "none", "granted_viewers", "all")
 	level("ether.permissions.viewers.watch_history", normLevel(p.Viewers.WatchHistory), "none", "granted_viewers", "all")
 	level("ether.permissions.viewers.write_watch_state", normLevel(p.Viewers.WriteWatchState), "none", "granted_viewers")
@@ -36708,6 +36785,8 @@ globalThis.ether = (() => {
                stat: (root, path) => call("folders.stat", [root, path]) },
     events: { publish: (key, payload, correlation) => call("events.publish", correlation == null ? [key, payload == null ? {} : payload] : [key, payload == null ? {} : payload, correlation]) },
     ai: { complete: (req) => call("ai.complete", [req == null ? {} : req]) },
+    libraries: { list: () => call("libraries.list", []), ensure: (req) => call("libraries.ensure", [req == null ? {} : req]) },
+    aiolib: { monitors: { list: () => call("aiolib.monitors.list", []), upsert: (req) => call("aiolib.monitors.upsert", [req == null ? {} : req]) } },
     media: { probe: (source) => call("media.probe", [source == null ? {} : source]) },
     notify: { owner: (text) => call("notify.owner", [text]) },
   };
@@ -38110,7 +38189,7 @@ var DefaultCosts = map[string]int64{
 	"kinds.playlists": 20, "kinds.playlist": 20, "kinds.playlistCreate": 50, "kinds.playlistUpdate": 50, "kinds.playlistDelete": 20, "kinds.expand": 50, "kinds.search": 50,
 	"sources.resolve": 100, "cache.put": 50, "cache.open": 20, "cache.delete": 10, "frontend.streamURL": 5,
 	"folders.frame": 20, "folders.hashStart": 20, "folders.hashPoll": 20, "folders.hashCancel": 20, "folders.hash": 20, "folders.roots": 20, "folders.list": 20, "folders.stat": 20, "events.publish": 20, "notify.owner": 20, "settings.get": 5,
-	"ai.complete": 200, "media.probe": 100, "screens.invalidate": 10, "screens.putRecords": 20,
+	"ai.complete": 200, "media.probe": 100, "libraries.list": 20, "libraries.ensure": 50, "aiolib.monitors.list": 20, "aiolib.monitors.upsert": 50, "screens.invalidate": 10, "screens.putRecords": 20,
 }
 ``````
 
