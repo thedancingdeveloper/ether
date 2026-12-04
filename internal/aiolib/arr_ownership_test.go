@@ -269,3 +269,31 @@ func TestArrSyncTagFetchFailureFallsBack(t *testing.T) {
 		t.Fatalf("result = %+v, want import with one tag warning", res)
 	}
 }
+
+func TestApplyMonitorModeKeepsEpisodeHasFile(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.UpsertMonitor(ctx, Monitor{CatalogKey: 40, MediaType: MediaShow, TMDBID: 400, QualityProfile: "hd"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetArrEpisodeMonitors(ctx, []EpisodeMonitor{
+		{CatalogKey: 40, Season: 1, Episode: 1, Monitored: true, HasFile: true},
+		{CatalogKey: 40, Season: 1, Episode: 2, Monitored: true},
+		{CatalogKey: 40, Season: 1, Episode: 3, Monitored: true, HasFile: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyMonitorMode(ctx, 40, []EpisodeInfo{{Season: 1, Episode: 1}, {Season: 1, Episode: 2}}); err != nil {
+		t.Fatal(err)
+	}
+	eps, err := s.ListEpisodeMonitors(ctx, 40, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eps) != 2 {
+		t.Fatalf("got %d episodes, want 2 (S01E03 dropped)", len(eps))
+	}
+	if !eps[0].HasFile || eps[1].HasFile {
+		t.Fatalf("has_file not preserved: %+v", eps)
+	}
+}

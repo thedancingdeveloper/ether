@@ -278,11 +278,37 @@ func (s *Store) ApplyMonitorMode(ctx context.Context, catalogKey int64, eps []Ep
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM library_episode_monitors WHERE catalog_key=?`, catalogKey); err != nil {
-		return nil, err
-	}
+	// Upsert first, then drop rows the expansion no longer covers, so the
+	// Arr-synced has_file flag on surviving episodes is kept.
 	if err := setEpisodeMonitorsTx(ctx, tx, expanded); err != nil {
 		return nil, err
+	}
+	keep := make(map[[2]int]bool, len(expanded))
+	for _, e := range expanded {
+		keep[[2]int{e.Season, e.Episode}] = true
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT season,episode FROM library_episode_monitors WHERE catalog_key=?`, catalogKey)
+	if err != nil {
+		return nil, err
+	}
+	var stale [][2]int
+	for rows.Next() {
+		var k [2]int
+		if err := rows.Scan(&k[0], &k[1]); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if !keep[k] {
+			stale = append(stale, k)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for _, k := range stale {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM library_episode_monitors WHERE catalog_key=? AND season=? AND episode=?`, catalogKey, k[0], k[1]); err != nil {
+			return nil, err
+		}
 	}
 	return expanded, tx.Commit()
 }
