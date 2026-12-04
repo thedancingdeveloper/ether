@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -32,18 +33,25 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 	a.aiolibStore = st
 
 	var (
-		nzbStore     *aiolib.BlobCacheNZBStore
+		nzbStore     *aiolib.FileNZBStore
 		probeCacher  *aiolib.ProbeCacher
 		probeNS      *blobcache.Namespace
 		probeDeleter aiolib.BlobDeleter
+		nzbNS        *blobcache.Namespace
 	)
 	if a.mediaFiles != nil {
-		nzbNS := a.mediaFiles.Namespace(aiolibNZBNamespace, blobcache.Quota{})
-		nzbStore, err = aiolib.NewBlobCacheNZBStore(nzbNS)
+		// Legacy LRU namespace: read-only fallback for "blob:" keys written
+		// before .nzb files moved to durable storage under the data dir.
+		nzbNS = a.mediaFiles.Namespace(aiolibNZBNamespace, blobcache.Quota{})
+	}
+	if a.opts.DataDir != "" {
+		nzbStore, err = aiolib.NewFileNZBStore(filepath.Join(a.opts.DataDir, "aiolib", "nzb"), nzbNS)
 		if err != nil {
 			return fmt.Errorf("aiolib nzb store: %w", err)
 		}
 		a.aiolibNZBStore = nzbStore
+	}
+	if a.mediaFiles != nil {
 
 		if opener := playbackEngine(a); opener != nil {
 			probeCacher, err = aiolib.NewProbeCacher(opener, a.mediaFiles, aiolib.ProbeCacheOptions{
@@ -546,4 +554,21 @@ func (e *appAIOLibQualityEvaluator) IsUpgrade(profile string, existing aiolib.Va
 
 func (e *appAIOLibQualityEvaluator) Compare(profile string, a, b core.Release) int {
 	return e.snapshot().Compare(profile, a, b)
+}
+
+// healAIOLibMissingNZBs decays ready releases whose .nzb is gone from both
+// durable storage and the legacy cache and re-queues their slots, so
+// releases lost to the old LRU cache self-heal at startup.
+func (a *App) healAIOLibMissingNZBs(ctx context.Context) {
+	if a.aiolibStore == nil || a.aiolibNZBStore == nil {
+		return
+	}
+	sum, err := aiolib.HealMissingNZBs(ctx, a.aiolibStore, a.aiolibNZBStore)
+	if err != nil {
+		a.log.Warn("aiolib: heal missing nzbs", "err", err)
+		return
+	}
+	if sum.Decayed > 0 {
+		a.log.Info("aiolib: re-queued ready releases with missing nzbs", "checked", sum.Checked, "decayed", sum.Decayed, "enqueued", sum.Enqueued)
+	}
 }

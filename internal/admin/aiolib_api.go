@@ -1312,6 +1312,10 @@ func (h *Handler) handleAIOLibDeleteMonitor(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
+	nzbKeys, kerr := st.MonitorNZBKeys(r.Context(), key)
+	if kerr != nil {
+		h.log.Warn("aiolib delete monitor: list nzb keys", "catalog_key", key, "err", kerr)
+	}
 	existed, err := st.DeleteMonitor(r.Context(), key)
 	if err != nil {
 		h.log.Warn("aiolib delete monitor", "catalog_key", key, "err", err)
@@ -1321,6 +1325,15 @@ func (h *Handler) handleAIOLibDeleteMonitor(w http.ResponseWriter, r *http.Reque
 	if !existed {
 		writeError(w, http.StatusNotFound, "not_found", "no such monitored title")
 		return
+	}
+	// The user removed the title: drop its durable .nzb files unless another
+	// validated release still references the same content.
+	if d := h.aiolibDeps(); d != nil && len(nzbKeys) > 0 {
+		if del, ok := d.NZBStore.(aiolib.NZBDeleter); ok {
+			if derr := aiolib.DeleteUnreferencedNZBs(r.Context(), st, del, nzbKeys); derr != nil {
+				h.log.Warn("aiolib delete monitor: delete nzbs", "catalog_key", key, "err", derr)
+			}
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
