@@ -63,6 +63,8 @@ func TestCompileRefusesWhatADocumentMayNotSay(t *testing.T) {
 		"bad context":   `{"schema":1,"kind":"screen","renderer":19,"sources":{"a":{"from":"liveEvent","feed":"sports","id":"{context.event}"}},"tree":{"type":"box"}}`,
 		"unknown field": `{"schema":1,"kind":"screen","renderer":19,"script":"alert(1)","tree":{"type":"box"}}`,
 		"unknown type":  `{"schema":1,"kind":"screen","renderer":19,"sources":{"a":{"from":"sql","q":"select"}},"tree":{"type":"box"}}`,
+		"feed paging":   `{"schema":1,"kind":"screen","renderer":28,"sources":{"a":{"from":"liveEvents","feed":"sports","paging":{"cursorParam":"after","itemsKey":"items","nextKey":"next"}}},"tree":{"type":"box"}}`,
+		"loose cursor":  `{"schema":1,"kind":"screen","renderer":28,"params":{"after":{"type":"string"}},"sources":{"a":{"from":"plugin","route":"games","paging":{"cursorParam":"after","itemsKey":"items","nextKey":"next"}}},"tree":{"type":"box"}}`,
 	}
 	for name, raw := range cases {
 		_, err := Compile("doc.json", []byte(raw), sportsOptions(""))
