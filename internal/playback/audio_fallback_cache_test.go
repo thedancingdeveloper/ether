@@ -14,6 +14,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
+	"github.com/braedonsaunders/ether/internal/store"
 )
 
 func TestAudioFallbackCache(t *testing.T) {
@@ -447,5 +448,44 @@ func TestAudioFallbackKeyedOnBroadcastExclusionIDs(t *testing.T) {
 	}
 	if n := cachedFallbacks(h.m); n != 2 {
 		t.Fatalf("cached %d verdicts, want one per exclusion list", n)
+	}
+}
+
+func TestAudioFallbackCachePersistsAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	rs, err := newResumeStore(db, dir)
+	if err != nil {
+		t.Fatalf("newResumeStore: %v", err)
+	}
+
+	now := time.Unix(1_700_000_000, 0)
+	scope := audioFallbackScope{langs: "en", revision: "rev-1", eligibility: "elig-1"}
+	const (
+		key       = core.RatingKey(1000000001595223)
+		profile   = "4K|abc"
+		releaseID = "3bf71c733706ef88413a18bcd9e33b2bdbcd3598"
+	)
+
+	m1 := &Manager{resume: rs, now: func() time.Time { return now }}
+	m1.rememberAudioFallback(key, profile, scope, releaseID)
+
+	// Fresh Manager backed by the same SQLite DB simulates a pod restart.
+	m2 := &Manager{resume: rs, now: func() time.Time { return now.Add(time.Hour) }}
+	if !m2.audioFallbackCached(key, profile, scope, releaseID) {
+		t.Fatal("expected cache hit from SQLite after restart")
+	}
+	// Changed candidate revision or eligibility must still miss after restart.
+	if m2.audioFallbackCached(key, profile, audioFallbackScope{langs: "en", revision: "rev-2", eligibility: "elig-1"}, releaseID) {
+		t.Fatal("expected cache miss on changed candidate revision")
+	}
+	// Expired entries in SQLite must not hit.
+	m3 := &Manager{resume: rs, now: func() time.Time { return now.Add(audioFallbackTTL + time.Second) }}
+	if m3.audioFallbackCached(key, profile, scope, releaseID) {
+		t.Fatal("expected cache miss after SQLite TTL expiry")
 	}
 }

@@ -1,7 +1,9 @@
 package playback
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -10,7 +12,25 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/store"
 )
+
+func init() {
+	store.RegisterAfter("playback_audio_fallback", "playback")
+	store.Register("playback_audio_fallback", 1, `
+CREATE TABLE IF NOT EXISTS playback_audio_fallback (
+	rating_key INTEGER NOT NULL,
+	profile TEXT NOT NULL,
+	release_id TEXT NOT NULL,
+	langs TEXT NOT NULL,
+	revision TEXT NOT NULL,
+	eligibility TEXT NOT NULL,
+	expires_at INTEGER NOT NULL,
+	PRIMARY KEY (rating_key, profile, release_id, langs, revision, eligibility)
+);
+CREATE INDEX IF NOT EXISTS playback_audio_fallback_exp ON playback_audio_fallback(expires_at);
+`)
+}
 
 const (
 	audioFallbackTTL    = 6 * time.Hour
@@ -106,22 +126,36 @@ func (m *Manager) rememberAudioFallback(key core.RatingKey, profile string, scop
 		return
 	}
 	now := m.now()
+	exp := now.Add(audioFallbackTTL)
+	k := audioFallbackKey{key: key, profile: profile, releaseID: releaseID, scope: scope}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.audioFallbacks == nil {
 		m.audioFallbacks = map[audioFallbackKey]time.Time{}
 	}
 	if len(m.audioFallbacks) >= audioFallbackMaxLen {
-		for k, exp := range m.audioFallbacks {
-			if !now.Before(exp) {
-				delete(m.audioFallbacks, k)
+		for existing, existingExp := range m.audioFallbacks {
+			if !now.Before(existingExp) {
+				delete(m.audioFallbacks, existing)
 			}
 		}
 		if len(m.audioFallbacks) >= audioFallbackMaxLen {
 			clear(m.audioFallbacks)
 		}
 	}
-	m.audioFallbacks[audioFallbackKey{key: key, profile: profile, releaseID: releaseID, scope: scope}] = now.Add(audioFallbackTTL)
+	m.audioFallbacks[k] = exp
+	m.mu.Unlock()
+
+	if m.resume != nil && m.resume.db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = m.resume.db.ExecContext(ctx,
+			`INSERT INTO playback_audio_fallback (rating_key, profile, release_id, langs, revision, eligibility, expires_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(rating_key, profile, release_id, langs, revision, eligibility) DO UPDATE SET expires_at=excluded.expires_at`,
+			int64(key), profile, releaseID, scope.langs, scope.revision, scope.eligibility, exp.Unix(),
+		)
+		_, _ = m.resume.db.ExecContext(ctx, `DELETE FROM playback_audio_fallback WHERE expires_at <= ?`, now.Unix())
+	}
 }
 
 func (m *Manager) audioFallbackCached(key core.RatingKey, profile string, scope audioFallbackScope, releaseID string) bool {
@@ -131,14 +165,47 @@ func (m *Manager) audioFallbackCached(key core.RatingKey, profile string, scope 
 	now := m.now()
 	k := audioFallbackKey{key: key, profile: profile, releaseID: releaseID, scope: scope}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	exp, ok := m.audioFallbacks[k]
-	if !ok {
-		return false
-	}
-	if !now.Before(exp) {
+	if ok {
+		if now.Before(exp) {
+			m.mu.Unlock()
+			return true
+		}
 		delete(m.audioFallbacks, k)
+	}
+	m.mu.Unlock()
+
+	if m.resume == nil || m.resume.db == nil {
 		return false
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var expUnix int64
+	err := m.resume.db.QueryRowContext(ctx,
+		`SELECT expires_at FROM playback_audio_fallback
+		 WHERE rating_key=? AND profile=? AND release_id=? AND langs=? AND revision=? AND eligibility=?`,
+		int64(key), profile, releaseID, scope.langs, scope.revision, scope.eligibility,
+	).Scan(&expUnix)
+	if err != nil {
+		if err != sql.ErrNoRows {
+			return false
+		}
+		return false
+	}
+	dbExp := time.Unix(expUnix, 0)
+	if !now.Before(dbExp) {
+		_, _ = m.resume.db.ExecContext(ctx,
+			`DELETE FROM playback_audio_fallback
+			 WHERE rating_key=? AND profile=? AND release_id=? AND langs=? AND revision=? AND eligibility=?`,
+			int64(key), profile, releaseID, scope.langs, scope.revision, scope.eligibility,
+		)
+		return false
+	}
+	m.mu.Lock()
+	if m.audioFallbacks == nil {
+		m.audioFallbacks = map[audioFallbackKey]time.Time{}
+	}
+	m.audioFallbacks[k] = dbExp
+	m.mu.Unlock()
 	return true
 }
