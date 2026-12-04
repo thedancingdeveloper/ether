@@ -9353,10 +9353,10 @@
   "m_1a3532ab03c3f1": "HDR tillatt",
   "m_1a361f49e13082": "Telefon eller nettbrett",
   "m_1a36344e9c2328": "Serverbelastning",
-  "m_1a37278eedec46": {
-    "one": "{count} ny leverandørgruppe fra {source}",
-    "other": "{count} nye leverandørgrupper fra {source}"
-  },
+  "m_11f20cedb245cc": "Importer leverandørgrupper…",
+  "m_08646ea25c3524": "Administrer grupper…",
+  "m_031eb7ba3f417b": "Nye leverandørgrupper",
+  "m_184bcc2181e88d": "Ikke legg til disse",
   "m_1a37632c11d41d": "Det som spilles før en film eller episode starter: dine pre-rolls og kinotrailere.",
   "m_1a376b8916349d": "Temamusikk",
   "m_1a3853d76454b3": "Ingen kanaler samsvarer ennå.",

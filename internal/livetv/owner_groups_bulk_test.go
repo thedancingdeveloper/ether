@@ -71,6 +71,13 @@ func TestBulkGuideTabsThroughRefresh(t *testing.T) {
 			t.Fatalf("pending discovery after refresh = %+v, %v", src.Groups, err)
 		}
 	}
+	// Channels reloads discovery state from the source list after refresh.
+	listed := sourceByID(t, s, src.ID)
+	if !slices.ContainsFunc(listed.Groups, func(g SourceGroup) bool {
+		return g.Name == "Music" && g.NewGuideTab
+	}) {
+		t.Fatalf("source list lost pending discovery: %+v", listed.Groups)
+	}
 	host := liveTVHost{s: s}
 	viewer := &core.User{ID: 1, IsOwner: true}
 	members, err := host.GroupChannels(ctx, viewer, sportsID)
@@ -121,6 +128,9 @@ func TestBulkGuideTabsThroughRefresh(t *testing.T) {
 	second, err := s.ImportSource(ctx, Source{ID: "second", Name: "Second feed", Playlist: guideTabPlaylist("Music")})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(second.Groups) != 1 || second.Groups[0].NewGuideTab {
+		t.Fatalf("another source's existing group was marked new: %+v", second.Groups)
 	}
 	call("/groups/guide-tabs", GuideTabSelection{SourceID: second.ID, All: true}, &result, http.StatusOK)
 	if result.Added != 1 || result.Skipped != 0 || len(result.Groups) != 5 ||

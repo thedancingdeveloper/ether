@@ -9577,11 +9577,10 @@
   "m_1a3532ab03c3f1": "HDR permitido",
   "m_1a361f49e13082": "Celular ou tablet",
   "m_1a36344e9c2328": "Carga dos servidores",
-  "m_1a37278eedec46": {
-    "one": "{count} novo grupo de {source}",
-    "many": "{count} novos grupos de {source}",
-    "other": "{count} novos grupos de {source}"
-  },
+  "m_11f20cedb245cc": "Importar grupos do provedor…",
+  "m_08646ea25c3524": "Gerenciar grupos…",
+  "m_031eb7ba3f417b": "Novos grupos do provedor",
+  "m_184bcc2181e88d": "Não adicionar estes grupos",
   "m_1a37632c11d41d": "O que passa antes de um filme ou episódio começar: seus pre-rolls e os trailers de cinema.",
   "m_1a376b8916349d": "Música tema",
   "m_1a3853d76454b3": "Nenhum canal corresponde ainda.",

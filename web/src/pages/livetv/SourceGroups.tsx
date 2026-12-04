@@ -470,6 +470,8 @@ export function GuideTabsDrawer({
   source,
   sources,
   linked,
+  newGroups,
+  onDismiss,
   ownerGroupCount,
   busy,
   onSource,
@@ -479,6 +481,8 @@ export function GuideTabsDrawer({
   source: Source;
   sources: Source[];
   linked: ReadonlySet<string>;
+  newGroups: ReadonlySet<string>;
+  onDismiss: (names: ReadonlySet<string>) => void;
   ownerGroupCount: number;
   busy: boolean;
   onSource: (id: string) => void;
@@ -489,7 +493,10 @@ export function GuideTabsDrawer({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [autoAdd, setAutoAdd] = useState(Boolean(source.autoAddGuideTabs));
   const groups = (source.groups ?? []).filter((g) => g.name.trim());
-  const shown = groups.filter((g) => normGroup(g.name).includes(normGroup(query)));
+  const isNew = (group: SourceGroup) => newGroups.has(normGroup(group.name));
+  const shown = groups
+    .filter((g) => normGroup(g.name).includes(normGroup(query)))
+    .sort((a, b) => Number(isNew(b)) - Number(isNew(a)));
   const names = groups.filter((g) => selected.has(g.name)).map((g) => g.name);
   const adding = names.filter((name) => !linked.has(normGroup(name))).length;
   const remaining = Math.max(0, MAX_OWNER_GROUPS - ownerGroupCount);
@@ -589,6 +596,24 @@ export function GuideTabsDrawer({
             )}
           </p>
         ) : null}
+        {newGroups.size > 0 ? (
+          <div className="flex items-center justify-between gap-2 text-sm text-fg-muted">
+            <span>{t("New provider groups")}</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setSelected(
+                  (prev) => new Set([...prev].filter((name) => !newGroups.has(normGroup(name)))),
+                );
+                onDismiss(newGroups);
+              }}
+            >
+              {t("Don't add these")}
+            </Button>
+          </div>
+        ) : null}
         <ul
           aria-label={t("Provider groups")}
           className="app-scroll max-h-[48vh] divide-y divide-border overflow-y-auto rounded-xl border border-border bg-surface"
@@ -611,6 +636,7 @@ export function GuideTabsDrawer({
                 <span className="min-w-0 flex-1 truncate" title={g.name}>
                   {g.name}
                 </span>
+                {isNew(g) ? <Badge variant="secondary">{t("New")}</Badge> : null}
                 {linked.has(normGroup(g.name)) ? (
                   <Badge variant="secondary">{t("Already added")}</Badge>
                 ) : g.excluded ? (

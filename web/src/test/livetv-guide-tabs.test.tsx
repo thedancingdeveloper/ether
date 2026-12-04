@@ -10,13 +10,14 @@ import { ManageOwnerGroupsDrawer } from "../pages/livetv/OwnerGroupDrawer";
 import { MAX_OWNER_GROUPS, type Source } from "../pages/livetv/model";
 import { calls } from "./harness";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
+  vi.unstubAllGlobals();
+});
 
-it("selects a playlist's provider groups and submits one batch with auto-add", async () => {
-  const fake = createFakeServer();
-  vi.stubGlobal("fetch", fake.fetch);
-  const user = userEvent.setup();
-  render(
+function renderChannels() {
+  return render(
     <MemoryRouter initialEntries={["/livetv/channels"]}>
       <Routes>
         <Route path="/livetv/:tab?" element={<LiveTV />} />
@@ -24,8 +25,24 @@ it("selects a playlist's provider groups and submits one batch with auto-add", a
       <Toaster />
     </MemoryRouter>,
   );
-  await user.click(await screen.findByRole("button", { name: "Add as guide tabs" }));
-  await screen.findByRole("dialog", { name: "Add as guide tabs" });
+}
+
+async function openImport(user: ReturnType<typeof userEvent.setup>, count?: number) {
+  await user.click(await screen.findByRole("button", { name: count ? `New ${count}` : "New" }));
+  await user.click(
+    screen.getByRole("button", {
+      name: count ? `Import provider groups… ${count}` : "Import provider groups…",
+    }),
+  );
+  return within(await screen.findByRole("dialog", { name: "Add as guide tabs" }));
+}
+
+it("selects a playlist's provider groups and submits one batch with auto-add", async () => {
+  const fake = createFakeServer();
+  vi.stubGlobal("fetch", fake.fetch);
+  const user = userEvent.setup();
+  renderChannels();
+  await openImport(user);
   const getDrawer = () => within(screen.getByRole("dialog", { name: "Add as guide tabs" }));
   await user.selectOptions(
     getDrawer().getByRole("combobox", { name: "Playlist source" }),
@@ -46,9 +63,9 @@ it("selects a playlist's provider groups and submits one batch with auto-add", a
       { sourceId: "demo-xtream", names: ["EVENTS | PPV", "EVENTS | Live Sports"], autoAdd: true },
     ]);
   });
-  expect(await screen.findByText("2 added · 0 skipped")).toBeVisible();
+  expect(await screen.findByText("2 added · 0 skipped")).toBeInTheDocument();
 
-  await user.click(screen.getByRole("button", { name: "Add as guide tabs" }));
+  await openImport(user);
   await user.selectOptions(
     getDrawer().getByRole("combobox", { name: "Playlist source" }),
     "demo-xtream",
@@ -58,6 +75,53 @@ it("selects a playlist's provider groups and submits one batch with auto-add", a
   expect(
     reopened.getByRole("checkbox", { name: "Also add groups this playlist adds later" }),
   ).toBeChecked();
+});
+
+it("puts discoveries first and remembers dismissal for just that playlist across reloads", async () => {
+  window.history.replaceState(null, "", "/?guideTabsFixture=1");
+  const fake = createFakeServer();
+  vi.stubGlobal("fetch", fake.fetch);
+  await fake.fetch("/ether/api/livetv/sources/demo-xtream/refresh", { method: "POST" });
+  const user = userEvent.setup();
+  const firstView = renderChannels();
+  expect(screen.queryByRole("button", { name: "Add as guide tabs" })).not.toBeInTheDocument();
+  const drawer = await openImport(user, 3);
+  expect(drawer.getByRole("combobox", { name: "Playlist source" })).toHaveValue("demo-xtream");
+  const rows = within(drawer.getByRole("list", { name: "Provider groups" }));
+  expect(
+    rows
+      .getAllByRole("listitem")
+      .slice(0, 3)
+      .map((row) => row.textContent),
+  ).toEqual([
+    expect.stringContaining("Live Concerts"),
+    expect.stringContaining("Seasonal Sports"),
+    expect.stringContaining("Regional Spotlight"),
+  ]);
+  await user.click(rows.getByRole("checkbox", { name: /Live Concerts/ }));
+  await user.click(drawer.getByRole("button", { name: "Don't add these" }));
+  expect(drawer.queryByRole("button", { name: "Don't add these" })).not.toBeInTheDocument();
+  expect(rows.getByRole("checkbox", { name: /Live Concerts/ })).not.toBeChecked();
+  expect(calls(fake, "POST", "/livetv/groups/guide-tabs")).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "New" })).toBeInTheDocument();
+
+  firstView.unmount();
+  const secondView = renderChannels();
+  const reopened = await openImport(user);
+  await user.selectOptions(
+    reopened.getByRole("combobox", { name: "Playlist source" }),
+    "demo-xtream",
+  );
+  expect(reopened.queryByRole("button", { name: "Don't add these" })).not.toBeInTheDocument();
+
+  await fake.fetch("/ether/api/livetv/sources/regional-epg/refresh", { method: "POST" });
+  // Remount against the refreshed mock, preserving the browser's dismissal.
+  secondView.unmount();
+  renderChannels();
+  const refreshed = await openImport(user, 3);
+  expect(refreshed.getByRole("combobox", { name: "Playlist source" })).toHaveValue("regional-epg");
+  expect(refreshed.getByRole("checkbox", { name: /Live Concerts.*New/ })).toBeInTheDocument();
+  expect(refreshed.getByRole("button", { name: "Don't add these" })).toBeVisible();
 });
 
 it("blocks the whole selection when it exceeds the owner group cap", async () => {
@@ -78,6 +142,8 @@ it("blocks the whole selection when it exceeds the owner group cap", async () =>
       source={source}
       sources={[source]}
       linked={new Set(["news"])}
+      newGroups={new Set()}
+      onDismiss={vi.fn()}
       ownerGroupCount={MAX_OWNER_GROUPS - 1}
       busy={false}
       onSource={vi.fn()}
