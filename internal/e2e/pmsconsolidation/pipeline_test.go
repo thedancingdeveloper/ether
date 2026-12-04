@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -290,6 +291,189 @@ func putReady(t *testing.T, ctx context.Context, st *aiolib.Store, ns *blobcache
 		NextCheckAt: now.Add(24 * time.Hour).Unix(),
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// groupedAdapter adds Ether library membership to readyAdapter, as
+// internal/app/webdav_ready.go does for collection libraries.
+type groupedAdapter struct {
+	readyAdapter
+	groups []webdav.ReadyGroup
+}
+
+func (g groupedAdapter) ReadyGroups(context.Context) ([]webdav.ReadyGroup, error) {
+	return g.groups, nil
+}
+
+// presentNZBs is an NZBPresence holding a fixed set of keys.
+type presentNZBs map[string]bool
+
+func (p presentNZBs) HasNZB(key string) bool { return p[key] }
+
+func TestWebDAVReadyExposesEtherLibraries(t *testing.T) {
+	ctx := context.Background()
+	st, err := aiolib.NewStore(store.OpenTest(t), func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, err := blobcache.Open(t.TempDir(), blobcache.Options{SweepPeriod: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+	ns := cache.Namespace(aiolib.ProbeCacheNamespace, blobcache.Quota{})
+	var nntp atomic.Int64
+	lib := &aiolib.Library{Store: st, ProbeBlobs: ns,
+		NZBs: presentNZBs{"nzb:rel-heat": true, "nzb:rel-ronin": true, "nzb:rel-vault": true, "nzb:rel-andor": true},
+		Load: func(context.Context, string) ([]byte, error) {
+			nntp.Add(1)
+			return nil, errors.New("e2e: NNTP is not reachable")
+		}}
+
+	const heat, ronin, gone, vault, andor = 101, 102, 103, 104, 201
+	for _, m := range []aiolib.Monitor{
+		{CatalogKey: heat, MediaType: aiolib.MediaMovie, TMDBID: 1, Title: "Heat", Year: 1995},
+		{CatalogKey: ronin, MediaType: aiolib.MediaMovie, TMDBID: 2, Title: "Ronin", Year: 1998},
+		{CatalogKey: gone, MediaType: aiolib.MediaMovie, TMDBID: 3, Title: "Gone", Year: 2001},
+		{CatalogKey: vault, MediaType: aiolib.MediaMovie, TMDBID: 4, Title: "Vault", Year: 1990},
+		{CatalogKey: andor, MediaType: aiolib.MediaShow, TMDBID: 5, TVDBID: 6, Title: "Andor", Year: 2022},
+	} {
+		if _, err := st.UpsertMonitor(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetArrState(ctx, vault, aiolib.ArrOwnershipKeepLocal, true); err != nil {
+		t.Fatal(err)
+	}
+	putReady(t, ctx, st, ns, heat, 0, 0, "rel-heat")
+	putReady(t, ctx, st, ns, ronin, 0, 0, "rel-ronin")
+	putReady(t, ctx, st, ns, gone, 0, 0, "rel-gone") // durable .nzb missing
+	putReady(t, ctx, st, ns, vault, 0, 0, "rel-vault")
+	putReady(t, ctx, st, ns, andor, 1, 2, "rel-andor")
+
+	// "Feed Union" is one library fed by two feeds that both list Heat.
+	feedA, feedB := []int64{heat, gone}, []int64{heat, ronin, vault}
+	union := map[core.RatingKey]struct{}{}
+	for _, k := range append(feedA, feedB...) {
+		union[core.RatingKey(k)] = struct{}{}
+	}
+	yes, no := true, false
+	groups := []webdav.ReadyGroup{
+		{ID: 1, Name: "Feed Union", Show: &no, Keys: union},
+		{ID: 2, Name: "New US-UK-AU TV", Show: &yes, Keys: map[core.RatingKey]struct{}{andor: {}}},
+		{ID: 3, Name: "Movies", Show: &no, Keys: map[core.RatingKey]struct{}{ronin: {}}},
+		{ID: 4, Name: "../Evil/..", Show: &no, Keys: map[core.RatingKey]struct{}{heat: {}}},
+	}
+	host := frontend.Host{
+		Identity: frontendtest.Identity{ResolveFunc: func(_ context.Context, tok string) (*frontend.Viewer, error) {
+			if tok != "grant" {
+				return nil, errors.New("bad grant")
+			}
+			return &frontend.Viewer{ID: 7, IsOwner: true}, nil
+		}},
+		Experience: frontendtest.Experience{},
+		Sessions: frontendtest.Sessions{OpenFunc: func(context.Context, frontend.OpenRequest) (frontend.Session, error) {
+			t.Error("library range was not served from ProbeBlobs")
+			return frontend.Session{}, errors.New("e2e: no playback")
+		}},
+	}
+	inst, err := (webdav.Frontend{Ready: groupedAdapter{readyAdapter{lib: lib}, groups}, ReadyCacheTTL: -1}).Mount(ctx, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dav := httptest.NewServer(inst.Handler())
+	t.Cleanup(dav.Close)
+	do := func(method, path string, hdr map[string]string) (int, []byte, http.Header) {
+		req, err := http.NewRequestWithContext(ctx, method, dav.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.SetBasicAuth("7", "grant")
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		res, err := dav.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, _ := io.ReadAll(res.Body)
+		return res.StatusCode, body, res.Header
+	}
+	walk := func(root string) []string {
+		var files []string
+		queue := []string{root}
+		for len(queue) > 0 {
+			dir := queue[0]
+			queue = queue[1:]
+			status, body, _ := do("PROPFIND", dir, map[string]string{"Depth": "1"})
+			if status != http.StatusMultiStatus {
+				t.Fatalf("PROPFIND %s = %d", dir, status)
+			}
+			for _, m := range hrefRE.FindAllStringSubmatch(string(body), -1) {
+				href := m[1]
+				switch {
+				case href == dir:
+				case strings.HasSuffix(href, "/"):
+					queue = append(queue, href)
+				default:
+					files = append(files, href)
+				}
+			}
+		}
+		sort.Strings(files)
+		return files
+	}
+
+	// Built-in roots are unchanged: every ready, exposable title. Vault is
+	// keep-local and Gone has no durable .nzb, so neither appears anywhere.
+	builtin := walk("/webdav/ready/Movies/")
+	if len(builtin) != 2 || !strings.Contains(builtin[0], "Heat") || !strings.Contains(builtin[1], "Ronin") {
+		t.Fatalf("built-in Movies = %v", builtin)
+	}
+	if tv := walk("/webdav/ready/TV/"); len(tv) != 1 || !strings.Contains(tv[0], "Andor") {
+		t.Fatalf("built-in TV = %v", tv)
+	}
+
+	// The multi-feed library shows the de-duplicated union of ready files.
+	fu := walk("/webdav/ready/Feed%20Union/")
+	if len(fu) != 2 || !strings.Contains(fu[0], "Heat%20%281995%29/Heat") || !strings.Contains(fu[1], "Ronin") {
+		t.Fatalf("Feed Union = %v", fu)
+	}
+	if tv := walk("/webdav/ready/New%20US-UK-AU%20TV/"); len(tv) != 1 || !strings.HasSuffix(tv[0], "/Andor/Season%2001/Andor%20-%20S01E02.mkv") {
+		t.Fatalf("TV library = %v", tv)
+	}
+
+	// A library literally named "Movies" is disambiguated, never merged
+	// into the built-in root; a hostile name is neutralised.
+	_, body, _ := do("PROPFIND", "/webdav/ready/", map[string]string{"Depth": "1"})
+	var roots []string
+	for _, m := range hrefRE.FindAllStringSubmatch(string(body), -1) {
+		roots = append(roots, m[1])
+	}
+	sort.Strings(roots)
+	for _, want := range []string{"/webdav/ready/Movies/", "/webdav/ready/Movies%20%5B3%5D/", "/webdav/ready/Evil/", "/webdav/ready/TV/"} {
+		if i := sort.SearchStrings(roots, want); i == len(roots) || roots[i] != want {
+			t.Fatalf("root %q missing from %v", want, roots)
+		}
+	}
+	if got := walk("/webdav/ready/Movies%20%5B3%5D/"); len(got) != 1 || !strings.Contains(got[0], "Ronin") {
+		t.Fatalf("collision library = %v", got)
+	}
+	if status, _, _ := do("GET", "/webdav/ready/Feed%20Union/../../etc/passwd", nil); status == http.StatusOK {
+		t.Fatalf("traversal served %d", status)
+	}
+
+	// Range GET from a library sub-tree streams the pinned release's
+	// ProbeBlobs: 206, exact bytes, no playback session and no NNTP.
+	path := "/webdav/ready/Feed%20Union/Heat%20%281995%29/Heat%20%281995%29.mkv"
+	status, got, h := do("GET", path, map[string]string{"Range": "bytes=0-4095"})
+	if status != http.StatusPartialContent || !bytes.Equal(got, fileBytes("rel-heat")[:4096]) ||
+		h.Get("Content-Range") != fmt.Sprintf("bytes 0-4095/%d", fileSize) {
+		t.Fatalf("library range = %d (%d bytes) %q", status, len(got), h.Get("Content-Range"))
+	}
+	if n := nntp.Load(); n != 0 {
+		t.Fatalf("library range reached upstream: %d", n)
 	}
 }
 

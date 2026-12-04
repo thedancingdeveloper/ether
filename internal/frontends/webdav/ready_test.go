@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -363,6 +364,147 @@ func TestReadyTreeAbsentWithoutLibrary(t *testing.T) {
 	}
 	if isReadyPath("/readyish") || !isReadyPath("/ready") || !isReadyPath("/ready/Movies") {
 		t.Fatal("isReadyPath")
+	}
+}
+
+// fakeGrouped adds Ether library membership to fakeReady.
+type fakeGrouped struct {
+	*fakeReady
+	groups []ReadyGroup
+	err    error
+}
+
+func (f *fakeGrouped) ReadyGroups(context.Context) ([]ReadyGroup, error) { return f.groups, f.err }
+
+func keySet(keys ...frontend.RatingKey) map[frontend.RatingKey]struct{} {
+	out := map[frontend.RatingKey]struct{}{}
+	for _, k := range keys {
+		out[k] = struct{}{}
+	}
+	return out
+}
+
+func boolp(b bool) *bool { return &b }
+
+func TestReadyLibrariesExposedAlongsideBuiltinRoots(t *testing.T) {
+	base := newFakeReady()
+	base.entries = append(base.entries, ReadyEntry{Key: 303, Title: "Ronin", Year: 1998, ReleaseID: "rel-ronin", Size: 256, CheckedAt: base.entries[0].CheckedAt})
+	base.data["rel-ronin"] = base.data["rel-heat"]
+	lib := &fakeGrouped{fakeReady: base, groups: []ReadyGroup{
+		{ID: 5, Name: "New US-UK-AU Movies", Show: boolp(false), Keys: keySet(101, 999)},
+		{ID: 6, Name: "New US-UK-AU TV", Show: boolp(true), Keys: keySet(202)},
+		{ID: 7, Name: "Mixed", Keys: keySet(101, 202)},
+	}}
+	_, do := readyServerWith(t, Frontend{Ready: lib})
+
+	// Built-in roots still list everything.
+	_, body, _ := do("PROPFIND", "/webdav/ready/Movies/", map[string]string{"Depth": "1"})
+	if strings.Count(body, "<response>") != 3 {
+		t.Fatalf("built-in Movies changed: %s", body)
+	}
+	_, body, _ = do("PROPFIND", "/webdav/ready/", map[string]string{"Depth": "1"})
+	for _, want := range []string{"/webdav/ready/Movies/", "/webdav/ready/TV/", "New%20US-UK-AU%20Movies", "New%20US-UK-AU%20TV", "/webdav/ready/Mixed/"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("root missing %q: %s", want, body)
+		}
+	}
+	// A movie library lists only its ready members, flat; 999 is not ready
+	// and 303 is not a member.
+	_, body, _ = do("PROPFIND", "/webdav/ready/New%20US-UK-AU%20Movies/", map[string]string{"Depth": "1"})
+	if strings.Count(body, "<response>") != 2 || !strings.Contains(body, "Heat%20%281995%29") || strings.Contains(body, "Ronin") {
+		t.Fatalf("movie library: %s", body)
+	}
+	// A TV library lists show folders directly.
+	status, body, _ := do("PROPFIND", "/webdav/ready/New%20US-UK-AU%20TV/Andor/Season%2001/", map[string]string{"Depth": "1"})
+	if status != http.StatusMultiStatus || !strings.Contains(body, "Andor - S01E02.mkv") {
+		t.Fatalf("tv library %d %s", status, body)
+	}
+	// A mixed library separates Movies/ and TV/.
+	if status, _, _ := do("PROPFIND", "/webdav/ready/Mixed/Movies/Heat%20%281995%29/", map[string]string{"Depth": "0"}); status != http.StatusMultiStatus {
+		t.Fatalf("mixed movies = %d", status)
+	}
+	if status, _, _ := do("PROPFIND", "/webdav/ready/Mixed/TV/Andor/", map[string]string{"Depth": "0"}); status != http.StatusMultiStatus {
+		t.Fatalf("mixed tv = %d", status)
+	}
+	// A pinned library hides entries of the other media type.
+	if status, _, _ := do("PROPFIND", "/webdav/ready/New%20US-UK-AU%20Movies/Andor/", map[string]string{"Depth": "0"}); status != http.StatusNotFound {
+		t.Fatalf("cross-type leak = %d", status)
+	}
+}
+
+func TestReadyLibraryStreamsRangesFromProbeBlobs(t *testing.T) {
+	base := newFakeReady()
+	lib := &fakeGrouped{fakeReady: base, groups: []ReadyGroup{{ID: 5, Name: "Films", Show: boolp(false), Keys: keySet(101)}}}
+	_, do := readyServerWith(t, Frontend{Ready: lib})
+	movie := base.data["rel-heat"]
+	status, body, h := do("GET", "/webdav/ready/Films/Heat%20%281995%29/Heat%20%281995%29.mkv", map[string]string{"Range": "bytes=0-15"})
+	if status != http.StatusPartialContent || body != string(movie[:16]) || h.Get("ETag") != `"rel-heat-256"` || h.Get("Content-Range") != "bytes 0-15/256" {
+		t.Fatalf("library range: %d %q %v", status, body, h)
+	}
+	if base.gaps.Load() != 0 {
+		t.Fatal("library range went upstream")
+	}
+	// Owner-only gate applies to library folders as well.
+	if status, _, _ := do("PROPFIND", "/webdav/ready/Films/", map[string]string{"Depth": "0", "X-Test-User": "8:viewer"}); status == http.StatusMultiStatus {
+		t.Fatalf("viewer listed a library folder: %d", status)
+	}
+}
+
+func TestReadyLibraryNameSanitisingAndCollisions(t *testing.T) {
+	entries := []ReadyEntry{{Key: 1, Title: "Heat", Year: 1995, ReleaseID: "r", Size: 1}}
+	keys := keySet(1)
+	tree := buildReadyTree(entries,
+		ReadyGroup{ID: 9, Name: "movies", Show: boolp(false), Keys: keys},
+		ReadyGroup{ID: 3, Name: "TV", Show: boolp(true), Keys: keys},
+		ReadyGroup{ID: 4, Name: "../etc/passwd", Keys: keys},
+		ReadyGroup{ID: 8, Name: "Kids", Keys: keys},
+		ReadyGroup{ID: 2, Name: "kids", Keys: keys},
+	)
+	var got []string
+	for _, c := range tree.children {
+		got = append(got, c.name)
+		if strings.ContainsAny(c.name, `/\`) || c.name == ".." || c.name == "." {
+			t.Fatalf("unsafe folder name %q", c.name)
+		}
+	}
+	want := []string{"kids [2]", "Kids [8]", "Movies", "TV", "etc passwd", "movies [9]", "TV [3]"}
+	sort.Strings(want)
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("names = %q, want %q", got, want)
+	}
+	// Built-in roots keep their full content, not the library's.
+	if tree.child("Movies").child("Heat (1995)") == nil {
+		t.Fatal("built-in Movies clobbered")
+	}
+	// Listing order must not change the outcome.
+	rev := buildReadyTree(entries,
+		ReadyGroup{ID: 2, Name: "kids", Keys: keys},
+		ReadyGroup{ID: 8, Name: "Kids", Keys: keys},
+	)
+	if rev.child("kids [2]") == nil || rev.child("Kids [8]") == nil {
+		t.Fatal("collision names depend on listing order")
+	}
+}
+
+func TestReadyLibraryUnionOfFeedsIsDeduplicated(t *testing.T) {
+	// One library fed by two sources: members overlap on key 1.
+	entries := []ReadyEntry{
+		{Key: 1, Title: "Heat", Year: 1995, ReleaseID: "a", Size: 1},
+		{Key: 2, Title: "Ronin", Year: 1998, ReleaseID: "b", Size: 1},
+		{Key: 3, Title: "Out", Year: 2000, ReleaseID: "c", Size: 1},
+	}
+	tree := buildReadyTree(entries, ReadyGroup{ID: 1, Name: "Mixed Feeds", Show: boolp(false), Keys: keySet(1, 1, 2)})
+	lib := tree.child("Mixed Feeds")
+	if lib == nil || len(lib.children) != 2 || lib.child("Out (2000)") != nil {
+		t.Fatalf("union wrong: %+v", lib)
+	}
+}
+
+func TestReadyGroupErrorsAreNotCached(t *testing.T) {
+	lib := &fakeGrouped{fakeReady: newFakeReady(), err: errors.New("boom")}
+	_, do := readyServerWith(t, Frontend{Ready: lib})
+	if status, _, _ := do("PROPFIND", "/webdav/ready/", map[string]string{"Depth": "1"}); status != http.StatusServiceUnavailable {
+		t.Fatalf("group error = %d", status)
 	}
 }
 

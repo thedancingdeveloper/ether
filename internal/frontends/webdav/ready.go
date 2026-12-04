@@ -54,6 +54,28 @@ type ReadyLibrary interface {
 	core.HeadTailCache
 }
 
+// ReadyGroup is one Ether library exposed as /ready/<Name>/. Keys is the set
+// of catalogue keys that belong to the library's backing collection or
+// sources; the tree shows only ready entries whose key is a member.
+type ReadyGroup struct {
+	// ID is the stable library identity, used to order and disambiguate
+	// folders deterministically.
+	ID   int64
+	Name string
+	// Show pins the layout: true lists shows as Show/Season XX/Episode.mkv,
+	// false lists movie folders, and nil (mixed) uses Movies/ and TV/
+	// subfolders.
+	Show *bool
+	Keys map[frontend.RatingKey]struct{}
+}
+
+// ReadyGroupSource is implemented by a ReadyLibrary that can also list the
+// owner's Ether libraries. It is optional: a ReadyLibrary without it serves
+// only the built-in Movies and TV roots.
+type ReadyGroupSource interface {
+	ReadyGroups(ctx context.Context) ([]ReadyGroup, error)
+}
+
 type readyNode struct {
 	name     string
 	dir      bool
@@ -78,12 +100,91 @@ func movieDirName(e ReadyEntry) string {
 // /Movies/<Title (Year)>/<Title (Year)>.mkv and
 // /TV/<Show>/Season XX/<Show> - SXXEXX.mkv. Sibling name collisions use the
 // shared libpath policy so paths are deterministic.
-func buildReadyTree(entries []ReadyEntry) *readyNode {
+func buildReadyTree(entries []ReadyEntry, groups ...ReadyGroup) *readyNode {
 	root := &readyNode{dir: true}
 	movies := &readyNode{name: "Movies", dir: true}
 	tv := &readyNode{name: "TV", dir: true}
+	fillReadyLayout(movies, tv, entries)
 	root.children = []*readyNode{movies, tv}
+	for _, g := range readyGroupNames(groups) {
+		root.children = append(root.children, buildGroupNode(g.name, g.group, entries))
+	}
+	sortReady(root)
+	return root
+}
 
+type namedGroup struct {
+	name  string
+	group ReadyGroup
+}
+
+// readyGroupNames sanitises library names into sibling folder names that
+// never clobber the built-in Movies and TV roots or each other. Names that
+// collide case-insensitively (after sanitising) acquire their library ID, so
+// the result does not depend on listing order.
+func readyGroupNames(groups []ReadyGroup) []namedGroup {
+	sorted := append([]ReadyGroup(nil), groups...)
+	sort.SliceStable(sorted, func(a, b int) bool { return sorted[a].ID < sorted[b].ID })
+	counts := map[string]int{"movies": 1, "tv": 1}
+	for _, g := range sorted {
+		counts[strings.ToLower(libpath.Safe(g.Name))]++
+	}
+	used := map[string]bool{"movies": true, "tv": true}
+	var out []namedGroup
+	var deferred []ReadyGroup
+	for _, g := range sorted {
+		name := libpath.Safe(g.Name)
+		if counts[strings.ToLower(name)] == 1 {
+			used[strings.ToLower(name)] = true
+			out = append(out, namedGroup{name, g})
+			continue
+		}
+		deferred = append(deferred, g)
+	}
+	for _, g := range deferred {
+		name := libpath.Safe(g.Name)
+		for {
+			name += fmt.Sprintf(" [%d]", g.ID)
+			if !used[strings.ToLower(name)] {
+				break
+			}
+		}
+		used[strings.ToLower(name)] = true
+		out = append(out, namedGroup{name, g})
+	}
+	return out
+}
+
+// buildGroupNode lists the ready entries that belong to one library, with
+// the same inner layout as the built-in roots.
+func buildGroupNode(name string, g ReadyGroup, all []ReadyEntry) *readyNode {
+	node := &readyNode{name: name, dir: true}
+	var member []ReadyEntry
+	for _, e := range all {
+		if _, ok := g.Keys[e.Key]; !ok {
+			continue
+		}
+		if g.Show != nil && *g.Show != e.Show {
+			continue
+		}
+		member = append(member, e)
+	}
+	m := &readyNode{name: "Movies", dir: true}
+	t := &readyNode{name: "TV", dir: true}
+	fillReadyLayout(m, t, member)
+	switch {
+	case g.Show == nil:
+		node.children = []*readyNode{m, t}
+	case *g.Show:
+		node.children = t.children
+	default:
+		node.children = m.children
+	}
+	return node
+}
+
+// fillReadyLayout lays entries into the movies and tv roots.
+func fillReadyLayout(movies, tv *readyNode, entries []ReadyEntry) {
 	var movieKeys, showKeys []libpath.NamedKey
 	movieByKey := map[frontend.RatingKey]ReadyEntry{}
 	showEps := map[frontend.RatingKey][]ReadyEntry{}
@@ -136,8 +237,6 @@ func buildReadyTree(entries []ReadyEntry) *readyNode {
 		}
 		tv.children = append(tv.children, sn)
 	}
-	sortReady(root)
-	return root
 }
 
 // DefaultReadyCacheTTL is how long a built /ready tree is reused. A
@@ -169,24 +268,36 @@ func newReadyCache(ttl time.Duration, now func() time.Time) *readyCache {
 	return &readyCache{ttl: ttl, now: now}
 }
 
-func (c *readyCache) get(ctx context.Context, lib ReadyLibrary) (*readyNode, error) {
-	if c == nil || c.ttl < 0 {
-		entries, err := lib.ReadyEntries(ctx)
-		if err != nil {
+// buildFrom queries the library and, when it lists Ether libraries, their
+// membership. Any failure is returned and never cached.
+func buildFrom(ctx context.Context, lib ReadyLibrary) (*readyNode, error) {
+	entries, err := lib.ReadyEntries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var groups []ReadyGroup
+	if gs, ok := lib.(ReadyGroupSource); ok {
+		if groups, err = gs.ReadyGroups(ctx); err != nil {
 			return nil, err
 		}
-		return buildReadyTree(entries), nil
+	}
+	return buildReadyTree(entries, groups...), nil
+}
+
+func (c *readyCache) get(ctx context.Context, lib ReadyLibrary) (*readyNode, error) {
+	if c == nil || c.ttl < 0 {
+		return buildFrom(ctx, lib)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.tree != nil && c.now().Sub(c.at) < c.ttl {
 		return c.tree, nil
 	}
-	entries, err := lib.ReadyEntries(ctx)
+	tree, err := buildFrom(ctx, lib)
 	if err != nil {
 		return nil, err
 	}
-	c.tree, c.at = buildReadyTree(entries), c.now()
+	c.tree, c.at = tree, c.now()
 	return c.tree, nil
 }
 
