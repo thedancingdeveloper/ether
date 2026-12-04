@@ -734,12 +734,11 @@ func readBodyWithTTFB(t0 time.Time, r io.Reader) (ttfb time.Duration, n int64, e
 			rest, cerr := io.Copy(io.Discard, r)
 			return ttfb, n + rest, cerr
 		}
+		if ferr == io.EOF {
+			return 0, 0, nil
+		}
 		if ferr != nil {
-			ttfb = time.Since(t0)
-			if ferr == io.EOF {
-				return ttfb, 0, nil
-			}
-			return ttfb, 0, ferr
+			return 0, 0, ferr
 		}
 	}
 }

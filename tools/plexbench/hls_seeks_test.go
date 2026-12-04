@@ -324,3 +324,15 @@ func TestHLSSeekRequiresMedia(t *testing.T) {
 		})
 	}
 }
+
+func TestFetchBytesRejectsEmptySegment(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	cfg := benchConfig{BaseURL: srv.URL, Timeout: time.Second}
+	ttfb, _, n, status, err := fetchBytes(t.Context(), srv.Client(), cfg, "session", "/segment.m4s", "")
+	if err == nil || ttfb != 0 || n != 0 || status != http.StatusOK {
+		t.Fatalf("empty segment: first byte=%s, bytes=%d, status=%d, error=%v", ttfb, n, status, err)
+	}
+}

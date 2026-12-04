@@ -24,15 +24,15 @@ type sloViolation struct {
 }
 
 type baselineDiff struct {
-	BaselinePath       string  `json:"baselinePath"`
-	DecisionP50DeltaMS float64 `json:"decisionP50DeltaMs"`
-	DecisionP95DeltaMS float64 `json:"decisionP95DeltaMs"`
-	TTFBP50DeltaMS     float64 `json:"ttfbP50DeltaMs"`
-	TTFBP95DeltaMS     float64 `json:"ttfbP95DeltaMs"`
-	SeekTTFBP95DeltaMS float64 `json:"seekTtfbP95DeltaMs,omitempty"`
-	SeekP95DeltaMS     float64 `json:"seekP95DeltaMs,omitempty"`
-	AggregateMbpsDelta float64 `json:"aggregateMbpsDelta"`
-	StallsDelta        int     `json:"stallsDelta"`
+	BaselinePath       string   `json:"baselinePath"`
+	DecisionP50DeltaMS float64  `json:"decisionP50DeltaMs"`
+	DecisionP95DeltaMS float64  `json:"decisionP95DeltaMs"`
+	TTFBP50DeltaMS     float64  `json:"ttfbP50DeltaMs"`
+	TTFBP95DeltaMS     float64  `json:"ttfbP95DeltaMs"`
+	SeekTTFBP95DeltaMS *float64 `json:"seekTtfbP95DeltaMs,omitempty"`
+	SeekP95DeltaMS     float64  `json:"seekP95DeltaMs,omitempty"`
+	AggregateMbpsDelta float64  `json:"aggregateMbpsDelta"`
+	StallsDelta        int      `json:"stallsDelta"`
 }
 
 func evaluateSLOs(rep summaryReport, slo sloConfig) []sloViolation {
@@ -79,13 +79,18 @@ func computeBaselineDiff(path string, cur summaryReport) (*baselineDiff, error) 
 	if err := json.Unmarshal(b, &base); err != nil {
 		return nil, fmt.Errorf("decode baseline %q: %w", path, err)
 	}
+	var seekTTFBDelta *float64
+	if cur.SeekTTFBP95MS > 0 && base.SeekTTFBP95MS > 0 {
+		delta := round2(cur.SeekTTFBP95MS - base.SeekTTFBP95MS)
+		seekTTFBDelta = &delta
+	}
 	return &baselineDiff{
 		BaselinePath:       path,
 		DecisionP50DeltaMS: round2(cur.DecisionP50MS - base.DecisionP50MS),
 		DecisionP95DeltaMS: round2(cur.DecisionP95MS - base.DecisionP95MS),
 		TTFBP50DeltaMS:     round2(cur.TTFBP50MS - base.TTFBP50MS),
 		TTFBP95DeltaMS:     round2(cur.TTFBP95MS - base.TTFBP95MS),
-		SeekTTFBP95DeltaMS: round2(cur.SeekTTFBP95MS - base.SeekTTFBP95MS),
+		SeekTTFBP95DeltaMS: seekTTFBDelta,
 		SeekP95DeltaMS:     round2(cur.SeekP95MS - base.SeekP95MS),
 		AggregateMbpsDelta: round2(cur.AggregateMbps - base.AggregateMbps),
 		StallsDelta:        cur.TotalStalls - base.TotalStalls,
@@ -96,8 +101,11 @@ func printSLOsAndDiff(w io.Writer, rep summaryReport) {
 	if rep.BaselineDiff != nil {
 		d := rep.BaselineDiff
 		seekDiff := ""
-		if d.SeekTTFBP95DeltaMS != 0 || d.SeekP95DeltaMS != 0 {
-			seekDiff = fmt.Sprintf(" | seek_ttfb p95=%+.1fms seek p95=%+.1fms", d.SeekTTFBP95DeltaMS, d.SeekP95DeltaMS)
+		if d.SeekTTFBP95DeltaMS != nil {
+			seekDiff = fmt.Sprintf(" | seek_ttfb p95=%+.1fms", *d.SeekTTFBP95DeltaMS)
+		}
+		if d.SeekP95DeltaMS != 0 {
+			seekDiff += fmt.Sprintf(" | seek p95=%+.1fms", d.SeekP95DeltaMS)
 		}
 		fmt.Fprintf(w, "Baseline diff (%s): decision p50=%+.1fms p95=%+.1fms | ttfb p50=%+.1fms p95=%+.1fms%s | agg=%+.2f Mbps | stalls=%+d\n",
 			d.BaselinePath, d.DecisionP50DeltaMS, d.DecisionP95DeltaMS, d.TTFBP50DeltaMS, d.TTFBP95DeltaMS, seekDiff, d.AggregateMbpsDelta, d.StallsDelta)

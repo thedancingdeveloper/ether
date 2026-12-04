@@ -38,9 +38,17 @@ func TestSLOsAndBaselineDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("computeBaselineDiff: %v", err)
 	}
-	if diff.DecisionP95DeltaMS != 50 || diff.SeekTTFBP95DeltaMS != 250 || diff.SeekP95DeltaMS != 500 || diff.AggregateMbpsDelta != -10 || diff.StallsDelta != 2 {
+	if diff.DecisionP95DeltaMS != 50 || diff.SeekTTFBP95DeltaMS == nil || *diff.SeekTTFBP95DeltaMS != 250 || diff.SeekP95DeltaMS != 500 || diff.AggregateMbpsDelta != -10 || diff.StallsDelta != 2 {
 		t.Fatalf("unexpected baseline diff: %+v", diff)
 	}
+	if err := os.WriteFile(path, []byte(`{"seekP95Ms":1000}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	diff, err = computeBaselineDiff(path, cur)
+	if err != nil || diff.SeekTTFBP95DeltaMS != nil || diff.SeekP95DeltaMS != 500 {
+		t.Fatalf("unexpected legacy baseline diff: %+v (%v)", diff, err)
+	}
+
 	viols := evaluateSLOs(cur, sloConfig{
 		MaxDecisionP95MS: 220,
 		MaxTTFBP95MS:     10,

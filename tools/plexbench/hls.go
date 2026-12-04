@@ -225,33 +225,26 @@ func runHLSStream(ctx context.Context, client *http.Client, cfg benchConfig, ind
 				rep.Error = fmt.Sprintf("hls seek %s: playlist has no media segments", op.Raw)
 				return rep
 			}
-			seekTTFB := time.Since(seekStart)
-			{
-				seg := pl.Segments[0]
-				segPath, rerr := resolveRelativePath(variantPath, seg.URI)
-				if rerr != nil {
-					rep.Error = fmt.Sprintf("hls seek %s seg path: %v", op.Raw, rerr)
-					return rep
-				}
-				segStart := time.Now()
-				segTTFB, _, n, st, rerr := fetchBytes(ctx, client, cfg, sessID, segPath, hlsProfileExtra)
-				if st > 0 {
-					rep.StatusCounts[st]++
-				}
-				if rerr != nil {
-					rep.Error = fmt.Sprintf("hls seek %s seg read: %v", op.Raw, rerr)
-					return rep
-				}
-				if n <= 0 {
-					rep.Error = fmt.Sprintf("hls seek %s: empty media segment", op.Raw)
-					return rep
-				}
-				seekTTFB = segStart.Sub(seekStart) + segTTFB
-				seenSegs[seg.URI] = true
-				rep.ChunksOK++
-				rep.BytesRead += n
-				seqBytes += n
+			seg := pl.Segments[0]
+			segPath, rerr := resolveRelativePath(variantPath, seg.URI)
+			if rerr != nil {
+				rep.Error = fmt.Sprintf("hls seek %s seg path: %v", op.Raw, rerr)
+				return rep
 			}
+			segStart := time.Now()
+			segTTFB, _, n, st, rerr := fetchBytes(ctx, client, cfg, sessID, segPath, hlsProfileExtra)
+			if st > 0 {
+				rep.StatusCounts[st]++
+			}
+			if rerr != nil {
+				rep.Error = fmt.Sprintf("hls seek %s seg read: %v", op.Raw, rerr)
+				return rep
+			}
+			seenSegs[seg.URI] = true
+			rep.ChunksOK++
+			rep.BytesRead += n
+			seqBytes += n
+			seekTTFB := segStart.Sub(seekStart) + segTTFB
 			seekTTFBs = append(seekTTFBs, ms(seekTTFB))
 			seekLatencies = append(seekLatencies, ms(time.Since(seekStart)))
 			rep.SeekTTFBsMS = seekTTFBs
@@ -479,6 +472,7 @@ func fetchText(ctx context.Context, client *http.Client, cfg benchConfig, sessID
 }
 
 func fetchBytes(ctx context.Context, client *http.Client, cfg benchConfig, sessID, path, profileExtra string) (ttfb, total time.Duration, n int64, status int, err error) {
+	t0 := time.Now()
 	rctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 	req, err := plexRequestWithProfile(rctx, cfg, sessID, path, profileExtra)
@@ -486,7 +480,6 @@ func fetchBytes(ctx context.Context, client *http.Client, cfg benchConfig, sessI
 		return 0, 0, 0, 0, err
 	}
 	req.Header.Del("Accept")
-	t0 := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, time.Since(t0), 0, 0, err
@@ -499,5 +492,8 @@ func fetchBytes(ctx context.Context, client *http.Client, cfg benchConfig, sessI
 		return ttfb, time.Since(t0), 0, status, fmt.Errorf("HTTP %d", status)
 	}
 	ttfb, n, err = readBodyWithTTFB(t0, resp.Body)
+	if err == nil && n == 0 {
+		err = fmt.Errorf("empty media segment")
+	}
 	return ttfb, time.Since(t0), n, status, err
 }
