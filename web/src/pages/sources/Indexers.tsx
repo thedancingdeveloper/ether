@@ -35,6 +35,7 @@ import { SettingsRow } from "../../components/SettingsRow";
 import { api, apiFetch, errorMessage, newId } from "../../lib/api";
 import { formatNumber, isPlainObject, relativeTime } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
+import { useStreamEvent } from "../../lib/stream";
 import type {
   ClientIdentityConfig,
   Indexer,
@@ -339,7 +340,6 @@ export function IndexerList({
   const { boot, dashboard, refreshDashboard } = useApp();
   const isFileSource = (id: string) => boot.sourcesFile?.indexers?.includes(id) ?? false;
   const config = useAsync(() => api.getConfig(), [version]);
-  const categorySources = useAsync((signal) => librariesApi.catalogueSources(signal), [version]);
   const requestUsage = useAsync(
     (signal) => apiFetch<UsageReport>("/indexer-usage", { signal }),
     [version, dashboard],
@@ -423,6 +423,8 @@ export function IndexerList({
     const list = Array.isArray(raw) ? raw : (raw?.plugins ?? []);
     return new Map(list.filter((p) => typeof p?.id === "string").map((p) => [p.id, p]));
   }, [pluginsQuery.data]);
+  const categorySources = useAsync((signal) => librariesApi.catalogueSources(signal), [version]);
+  useStreamEvent("plugins.changed", () => void categorySources.reload());
   const newPriority = () => nextIndexerPriority(indexers, order);
 
   /**
@@ -1213,7 +1215,7 @@ export function IndexerList({
                     />
                   </SettingsRow>
                   {(categorySources.data ?? [])
-                    .filter((source) => !source.service && source.searchCategories?.length)
+                    .filter((source) => source.searchCategories?.length)
                     .map((source) => {
                       const key = `${source.pluginId}:${source.kindKey}`;
                       const label = t("{kind} categories", {

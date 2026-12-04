@@ -10,6 +10,7 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:console-widths": "node scripts/test-console-widths.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "i18n": "node scripts/i18n.mjs"

@@ -107,10 +107,12 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 			return
 		}
 		for _, rec := range recs {
-			if !rec.Enabled && !includeDisabled {
+			e := rec.Manifest.EffectiveEther()
+			declaresServices := e != nil && len(e.Contributes.Integrations) > 0
+			if !rec.Enabled && (!includeDisabled || declaresServices) {
 				continue
 			}
-			if e := rec.Manifest.EffectiveEther(); e != nil {
+			if e != nil {
 				var services []plugins.ContentIntegrationStatus
 				if picker || includeDisabled {
 					services, err = c.app.pluginsRT.mgr.ContentIntegrationStatuses(r.Context(), rec, r.URL.Query().Get("locale"))
@@ -154,7 +156,7 @@ func (c *librariesConsole) handleCatalogueSources(w http.ResponseWriter, r *http
 					hasCatalog := slices.ContainsFunc(services, func(service plugins.ContentIntegrationStatus) bool {
 						return service.Role == "catalog" && slices.Contains(service.MediaKinds, kind.Key)
 					})
-					if !picker || !hasCatalog {
+					if !hasCatalog || !picker && !includeDisabled {
 						out = append(out, src)
 					}
 					for _, service := range services {

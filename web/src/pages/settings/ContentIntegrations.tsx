@@ -85,7 +85,7 @@ export function ContentIntegrationCards({
 }: {
   services: ContentService[];
   reload: () => void;
-  groupTitle?: string;
+  groupTitle: string;
   children?: ReactNode;
   footer?: ReactNode;
 }) {
@@ -93,14 +93,6 @@ export function ContentIntegrationCards({
   const [setup, setSetup] = useState<ContentService | null>(null);
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [busy, setBusy] = useState("");
-  const grouped = new Map<string, ContentService[]>();
-  if (groupTitle) grouped.set(groupTitle, []);
-  for (const source of services) {
-    const key = groupTitle ?? source.kindLabel ?? source.owner;
-    const group = grouped.get(key) ?? [];
-    group.push(source);
-    grouped.set(key, group);
-  }
 
   const openSetup = (source: ContentService) => {
     setValues(source.service.values ?? {});
@@ -137,43 +129,36 @@ export function ContentIntegrationCards({
 
   return (
     <>
-      {[...grouped.entries()].map(([label, entries]) => (
-        <IntegrationGroup key={label} title={label} footer={footer}>
-          {children}
-          {entries.map((source) => (
-            <IntegrationAppCard
-              key={source.id}
-              identity={{ id: source.id, name: source.name }}
-              logo={<SourceIcon source={source} size={40} />}
-              description={source.service.description}
-              sourceLabel={
-                source.service.role === "enrichment"
-                  ? t("Enriches {catalogue}", { catalogue: source.kindLabel ?? source.owner })
-                  : undefined
-              }
-              details={
-                source.service.role === "catalog" && source.itemCount !== undefined
-                  ? t("{count} titles", { count: formatNumber(source.itemCount) })
-                  : undefined
-              }
-              status={<Badge variant={statusVariant(source)}>{statusLabel(source)}</Badge>}
-              enabled={source.enabled}
-              busy={busy === source.id}
-              disabled={!!busy || !!source.service.locks?.enabled}
-              onToggle={(enabled) => void toggle(source, enabled)}
-              configureHref={
-                source.service.configured ? `/services/${contentServiceTab(source.id)}` : undefined
-              }
-              configureLabel={
-                source.service.configured
-                  ? t("Manage {app}", { app: source.name })
-                  : t("Set up {app}", { app: source.name })
-              }
-              onConfigure={source.service.configured ? undefined : () => openSetup(source)}
-            />
-          ))}
-        </IntegrationGroup>
-      ))}
+      <IntegrationGroup title={groupTitle} footer={footer}>
+        {children}
+        {services.map((source) => (
+          <IntegrationAppCard
+            key={source.id}
+            identity={{ id: source.id, name: source.name }}
+            logo={<SourceIcon source={source} size={40} />}
+            description={source.service.description}
+            details={
+              source.service.role === "catalog" && source.itemCount !== undefined
+                ? t("{count} titles", { count: formatNumber(source.itemCount) })
+                : undefined
+            }
+            status={<Badge variant={statusVariant(source)}>{statusLabel(source)}</Badge>}
+            enabled={source.enabled}
+            busy={busy === source.id}
+            disabled={!!busy || !!source.service.locks?.enabled}
+            onToggle={(enabled) => void toggle(source, enabled)}
+            configureHref={
+              source.service.configured ? `/services/${contentServiceTab(source.id)}` : undefined
+            }
+            configureLabel={
+              source.service.configured
+                ? t("Manage {app}", { app: source.name })
+                : t("Set up {app}", { app: source.name })
+            }
+            onConfigure={source.service.configured ? undefined : () => openSetup(source)}
+          />
+        ))}
+      </IntegrationGroup>
       {setup && (
         <Drawer
           open

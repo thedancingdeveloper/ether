@@ -615,25 +615,14 @@ export function ConnectedServices({
   for (const source of contentServices) {
     if (source.service.role !== "enrichment") continue;
     const key = `${source.pluginId}:${source.service.key}`;
-    const entry = enrichmentByProvider.get(key);
-    if (!entry) enrichmentByProvider.set(key, { ...source });
-    else if (source.kindLabel)
-      entry.kindLabel = [entry.kindLabel, source.kindLabel].filter(Boolean).join(", ");
+    if (!enrichmentByProvider.has(key)) enrichmentByProvider.set(key, source);
   }
   const displayedContentServices = [
     ...contentServices.filter((source) => source.service.role === "catalog"),
     ...enrichmentByProvider.values(),
   ];
-  const serviceKinds = new Set(
-    contentServices.map((source) => `${source.pluginId}:${source.kindKey}`),
-  );
   const cataloguePlugins = catalogueGroups(
-    (catalogue.data ?? []).filter(
-      (source) =>
-        source.pluginId &&
-        !source.service &&
-        !serviceKinds.has(`${source.pluginId}:${source.kindKey}`),
-    ),
+    (catalogue.data ?? []).filter((source) => source.pluginId && !source.service),
   );
   const descriptors = registry.descriptors.filter(isPluginDescriptor);
   const subtitlePlugins = (installed.data?.plugins ?? []).flatMap((plugin) => {
@@ -1583,8 +1572,10 @@ function ServiceOverview({
   };
   return (
     <>
-      <IntegrationGroup
-        title={t("Catalogues")}
+      <ContentIntegrationCards
+        groupTitle={t("Catalogues")}
+        services={contentServices.filter((source) => source.service.role === "catalog")}
+        reload={reloadContentServices}
         footer={
           <div className="space-y-4">
             <Button variant="secondary" onClick={() => setAddingSource(true)}>
@@ -1622,11 +1613,7 @@ function ServiceOverview({
             onConfigure={() => void togglePlugin(source.id, true)}
           />
         ))}
-      </IntegrationGroup>
-      <ContentIntegrationCards
-        services={contentServices.filter((source) => source.service.role === "catalog")}
-        reload={reloadContentServices}
-      />
+      </ContentIntegrationCards>
       {catalogue.error ? (
         <ErrorPanel error={catalogue.error} onRetry={() => void catalogue.reload()} />
       ) : null}
