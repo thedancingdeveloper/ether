@@ -101,6 +101,8 @@ All changes live on isolated worker branches cut from `origin/ether-uplift-integ
 - **WI-5163** (`wi-5163-webdav-ready-per-file-device` @ `07e14451f`): scopes `device.ID` per ready release in `readyStream` so concurrent `rclone` file streams (scanner + playback, or multiple Plex viewers) do not evict each other's playback sessions.
 - **WI-5165** (`wi-5165-webdav-ready-tree-cache` @ `efe5416bf`): caches the built `*readyNode` tree in memory (15s default TTL, coalesced refresh, errors never cached) to eliminate per-request 3,704-row SQLite scans.
 - **WI-5166** (`wi-5166-webdav-ready-direct-release` @ `292491341`): opt-in `PlanRequest.PinnedRelease` → `ClientCaps.PinnedReadyRelease` → `aiolib.Library.ReadyReleaseByID` so `readyStream` opens the exact validated `e.ReleaseID` advertised in `PROPFIND`/`HEAD` (eliminating resolver search latency and `416` size mismatches).
+- **WI-5167** (`wi-5167-webdav-ready-blob-filter` @ `1932ed7be`): adds presence-only `blobcache.Namespace.Has` and filters out `ready` releases with evicted NZB/probe blobs from `/webdav/ready` so FUSE never presents unplayable stale entries.
+- **WI-5168** (`wi-5168-durable-nzb-store` @ `b9b3a5afc`): moves validated `.nzb` files out of the ephemeral LRU `/cache` `blobcache` into durable gzipped files under `<DataDir>/aiolib/nzb/<sha[:2]>/<sha>.nzb.gz` (`file:<sha256>` keys, no LRU eviction, transparent `blob:` fallback/migration on read, refcount-safe cleanup on monitor delete), runs `HealMissingNZBs` on queue leader startup (detected and re-queued 3,259 previously evicted `ready` releases on first boot), and gates `/webdav/ready` strictly on durable `HasNZB` (never `ProbeBlobs` eviction). Also ported onto `ether-uplift-integration` (`d54c849af`) and opened upstream as PR #1141 (`pr/28-aiolib-durable-nzb-store`).
 
 Plugin-vs-core note: Ether's plugin system (`docs/plugin-kinds.md`, `internal/plugins`) is sandboxed and has no access to `aiolib` (`validated_releases`, `ProbeBlobs`, Arr sync). Rather than adding a large new plugin host API, core changes were kept minimal and opt-in (`Frontend.Ready`, `arr_ownership.go`, `PlanRequest.PinnedRelease`, self-contained `internal/arrreconcile/`).
 
@@ -123,3 +125,13 @@ Plugin-vs-core note: Ether's plugin system (`docs/plugin-kinds.md`, `internal/pl
 - **Aggregate read latency (949 reads, 995 MB, 0 read errors):** p50 `4.7 ms` → **2.8 ms**; p95 `1,676 ms` → **84.0 ms** (~20× faster).
 - **Underruns:** `2 (11.85s)` → **0 (0.000s)** across all active streams (`Zoolander` went from `fail` to `pass` at `0.62s` p99; `Your Friends & Neighbors S02E01` passed at `2.8 ms` p50, `0` underruns).
 - **Cold random seek TTFB p95 (5 seeks, first 64 KiB):** `12.22s` → **6.89s** (44% faster).
+
+### Current live Ether deployment & upstream PRs
+
+- **Deployed image (`indexarr/ops` `45f6a177b8`):** `repo.indexarr.net/indexarr/ether:0.3.27-pms-b9b3a5afc@sha256:88bf1395eb18bfc4262776dce8b8b384bff1340b79bc516e2a981adc122b4d26` (pod `ether-54d87855cc-ztgrc`).
+- **`rclone-ether.service` retry cap:** added `--low-level-retries 1 --retries 1 --timeout 10s --contimeout 5s` so transient FUSE read errors fail fast instead of stalling Plex's SQLite write lock.
+- **Upstream PRs opened on `braedonsaunders/ether`:**
+  - [#1135](https://github.com/braedonsaunders/ether/pull/1135) (`fix/webdav-per-item-device`)
+  - [#1136](https://github.com/braedonsaunders/ether/pull/1136) (`fix/webdav-clientip-log`)
+  - [#1137](https://github.com/braedonsaunders/ether/pull/1137) (`fix/webdav-head-accept-ranges-etag`)
+  - [#1141](https://github.com/braedonsaunders/ether/pull/1141) (`pr/28-aiolib-durable-nzb-store`, stacked on #1061)
