@@ -311,23 +311,7 @@ func TestRaisedGrantTakesPublishedArticle(t *testing.T) {
 		written := mode != "while written"
 		t.Run(mode, func(t *testing.T) {
 			f, cache, e, rel, pf := tailFixture(t)
-			m, _ := raMeters.Load(e)
-			meter := m.(*deliveryMeter)
-			var held []func()
-			for {
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-				r, err := meter.acquire(ctx, core.PriorityReadahead)
-				cancel()
-				if err != nil {
-					break
-				}
-				held = append(held, r)
-			}
-			t.Cleanup(func() {
-				for _, r := range held {
-					r()
-				}
-			})
+			meter, held := holdReadAheadSlots(t, e)
 			cache.writing, cache.written = make(chan struct{}, 2), make(chan struct{})
 			ahead := fetchLane(e, rel, pf, core.PriorityReadahead)
 			for waiting := false; !waiting; runtime.Gosched() {
@@ -355,8 +339,8 @@ func TestRaisedGrantTakesPublishedArticle(t *testing.T) {
 				cache.mu.Unlock()
 			}
 			f.open(core.PriorityReadahead)
-			held[0]() // a slot frees
-			held = held[1:]
+			(*held)[0]() // a slot frees
+			*held = (*held)[1:]
 			if got := gotSeg(t, ahead, "read-ahead"); got.data == nil || !bytes.Equal(got.data, won.data) {
 				t.Fatal("read-ahead was not given the published article")
 			}
@@ -739,12 +723,10 @@ func holdReadAheadSlots(t *testing.T, e *Engine) (*deliveryMeter, *[]func()) {
 	m, _ := raMeters.Load(e)
 	meter := m.(*deliveryMeter)
 	held := new([]func())
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-		r, err := meter.acquire(ctx, core.PriorityReadahead)
-		cancel()
+	for range meter.owner.raQueueLimit() {
+		r, err := meter.acquire(context.Background(), core.PriorityReadahead)
 		if err != nil {
-			break
+			t.Fatal(err)
 		}
 		*held = append(*held, r)
 	}

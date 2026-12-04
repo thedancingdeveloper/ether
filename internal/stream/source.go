@@ -39,8 +39,9 @@ type cursor struct {
 
 	// Of consumed, bytes whose reads completed, each counted once; spans are
 	// those reads, sorted and disjoint.
-	delivered int64
-	spans     []byteSpan
+	delivered   int64
+	raisedAfter int64 // completed-byte threshold following the last forward jump
+	spans       []byteSpan
 }
 
 // source implements core.MediaSource.
@@ -283,8 +284,9 @@ func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64,
 	}
 	ahead = ahead && !core.IsPlaybackProbe(parent)
 	var cur *cursor
+	var afterJump bool
 	if ahead {
-		cur = s.readAheadPast(off, int64(len(want)), aheadPast)
+		cur, afterJump = s.readAheadPast(off, int64(len(want)), aheadPast)
 	}
 
 	baseCtx := core.WithStreamKey(parent, s)
@@ -297,6 +299,7 @@ func (s *source) readAtWithPriority(parent context.Context, p []byte, off int64,
 	defer cancel()
 	fo := s.fo
 	fo.prefixFailure = failure
+	fo.afterJump = afterJump
 	n, err := s.read(ctx, want, off, prio, fo)
 	if err != nil {
 		if errors.Is(err, context.Canceled) && s.ctx.Err() != nil {
@@ -447,7 +450,7 @@ func (s *source) readAhead(off, n int64) { s.readAheadPast(off, n, 0) }
 
 // readAheadPast is readAhead with read-ahead starting no earlier than past
 // (0: off+n). Bytes up to past are skipped, not consumed.
-func (s *source) readAheadPast(off, n, past int64) *cursor {
+func (s *source) readAheadPast(off, n, past int64) (*cursor, bool) {
 	now := time.Now()
 	end := off + n
 	opts := s.e.opts
@@ -463,7 +466,7 @@ func (s *source) readAheadPast(off, n, past int64) *cursor {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return nil
+		return nil, false
 	}
 	var c *cursor
 	for _, cur := range s.cursors {
@@ -493,6 +496,11 @@ func (s *source) readAheadPast(off, n, past int64) *cursor {
 			s.cursors[oldest] = c
 		}
 	} else {
+		if off > c.next {
+			// A short jump can still match the same cursor's window.
+			// Let queued tails drain while sequential delivery resumes.
+			c.raisedAfter = c.delivered + playMinConsumed
+		}
 		if off >= c.next-backSlack && end > c.next {
 			// Sequential progress: grow the window with the bytes consumed.
 			c.window = min(windowCap, c.window+2*(end-c.next))
@@ -513,10 +521,11 @@ func (s *source) readAheadPast(off, n, past int64) *cursor {
 	c.used = now
 	c.blocked = false // a new demand read permits retrying a failed layout check
 	c.backoffBlocked = false
+	afterJump := c.raisedAfter > c.delivered
 	s.mu.Unlock()
 	s.kickReadAhead()
 	s.kickPlayAhead()
-	return c
+	return c, afterJump
 }
 
 // byteSpan is the byte range [from, to).

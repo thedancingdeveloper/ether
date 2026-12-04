@@ -212,7 +212,7 @@ func (s *source) establishedReader() bool {
 			newest = c
 		}
 	}
-	if newest == nil || newest.delivered < playMinConsumed {
+	if newest == nil || newest.delivered < max(playMinConsumed, newest.raisedAfter) {
 		return false
 	}
 	for _, c := range s.cursors {

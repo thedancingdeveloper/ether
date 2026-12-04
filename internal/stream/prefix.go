@@ -91,6 +91,21 @@ func (a *articlePrefix) finish() bool {
 	return len(a.data) > 0
 }
 
+// acceptReplacement stops prefix publication if a verified duplicate can
+// also confirm any bytes already made available to the reader.
+func (a *articlePrefix) acceptReplacement(seg *segData) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.data) > 0 && (!seg.crcChecked || !seg.rangeExact ||
+		seg.begin != a.begin || int64(len(seg.data)) != a.size ||
+		seg.name != a.header.Name || seg.fileSize != a.header.FileSize ||
+		seg.total != a.header.Total || !bytes.HasPrefix(seg.data, a.data)) {
+		return false
+	}
+	a.refused = true
+	return true
+}
+
 // provesPlace reports whether an article header alone fixes where slot i's
 // bytes go: it names this part of a file whose size is known, with the
 // range the index holds for the slot (the conditions normalize marks
@@ -230,12 +245,16 @@ func (s *source) ReadAtProvisional(parent context.Context, p []byte, off int64) 
 		// Read-ahead starts past this article: inside it, read-ahead
 		// would join the article's fetch and keep it running for the
 		// source after this response is gone.
+		var c *cursor
 		if !core.IsPlaybackProbe(parent) {
-			s.readAheadPast(off, int64(len(p)), headEnd)
+			c, _ = s.readAheadPast(off, int64(len(p)), headEnd)
 		}
 		return got, func(cctx context.Context) ([]byte, error) {
 			defer end()
 			rest, err := fetch.confirmRest(cctx)
+			if err == nil {
+				s.noteDelivered(c, off, int64(got))
+			}
 			if err != nil && cctx.Err() == nil && parent.Err() == nil {
 				// A player resuming inside this article must not be sent
 				// more of the same copy: no early reads from this source.

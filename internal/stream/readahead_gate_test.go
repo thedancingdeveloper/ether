@@ -16,27 +16,6 @@ type slotsFetcher struct {
 
 func (f *slotsFetcher) ReadAheadSlots() int { return int(f.slots.Load()) }
 
-// nearSlots counts the read-ahead fetches a source may start without waiting.
-func nearSlots(t *testing.T, s *source) int {
-	t.Helper()
-	var rels []func()
-	defer func() {
-		for _, r := range rels {
-			r()
-		}
-	}()
-	for range maxAdaptiveParallel + 1 {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-		rel, err := s.meter.acquire(ctx, core.PriorityReadahead)
-		cancel()
-		if err != nil {
-			break
-		}
-		rels = append(rels, rel)
-	}
-	return len(rels)
-}
-
 func setCursors(s *source, consumed ...int64) {
 	now := time.Now()
 	s.mu.Lock()
@@ -76,24 +55,24 @@ func TestGatedReadAheadDepth(t *testing.T) {
 	s := srcs[0]
 
 	setCursors(s, playMinConsumed)
-	if got := nearSlots(t, s); got != 14 {
+	if got := s.raQueueLimit(); got != 14 {
 		t.Fatalf("established reader: %d read-ahead fetches, want 14", got)
 	}
 	setCursors(s, 1<<20)
-	if got := nearSlots(t, s); got != 7 {
+	if got := s.raQueueLimit(); got != 7 {
 		t.Fatalf("fresh reader: %d, want 7", got)
 	}
 	// A seek: the old position is established, the newest is not.
 	setCursors(s, playMinConsumed, 64<<10)
-	if got := nearSlots(t, s); got != 7 {
+	if got := s.raQueueLimit(); got != 7 {
 		t.Fatalf("after a seek: %d, want 7", got)
 	}
 	setCursors(s, playMinConsumed, 64<<10, playMinConsumed)
-	if got := nearSlots(t, s); got != 14 {
+	if got := s.raQueueLimit(); got != 14 {
 		t.Fatalf("new position established: %d, want 14", got)
 	}
 	f.slots.Store(7) // samples unknown or below the threshold
-	if got := nearSlots(t, s); got != 7 {
+	if got := s.raQueueLimit(); got != 7 {
 		t.Fatalf("gate closed: %d, want 7", got)
 	}
 }
@@ -101,7 +80,7 @@ func TestGatedReadAheadDepth(t *testing.T) {
 func TestGatedReadAheadOnlyWhenShareIsFull(t *testing.T) {
 	_, srcs := gateFixture(t, 4, 1)
 	setCursors(srcs[0], playMinConsumed)
-	if got := nearSlots(t, srcs[0]); got != 4 {
+	if got := srcs[0].raQueueLimit(); got != 4 {
 		t.Fatalf("reader wanting 4 of 7 connections: %d, want 4", got)
 	}
 }
@@ -117,17 +96,17 @@ func TestGatedReadAheadCompetingStreams(t *testing.T) {
 		f.slots.Store(tc.slots)
 		setCursors(a, playMinConsumed)
 		setCursors(b, playMinConsumed)
-		if ga, gb := nearSlots(t, a), nearSlots(t, b); ga != int(tc.share) || gb != int(tc.share) {
+		if ga, gb := a.raQueueLimit(), b.raQueueLimit(); ga != int(tc.share) || gb != int(tc.share) {
 			t.Fatalf("allowance %d, two established streams: %d and %d, want %d each", tc.allowance, ga, gb, tc.share)
 		}
 		setCursors(b, 64<<10)
-		if ga := nearSlots(t, a); ga != int(tc.share) {
+		if ga := a.raQueueLimit(); ga != int(tc.share) {
 			t.Fatalf("allowance %d, established beside a fresh stream: %d, want %d", tc.allowance, ga, tc.share)
 		}
 	}
 	b.lastRead.Store(time.Now().Add(-2 * activeStreamWindow).UnixNano())
 	setCursors(a, playMinConsumed)
-	if ga := nearSlots(t, a); ga != 8 {
+	if ga := a.raQueueLimit(); ga != 8 {
 		t.Fatalf("alone again: %d, want 8", ga)
 	}
 }
@@ -140,7 +119,7 @@ func TestReadAheadWithoutSlotsReport(t *testing.T) {
 	doc := post(t, f.fakeFetcher, 256<<10, postFile{name: "a.mkv", data: mkvBytes(90, 1<<20)})
 	s := openSource(t, e, "a", doc).(*source)
 	setCursors(s, playMinConsumed)
-	if got := nearSlots(t, s); got != 7 {
+	if got := s.raQueueLimit(); got != 7 {
 		t.Fatalf("%d read-ahead fetches, want 7", got)
 	}
 }
@@ -154,7 +133,7 @@ func TestGatedReadAheadCountsDeliveredBytes(t *testing.T) {
 	s.cursors = []*cursor{{next: playMinConsumed, consumed: playMinConsumed, used: time.Now()}}
 	s.mu.Unlock()
 	s.lastRead.Store(time.Now().UnixNano())
-	if got := nearSlots(t, s); got != 7 {
+	if got := s.raQueueLimit(); got != 7 {
 		t.Fatalf("requested but undelivered: %d, want 7", got)
 	}
 }
@@ -196,7 +175,7 @@ func TestTwoActiveCursorsKeepShare(t *testing.T) {
 	}
 	s.mu.Unlock()
 	s.lastRead.Store(now.UnixNano())
-	if got := nearSlots(t, s); got != 7 {
+	if got := s.raQueueLimit(); got != 7 {
 		t.Fatalf("two active cursors: %d read-ahead fetches, want 7", got)
 	}
 }
@@ -227,5 +206,28 @@ func TestRaisedSlotsMarked(t *testing.T) {
 		if want := map[int32]int{14: 14, 7: 0}[slots]; raised != want {
 			t.Fatalf("slots %d: %d raised, want %d", slots, raised, want)
 		}
+	}
+}
+
+func TestForwardJumpPausesRaisedReadAhead(t *testing.T) {
+	_, srcs := gateFixture(t, 16, 1)
+	s := srcs[0]
+	setCursors(s, playMinConsumed)
+	c := s.cursors[0]
+	c.window = s.plan.size
+	c.frontier = s.plan.size // keep this test on cursor state, without network work
+	jump := s.plan.size / 2
+	cursor, afterJump := s.readAheadPast(jump, 1, 0)
+	if cursor != c || !afterJump {
+		t.Fatal("the short jump must stay on the existing cursor and mark demand")
+	}
+	if got := s.raQueueLimit(); got != 7 {
+		t.Fatalf("after a short jump: %d read-ahead slots, want 7", got)
+	}
+	s.mu.Lock()
+	c.delivered = c.raisedAfter
+	s.mu.Unlock()
+	if got := s.raQueueLimit(); got != 14 {
+		t.Fatalf("after sequential delivery resumes: %d read-ahead slots, want 14", got)
 	}
 }
