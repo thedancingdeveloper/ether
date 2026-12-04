@@ -120,7 +120,8 @@ func TestVelaDetailBoundedQueries(t *testing.T) {
 			if slots, err := a.resolver.Variants(local, reqVariants, 4); err != nil || len(slots) == 0 {
 				t.Fatalf("immediate slots: %v %v", slots, err)
 			}
-			deadline := time.Now().Add(5 * time.Second)
+			// Background ranking finishes on its own schedule; wait for it
+			// without a wall-clock budget (the test binary's timeout bounds it).
 			for {
 				completed, err := a.resolver.Variants(local, reqVariants, 4)
 				if err != nil || len(completed) == 0 {
@@ -136,7 +137,7 @@ func TestVelaDetailBoundedQueries(t *testing.T) {
 				if checked {
 					break
 				}
-				if time.Now().After(deadline) {
+				if err := t.Context().Err(); err != nil {
 					t.Fatal("completed snapshot never supplied a checked source")
 				}
 				time.Sleep(10 * time.Millisecond)

@@ -436,7 +436,9 @@ jobs:
         if: runner.os == 'macOS'
         env:
           CGO_ENABLED: "0"
-        run: go test ./...
+        # Same per-package budget as the Windows shards: internal/app alone
+        # runs close to go test's 10m default on hosted macOS runners.
+        run: go test -timeout 25m ./...
       - name: Cross-compile matrix
         if: runner.os == 'Linux' && matrix.shard == 'rest'
         shell: bash
