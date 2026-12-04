@@ -1620,12 +1620,12 @@ func (m *Manager) sessionLiveness(s *session, now time.Time) core.SessionLivenes
 		IdleTimeout:      m.opts.IdleTimeout,
 		PauseRetention:   m.pauseRetention(),
 	}
-	progressiveOutput := s.progressiveOutput
+	encodedOutput := s.encodedOutput
 	s.mu.Unlock()
 	if m.deps.HLSLookup != nil {
 		if hls, ok := m.deps.HLSLookup(s.id); ok && hls != nil {
 			in.IsHLS = true
-			if _, progressive := hls.(core.HTTPSession); progressive && progressiveOutput {
+			if _, progressive := hls.(core.HTTPSession); progressive && encodedOutput {
 				return core.EvaluateSessionLiveness(in, now)
 			}
 			var la time.Time
@@ -1679,16 +1679,16 @@ func (m *Manager) BeginMediaRead(id string) func() {
 	}
 }
 
-// TrackProgressiveDelivery attaches a brokered HTTP encoder response to its
+// TrackEncodedDelivery attaches an encoder media response to its
 // source session. Only successful client writes count as media, and the
 // response keeps the session active until the writer is finished.
-func (m *Manager) TrackProgressiveDelivery(id string) (record func(int), finish func()) {
+func (m *Manager) TrackEncodedDelivery(id string) (record func(int), finish func()) {
 	s := m.lookup(id)
 	if s == nil {
 		return func(int) {}, func() {}
 	}
 	s.mu.Lock()
-	s.progressiveOutput = true
+	s.encodedOutput = true
 	s.mu.Unlock()
 	active := false
 	return func(n int) {

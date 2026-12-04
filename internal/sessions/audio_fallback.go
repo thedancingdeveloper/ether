@@ -163,7 +163,7 @@ func (b *Broker) StopAudioFallback(ctx context.Context, a frontend.SessionAccess
 	}
 	return b.retireAudio(ctx, s)
 }
-func serveAudioRendition(w http.ResponseWriter, r *http.Request, s *brokerSession, tail []string) bool {
+func (b *Broker) serveAudioRendition(w http.ResponseWriter, r *http.Request, s *brokerSession, tail []string) bool {
 	if len(tail) == 0 || tail[0] != "audio" {
 		return false
 	}
@@ -176,6 +176,8 @@ func serveAudioRendition(w http.ResponseWriter, r *http.Request, s *brokerSessio
 		return true
 	}
 	if n, ok := transcode.ParseSegmentName(tail[2]); ok && !strings.Contains(tail[2], "/") {
+		w, finish := frontend.TrackEncodedResponse(w, r, b.Playback(), s.playID)
+		defer finish()
 		s.audio.session.ServeSegment(w, r, n)
 		return true
 	}

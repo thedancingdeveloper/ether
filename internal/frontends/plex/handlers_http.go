@@ -199,6 +199,8 @@ func (s *Server) handleStartHTTP(w http.ResponseWriter, r *http.Request) {
 				s.notePlexEncoder(p.sessionID, frontend.StreamHTTP, dec, p.offset)
 				unlockEncoder()
 				unlockOwner()
+				w, finish := frontend.TrackEncodedResponse(w, r, s.playback(), ps.ID)
+				defer finish()
 				hs.ServeHTTP(w, r)
 				return
 			}
@@ -233,5 +235,7 @@ func (s *Server) handleStartHTTP(w http.ResponseWriter, r *http.Request) {
 	s.notePlexEncoder(p.sessionID, frontend.StreamHTTP, dec, p.offset)
 	unlockEncoder()
 	unlockOwner()
+	w, finish := frontend.TrackEncodedResponse(w, r, s.playback(), ps.ID)
+	defer finish()
 	stream.ServeHTTP(w, r)
 }

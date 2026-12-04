@@ -424,7 +424,7 @@ func (m *Manager) streamClientRange(ctx context.Context, w io.Writer, s *session
 	}
 	count := func(n int) {
 		now := m.now()
-		s.addBytes(n, now)
+		s.bytes.Add(int64(n))
 		if n > 0 {
 			if !rangeStarted.IsZero() {
 				m.log.Info("direct range first write", "session", s.id, "client_id", s.ident.clientID, "offset", vstart, "length", length,
@@ -995,7 +995,7 @@ func (m *Manager) serveLoopback(w http.ResponseWriter, r *http.Request) {
 			g.backgroundReadBytes.Add(int64(n))
 		}
 		if registered && !background {
-			s.addBytes(n, m.now())
+			s.bytes.Add(int64(n))
 		}
 	}
 	rep.body = func(w io.Writer, start, length int64) error {

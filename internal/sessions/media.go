@@ -1060,7 +1060,7 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
-	if serveAudioRendition(w, r, s, tail) {
+	if b.serveAudioRendition(w, r, s, tail) {
 		return
 	}
 	if s.live && len(tail) >= 2 && tail[0] == "live" && b.deps.Live != nil {
@@ -1082,14 +1082,8 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 		b.deps.Live.Serve(w, r, viewer, s.playID, strings.Join(tail[1:], "/"), liveBase)
 		return
 	}
-	beginMediaRead := func() func() {
-		if r.Method == http.MethodHead || s.live || s.playID == "" {
-			return func() {}
-		}
-		if reader, ok := b.deps.Playback.(interface{ BeginMediaRead(string) func() }); ok {
-			return reader.BeginMediaRead(s.playID)
-		}
-		return func() {}
+	trackMedia := func() (http.ResponseWriter, func()) {
+		return frontend.TrackEncodedResponse(w, r, b.Playback(), s.playID)
 	}
 	if len(tail) == 2 && tail[0] == "subtitles" {
 		b.serveSubtitle(w, r, s, tail[1])
@@ -1136,15 +1130,8 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 					return
 				}
 			}
-			if tracker, ok := b.deps.Playback.(interface {
-				TrackProgressiveDelivery(string) (func(int), func())
-			}); ok {
-				record, finish := tracker.TrackProgressiveDelivery(s.playID)
-				if r.Method == http.MethodGet {
-					defer finish()
-					w = &progressiveDeliveryWriter{ResponseWriter: w, record: record}
-				}
-			}
+			w, finish := trackMedia()
+			defer finish()
 			httpSess.ServeHTTP(w, r)
 			return
 		}
@@ -1164,7 +1151,8 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 				return
 			}
 			if n, ok := transcode.ParseSegmentName(tail[0]); ok {
-				defer beginMediaRead()()
+				w, finish := trackMedia()
+				defer finish()
 				hs.ServeSegment(w, r, n)
 				return
 			}
@@ -1182,7 +1170,8 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 							return
 						}
 						if n, ok := transcode.ParseSegmentName(name); ok {
-							defer beginMediaRead()()
+							w, finish := trackMedia()
+							defer finish()
 							ls.ServeRungSegment(w, r, rung, n)
 							return
 						}
@@ -1194,7 +1183,8 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 					return
 				}
 				if n, ok := transcode.ParseSegmentName(name); ok {
-					defer beginMediaRead()()
+					w, finish := trackMedia()
+					defer finish()
 					hs.ServeSegment(w, r, n)
 					return
 				}
@@ -1215,12 +1205,14 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 			rep, err := strconv.Atoi(tail[2])
 			if err == nil && rep >= 0 {
 				if tail[3] == "header" {
-					defer beginMediaRead()()
+					w, finish := trackMedia()
+					defer finish()
 					ds.ServeInit(w, r, rep)
 					return
 				}
 				if n, ok := transcode.ParseSegmentName(tail[3]); ok && n >= 0 {
-					defer beginMediaRead()()
+					w, finish := trackMedia()
+					defer finish()
 					ds.ServeMedia(w, r, rep, n)
 					return
 				}
@@ -1228,44 +1220,6 @@ func (b *Broker) serveMediaAt(protocol frontend.Protocol, access *frontend.Sessi
 		}
 	}
 	http.NotFound(w, r)
-}
-
-// progressiveDeliveryWriter counts media accepted by the HTTP response,
-// excluding error bodies and redirects. Unwrap preserves response control
-// (including flush and write deadlines) for streaming encoders.
-type progressiveDeliveryWriter struct {
-	http.ResponseWriter
-	record func(int)
-	status int
-}
-
-func (w *progressiveDeliveryWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
-func (w *progressiveDeliveryWriter) Flush() { _ = w.FlushError() }
-
-func (w *progressiveDeliveryWriter) FlushError() error {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	return http.NewResponseController(w.ResponseWriter).Flush()
-}
-
-func (w *progressiveDeliveryWriter) WriteHeader(status int) {
-	if w.status == 0 && status >= 200 {
-		w.status = status
-	}
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *progressiveDeliveryWriter) Write(p []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	n, err := w.ResponseWriter.Write(p)
-	if n > 0 && (w.status == http.StatusOK || w.status == http.StatusPartialContent) {
-		w.record(n)
-	}
-	return n, err
 }
 
 // writeRungVariant writes one EXT-X-STREAM-INF entry for a ladder rung.

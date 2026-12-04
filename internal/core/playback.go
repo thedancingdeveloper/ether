@@ -298,7 +298,7 @@ type PlaySession struct {
 	// DecisionAudioCopy false is transcoding only the audio.
 	DecisionVideoCopy bool  `json:"decisionVideoCopy,omitempty"`
 	DecisionAudioCopy bool  `json:"decisionAudioCopy,omitempty"`
-	BytesServed       int64 // source bytes delivered (direct play and ffmpeg input)
+	BytesServed       int64 // media bytes written to client responses
 	SpeedBps          int64 // recent delivery rate, bytes per second
 	// BufferedBytes is contiguous media downloaded ahead of the reader; zero
 	// when the source cannot report it. BufferedUntil is the absolute media

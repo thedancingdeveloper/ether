@@ -2695,6 +2695,8 @@ func (s *Server) handleTranscodeSession(w http.ResponseWriter, r *http.Request) 
 					writeHTTPError(w, http.StatusNotFound)
 					return
 				}
+				w, finish := s.trackTranscodeResponse(w, r, id)
+				defer finish()
 				cw := s.newCountWriter(w, r)
 				ls.ServeRungSegment(cw, r, rungID, n)
 				cw.finish()
@@ -2711,9 +2713,19 @@ func (s *Server) handleTranscodeSession(w http.ResponseWriter, r *http.Request) 
 		writeHTTPError(w, http.StatusNotFound)
 		return
 	}
+	w, finish := s.trackTranscodeResponse(w, r, id)
+	defer finish()
 	cw := s.newCountWriter(w, r)
 	hs.ServeSegment(cw, r, n)
 	cw.finish()
+}
+
+// trackTranscodeResponse links the public encoder ID to its source play.
+func (s *Server) trackTranscodeResponse(w http.ResponseWriter, r *http.Request, id string) (http.ResponseWriter, func()) {
+	if entry, ok := s.transcodes.get(id); ok {
+		return frontend.TrackEncodedResponse(w, r, s.playback(), entry.playID)
+	}
+	return w, func() {}
 }
 
 // segmentNumber extracts the segment index from names like "00012.ts",
