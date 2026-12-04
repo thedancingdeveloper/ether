@@ -5,7 +5,7 @@ Long-lived notes for our Ether deployment: what we run, what broke, and what we 
 ## Deployment
 
 - k3s, namespace `ether`, Argo app from ops `apps/ether/`: ops PRs #1025 (deploy) and #1029 (fork image).
-- Image: `repo.indexarr.net/indexarr/ether:0.3.27-coexist-064cd00e8`. That's upstream v0.3.27 plus our Plex fix (branch `fix/plex-coexist`, commit `064cd00e8`), built on Node B's Docker. It pulls with the `forgejo-pull` secret.
+- Image: `repo.indexarr.net/indexarr/ether:0.3.27-pms-292491341@sha256:86bd2a217a2748aaf3560fccaa3316e6f8739bb4dc46f982bcd3e91fa58fbc28` (ops commit `f6a33b95e7`, built on Node B Docker from branch `wi-5166-webdav-ready-direct-release`). Previously `0.3.27-uplift-1738fb7b4` and `0.3.27-coexist-064cd00e8`. Pulls with the `forgejo-pull` secret; `ETHER_TRUSTED_PROXIES="10.42.0.0/16"` is set for Traefik pods.
 - Storage: local-path PVCs `ether-config` (2Gi, `/config`) and `ether-cache` (50Gi, `/cache`). They're node-bound to winrarhosttrig, which has no GPU.
 - Access: `https://ether.int.sprooty.com/ether/`, an internal ingress on traefik-private (VIP 192.168.1.250) with a LAN and tailnet allowlist. Use the `/ether/` path; the site root returns 401.
 - Owner: the operator's Plex account (claimed in setup). Ether's admin API accepts the owner's Plex token as a Bearer token. Mutating calls need `X-Ether-Request: 1` and a JSON content type.
@@ -83,3 +83,43 @@ Client note: Plex for Windows' quality setting capped the bitrate, so 36 of the 
 - Issues: #987 usenet/debrid from file or env, #988 indexers from file, #989 Plex claim/token without the console, #990 published URLs from env, #991 more single-value keys, #992 cache-path docs, #993 Plex eviction.
 
 Drop our fork image once #994 is released, and go back to the official image, which also restores the bundled TMDB key.
+
+## PMS consolidation via hardened `/webdav/ready` + `rclone` (2026-12-04, WI-5155–WI-5166)
+
+Goal: surface Ether's pre-validated `aiolib` Usenet streams inside the existing Plex Media Server (`personal-media/plex` on `node-b`) via a read-only `rclone mount :webdav:` with **zero on-disk deletion** (first validation stage: standalone read-only Ether libraries in existing PMS).
+
+### Fork branch stack (isolated from `main` and `ether-uplift-integration`)
+
+All changes live on isolated worker branches cut from `origin/ether-uplift-integration` (`f07e3000`); the combined tip is `wi-5166-webdav-ready-direct-release` (`292491341`):
+
+- **WI-5156** (`wi-5156-pms-consolidation` @ `f07e3000`): clean isolated base branch cut from `origin/ether-uplift-integration`.
+- **WI-5157** (`wi-5157-webdav-ready` @ `b21fcc91`): opt-in `/webdav/ready` sub-tree (`internal/frontends/webdav/ready.go`, `webdav.ReadyLibrary` interface, no-op when `Frontend.Ready == nil`). Lists only `aiolib` `ReleaseReady` slots under `/Movies/<Title (Year)>/<Title (Year)>.mkv` and `/TV/<Show>/Season NN/<Show> - SNNEMM.mkv` with exact `MediaInfo.Size`, strong ETag `"<release_id>-<size>"`, `Last-Modified`, `ProbeBlobs` head/tail fast-path, and RFC 9110 `206`/`416`/`304`/`If-Range` (`Depth: infinity` → `403`).
+- **WI-5158** (`wi-5158-arr-ownership-tags` @ `52c28230`): opt-in `internal/aiolib/arr_ownership.go` + schema v5: preserves managed `aiolib` monitors when unmonitored in Sonarr/Radarr, supports `keep-local` and `ether-stream` tags, tracks `HasFile` (`ArrHasFile` / `EpisodeMonitor.HasFile`), and exposes `ExposeOverWebDAV()` / `MayRetireDiskCopy()`.
+- **WI-5159** (`wi-5159-arr-reconciler` @ `b703e7b1`): wires `ExposeOverWebDAV()` into `aiolib.ReadyEntries` (excluding `keep-local`) and adds self-contained, opt-in `internal/arrreconcile/` (dry-run default, persistent daily cap, age threshold, PMS partial scan → Arr unmonitor → file delete, automatic decay fail-back). **Not wired into the Ether runtime/scheduler**, so nothing can delete on-disk files.
+- **WI-5160** (`wi-5160-pms-runbook-validation` @ `5d0e7423`): adds `docs/pms-consolidation-runbook.md` and race-tested cross-package E2E suite `internal/e2e/pmsconsolidation/pipeline_test.go`.
+- **WI-5161** (`wi-5161-webdav-ready-owner-gate` @ `c8f02864a`): restricts `/webdav/ready` to `IsOwner && !Delegated` (`403` for regular/delegated viewers, `401` for anonymous).
+- **WI-5163** (`wi-5163-webdav-ready-per-file-device` @ `07e14451f`): scopes `device.ID` per ready release in `readyStream` so concurrent `rclone` file streams (scanner + playback, or multiple Plex viewers) do not evict each other's playback sessions.
+- **WI-5165** (`wi-5165-webdav-ready-tree-cache` @ `efe5416bf`): caches the built `*readyNode` tree in memory (15s default TTL, coalesced refresh, errors never cached) to eliminate per-request 3,704-row SQLite scans.
+- **WI-5166** (`wi-5166-webdav-ready-direct-release` @ `292491341`): opt-in `PlanRequest.PinnedRelease` → `ClientCaps.PinnedReadyRelease` → `aiolib.Library.ReadyReleaseByID` so `readyStream` opens the exact validated `e.ReleaseID` advertised in `PROPFIND`/`HEAD` (eliminating resolver search latency and `416` size mismatches).
+
+Plugin-vs-core note: Ether's plugin system (`docs/plugin-kinds.md`, `internal/plugins`) is sandboxed and has no access to `aiolib` (`validated_releases`, `ProbeBlobs`, Arr sync). Rather than adding a large new plugin host API, core changes were kept minimal and opt-in (`Frontend.Ready`, `arr_ownership.go`, `PlanRequest.PinnedRelease`, self-contained `internal/arrreconcile/`).
+
+### Live mount & deployment setup (`node-b` + `ops`)
+
+- **WebDAV frontend:** enabled (`PUT /ether/api/frontends/webdav/enabled`); dedicated owner app password (`user=1`, label `pms-rclone-readonly`) stored obscured (`chmod 600`) in `~/.config/rclone/ether-webdav.conf` on `node-b`.
+- **Systemd user mount on `node-b`:** `~/.config/systemd/user/rclone-ether.service` (`--read-only`, UID/GID 1000 matching Plex `PUID=1000`, 50 GiB VFS cache at `/mnt/4tnvme/rclone-ether-cache`, `--vfs-read-chunk-size 512K --vfs-read-chunk-size-limit 64M --vfs-read-ahead 0`, log `~/.local/state/rclone-ether.log`) mounted at `/mnt/4tnvme/nzbvfs/ether`.
+- **Zero-restart Plex visibility:** `apps/personal-media/plex.yaml` already mounts `/mnt/4tnvme/nzbvfs` at `/mnt/nzbvfs-root` with `readOnly: true, mountPropagation: HostToContainer`, so `/mnt/nzbvfs-root/ether/Movies` and `/mnt/nzbvfs-root/ether/TV` appear inside the running Plex pod without restarting Plex.
+
+### Live gotchas found and fixed during testing
+
+1. **Chunk-size tail alignment with 2 MiB `ProbeBlobs`:** `--vfs-read-chunk-size 16M` (and even `2M`) caused `rclone --vfs-cache-mode full` tail reads near EOF to round down below `size - 2 MiB`, missing the 2 MiB `ProbeBlobs` tail window on scanner `ffprobe` reads. Setting `--vfs-read-chunk-size 512K --vfs-read-ahead 0` keeps both head and aligned tail reads strictly inside the 2 MiB windows while sequential playback still ramps up to 64 MiB.
+2. **Traefik `ClientIP` rejection (`503 Unavailable`):** Traefik DaemonSet pods (`10.42.0.0/16`) send `X-Forwarded-For`; without `10.42.0.0/16` in `ETHER_TRUSTED_PROXIES`, `clientnet.ClientNet` rejected them and `webdav/files.go` returned `503` on every stream past 2 MiB. Fixed declaratively in `ops` `apps/ether/deployment.yaml` (`934a81e17`).
+3. **Shared `device.ID` session eviction (`404` during concurrent reads):** All `rclone` requests shared one `webdav-<sha256(token)>` `device.ID`, so concurrent scanner + playback streams evicted each other every ~1.5s. Fixed in **WI-5163**.
+4. **Per-request SQLite scan (~107 ms) & resolver `416` mismatch:** Fixed in **WI-5165** (15s tree TTL cache) and **WI-5166** (direct `e.ReleaseID` pinning).
+
+### Benchmark results (`nzbvfs-bench` WI-5164, 6 concurrent streams × 90s @ 15 Mbps on `/mnt/4tnvme/nzbvfs/ether`)
+
+- **`PROPFIND /webdav/ready/TV/`:** ~107 ms → **5.9 ms p50** (3.9 ms min) (~18× faster).
+- **Aggregate read latency (949 reads, 995 MB, 0 read errors):** p50 `4.7 ms` → **2.8 ms**; p95 `1,676 ms` → **84.0 ms** (~20× faster).
+- **Underruns:** `2 (11.85s)` → **0 (0.000s)** across all active streams (`Zoolander` went from `fail` to `pass` at `0.62s` p99; `Your Friends & Neighbors S02E01` passed at `2.8 ms` p50, `0` underruns).
+- **Cold random seek TTFB p95 (5 seeks, first 64 KiB):** `12.22s` → **6.89s** (44% faster).
