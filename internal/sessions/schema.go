@@ -119,5 +119,12 @@ DROP INDEX IF EXISTS sessions_active_device;
 CREATE UNIQUE INDEX sessions_active_device ON plex_sessions(user_id,surface,device_id,multiview_tile)
  WHERE active=1 AND protocol IS NOT NULL AND protocol<>'plex' AND surface IS NOT NULL AND device_id IS NOT NULL;
 `)
+	// WebDAV file lifetimes are managed by each broker's lazy range binding.
+	// Preserve the device election constraint for player-based surfaces.
+	store.Register("sessions", 12, `
+DROP INDEX IF EXISTS sessions_active_device;
+CREATE UNIQUE INDEX sessions_active_device ON plex_sessions(user_id,surface,device_id,multiview_tile)
+ WHERE active=1 AND protocol IS NOT NULL AND protocol NOT IN ('plex','webdav') AND surface IS NOT NULL AND device_id IS NOT NULL;
+`)
 
 }
