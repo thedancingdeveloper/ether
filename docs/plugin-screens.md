@@ -75,3 +75,30 @@ An authenticated `scope: "viewer"` source may also use
 `ether.kinds.browse(kind, query)` to page through a declared kind it owns.
 For example, set `parentId` and pass the returned `nextCursor` to paginate
 children through the same indexed, viewer-authorized library projection.
+
+## Paged plugin sources
+
+From renderer 28, a `from: "plugin"` source can be paged. Declare which page
+param carries the cursor and which response keys hold the items and the next
+cursor:
+
+```json
+{
+  "params": { "after": { "type": "string" } },
+  "sources": {
+    "list": {
+      "from": "plugin",
+      "route": "system-games",
+      "args": { "after": "{param.after}" },
+      "paging": { "cursorParam": "after", "itemsKey": "items", "nextKey": "next" }
+    }
+  }
+}
+```
+
+`cursorParam` must be a declared string param, and the source's `args` must
+pass it as `{param.<cursorParam>}`. Each name uses the camelCase param rule.
+Paging applies only to plugin sources. Return `items` as an array and `next` as
+an opaque cursor, or omit `next` on the last page. When a grid bound to
+`src.list.items` reaches its end, Vela re-runs only this source with the cursor
+set and appends the new items. It stops when the cursor is missing or repeats.
