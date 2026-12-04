@@ -12,6 +12,7 @@ func init() {
 	store.Register("aio_library", 2, schemaV2)
 	store.Register("aio_library", 3, schemaV3)
 	store.Register("aio_library", 4, schemaV4)
+	store.Register("aio_library", 5, schemaV5)
 }
 
 // schemaV1 is standard SQLite DDL; internal/store translates it for PostgreSQL.
@@ -106,6 +107,14 @@ ALTER TABLE library_monitors ADD COLUMN title TEXT NOT NULL DEFAULT '';
 ALTER TABLE library_monitors ADD COLUMN year INTEGER NOT NULL DEFAULT 0;
 `
 
+// schemaV5 records Sonarr/Radarr ownership state: the owner tag resolved for
+// the title and whether the Arr app currently holds a file on disk.
+const schemaV5 = `
+ALTER TABLE library_monitors ADD COLUMN arr_ownership TEXT NOT NULL DEFAULT '';
+ALTER TABLE library_monitors ADD COLUMN arr_has_file INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE library_episode_monitors ADD COLUMN has_file INTEGER NOT NULL DEFAULT 0;
+`
+
 // Media types.
 const (
 	MediaMovie = "movie"
@@ -165,6 +174,13 @@ type Monitor struct {
 	QualityProfile  string
 	AddedAt         int64
 	UpdatedAt       int64
+	// ArrOwnership is the Sonarr/Radarr ownership tag resolved at the last
+	// sync (ArrOwnershipKeepLocal, ArrOwnershipEtherStream or empty). Only
+	// SetArrState writes it; UpsertMonitor leaves it alone.
+	ArrOwnership string
+	// ArrHasFile reports whether Sonarr/Radarr held a file on disk for the
+	// title at the last sync (any episode, for shows).
+	ArrHasFile bool
 }
 
 // EpisodeMonitor is a row of library_episode_monitors.
@@ -174,6 +190,9 @@ type EpisodeMonitor struct {
 	Episode    int
 	Monitored  bool
 	AirDate    int64 // unix seconds; 0 unknown
+	// HasFile reports whether Sonarr held a file on disk for the episode at
+	// the last sync. Only SetArrEpisodeMonitors writes it.
+	HasFile bool
 }
 
 // ValidatedRelease is a row of validated_releases.
