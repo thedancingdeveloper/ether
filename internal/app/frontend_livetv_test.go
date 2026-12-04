@@ -159,14 +159,11 @@ func TestChannelArtworkGrantFollowsLiveTVPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	title := core.Title{Key: core.MovieKey(1), Type: core.TypeMovie, IDs: core.IDs{TMDB: 1}, Title: "Programme", Released: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)}
-	if err := a.catalog.UpsertTitle(ctx, title, true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.db.ExecContext(ctx, `UPDATE catalog_titles SET detail=1,detail_at=? WHERE key=?`, time.Now().Unix(), int64(title.Key)); err != nil {
-		t.Fatal(err)
-	}
-	channel, err := a.livetv.SaveChannel(ctx, livetv.Channel{ID: "scoped-channel", Number: "9", Name: "News", Kind: "virtual", Enabled: true, Items: []livetv.Item{{Key: core.MovieKey(1), Title: "Programme", DurationMS: 3600000}}})
+	// An IPTV fixture exercises channel policy without a virtual guide build.
+	channel, err := a.livetv.SaveChannel(ctx, livetv.Channel{
+		ID: "scoped-channel", Number: "9", Name: "News", Kind: "iptv",
+		Enabled: true, StreamURL: "https://example.invalid/live.ts",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
