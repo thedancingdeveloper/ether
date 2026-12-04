@@ -24,6 +24,9 @@ const (
 	defaultMinPlayHandoffDur  = 60 * time.Second
 	defaultInputStateWait     = 30 * time.Millisecond
 	navigationStartupTimeout  = 30 * time.Second
+	// libbluray reports menu activity at graphics-plane initialization.
+	// Shrek 2 selected its playlist 2.384 s after early readiness on rc.48.
+	graphicsNavigationSettle = 4 * time.Second
 )
 
 // Config tunes BD-J stream-mode compositing, encoding, and play-mode handoff.
@@ -149,7 +152,9 @@ type Session struct {
 	popupAvail       bool
 	title            *disc.DiscTitle
 
-	navigationTimer *time.Timer
+	navigationTimer         *time.Timer
+	graphicsNavigationTimer *time.Timer
+	navigationPlaylistSeen  bool
 
 	handoffTimer   *time.Timer
 	pendingHandoff bool
@@ -309,6 +314,7 @@ func (s *Session) onCanvasChange(gen uint64, visible bool, inputSeq uint64, flus
 		return
 	}
 	if visible {
+		s.maybeScheduleGraphicsNavigationLocked()
 		if !s.startingTitle {
 			s.cancelHandoffTimerLocked("visible overlay")
 		}
@@ -348,6 +354,11 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 	if s.closed {
 		s.mu.Unlock()
 		return errors.New("bdj/stream: session closed")
+	}
+	if ev.Kind == MediaEventPlaylist && ev.Playlist >= 0 {
+		// Give the playlist priority while its metadata is being read.
+		s.navigationPlaylistSeen = true
+		s.stopGraphicsNavigationTimerLocked()
 	}
 	s.mu.Unlock()
 
@@ -411,6 +422,7 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 		s.topMenuAvail = ev.TopMenu
 		s.menuActive = ev.MenuActive
 		if ev.MenuActive {
+			s.maybeScheduleGraphicsNavigationLocked()
 			if !s.startingTitle {
 				s.cancelHandoffTimerLocked("menu active")
 			}
@@ -536,10 +548,9 @@ func (s *Session) handlePlaylistEvent(ctx context.Context, ev MediaEvent) error 
 	inStream := s.mode == disc.Stream
 	eligible := s.isTitlePlaylistLocked()
 	s.startingTitle = eligible
-	// Graphics flushes and menu visibility can precede BD-J key listener
-	// setup. Wait for the authored playlist selection, which also covers
-	// discs that start playback directly.
-	ready := ev.Playlist >= 0 && s.markNavigationReadyLocked()
+	// The authored playlist is the primary signal, including for discs that
+	// start playback directly.
+	ready := ev.Playlist >= 0 && s.markNavigationReadyLocked("playlist")
 	if s.log != nil {
 		s.log.InfoContext(ctx, "BD-J playlist selected", "playlist", ev.Playlist, "duration_seconds", dur, "position_seconds", ev.PositionSeconds,
 			"canvas_visible", s.canvas.Visible(), "menu_active", s.menuActive, "nav_menu_active", ev.MenuActive, "still_active", s.stillActive, "title_handoff", s.startingTitle, "eligible", eligible)
@@ -940,7 +951,23 @@ func (s *Session) stopFeeder() {
 	s.replaceFeeder(nil)
 }
 
-func (s *Session) markNavigationReadyLocked() bool {
+func (s *Session) maybeScheduleGraphicsNavigationLocked() {
+	if s.closed || s.mode == disc.Ended || s.state.NavigationReady ||
+		s.navigationPlaylistSeen || s.graphicsNavigationTimer != nil ||
+		!s.menuActive || !s.canvas.interactiveVisible() {
+		return
+	}
+	s.graphicsNavigationTimer = time.AfterFunc(graphicsNavigationSettle, func() {
+		s.mu.Lock()
+		ready := !s.navigationPlaylistSeen && s.markNavigationReadyLocked("graphics-settle")
+		s.mu.Unlock()
+		if ready {
+			s.notifyHost()
+		}
+	})
+}
+
+func (s *Session) markNavigationReadyLocked(trigger string) bool {
 	if s.closed || s.mode == disc.Ended || s.state.NavigationReady {
 		return false
 	}
@@ -948,7 +975,14 @@ func (s *Session) markNavigationReadyLocked() bool {
 	s.state.NavigationReady = true
 	s.stateDirty = true
 	s.signalStateLocked()
+	s.logNavigationGateLocked(trigger)
 	return true
+}
+
+func (s *Session) logNavigationGateLocked(trigger string) {
+	if s.log != nil {
+		s.log.Info("BD-J navigation gate resolved", "trigger", trigger, "navigation_ready", s.state.NavigationReady)
+	}
 }
 
 func (s *Session) stopNavigationTimerLocked() {
@@ -956,13 +990,22 @@ func (s *Session) stopNavigationTimerLocked() {
 		s.navigationTimer.Stop()
 		s.navigationTimer = nil
 	}
+	s.stopGraphicsNavigationTimerLocked()
 }
 
-// A runtime that never selects a playlist must eventually publish a terminal
-// state to stop client retries.
+func (s *Session) stopGraphicsNavigationTimerLocked() {
+	if s.graphicsNavigationTimer != nil {
+		s.graphicsNavigationTimer.Stop()
+		s.graphicsNavigationTimer = nil
+	}
+}
+
+// Allow an already active graphics fallback to finish settling. A runtime
+// with neither startup signal must eventually stop client retries.
 func (s *Session) expireNavigation() {
 	s.mu.Lock()
-	if s.closed || s.mode == disc.Ended || s.state.NavigationReady {
+	if s.closed || s.mode == disc.Ended || s.state.NavigationReady ||
+		s.navigationPlaylistSeen || s.graphicsNavigationTimer != nil {
 		s.mu.Unlock()
 		return
 	}
@@ -974,6 +1017,7 @@ func (s *Session) expireNavigation() {
 	}
 	s.stateDirty = true
 	s.signalStateLocked()
+	s.logNavigationGateLocked("timeout")
 	s.cancel()
 	s.mu.Unlock()
 	s.hls.Close()

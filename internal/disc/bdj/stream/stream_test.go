@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -331,58 +332,87 @@ func TestInputWaitsForAuthoredNavigation(t *testing.T) {
 	}
 }
 
-func TestInputWaitsForPlaylistAfterVisibleStartupOverlay(t *testing.T) {
-	ctx := t.Context()
-	sidecar := NewFakeSidecar(FakeSidecarConfig{})
-	s, err := NewSession(disc.Disc{Context: ctx}, sidecar, WithEncoderDisabled(true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
+func TestInputWaitsForPlaylistOrGraphicsMenuSettle(t *testing.T) {
+	for _, trigger := range []string{"playlist", "graphics-settle"} {
+		t.Run(trigger, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				var logs bytes.Buffer
+				sidecar := NewFakeSidecar(FakeSidecarConfig{})
+				s, err := NewSession(disc.Disc{Context: ctx, Logger: slog.New(slog.NewTextHandler(&logs, nil))}, sidecar, WithEncoderDisabled(true))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.Close()
 
-	for _, update := range []OverlayUpdate{
-		{Cmd: OverlayInit, Plane: 1, CanvasWidth: 1, CanvasHeight: 1},
-		{Cmd: OverlayDraw, Plane: 1, Rect: disc.Rect{Width: 1, Height: 1},
-			Stride: 4, Format: PixelFormatBGRA, Pixels: []byte{255, 255, 255, 255}},
-		{Cmd: OverlayFlush, Plane: 1},
-	} {
-		if err := s.PushOverlay(ctx, update); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !s.canvas.Visible() {
-		t.Fatal("expected visible graphics after startup flush")
-	}
+				paint := func(plane uint8) {
+					t.Helper()
+					for _, update := range []OverlayUpdate{
+						{Cmd: OverlayInit, Plane: plane, CanvasWidth: 1, CanvasHeight: 1},
+						{Cmd: OverlayDraw, Plane: plane, Rect: disc.Rect{Width: 1, Height: 1},
+							Stride: 4, Format: PixelFormatBGRA, Pixels: []byte{255, 255, 255, 255}},
+						{Cmd: OverlayFlush, Plane: plane},
+					} {
+						if err := s.PushOverlay(ctx, update); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				activateMenu := func() {
+					t.Helper()
+					if err := s.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventMenu, MenuActive: true}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				input := disc.DiscInput{Action: "key", Key: "down"}
+				assertBlocked := func(signal string) {
+					t.Helper()
+					var notReady disc.NavigationNotReady
+					if _, err := s.HandleInput(ctx, input); !errors.As(err, &notReady) {
+						t.Fatalf("input after %s = %v, want NavigationNotReady", signal, err)
+					}
+					if keys, _, _ := sidecar.RecordedInputs(); len(keys) != 0 || s.State().NavigationReady {
+						t.Fatalf("%s opened navigation or relayed input: keys = %+v", signal, keys)
+					}
+				}
 
-	input := disc.DiscInput{Action: "key", Key: "down"}
-	assertBlocked := func(signal string) {
-		t.Helper()
-		var notReady disc.NavigationNotReady
-		if _, err := s.HandleInput(ctx, input); !errors.As(err, &notReady) {
-			t.Fatalf("input after %s = %v, want NavigationNotReady", signal, err)
-		}
-		if keys, _, _ := sidecar.RecordedInputs(); len(keys) != 0 || s.State().NavigationReady {
-			t.Fatalf("%s opened navigation or relayed input: keys = %+v", signal, keys)
-		}
-	}
-	assertBlocked("visible plane-1 flush")
-	if err := s.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventMenu, MenuActive: true}); err != nil {
-		t.Fatal(err)
-	}
-	assertBlocked("menu became active")
+				if trigger == "playlist" {
+					paint(1)
+					time.Sleep(graphicsNavigationSettle)
+					synctest.Wait()
+					assertBlocked("visible plane-1 flush alone")
+					activateMenu()
+					assertBlocked("menu became active before playlist")
+					if err := s.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventPlaylist, Playlist: 1, MenuActive: true}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					activateMenu()
+					paint(0)
+					time.Sleep(graphicsNavigationSettle)
+					synctest.Wait()
+					assertBlocked("menu active with only plane 0 visible")
+					paint(1)
+					assertBlocked("visible interactive menu before settle")
+				}
 
-	if err := s.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventPlaylist, Playlist: 1, MenuActive: true}); err != nil {
-		t.Fatal(err)
-	}
-	state, err := s.Advance(ctx)
-	if err != nil || !state.NavigationReady {
-		t.Fatalf("playlist did not publish readiness: %+v, %v", state, err)
-	}
-	if _, err := s.HandleInput(ctx, input); err != nil {
-		t.Fatal(err)
-	}
-	if keys, _, _ := sidecar.RecordedInputs(); len(keys) != 1 || keys[0].Key != input.Key {
-		t.Fatalf("relayed keys = %+v, want one %q", keys, input.Key)
+				time.Sleep(graphicsNavigationSettle)
+				synctest.Wait()
+				state, err := s.Advance(ctx)
+				if err != nil || !state.NavigationReady {
+					t.Fatalf("%s did not publish readiness: %+v, %v", trigger, state, err)
+				}
+				if log := logs.String(); !strings.Contains(log, "trigger="+trigger) || strings.Count(log, "BD-J navigation gate resolved") != 1 {
+					t.Fatalf("expected one navigation gate resolution from %s, logs: %s", trigger, log)
+				}
+				if _, err := s.HandleInput(ctx, input); err != nil {
+					t.Fatal(err)
+				}
+				if keys, _, _ := sidecar.RecordedInputs(); len(keys) != 1 || keys[0].Key != input.Key {
+					t.Fatalf("relayed keys = %+v, want one %q", keys, input.Key)
+				}
+			})
+		})
 	}
 }
 
