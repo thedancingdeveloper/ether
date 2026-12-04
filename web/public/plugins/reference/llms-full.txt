@@ -3042,6 +3042,17 @@ and staging a checkpoint do not record activity. Client-launch activity is
 only exposed through this scoped plugin history and Continue playing. It
 does not write media watch positions, watched flags, or scrobble events.
 Other watch-history permission levels and their response shape are unchanged.
+## First-open catalogue preparation
+
+An authenticated screen source may return an optional top-level
+`job: "/ether/job/prepare-catalogue"` beside its `value` and
+`nextRefreshSec`. A plugin management page can return the same fields
+beside `spec` and `data`. Ether accepts a local job name beginning with a
+lowercase letter, with up to 64 lowercase letters, digits, and hyphens.
+The normal per-plugin action runner deduplicates the job route and enforces
+its existing concurrency and execution limits. This hook runs on view reads,
+not on installation or bootstrap. Keep the view useful during preparation
+by returning an explicit loading state and a refresh interval.
 
 
 ## Source: internal/config/plugins.go#OfficialCatalogueURL
@@ -6466,6 +6477,48 @@ func (m *Manager) StartExpandJobPriority(pluginID, routePath, dedupKey string, i
 		}
 	}()
 	return true, nil
+}
+``````
+
+## Source: internal/plugins/action_jobs.go#*Manager.QueueViewJob
+
+``````
+// QueueViewJob admits a job requested by a successful view of this plugin.
+// It shares the action runner's same-plugin deduplication and resource limits.
+func (m *Manager) QueueViewJob(pluginID string, body json.RawMessage) {
+	if len(body) > 1<<20 {
+		return
+	}
+	var answer struct {
+		Job string `json:"job"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return
+	}
+	name, ok := strings.CutPrefix(answer.Job, "/ether/job/")
+	if !ok || !validViewJobName(name) {
+		return
+	}
+	if err := m.startActionJob(pluginID, body); err != nil {
+		m.log.Debug("plugins: view job deferred", "plugin", pluginID, "err", err)
+	}
+}
+``````
+
+## Source: internal/plugins/action_jobs.go#validViewJobName
+
+``````
+func validViewJobName(name string) bool {
+	if len(name) == 0 || len(name) > 64 {
+		return false
+	}
+	for i, ch := range name {
+		if ch >= 'a' && ch <= 'z' || i > 0 && (ch >= '0' && ch <= '9' || ch == '-') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 ``````
 

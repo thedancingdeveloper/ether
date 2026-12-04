@@ -1126,6 +1126,7 @@ func (m *Manager) handleView(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if resp.Status >= 200 && resp.Status < 300 {
+		m.QueueViewJob(id, resp.Body)
 		resp.Body = m.localizeView(r.Context(), id, query["locale"], resp.Body)
 	}
 	clean := m.store.redactKnown(r.Context(), id, string(resp.Body))

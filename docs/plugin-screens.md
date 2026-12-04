@@ -59,3 +59,14 @@ and staging a checkpoint do not record activity. Client-launch activity is
 only exposed through this scoped plugin history and Continue playing. It
 does not write media watch positions, watched flags, or scrobble events.
 Other watch-history permission levels and their response shape are unchanged.
+## First-open catalogue preparation
+
+An authenticated screen source may return an optional top-level
+`job: "/ether/job/prepare-catalogue"` beside its `value` and
+`nextRefreshSec`. A plugin management page can return the same fields
+beside `spec` and `data`. Ether accepts a local job name beginning with a
+lowercase letter, with up to 64 lowercase letters, digits, and hyphens.
+The normal per-plugin action runner deduplicates the job route and enforces
+its existing concurrency and execution limits. This hook runs on view reads,
+not on installation or bootstrap. Keep the view useful during preparation
+by returning an explicit loading state and a refresh interval.

@@ -441,6 +441,40 @@ func (m *Manager) StartExpandJobPriority(pluginID, routePath, dedupKey string, i
 	return true, nil
 }
 
+// QueueViewJob admits a job requested by a successful view of this plugin.
+// It shares the action runner's same-plugin deduplication and resource limits.
+func (m *Manager) QueueViewJob(pluginID string, body json.RawMessage) {
+	if len(body) > 1<<20 {
+		return
+	}
+	var answer struct {
+		Job string `json:"job"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return
+	}
+	name, ok := strings.CutPrefix(answer.Job, "/ether/job/")
+	if !ok || !validViewJobName(name) {
+		return
+	}
+	if err := m.startActionJob(pluginID, body); err != nil {
+		m.log.Debug("plugins: view job deferred", "plugin", pluginID, "err", err)
+	}
+}
+
+func validViewJobName(name string) bool {
+	if len(name) == 0 || len(name) > 64 {
+		return false
+	}
+	for i, ch := range name {
+		if ch >= 'a' && ch <= 'z' || i > 0 && (ch >= '0' && ch <= '9' || ch == '-') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // startActionJob runs owner-started work. At most ActionJobConcurrency owner or
 // scheduled jobs and ResolverJobConcurrency resolver jobs run concurrently per
 // plugin; at most sixteen route snapshots are retained per plugin.
