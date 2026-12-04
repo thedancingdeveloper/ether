@@ -188,6 +188,10 @@ func (m *Manager) preferVideoCopy(ctx context.Context, s *session, profile core.
 		return nil
 	}
 	g.res.VersionSelector = primary.res.VersionSelector
+	if before, after := info.Video(), g.infoSnapshot().Video(); before != nil && after != nil &&
+		warmResolutionHeight(before.Width, before.Height) >= 2160 && warmResolutionHeight(after.Width, after.Height) < 2160 {
+		g.res.AutoSelectionReason = core.AutoSourceBelow4K
+	}
 	g.res.Alternates = append([]core.Release{primary.res.Release}, primary.res.Alternates...)
 	g.res.Alternates = slices.DeleteFunc(g.res.Alternates, func(alt core.Release) bool { return alt.ID == g.releaseID() })
 	m.log.Info("selected alternate that copies video", "session", s.id, "release", g.releaseID())

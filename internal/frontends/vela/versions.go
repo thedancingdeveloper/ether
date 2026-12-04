@@ -396,6 +396,8 @@ func (i *instance) titleVersionsProjection(ctx context.Context, v *frontend.View
 	if autoIdx >= 0 {
 		if activeReleaseID == "" {
 			autoReason = listed[autoIdx].AutoSelectionReason
+		} else if selectedID == autoID && autoReason == "" {
+			autoReason = frontend.AutoSourceSelection
 		}
 		auto := items[autoIdx]
 		pickLabel, _ := auto["label"].(string)

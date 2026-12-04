@@ -109,6 +109,9 @@ func TestVelaAdaptivePlaybackPaths(t *testing.T) {
 				}}
 			}
 			initial := call(i.playback, payload)
+			if !strings.Contains(initial.Body.String(), `"decisionReasonCode":`) {
+				t.Fatal("playback plan omitted the delivery reason code")
+			}
 			if route == "resume_source" && !strings.Contains(initial.Body.String(), `"code":"resume_source"`) {
 				t.Fatal("admitted Auto reason was omitted without a version menu")
 			}

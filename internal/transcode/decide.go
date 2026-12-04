@@ -401,6 +401,8 @@ func bitrateFloor(height int, codec string) int {
 // profile height. Silo publishes the same number on that rung.
 func ProfileVideoKbps(height int) int { return bitrateCeiling(height, "h264") }
 
+const clientToneMapLimitReason = "tone-map output limited by client processing budget"
+
 func bitrateCeiling(height int, codec string) int {
 	var k int
 	switch {
@@ -1158,7 +1160,7 @@ func Decide(info core.MediaInfo, caps core.ClientCaps, opts core.DecideOptions, 
 	if d.ToneMap {
 		parts = append(parts, fmt.Sprintf("tone-mapping %s to SDR", hdrLabel(v)))
 		if opts.ToneMapMaxHeight > 0 || opts.ToneMapMaxBitrateKbps > 0 {
-			parts = append(parts, "tone-map output limited by client processing budget")
+			parts = append(parts, clientToneMapLimitReason)
 		}
 	} else if keepHDR {
 		parts = append(parts, "keeping HDR")

@@ -1237,6 +1237,7 @@ type Decision struct {
 	SubtitleStream int      `json:"subtitleStream"` // -1 none
 	BurnSubtitles  bool     `json:"burnSubtitles"`
 	Reason         string   `json:"reason"`
+	ReasonCode     string   `json:"reasonCode,omitempty"`
 	AudioFilters   []string `json:"audioFilters,omitempty"`
 	// AudioChannels and AudioSampleRate keep the already negotiated audio
 	// decoder configuration across a source change. Zero uses the normal

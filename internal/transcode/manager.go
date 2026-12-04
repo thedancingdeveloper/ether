@@ -822,6 +822,7 @@ func (m *Manager) Decide(info core.MediaInfo, caps core.ClientCaps, opts core.De
 	}
 	pol := m.Policy()
 	d := Decide(info, caps, opts, pol)
+	capacityLimited := false
 	for range 3 {
 		capH := m.vaapiToneMapCap(info, d)
 		if capH <= 0 || (opts.ToneMapMaxHeight > 0 && opts.ToneMapMaxHeight <= capH) {
@@ -829,6 +830,11 @@ func (m *Manager) Decide(info core.MediaInfo, caps core.ClientCaps, opts core.De
 		}
 		opts.ToneMapMaxHeight = capH
 		d = Decide(info, caps, opts, pol)
+		capacityLimited = true
+	}
+	if capacityLimited && d.ToneMap {
+		d.ReasonCode = "encoder_tonemap_capacity"
+		d.Reason = strings.Replace(d.Reason, clientToneMapLimitReason, "tone-map output limited by server encoder capacity", 1)
 	}
 	return m.enhanceDecision(info, caps, opts, d)
 }

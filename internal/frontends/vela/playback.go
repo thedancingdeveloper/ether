@@ -418,7 +418,7 @@ func (i *instance) finishPlayback(w http.ResponseWriter, r *http.Request, v *fro
 			path["range"] = true
 		}
 	}
-	path["decisionReason"] = plan.Decision.Reason
+	setPlaybackDecisionReason(path, plan.Decision)
 	if plan.ETag != "" {
 		path["sourceId"] = plan.ETag
 	}
@@ -1038,7 +1038,7 @@ func (i *instance) command(w http.ResponseWriter, r *http.Request) {
 					kind = "transcode"
 				}
 				path["kind"] = kind
-				path["decisionReason"] = d.Reason
+				setPlaybackDecisionReason(path, d)
 				if len(s.media.Streams) > 0 {
 					selected := -1
 					if subID != nil {
@@ -1158,7 +1158,7 @@ func (i *instance) command(w http.ResponseWriter, r *http.Request) {
 				path["byteLength"] = plan.Media.Size
 			}
 		}
-		path["decisionReason"] = plan.Decision.Reason
+		setPlaybackDecisionReason(path, plan.Decision)
 		paths := []object{path}
 		if original && (s.client.HLS || s.client.MSE) && plan.HLS && !s.client.Features.AdaptiveHLS {
 			fallbackKind := "transcode"
@@ -1517,6 +1517,10 @@ func (i *instance) observe(w http.ResponseWriter, r *http.Request) {
 	// fencing, when the player reports a startup stall.
 	playerFailed := clientError != nil && (clientError.Class == "decoder" || strings.HasPrefix(clientError.Message, "Core startup made no "))
 	s.observeDirectDelivery(time.Now(), b.State, pos, throughput)
+	if throughput > 0 && (b.State == "playing" || b.State == "buffering") && !archive {
+		slog.DebugContext(r.Context(), "vela playback throughput", "session", s.id, "sourceGeneration", s.source,
+			"seekGeneration", s.seek, "sequence", b.Sequence, "path", b.SelectedPathID, "throughputBps", throughput)
+	}
 	s.sequence = b.Sequence
 	s.observedSource = s.source
 	s.position = pos

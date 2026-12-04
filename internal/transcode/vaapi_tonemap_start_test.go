@@ -73,6 +73,12 @@ func TestUnprovenVAAPI4KToneMapStartsAt720p(t *testing.T) {
 			if !d.ToneMap || d.MaxHeight != tc.want {
 				t.Fatalf("got tone-map=%v at %dp, want tone-map at %dp (%s)", d.ToneMap, d.MaxHeight, tc.want, d.Reason)
 			}
+			if tc.want == 720 && (d.ReasonCode != "encoder_tonemap_capacity" || !strings.Contains(d.Reason, "server encoder capacity")) {
+				t.Fatalf("server-limited tone map lacked its delivery reason: %+v", d)
+			}
+			if tc.want == 1080 && d.ReasonCode != "" {
+				t.Fatalf("proven 1080p tone map got a capacity warning: %+v", d)
+			}
 			t.Logf("tone-map rung %dp", d.MaxHeight)
 		})
 	}
