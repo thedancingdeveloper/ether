@@ -426,7 +426,10 @@ func (v *versionHandles) MatchSession(ctx context.Context, scope frontend.Versio
 	if err != nil {
 		return err
 	}
-	if s.public.Item != item || s.versionHandle != handle || (s.exactRelease != release && !core.IsExplicitVersionSlotSelector(release) && !s.autoRelease) {
+	// A version slot binds to the concrete release selected when the plan
+	// was opened. Verify that release below, including for Silo Auto offers.
+	slot := core.IsAutoVersionSelector(release) || core.IsExplicitVersionSlotSelector(release)
+	if s.public.Item != item || s.versionHandle != handle || (s.exactRelease != release && !slot && !s.autoRelease) {
 		return core.ErrNotFound
 	}
 	ps, ok := v.broker.deps.Playback.Session(s.playID)
