@@ -946,7 +946,7 @@ func userLabel(u *core.User) string {
 }
 
 func (m *Manager) prepareIdentity(userID int64, key core.RatingKey, caps core.ClientCaps, prefer string, exact, deferSupersession bool) identity {
-	id := identity{userID: userID, clientID: caps.ClientID, key: key, surface: m.playbackSurface(string(caps.Protocol))}
+	id := identity{userID: userID, clientID: caps.ClientID, key: key, surface: m.playbackSurface(string(caps.Protocol)), staticRead: caps.StaticRead}
 	if deferSupersession && (exact || !isAutoVersionSelector(prefer)) {
 		id.variant, id.exact = prefer, exact
 	}
@@ -1649,9 +1649,9 @@ func (m *Manager) sessionCountsForLimit(s *session, now time.Time) bool {
 }
 
 func countsSourceForLimit(id identity, l core.SessionLiveness) bool {
-	// A warm WebDAV source can serve its next range without a new Prepare.
+	// A warm range source can serve its next range without a new Prepare.
 	// Hold its slot until retirement so reusing it cannot bypass admission.
-	if id.surface == "webdav" {
+	if id.surface == "webdav" || id.staticRead {
 		return l.State != core.SessionLivenessStopped
 	}
 	return l.CountsForLimit()
@@ -1793,11 +1793,19 @@ func (m *Manager) PlexSessionForPart(userID int64, key core.RatingKey, release s
 }
 
 func (m *Manager) SessionForSurface(surface string, userID int64, clientID string, key core.RatingKey, release string, exact bool) (*core.PlaySession, bool) {
+	return m.sessionForSurface(surface, userID, clientID, key, release, exact, false)
+}
+
+func (m *Manager) SessionForStaticRead(surface string, userID int64, clientID string, key core.RatingKey, release string, exact bool) (*core.PlaySession, bool) {
+	return m.sessionForSurface(surface, userID, clientID, key, release, exact, true)
+}
+
+func (m *Manager) sessionForSurface(surface string, userID int64, clientID string, key core.RatingKey, release string, exact, staticRead bool) (*core.PlaySession, bool) {
 	surf := m.playbackSurface(surface)
 	m.mu.Lock()
-	s := m.byIdent[identity{userID: userID, clientID: clientID, key: key, surface: surf, variant: release, exact: exact}]
+	s := m.byIdent[identity{userID: userID, clientID: clientID, key: key, surface: surf, staticRead: staticRead, variant: release, exact: exact}]
 	if s == nil && release != "" {
-		if def := m.byIdent[identity{userID: userID, clientID: clientID, key: key, surface: surf}]; def != nil && !def.closed {
+		if def := m.byIdent[identity{userID: userID, clientID: clientID, key: key, surface: surf, staticRead: staticRead}]; def != nil && !def.closed {
 			if g := def.current(); g != nil && g.releaseID() == release {
 				s = def
 			}
@@ -1805,7 +1813,7 @@ func (m *Manager) SessionForSurface(surface string, userID int64, clientID strin
 	}
 	if s == nil && !exact {
 		for id, cand := range m.byIdent {
-			if cand == nil || cand.closed || id.discNavigation || id.userID != userID || id.clientID != clientID || id.key != key || id.surface != surf {
+			if cand == nil || cand.closed || id.discNavigation || id.userID != userID || id.clientID != clientID || id.key != key || id.surface != surf || id.staticRead != staticRead {
 				continue
 			}
 			if g := cand.current(); g != nil && (release == "" || g.releaseID() == release) {

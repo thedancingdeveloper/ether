@@ -1481,6 +1481,7 @@ type OpenRequest struct {
 	Device   core.Device
 }
 type Session struct {
+	StaticRead    bool   `json:"-"`
 	Purpose       string // preview grants never report library progress
 	ID, MediaPath string
 	Protocol      Protocol
@@ -1517,6 +1518,8 @@ type SessionCapabilities struct {
 func ValidClientThroughput(bps float64) bool { return core.ValidClientThroughput(bps) }
 
 type Timeline struct {
+	// Started marks an explicit player start, including item-only reports.
+	Started bool `json:"started,omitempty"`
 	// ThroughputBps is optional client download telemetry in bits/s.
 	ThroughputBps float64 `json:"throughputBps,omitempty"`
 	// Observed track indices are presence-aware client telemetry, not proof of

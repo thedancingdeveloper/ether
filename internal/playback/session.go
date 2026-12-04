@@ -26,6 +26,7 @@ type identity struct {
 	surface        string
 	variant        string
 	exact          bool
+	staticRead     bool
 	discNavigation bool
 	replacement    bool // staged Auto source while the current delivery is still open
 }

@@ -132,8 +132,8 @@ func (m *Manager) reservationCountsForMultiviewLocked(id identity, mvGroup strin
 			unit = fmt.Sprintf("group/%d/%s", other.userID, g)
 		} else if other.clientID != "" {
 			unit = fmt.Sprintf("client/%d/%s/%s", other.userID, other.surface, other.clientID)
-			if other.surface == "webdav" {
-				unit = fmt.Sprintf("%s/%d", unit, other.key)
+			if other.surface == "webdav" || other.staticRead {
+				unit = fmt.Sprintf("%s/range/%d", unit, other.key)
 			}
 		}
 		units[unit] = other.userID
@@ -144,8 +144,11 @@ func (m *Manager) reservationCountsForMultiviewLocked(id identity, mvGroup strin
 		if !m.sessionCountsForLimit(s, now) {
 			continue
 		}
-		if s.ident.userID == id.userID && s.ident.clientID == id.clientID && s.ident.surface == id.surface &&
-			(id.surface != "webdav" || s.ident.key == id.key) {
+		sameDevice := s.ident.userID == id.userID && s.ident.clientID == id.clientID && s.ident.surface == id.surface
+		sameFileSlot := s.ident.key == id.key && s.ident.staticRead == id.staticRead
+		// A player start replaces the device's playback. A raw open replaces
+		// only its own file slot and must count any player already there.
+		if sameDevice && (id.surface != "webdav" && !id.staticRead || sameFileSlot) {
 			continue
 		}
 		add(s.ident, "session/"+sid)

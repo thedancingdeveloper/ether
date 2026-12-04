@@ -403,7 +403,7 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 	entry.Caps, entry.Opts, entry.Offset, entry.Started, entry.UpdatedAt = planReq.Caps, planReq.Intent.Options, position, false, b.deps.Now()
 	b.bindings.Put(entry)
 	if !sameSource {
-		b.owners.BindFor("broker", viewer.ID, s.clientID, s.public.Item, s.playbackID, ps.ID, true, b.deps.Now())
+		b.owners.BindFor(s.ownerSurface(), viewer.ID, s.clientID, s.public.Item, s.playbackID, ps.ID, true, b.deps.Now())
 		if oldHold != nil {
 			oldHold.Close(true)
 		}

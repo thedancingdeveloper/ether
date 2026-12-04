@@ -127,4 +127,10 @@ CREATE UNIQUE INDEX sessions_active_device ON plex_sessions(user_id,surface,devi
  WHERE active=1 AND protocol IS NOT NULL AND protocol NOT IN ('plex','webdav') AND surface IS NOT NULL AND device_id IS NOT NULL;
 `)
 
+	store.Register("sessions", 13, `
+ALTER TABLE plex_sessions ADD COLUMN static_read INTEGER NOT NULL DEFAULT 0;
+DROP INDEX IF EXISTS sessions_active_device;
+CREATE UNIQUE INDEX sessions_active_device ON plex_sessions(user_id,surface,device_id,multiview_tile)
+ WHERE active=1 AND static_read=0 AND protocol IS NOT NULL AND protocol NOT IN ('plex','webdav') AND surface IS NOT NULL AND device_id IS NOT NULL;
+`)
 }

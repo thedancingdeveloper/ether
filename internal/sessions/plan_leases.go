@@ -144,7 +144,7 @@ func (b *Broker) runPlanSweeper(stop chan struct{}, done chan struct{}, interval
 			return
 		case <-ticker.C:
 			b.expirePlans(stop)
-			b.expireWebDAVSessions()
+			b.expireRangeSessions()
 			b.mu.Lock()
 			idle := len(b.plans) == 0 && b.pendingPlans == 0
 			if idle && !b.closed {

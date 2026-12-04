@@ -195,6 +195,9 @@ func (r *registry) warn(what string, err error) {
 
 func pendingID(node string, id identity) string {
 	base := fmt.Sprintf("pending/%s/%d/%s/%d", node, id.userID, clusterClientID(id), id.key)
+	if id.staticRead {
+		base += "/static-read"
+	}
 	if id.replacement {
 		base += "/replacement"
 	}
@@ -214,6 +217,7 @@ func (m *Manager) playbackSurface(surface string) string {
 	}
 	return surface
 }
+
 func clusterClientID(id identity) string {
 	if id.surface != "" {
 		return "\x1fsurface:" + id.surface + ":" + id.clientID
@@ -403,8 +407,9 @@ func remoteCounts(rows []unitRow, id identity) (user, total int) {
 	broadcastUnits := map[string]bool{}
 	viewers := map[string]bool{}
 	for _, u := range rows {
-		// A WebDAV file opened on another source node keeps serving there.
-		if id.surface != "webdav" && u.kind == unitSession && u.user == id.userID && u.client == clusterClientID(id) {
+		// A raw read keeps the other node’s sessions serving.
+		if id.surface != "webdav" && !id.staticRead && u.kind == unitSession && u.user == id.userID &&
+			u.client == clusterClientID(id) {
 			continue
 		}
 		if strings.HasPrefix(u.grp, "broadcast-") {

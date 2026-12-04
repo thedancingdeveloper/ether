@@ -124,8 +124,8 @@ func TestWebDAVConcurrentRanges(t *testing.T) {
 	if len(deviceIDs) != 1 {
 		t.Fatalf("the mount appeared as multiple devices: %v", deviceIDs)
 	}
-	clock.Add(int64(webDAVRangeIdleTimeout))
-	b.expireWebDAVSessions()
+	clock.Add(int64(rangeIdleTimeout))
+	b.expireRangeSessions()
 	sources := pb.Sessions()
 	if len(sources) != 1 || sources[0].Key != core.MovieKey(1) {
 		t.Fatalf("expiry should retire the finished file and preserve the active read: %+v", sources)
@@ -139,8 +139,8 @@ func TestWebDAVConcurrentRanges(t *testing.T) {
 	if pb.prepares != 2 {
 		t.Fatalf("same-file ranges should reuse their source, got %d prepares", pb.prepares)
 	}
-	clock.Add(int64(webDAVRangeIdleTimeout))
-	b.expireWebDAVSessions()
+	clock.Add(int64(rangeIdleTimeout))
+	b.expireRangeSessions()
 	if len(pb.Sessions()) != 0 {
 		t.Fatal("finished read still held a playback slot")
 	}

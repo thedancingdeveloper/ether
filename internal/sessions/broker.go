@@ -923,16 +923,22 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 			req.Intent.ExactVersion = false
 		}
 	}
-	previous, existed := playback.SessionForSurface(string(req.Protocol), v.ID, req.Caps.ClientID, req.Item, release, prepareExact)
+	findSource := playback.SessionForSurface
+	if reads, ok := playback.(interface {
+		SessionForStaticRead(string, int64, string, core.RatingKey, string, bool) (*core.PlaySession, bool)
+	}); ok && req.Caps.StaticRead {
+		findSource = reads.SessionForStaticRead
+	}
+	previous, existed := findSource(string(req.Protocol), v.ID, req.Caps.ClientID, req.Item, release, prepareExact)
 	if detail != nil {
-		if cached := b.localDetailSource(v.ID, req.Device.ID, req.Protocol, req.Item, *detail); cached != nil {
+		if cached := b.localDetailSource(v.ID, req.Device.ID, req.Protocol, req.Item, *detail); cached != nil && cached.Client.StaticRead == req.Caps.StaticRead {
 			previous, existed = cached, true
 		}
 	}
 	useCachedDetail := detail != nil && existed && previous != nil && sourceRevision(previous) == detail.revision && previous.Resolution != nil && previous.Resolution.Release.ID == detail.release
 	if detail != nil && !useCachedDetail {
 		release, prepareExact, rememberedFallback = detail.release, true, false
-		previous, existed = playback.SessionForSurface(string(req.Protocol), v.ID, req.Caps.ClientID, req.Item, release, prepareExact)
+		previous, existed = findSource(string(req.Protocol), v.ID, req.Caps.ClientID, req.Item, release, prepareExact)
 	}
 	if req.ExpectedSourceETag != "" && detail == nil && (!existed || previous == nil || sourceRevision(previous) != req.ExpectedSourceETag) {
 		return frontend.PlayPlan{}, frontend.ErrSourceGone
@@ -1361,7 +1367,7 @@ func (b *Broker) Open(ctx context.Context, req frontend.OpenRequest) (frontend.S
 	if playbackID == "" && !b.policy(req.Protocol).ExternalAdmission {
 		playbackID = id
 	}
-	session := frontend.Session{ID: id, MediaPath: "/sessions/media/" + id + "/" + grant + "/file", Protocol: req.Protocol, ViewerID: v.ID, Device: p.request.Device, Item: p.request.Item, StartedAt: b.deps.Now(), PlayMethod: playMethod(p.decision.Kind)}
+	session := frontend.Session{StaticRead: p.request.Caps.StaticRead, ID: id, MediaPath: "/sessions/media/" + id + "/" + grant + "/file", Protocol: req.Protocol, ViewerID: v.ID, Device: p.request.Device, Item: p.request.Item, StartedAt: b.deps.Now(), PlayMethod: playMethod(p.decision.Kind)}
 	if req.Protocol == "silo" {
 		session.ClientSessionID = p.request.Intent.ClientSessionID
 	}
@@ -1425,11 +1431,11 @@ func (b *Broker) Open(ctx context.Context, req frontend.OpenRequest) (frontend.S
 	if s.queued {
 		superseded = b.collectStaleQueuedLocked(s)
 	} else {
-		b.owners.BindFor("broker", v.ID, s.clientID, session.Item, s.playbackID, ps.ID, true, b.deps.Now())
+		b.owners.BindFor(s.ownerSurface(), v.ID, s.clientID, session.Item, s.playbackID, ps.ID, true, b.deps.Now())
 		superseded = b.collectSupersededLocked(s)
 	}
 	b.sessions[id] = s
-	if !s.queued {
+	if !s.queued && !session.StaticRead {
 		b.bumpNonGroupEpochLocked(v.ID, s.clientID)
 	}
 	b.transferPlanSourceLocked(ps.ID)
@@ -1716,6 +1722,11 @@ func (b *Broker) Report(ctx context.Context, a frontend.SessionAccess, id string
 		}
 		return core.ErrUnauthorized
 	}
+	if t.Started && s.public.StaticRead {
+		if err := b.retireOtherItemsForStart(ctx, a, s.public.ViewerID, s.public.Item); err != nil {
+			return err
+		}
+	}
 	// A queued item takes over only after an authorized playback report.
 	if s.queued && (t.State == "playing" || t.State == "paused" || t.State == "buffering") {
 		if err := b.activateQueued(ctx, id); err != nil {
@@ -1774,9 +1785,9 @@ func (b *Broker) Report(ctx context.Context, a frontend.SessionAccess, id string
 		if reportedID == s.public.ID {
 			reportedID = s.playbackID
 		}
-		if b.owners.StaleFor("broker", s.public.ViewerID, s.clientID, s.public.Item, reportedID) {
+		if b.owners.StaleFor(s.ownerSurface(), s.public.ViewerID, s.clientID, s.public.Item, reportedID) {
 			rollbackSequence()
-			if b.owners.StaleFor("broker", s.public.ViewerID, s.clientID, s.public.Item, s.playbackID) {
+			if b.owners.StaleFor(s.ownerSurface(), s.public.ViewerID, s.clientID, s.public.Item, s.playbackID) {
 				return b.stopLocked(ctx, s)
 			}
 			return nil
@@ -1810,8 +1821,8 @@ func (b *Broker) Report(ctx context.Context, a frontend.SessionAccess, id string
 	}
 	// Keep active broker ownership alive when Plex's shared v39 history
 	// expires idle entries. Never refresh a superseded binding.
-	if !b.owners.StaleFor("broker", s.public.ViewerID, s.clientID, s.public.Item, s.playbackID) {
-		b.owners.BindFor("broker", s.public.ViewerID, s.clientID, s.public.Item, s.playbackID, s.playID, false, b.deps.Now())
+	if !b.owners.StaleFor(s.ownerSurface(), s.public.ViewerID, s.clientID, s.public.Item, s.playbackID) {
+		b.owners.BindFor(s.ownerSurface(), s.public.ViewerID, s.clientID, s.public.Item, s.playbackID, s.playID, false, b.deps.Now())
 	}
 	originSession := s.public.ID
 	if b.policy(s.public.Protocol).ExternalAdmission && s.playbackID != "" {
@@ -2042,6 +2053,17 @@ func (b *Broker) ReportItemProgress(ctx context.Context, a frontend.SessionAcces
 	if t.Duration <= 0 {
 		t.Duration = title.Runtime
 	}
+	if t.Started && (a.Protocol == "jellyfin" || a.Protocol == "emby") {
+		unlock, err := b.gates.Acquire(ctx, ownerGateKey(viewer.ID, clientKey(a.Protocol, a.Device)))
+		if err != nil {
+			return err
+		}
+		err = b.retireOtherItemsForStart(ctx, a, viewer.ID, item)
+		unlock()
+		if err != nil {
+			return err
+		}
+	}
 	ctx = state.WithOrigin(ctx, state.Origin{Surface: a.Protocol, SessionID: t.PlaybackID, ClientID: a.Device.ID})
 	if err := RecordProgress(ctx, b.deps.Progress, viewer.ID, item, t.Position, t.Duration, t.State); err != nil {
 		return err
@@ -2169,7 +2191,7 @@ func (b *Broker) Stop(ctx context.Context, a frontend.SessionAccess, id string) 
 	if viewer.ID != s.public.ViewerID {
 		viewer, err = b.deps.ActiveViewer(ctx, s.public.ViewerID)
 	}
-	if err == nil && viewer != nil && !s.live && s.format != "" && !b.owners.StaleFor("broker", s.public.ViewerID, s.clientID, s.public.Item, s.playbackID) && b.currentMediaPolicy(ctx, viewer, s) {
+	if err == nil && viewer != nil && !s.live && s.format != "" && !b.owners.StaleFor(s.ownerSurface(), s.public.ViewerID, s.clientID, s.public.Item, s.playbackID) && b.currentMediaPolicy(ctx, viewer, s) {
 		b.recordSourceHistory(ctx, s)
 	}
 	return b.stopLocked(ctx, s)
@@ -2249,7 +2271,7 @@ func (b *Broker) stopLocked(ctx context.Context, s *brokerSession) error {
 	// A newer binding owns this client and title. Stop the encoder for this
 	// session, and leave the source with that binding. This is the broker
 	// switch's stop rule; retirement must not drop it.
-	if stopSource && b.owners.StaleFor("broker", s.public.ViewerID, s.clientID, s.public.Item, s.playbackID) {
+	if stopSource && b.owners.StaleFor(s.ownerSurface(), s.public.ViewerID, s.clientID, s.public.Item, s.playbackID) {
 		stopSource = false
 	}
 	if err := b.retireBackends(ctx, s, stopSource); err != nil && b.deps.OnEventError != nil {

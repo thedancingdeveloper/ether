@@ -35,7 +35,7 @@ type lazySession struct {
 	id        string
 	expires   int64
 	viewer    int64
-	idleSince time.Time // WebDAV keeps a short warm session after its last range.
+	idleSince time.Time // Raw reads keep a short warm session after their last range.
 }
 
 type lazyStreams struct {
@@ -378,6 +378,8 @@ func sameLazyDecision(a, b frontend.PlanRequest) bool {
 // ServeAuthenticated is for a surface such as WebDAV or Infuse Static=true
 // that authenticates every GET/HEAD and has a stable logical path rather
 // than an issued capability URL.
+type staticReadKey struct{}
+
 func (s *lazyStreams) ServeAuthenticated(w http.ResponseWriter, r *http.Request, credential string, req frontend.PlanRequest) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.NotFound(w, r)
@@ -392,7 +394,7 @@ func (s *lazyStreams) ServeAuthenticated(w http.ResponseWriter, r *http.Request,
 		s.writePlaybackError(w, r, err)
 		return
 	}
-	clone := r.Clone(r.Context())
+	clone := r.Clone(context.WithValue(r.Context(), staticReadKey{}, s.protocol == "jellyfin" || s.protocol == "emby"))
 	u := *r.URL
 	u.Path = path
 	u.RawPath = ""
@@ -475,6 +477,7 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := stored.PlanRequest
+	req.Caps.StaticRead, _ = r.Context().Value(staticReadKey{}).(bool)
 	binding := hash
 	if lineup {
 		req.Channel = channel
@@ -722,7 +725,7 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.broker.lazySessions = make(map[string]lazySession)
 		}
 		entry := lazySession{id: id, expires: expires, viewer: viewerID}
-		if s.protocol == "webdav" {
+		if s.protocol == "webdav" || req.Caps.StaticRead {
 			entry.idleSince = s.broker.deps.Now()
 			s.broker.startPlanSweeperLocked()
 		}
@@ -781,7 +784,7 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.broker.releaseLazyCleanup()
 		reserved = false
 	}
-	if fileHead {
+	if fileHead && !req.Caps.StaticRead {
 		s.serveFileHead(w, r, path)
 		return
 	}
@@ -795,6 +798,11 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer unregister()
+	if fileHead {
+		defer cancelStream()
+		s.serveFileHead(w, r.WithContext(streamCtx), path)
+		return
+	}
 	sourceHeader := capability.Header{HeaderScope: capability.HeaderScope{Namespace: "lazy-stream", ViewerID: viewerID, Surface: string(s.protocol)}, Digest: hash, ExpiresMillis: expires}
 	targetHeader := capability.Header{HeaderScope: capability.HeaderScope{Namespace: brokerTransferNamespace, ViewerID: viewerID, Surface: string(s.protocol), DeviceID: req.Device.ID}, Digest: lazyHash(hash + "\x00" + id + "\x00" + rand.Text()), ExpiresMillis: s.broker.deps.Now().Add(2 * time.Hour).UnixMilli()}
 	endFlight, flightErr := s.broker.beginLazyFlight(ctx, id, s.db, sourceHeader, targetHeader)
@@ -957,7 +965,8 @@ func (b *Broker) registerLazyTransfer(binding, id string, cancel context.CancelF
 	if b.lazyTransfers[id] == nil {
 		b.lazyTransfers[id] = make(map[*lazyTransfer]context.CancelFunc)
 	}
-	webDAV := b.sessions[id].public.Protocol == "webdav"
+	session := b.sessions[id].public
+	idleTracked := session.Protocol == "webdav" || session.StaticRead
 	key := &lazyTransfer{}
 	b.lazyTransfers[id][key] = cancel
 	return func() {
@@ -965,7 +974,7 @@ func (b *Broker) registerLazyTransfer(binding, id string, cancel context.CancelF
 		delete(b.lazyTransfers[id], key)
 		if len(b.lazyTransfers[id]) == 0 {
 			delete(b.lazyTransfers, id)
-			if entry, ok := b.lazySessions[binding]; webDAV && ok && entry.id == id {
+			if entry, ok := b.lazySessions[binding]; idleTracked && ok && entry.id == id {
 				entry.idleSince = b.deps.Now()
 				b.lazySessions[binding] = entry
 			}

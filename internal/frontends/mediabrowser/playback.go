@@ -1444,7 +1444,7 @@ func (i *instance) timeline(w http.ResponseWriter, r *http.Request, stopped, sta
 	if stopped {
 		state = "stopped"
 	}
-	report := frontend.Timeline{PlaybackID: body.PlaySessionId, Position: time.Duration(ticks) * 100 * time.Nanosecond, Duration: time.Duration(runtime) * 100 * time.Nanosecond, State: state}
+	report := frontend.Timeline{Started: started, PlaybackID: body.PlaySessionId, Position: time.Duration(ticks) * 100 * time.Nanosecond, Duration: time.Duration(runtime) * 100 * time.Nanosecond, State: state}
 	if !started && !stopped {
 		report.AudioStreamIndex = body.AudioStreamIndex
 		report.SubtitleStreamIndex = body.SubtitleStreamIndex
@@ -1800,7 +1800,9 @@ func (i *instance) streamAlias(w http.ResponseWriter, r *http.Request) {
 		if session.Item != key || session.Channel != channel || session.Protocol != i.protocol || session.Device.ID != access.Device.ID {
 			continue
 		}
-		if explicitSession && session.ID != vals[0] {
+		// Raw reads must return through their lazy binding to track ranges
+		// and renew idle expiry. Only a player session can claim an alias.
+		if session.StaticRead || (explicitSession && session.ID != vals[0]) {
 			continue
 		}
 		if sessionID != "" {
