@@ -177,7 +177,15 @@ export function ContentIntegrationCards({
           onClose={() => setSetup(null)}
           title={t("Set up {app}", { app: setup.name })}
           footer={
-            <Button disabled={!!busy} onClick={() => void finishSetup(setup)}>
+            <Button
+              disabled={
+                !!busy ||
+                setup.service.requiredFields?.some(
+                  (key) => values[key] == null || values[key] === "",
+                )
+              }
+              onClick={() => void finishSetup(setup)}
+            >
               {t("Save and enable")}
             </Button>
           }

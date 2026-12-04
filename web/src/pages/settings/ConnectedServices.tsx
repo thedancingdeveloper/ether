@@ -607,6 +607,19 @@ export function ConnectedServices({
   const contentServices = (catalogue.data ?? []).filter(
     (source): source is ContentService => !!source.service,
   );
+  const enrichmentByProvider = new Map<string, ContentService>();
+  for (const source of contentServices) {
+    if (source.service.role !== "enrichment") continue;
+    const key = `${source.pluginId}:${source.service.key}`;
+    const entry = enrichmentByProvider.get(key);
+    if (!entry) enrichmentByProvider.set(key, { ...source });
+    else if (source.kindLabel)
+      entry.kindLabel = [entry.kindLabel, source.kindLabel].filter(Boolean).join(", ");
+  }
+  const displayedContentServices = [
+    ...contentServices.filter((source) => source.service.role === "catalog"),
+    ...enrichmentByProvider.values(),
+  ];
   const serviceKinds = new Set(
     contentServices.map((source) => `${source.pluginId}:${source.kindKey}`),
   );
@@ -652,7 +665,7 @@ export function ConnectedServices({
   );
 
   const pluginTabs = [
-    ...contentServices
+    ...displayedContentServices
       .filter((source) => source.service.configured)
       .map((source) => ({ key: contentServiceTab(source.id), label: source.name })),
     ...cataloguePlugins
@@ -704,7 +717,9 @@ export function ConnectedServices({
   const subtitle = visibleSubtitlePlugins.find(
     (plugin) => plugin.enabled && subtitleTab(plugin.id) === tab,
   );
-  const activeContent = contentServices.find((source) => contentServiceTab(source.id) === tab);
+  const activeContent = displayedContentServices.find(
+    (source) => contentServiceTab(source.id) === tab,
+  );
   const activePlugin =
     subtitle ??
     cataloguePlugins.find((plugin) => plugin.enabled && catalogueTab(plugin.id) === tab);
@@ -1197,7 +1212,7 @@ export function ConnectedServices({
                 <ServiceOverview
                   catalogue={catalogue}
                   cataloguePlugins={cataloguePlugins}
-                  contentServices={contentServices}
+                  contentServices={displayedContentServices}
                   reloadContentServices={() => void catalogue.reload()}
                   subtitlePlugins={visibleSubtitlePlugins}
                   builtinSubtitles={builtinSubtitles}
