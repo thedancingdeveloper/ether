@@ -418,7 +418,7 @@ func validatePermissions(p Permissions, add func(string, string)) {
 	level("ether.permissions.storage", normLevel(string(p.Storage)), "none", "durable")
 	level("ether.permissions.media", normLevel(p.Media), "none", "probe")
 	level("ether.permissions.viewers.identity", normLevel(p.Viewers.Identity), "none", "granted_viewers", "all")
-	level("ether.permissions.viewers.watch_history", normLevel(p.Viewers.WatchHistory), "none", "granted_viewers", "all")
+	level("ether.permissions.viewers.watch_history", normLevel(p.Viewers.WatchHistory), "none", "own_items", "granted_viewers", "all")
 	level("ether.permissions.viewers.write_watch_state", normLevel(p.Viewers.WriteWatchState), "none", "granted_viewers")
 	for i, s := range p.Secrets {
 		if !keyRe.MatchString(s) {

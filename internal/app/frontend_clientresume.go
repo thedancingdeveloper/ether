@@ -48,10 +48,13 @@ func (s *surfaceClientLaunch) RecentResumeTitles(ctx context.Context, viewer *fr
 	if viewer == nil || limit <= 0 {
 		return nil
 	}
-	refs := s.Resume.Recent(ctx, viewer.ID, max(40, limit*3))
-	titles := make([]frontend.Title, 0, min(len(refs), limit))
-	for _, raw := range refs {
-		_, item, _, err := s.app.launchItem(ctx, viewer.ID, raw)
+	activities, err := s.app.recentPluginActivity(ctx, viewer.ID, "")
+	if err != nil {
+		return nil
+	}
+	titles := make([]frontend.Title, 0, min(len(activities), limit))
+	for _, activity := range activities {
+		_, item, _, err := s.app.launchItem(ctx, viewer.ID, activity.ref.String())
 		if err != nil {
 			continue
 		}

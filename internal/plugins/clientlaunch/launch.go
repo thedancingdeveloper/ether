@@ -97,6 +97,7 @@ type Service struct {
 	Check       func(context.Context, int64, string) (Access, error)
 	Open        func(context.Context, Access, Plan, string) (Resource, error)
 	Now         func() time.Time
+	OnLaunch    func(context.Context, int64, string, string, time.Time)
 	mu          sync.Mutex
 	tickets     map[string]*ticketEntry
 	ticketSeq   uint64
@@ -377,6 +378,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Security-Policy", fmt.Sprintf("sandbox allow-scripts; default-src 'none'; script-src 'nonce-%s' %s blob: 'wasm-unsafe-eval'; connect-src %s %s blob:; style-src %s 'unsafe-inline'; img-src %s blob: data:; worker-src blob: %s; base-uri 'none'; form-action 'none'; frame-ancestors %s", nonce, source, source, websocketOrigin, source, source, source, ancestor))
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		if r.Method == http.MethodGet {
+			if s.OnLaunch != nil && !strings.Contains(r.Header.Get("Sec-Purpose"), "prefetch") {
+				s.OnLaunch(r.Context(), grant.viewer, grant.item, access.LibraryKey, s.now().UTC())
+			}
 			_ = player.Execute(w, struct {
 				Nonce, Parent string
 				Descriptor    json.RawMessage

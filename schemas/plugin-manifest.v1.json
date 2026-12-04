@@ -2200,6 +2200,7 @@
                 "watch_history": {
                   "enum": [
                     "none",
+                    "own_items",
                     "granted_viewers",
                     "all"
                   ]

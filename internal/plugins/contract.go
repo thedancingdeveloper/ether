@@ -282,7 +282,7 @@ type Permissions struct {
 // ViewerPerms holds the three viewer permission levels.
 type ViewerPerms struct {
 	Identity        string `json:"identity,omitempty" yaml:"identity,omitempty"`                   // none|granted_viewers|all
-	WatchHistory    string `json:"watch_history,omitempty" yaml:"watch_history,omitempty"`         // none|granted_viewers|all
+	WatchHistory    string `json:"watch_history,omitempty" yaml:"watch_history,omitempty"`         // none|own_items|granted_viewers|all
 	WriteWatchState string `json:"write_watch_state,omitempty" yaml:"write_watch_state,omitempty"` // none|granted_viewers
 }
 
@@ -1520,7 +1520,8 @@ type Host interface {
 	CatalogSearch(ctx context.Context, query string, limit, offset int) (json.RawMessage, error)
 	CatalogGet(ctx context.Context, id string) (json.RawMessage, error)
 
-	// ViewerHistory needs viewers.watch_history for that viewer.
+	// ViewerHistory needs viewers.watch_history for that viewer. With own_items,
+	// it returns only visible items of the calling plugin, in an authenticated viewer-scoped screen source.
 	ViewerGranted(ctx context.Context) (json.RawMessage, error)
 	ViewerHistory(ctx context.Context, viewerID int64, limit, offset int) (json.RawMessage, error)
 	// SetWatchState needs viewers.write_watch_state for the requested viewer.

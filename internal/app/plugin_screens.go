@@ -422,6 +422,7 @@ func (c screenPluginCaller) CallScreen(ctx context.Context, viewer *core.User, p
 	}
 	req := plugins.Request{PluginID: pluginID, Method: "POST", Path: path, Body: raw, Headers: map[string]string{"Content-Type": "application/json"}}
 	if viewerScoped && viewer != nil && viewer.ID > 0 {
+		ctx = plugins.WithScreenViewer(ctx, pluginID, viewer.ID)
 		req.Headers["X-Ether-Viewer"] = strconv.FormatInt(viewer.ID, 10)
 		req.Headers["X-Ether-Viewer-Name"] = viewerDisplayName(viewer)
 		if viewer.MaxContentRating != "" {

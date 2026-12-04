@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
@@ -61,6 +62,11 @@ func (a *App) frontendClientLaunch(protocol frontend.Protocol, exp frontend.Expe
 				return clientlaunch.Access{PluginID: ref.Plugin(), LibraryKey: lib.Key, Item: item}, nil
 			},
 			Open: a.openLaunchResource,
+			OnLaunch: func(ctx context.Context, viewer int64, item, library string, at time.Time) {
+				if err := a.pluginsRT.launchResume.RecordLaunch(viewer, item, library, at); err != nil {
+					a.log.WarnContext(ctx, "record client launch activity", "error", err)
+				}
+			},
 		},
 	}
 }

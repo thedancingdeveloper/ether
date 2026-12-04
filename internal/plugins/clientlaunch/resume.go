@@ -1,7 +1,6 @@
 package clientlaunch
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -13,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +21,7 @@ import (
 
 	"github.com/braedonsaunders/ether/internal/atomicfile"
 	"github.com/braedonsaunders/ether/internal/blobcache"
+	"github.com/braedonsaunders/ether/internal/core"
 )
 
 const resumePath = "resume"
@@ -65,11 +64,12 @@ type resumeBlob struct {
 }
 
 type resumeRecord struct {
-	Item    string      `json:"item"`
-	Library string      `json:"library"`
-	Active  *resumeBlob `json:"active,omitempty"`
-	Staged  *resumeBlob `json:"staged,omitempty"`
-	Retired string      `json:"retired,omitempty"`
+	Item       string      `json:"item"`
+	LaunchedAt *time.Time  `json:"launchedAt,omitempty"`
+	Library    string      `json:"library"`
+	Active     *resumeBlob `json:"active,omitempty"`
+	Staged     *resumeBlob `json:"staged,omitempty"`
+	Retired    string      `json:"retired,omitempty"`
 }
 
 // ResumeStore keeps the commit record outside the media pool. The per-library
@@ -444,39 +444,71 @@ func (s *ResumeStore) Revision() uint64 {
 	return s.revision.Load()
 }
 
-// Recent returns candidate item references, newest first. Callers reauthorize
-// each item under the viewer's current library and title policy.
-func (s *ResumeStore) Recent(ctx context.Context, viewer int64, limit int) []string {
-	if s == nil || limit <= 0 {
+// RecordLaunch records a player document load without changing any save state.
+func (s *ResumeStore) RecordLaunch(viewer int64, item, library string, now time.Time) error {
+	if s == nil {
 		return nil
+	}
+	scope := s.scope(viewer, item)
+	scope.lock.Lock()
+	defer scope.lock.Unlock()
+	record, err := readResumeRecord(scope.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		record = resumeRecord{Item: item, Library: library}
+	} else if err != nil {
+		return err
+	}
+	if record.Library != library || record.LaunchedAt != nil && !now.After(*record.LaunchedAt) {
+		return nil
+	}
+	record.LaunchedAt = &now
+	if err := scope.save(record); err != nil {
+		return err
+	}
+	s.revision.Add(1)
+	return nil
+}
+
+// Activity lists each launched or checkpointed item with its latest activity.
+// Callers still enforce the viewer's current library and title policy.
+func (s *ResumeStore) Activity(ctx context.Context, viewer int64, pluginID string) (map[core.ItemRef]time.Time, error) {
+	items := make(map[core.ItemRef]time.Time)
+	if s == nil {
+		return items, nil
 	}
 	home := filepath.Join(s.root, strconv.FormatInt(viewer, 10))
 	dirs, err := os.ReadDir(home)
-	if err != nil {
-		return nil
+	if errors.Is(err, os.ErrNotExist) {
+		return items, nil
 	}
-	var entries []resumeRecord
+	if err != nil {
+		return nil, err
+	}
 	for _, dir := range dirs {
-		if ctx.Err() != nil {
-			return nil
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		if !dir.IsDir() {
 			continue
 		}
 		record, err := readResumeRecord(filepath.Join(home, dir.Name()))
-		if err == nil && record.Active != nil {
-			entries = append(entries, record)
+		if err != nil {
+			continue
+		}
+		ref, err := core.ParseItemRef(record.Item)
+		if err != nil || pluginID != "" && ref.Plugin() != pluginID {
+			continue
+		}
+		var at time.Time
+		if record.LaunchedAt != nil {
+			at = *record.LaunchedAt
+		}
+		if record.Active != nil && record.Active.SavedAt.After(at) {
+			at = record.Active.SavedAt
+		}
+		if !at.IsZero() {
+			items[ref] = at
 		}
 	}
-	slices.SortFunc(entries, func(a, b resumeRecord) int {
-		if observed := b.Active.SavedAt.Compare(a.Active.SavedAt); observed != 0 {
-			return observed
-		}
-		return cmp.Compare(a.Item, b.Item)
-	})
-	items := make([]string, 0, min(limit, len(entries)))
-	for _, record := range entries[:cap(items)] {
-		items = append(items, record.Item)
-	}
-	return items
+	return items, nil
 }

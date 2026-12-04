@@ -38,10 +38,11 @@ import (
 // Backends are the Ether services host calls end in. Any may be nil; the
 // matching host call then returns ErrUnavailable. App wiring fills them.
 type Backends struct {
-	CatalogSearch func(ctx context.Context, query string, limit, offset int) (json.RawMessage, error)
-	CatalogGet    func(ctx context.Context, id string) (json.RawMessage, error)
-	ViewerHistory func(ctx context.Context, viewerID int64, limit, offset int) (json.RawMessage, error)
-	ViewerNames   func(ctx context.Context, ids []int64) (json.RawMessage, error)
+	CatalogSearch  func(ctx context.Context, query string, limit, offset int) (json.RawMessage, error)
+	CatalogGet     func(ctx context.Context, id string) (json.RawMessage, error)
+	ViewerHistory  func(ctx context.Context, viewerID int64, limit, offset int) (json.RawMessage, error)
+	OwnItemHistory func(ctx context.Context, pluginID string, viewerID int64, limit, offset int) (json.RawMessage, error)
+	ViewerNames    func(ctx context.Context, ids []int64) (json.RawMessage, error)
 	// SetWatchState applies a watch-state write and returns its inverse
 	// (the previous state) for the journal.
 	SetWatchState func(ctx context.Context, pluginID string, viewerID int64, titleID string, watched bool) (previous bool, err error)

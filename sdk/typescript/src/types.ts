@@ -209,7 +209,7 @@ export interface ScheduleEntry {
 
 export interface ViewerPermissions {
   identity?: "none" | "granted_viewers" | "all";
-  watch_history?: "none" | "granted_viewers" | "all";
+  watch_history?: "none" | "own_items" | "granted_viewers" | "all";
   write_watch_state?: "none" | "granted_viewers";
 }
 

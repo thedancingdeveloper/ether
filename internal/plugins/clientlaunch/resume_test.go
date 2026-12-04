@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
+	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/segcache"
 )
 
@@ -42,6 +43,11 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 	s := &Service{
 		Resume: NewResumeStore(filepath.Join(root, "resume"), blobs),
 		Now:    func() time.Time { return now },
+		OnLaunch: func(_ context.Context, viewer int64, item, library string, at time.Time) {
+			if err := NewResumeStore(filepath.Join(root, "resume"), blobs).RecordLaunch(viewer, item, library, at); err != nil {
+				t.Error(err)
+			}
+		},
 		Check: func(context.Context, int64, string) (Access, error) {
 			return Access{PluginID: "sample", LibraryKey: "library"}, nil
 		},
@@ -56,8 +62,9 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 		}
 		return strings.TrimSuffix(reply.PlayerURL, "player/")
 	}
-	base := baseFor(3, "title", plan)
-	otherViewer := baseFor(4, "title", plan)
+	item := core.NewItemRef("org.example.fixture", "content", "title")
+	base := baseFor(3, item.String(), plan)
+	otherViewer := baseFor(4, item.String(), plan)
 	otherTitle := baseFor(3, "another title", plan)
 	first, second, third := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 32)
 	call := func(base, method, route string, body *bytes.Buffer, header map[string]string) *httptest.ResponseRecorder {
@@ -122,6 +129,15 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 		}
 	}
 	wantStatus(call(base, "GET", "resume", nil, nil), 404)
+	wantStatus(call(base, "HEAD", "player/", nil, nil), 200)
+	wantStatus(call(base, "GET", "player/", nil, map[string]string{"Sec-Purpose": "prefetch"}), 200)
+	if got, err := s.Resume.Activity(t.Context(), 3, item.Plugin()); err != nil || len(got) != 0 {
+		t.Fatalf("prefetch recorded activity: %v %v", got, err)
+	}
+	wantStatus(call(base, "GET", "player/", nil, nil), 200)
+	if got, err := s.Resume.Activity(t.Context(), 3, item.Plugin()); err != nil || !got[item].Equal(now) {
+		t.Fatalf("player launch activity: %v %v", got, err)
+	}
 	wantStatus(stage(first, "first bytes", spec, base, true), 204)
 	wantStatus(call(base, "GET", "resume", nil, nil), 404)
 	firstCommit := commit(first, "", base)
@@ -129,7 +145,7 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 	firstTag := firstCommit.Header().Get("ETag")
 	wantStatus(commit(first, "", base), 204) // keepalive retry
 	state(base, firstTag, "first bytes")
-	image, err := s.Resume.Thumbnail(3, "title", "library", first)
+	image, err := s.Resume.Thumbnail(3, item.String(), "library", first)
 	if err != nil || !bytes.Equal(image, thumbnail.Bytes()) {
 		t.Fatalf("thumbnail differs: %v", err)
 	}
@@ -139,7 +155,7 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 	state(base, firstTag, "first bytes") // uploaded, never committed
 	wantStatus(commit(second, resumeETag(third), base), 412)
 	state(base, firstTag, "first bytes")
-	if _, err := s.Resume.Thumbnail(3, "title", "library", second); err == nil {
+	if _, err := s.Resume.Thumbnail(3, item.String(), "library", second); err == nil {
 		t.Fatal("staged thumbnail is readable")
 	}
 
@@ -151,13 +167,13 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 	blobs = openBlobs()
 	s.Resume = NewResumeStore(filepath.Join(root, "resume"), blobs)
 	wantStatus(call(base, "GET", "resume", nil, nil), 404)
-	renewed := baseFor(3, "title", plan)
+	renewed := baseFor(3, item.String(), plan)
 	state(renewed, firstTag, "first bytes")
 	secondCommit := commit(second, firstTag, renewed)
 	wantStatus(secondCommit, 204)
 	secondTag := secondCommit.Header().Get("ETag")
 	state(renewed, secondTag, "second bytes")
-	image, err = s.Resume.Thumbnail(3, "title", "library", second)
+	image, err = s.Resume.Thumbnail(3, item.String(), "library", second)
 	if err != nil || !bytes.Equal(image, thumbnail.Bytes()) {
 		t.Fatalf("background commit lost the preview: %v", err)
 	}
@@ -165,7 +181,7 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 	newSpec.Compatibility = "build-b"
 	changedPlan := plan
 	changedPlan.Resume = &newSpec
-	changed := baseFor(3, "title", changedPlan)
+	changed := baseFor(3, item.String(), changedPlan)
 	wantStatus(call(changed, "GET", "resume/state", nil, map[string]string{"If-Match": secondTag}), 409)
 	// A failed admission after replacing an uncommitted generation never
 	// removes the previous committed state or its thumbnail.
@@ -181,11 +197,11 @@ func TestResumeCheckpointCASAndViewerIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	state(changed, thirdCommit.Header().Get("ETag"), "third bytes")
-	info, width, height, ok := s.Resume.Metadata(3, "title", "library")
+	info, width, height, ok := s.Resume.Metadata(3, item.String(), "library")
 	if !ok || info.Generation != third || info.DeviceName != "Moon Deck" || width != 4 || height != 3 {
 		t.Fatalf("wrong resume metadata: %+v %dx%d %t", info, width, height, ok)
 	}
-	if got := s.Resume.Recent(context.Background(), 3, 10); len(got) != 1 || got[0] != "title" {
+	if got, err := s.Resume.Activity(t.Context(), 3, item.Plugin()); err != nil || len(got) != 1 || !got[item].Equal(now) {
 		t.Fatalf("wrong recent titles: %v", got)
 	}
 }

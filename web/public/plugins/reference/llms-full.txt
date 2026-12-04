@@ -2912,7 +2912,9 @@ storage. Requests omit credentials and use the player ticket.
   `state` part, and an optional JPEG `thumbnail` part of at most 256 KiB and
   640×360 pixels. Device names are plain text of up to 80 Unicode characters.
   The state declarations must match the ticket. Success returns 204 and leaves
-  the committed state available. Keep at most one staged generation.
+  the committed state available. If a new thumbnail is unavailable, Ether
+  carries forward the last committed thumbnail for the same format and
+  compatibility key. Keep at most one staged generation.
 - `POST resume/commit` takes JSON `{generation}` with `If-Match` for the
   old revision or `If-None-Match: *` for the first. Success returns 204 and
   the new ETag. Repeating a commit of the already committed generation
@@ -2959,7 +2961,9 @@ plugin can declare a resource with a single `release` source. Use
 Pass the vault reference returned by `nzb_request` or the torrent reference
 or info hash from the host source resolver. `file` is the exact selected
 payload file listed by `release_files`. For an archived payload, pass the
-exact `member` too. Set a positive `maxBytes` within the plugin's download
+exact `member` too. If the provider lists a ZIP without its member names,
+`zipMemberExtension` can select the single member with that lowercase file
+extension; zero or multiple matches fail. Set a positive `maxBytes` within the plugin's download
 and member limits. Ether uses its ordinary owner-configured release opener
 and archive readers. Provider URLs and credentials remain on the server.
 
@@ -3018,6 +3022,26 @@ direct browsing, title pages, search and launches.
 
 If the library is missing, unpublished or inaccessible to the viewer, Ether
 omits `library` and the screen remains a standalone navigation entry.
+
+## Viewer-scoped history
+
+A hosted plugin can use a `from: "plugin", scope: "viewer"` source to
+show the current viewer's activity from that plugin. Declare
+`ether.permissions.viewers.watch_history: "own_items"` and call
+`ether.viewers.history(viewerId, limit, offset)`, using the authenticated
+`X-Ether-Viewer` header on the screen source request. This revocable
+permission requires no list of viewer grants. The call returns an array
+whose entries have `id` (the kind's external item ID), `kind`, `level`, and
+`watchedAt` (an RFC 3339 timestamp). Return a `$item` envelope using that
+`kind` and `id` to project a viewer-authorized title card.
+
+Each visible item appears once, ordered by the most recent player launch,
+watch position or committed automatic resume checkpoint. Continue playing
+uses the same order for client-launch titles. Loading a ticket for prefetch
+and staging a checkpoint do not record activity. Client-launch activity is
+only exposed through this scoped plugin history and Continue playing. It
+does not write media watch positions, watched flags, or scrobble events.
+Other watch-history permission levels and their response shape are unchanged.
 
 
 ## Source: internal/config/plugins.go#OfficialCatalogueURL
@@ -7327,7 +7351,7 @@ type Permissions struct {
 | Field | Go type | Wire presence | Description |
 |---|---|---|---|
 | `identity` | `string` | may be omitted (see validation for conditions) | none\|granted_viewers\|all |
-| `watch_history` | `string` | may be omitted (see validation for conditions) | none\|granted_viewers\|all |
+| `watch_history` | `string` | may be omitted (see validation for conditions) | none\|own_items\|granted_viewers\|all |
 | `write_watch_state` | `string` | may be omitted (see validation for conditions) | none\|granted_viewers |
 
 
@@ -7337,7 +7361,7 @@ type Permissions struct {
 // ViewerPerms holds the three viewer permission levels.
 type ViewerPerms struct {
 	Identity        string `json:"identity,omitempty" yaml:"identity,omitempty"`                   // none|granted_viewers|all
-	WatchHistory    string `json:"watch_history,omitempty" yaml:"watch_history,omitempty"`         // none|granted_viewers|all
+	WatchHistory    string `json:"watch_history,omitempty" yaml:"watch_history,omitempty"`         // none|own_items|granted_viewers|all
 	WriteWatchState string `json:"write_watch_state,omitempty" yaml:"write_watch_state,omitempty"` // none|granted_viewers
 }
 ``````
@@ -9669,7 +9693,8 @@ type Host interface {
 	CatalogSearch(ctx context.Context, query string, limit, offset int) (json.RawMessage, error)
 	CatalogGet(ctx context.Context, id string) (json.RawMessage, error)
 
-	// ViewerHistory needs viewers.watch_history for that viewer.
+	// ViewerHistory needs viewers.watch_history for that viewer. With own_items,
+	// it returns only visible items of the calling plugin, in an authenticated viewer-scoped screen source.
 	ViewerGranted(ctx context.Context) (json.RawMessage, error)
 	ViewerHistory(ctx context.Context, viewerID int64, limit, offset int) (json.RawMessage, error)
 	// SetWatchState needs viewers.write_watch_state for the requested viewer.
@@ -10976,7 +11001,7 @@ func PermissionSheet(man Manifest) (lines []string, needsViewers, needsFolders b
 		needsViewers = needsViewers || normLevel(p.Viewers.Identity) == "granted_viewers"
 	}
 	if normLevel(p.Viewers.WatchHistory) != "none" {
-		lines = append(lines, "Reads watch history")
+		lines = append(lines, watchHistoryDescription(p.Viewers.WatchHistory))
 		needsViewers = needsViewers || normLevel(p.Viewers.WatchHistory) == "granted_viewers"
 	}
 	if normLevel(p.Viewers.WriteWatchState) != "none" {
@@ -11119,8 +11144,9 @@ func (m *Manager) permissionDiff(cur, next Manifest) []string {
 	if raised(a.Viewers.Identity, b.Viewers.Identity) {
 		added = append(added, "Sees who is watching (viewers you choose)")
 	}
-	if raised(a.Viewers.WatchHistory, b.Viewers.WatchHistory) {
-		added = append(added, "Reads watch history")
+	historyLevel := map[string]int{"own_items": 1, "granted_viewers": 2, "all": 3}
+	if historyLevel[normLevel(b.Viewers.WatchHistory)] > historyLevel[normLevel(a.Viewers.WatchHistory)] {
+		added = append(added, watchHistoryDescription(b.Viewers.WatchHistory))
 	}
 	if raised(a.Viewers.WriteWatchState, b.Viewers.WriteWatchState) {
 		added = append(added, "Marks titles watched")
@@ -11370,6 +11396,17 @@ func runtimeLimitDiff(cur, next *RuntimeLimits) []string {
 		}
 	}
 	return added
+}
+``````
+
+## Source: internal/plugins/descriptors.go#watchHistoryDescription
+
+``````
+func watchHistoryDescription(level string) string {
+	if normLevel(level) == "own_items" {
+		return "See what each viewer recently played from this plugin"
+	}
+	return "Reads watch history"
 }
 ``````
 
@@ -12038,6 +12075,30 @@ func (m *Manager) Run(ctx context.Context) {
 const stremioManifestRefresh = time.Hour
 ``````
 
+## Source: internal/plugins/events.go#*Manager.RefreshManifests
+
+``````
+// RefreshManifests rereads enabled Stremio add-ons whose endpoints may
+// change without a version bump. The host runs it during maintenance.
+func (m *Manager) RefreshManifests(ctx context.Context) error {
+	recs, err := m.store.list(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, r := range recs {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if r.Enabled && r.Manifest.IsStremioOnly() && r.SourceKind == "url" {
+			_, _, err := m.CheckUpdate(ctx, r.ID)
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+``````
+
 ## Source: internal/plugins/events.go#*Manager.runOnce
 
 ``````
@@ -12060,7 +12121,7 @@ func (m *Manager) runOnce(ctx context.Context, lastHealth map[string]time.Time) 
 	cancelRetries()
 	m.refreshOnAir(ctx, recs, now)
 	for _, r := range recs {
-		if r.Enabled && r.Manifest.IsStremioOnly() && r.SourceKind == "url" && m.isLeader() {
+		if !m.deps.ScheduleManifestRefreshExternally && r.Enabled && r.Manifest.IsStremioOnly() && r.SourceKind == "url" && m.isLeader() {
 			// Stremio add-ons change catalogs and resources without a
 			// version bump; re-read the manifest hourly (cluster leader).
 			key := "stremio-manifest|" + r.ID
@@ -14007,7 +14068,8 @@ func (h *host) ViewerGranted(ctx context.Context) (json.RawMessage, error) {
 		return nil, err
 	}
 	p := r.Manifest.Ether.Permissions.Viewers
-	allowed := (!g.revoked("viewers.watch_history") && normLevel(p.WatchHistory) != "none") || (!g.revoked("viewers.identity") && normLevel(p.Identity) != "none")
+	history := normLevel(p.WatchHistory)
+	allowed := (!g.revoked("viewers.watch_history") && (history == "all" || history == "granted_viewers")) || (!g.revoked("viewers.identity") && normLevel(p.Identity) != "none")
 	if !allowed || len(g.Viewers) == 0 {
 		return json.RawMessage(`[]`), nil
 	}
@@ -14026,15 +14088,19 @@ func (h *host) ViewerHistory(ctx context.Context, viewerID int64, limit, offset 
 	if err != nil {
 		return nil, err
 	}
-	if err := h.deny(r, g, "viewers.watch_history", normLevel(r.Manifest.Ether.Permissions.Viewers.WatchHistory),
+	level := normLevel(r.Manifest.Ether.Permissions.Viewers.WatchHistory)
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	if level == "own_items" {
+		return h.ownItemHistory(ctx, r, g, viewerID, limit, offset)
+	}
+	if err := h.deny(r, g, "viewers.watch_history", level,
 		func(l string) bool { return viewerOK(g, l, viewerID) }); err != nil {
 		return nil, err
 	}
 	if h.m.deps.Backends.ViewerHistory == nil {
 		return nil, ErrUnavailable
-	}
-	if limit <= 0 || limit > 200 {
-		limit = 200
 	}
 	return h.m.deps.Backends.ViewerHistory(ctx, viewerID, limit, offset)
 }
@@ -28500,7 +28566,7 @@ func validatePermissions(p Permissions, add func(string, string)) {
 	level("ether.permissions.storage", normLevel(string(p.Storage)), "none", "durable")
 	level("ether.permissions.media", normLevel(p.Media), "none", "probe")
 	level("ether.permissions.viewers.identity", normLevel(p.Viewers.Identity), "none", "granted_viewers", "all")
-	level("ether.permissions.viewers.watch_history", normLevel(p.Viewers.WatchHistory), "none", "granted_viewers", "all")
+	level("ether.permissions.viewers.watch_history", normLevel(p.Viewers.WatchHistory), "none", "own_items", "granted_viewers", "all")
 	level("ether.permissions.viewers.write_watch_state", normLevel(p.Viewers.WriteWatchState), "none", "granted_viewers")
 	for i, s := range p.Secrets {
 		if !keyRe.MatchString(s) {
@@ -37241,7 +37307,7 @@ globalThis.ether = (() => {
             fetchToCache: (req) => call("http.fetchToCache", [req]) },
     catalog: { search: (q) => call("catalog.search", [q]), get: (id) => call("catalog.get", [id]) },
     addon: { get: (route) => call("addon.get", [route]) },
-    viewers: { granted: () => call("viewers.granted", []), history: (id, page) => call("viewers.history", [id, page == null ? 0 : page]),
+    viewers: { granted: () => call("viewers.granted", []), history: (id, limit, offset) => call("viewers.history", [id, limit == null ? 0 : limit, offset == null ? 0 : offset]),
                setWatchState: (v, titleId, watched) => call("viewers.setWatchState",
                  typeof v === "object" && v !== null ? [v.viewerId, v.titleId, v.watched] : [v, titleId, watched]) },
     collections: { upsert: (c) => call("collections.upsert", [c]) },
@@ -40921,7 +40987,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.permissions.storage` | `any` | false | {"description":"Keep up to 1 GiB of durable blobs per plugin. Durable blobs are removed by cache.delete or plugin uninstall.","enum":["none","durable"]} |
 | `ether.permissions.viewers` | `object` | false | {} |
 | `ether.permissions.viewers.identity` | `any` | false | {"enum":["none","granted_viewers","all"]} |
-| `ether.permissions.viewers.watch_history` | `any` | false | {"enum":["none","granted_viewers","all"]} |
+| `ether.permissions.viewers.watch_history` | `any` | false | {"enum":["none","own_items","granted_viewers","all"]} |
 | `ether.permissions.viewers.write_watch_state` | `any` | false | {"enum":["none","granted_viewers"]} |
 | `ether.protocol` | `any` | true | {"const":1} |
 | `ether.repo` | `string` | false | {} |
@@ -43156,6 +43222,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                 "watch_history": {
                   "enum": [
                     "none",
+                    "own_items",
                     "granted_viewers",
                     "all"
                   ]
@@ -83096,7 +83163,7 @@ export interface ScheduleEntry {
 
 export interface ViewerPermissions {
   identity?: "none" | "granted_viewers" | "all";
-  watch_history?: "none" | "granted_viewers" | "all";
+  watch_history?: "none" | "own_items" | "granted_viewers" | "all";
   write_watch_state?: "none" | "granted_viewers";
 }
 

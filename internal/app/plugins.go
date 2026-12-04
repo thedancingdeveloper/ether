@@ -240,7 +240,8 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 				}
 				return json.Marshal(map[string]any{"id": title.Key.String(), "title": title.Title, "type": title.Type, "year": title.Year, "tmdbId": title.IDs.TMDB, "imdbId": title.IDs.IMDB, "genres": title.Genres, "posterPath": title.PosterPath, "summary": title.Summary})
 			},
-			SetWatchState: a.setPluginWatchState,
+			SetWatchState:  a.setPluginWatchState,
+			OwnItemHistory: a.ownItemHistory,
 			ViewerHistory: func(ctx context.Context, viewerID int64, limit, offset int) (json.RawMessage, error) {
 				if viewerID <= 0 || limit <= 0 || limit > 200 || offset < 0 || offset > 2000 {
 					return nil, errors.New("invalid history page")
