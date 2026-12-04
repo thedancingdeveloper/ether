@@ -1266,6 +1266,8 @@ func TestWarmBackCallsAuthoredTopMenuOnRetainedSidecar(t *testing.T) {
 type warmMenuFake struct {
 	*FakeSidecar
 	topRejected, popupResponds bool
+	popupDraws                 bool
+	popupFeed                  Feed
 	keys                       []disc.DiscKey
 }
 
@@ -1274,6 +1276,17 @@ func (f *warmMenuFake) SendKey(ctx context.Context, ev KeyEvent) error {
 	switch {
 	case ev.Key == "topMenu" && f.topRejected:
 		return f.feed.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventMenuInput, MenuKey: ev.Key, MenuResult: MenuInputMasked})
+	case ev.Key == "popupMenu" && f.popupDraws:
+		for _, upd := range []OverlayUpdate{
+			{Cmd: OverlayInit, CanvasWidth: 320, CanvasHeight: 180},
+			{Cmd: OverlayDraw, Rect: disc.Rect{Y: 120, Width: 320, Height: 60}, Format: PixelFormatBGRA, Pixels: solidBGRA(320, 60, 0, 0, 255, 255)},
+			{Cmd: OverlayFlush},
+		} {
+			if err := f.popupFeed.PushOverlay(ctx, upd); err != nil {
+				return err
+			}
+		}
+		return nil
 	case ev.Key == "popupMenu" && f.popupResponds:
 		// Some authored menus switch playlists before drawing any overlay.
 		return f.feed.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventPlaylist, Playlist: 2, DurationSeconds: 10})

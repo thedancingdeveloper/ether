@@ -144,6 +144,7 @@ type Session struct {
 	touch            *disc.DiscTouchState
 	feeder           *playlistFeeder
 	currentPlaylist  int
+	featurePlaylist  int // playlist of the active native playback plan
 	playlistInfo     *PlaylistInfo
 	playlistDur      float64
 	playlistMainHint bool
@@ -207,6 +208,7 @@ func NewSession(d disc.Disc, sink InputSink, opts ...Option) (*Session, error) {
 		planRevision:    1,
 		stateSignal:     make(chan struct{}),
 		currentPlaylist: -1,
+		featurePlaylist: -1,
 		currentPTS:      -1,
 		handoffPl:       -1,
 		handoffFailed:   -1,
@@ -398,6 +400,21 @@ func (s *Session) resumeMenuLocked(trigger string) bool {
 	if s.mode != disc.Play || !s.menuRequested || s.startingTitle {
 		return false
 	}
+	// A same-playlist Popup has no menu playlist event to attach video.
+	// Keep the authored graphics responsive while FFmpeg reads the frame.
+	if s.isWarmPopupLocked() && s.playlistInfo != nil && s.encoder != nil &&
+		s.cfg.CompositeMode != CompositeOverlayOnly {
+		feeder, err := startPopupFeeder(s.disc.Source, s.playlistInfo, s.positionSec)
+		if err == nil {
+			if s.feeder != nil {
+				_ = s.feeder.Close()
+			}
+			s.feeder = feeder
+			_ = s.encoder.SetVideo(feeder.Video())
+		} else if s.log != nil {
+			s.log.Warn("BD-J popup background unavailable", "playlist", s.currentPlaylist, "error", err)
+		}
+	}
 	s.mode = disc.Stream
 	s.menuRequested = false
 	if s.touch != nil {
@@ -414,6 +431,11 @@ func (s *Session) resumeMenuLocked(trigger string) bool {
 			"plan_revision", s.planRevision)
 	}
 	return true
+}
+
+func (s *Session) isWarmPopupLocked() bool {
+	return s.mode == disc.Play && s.menuRequested && s.warmMenuKey == "popupMenu" &&
+		s.currentPlaylist >= 0 && s.currentPlaylist == s.featurePlaylist
 }
 
 // PushMediaEvent receives a playlist, clock, popup, menu, title, or exit event
@@ -623,7 +645,7 @@ func (s *Session) handlePlaylistEvent(ctx context.Context, ev MediaEvent) error 
 
 	prepareMenuVideo := s.mode == disc.Stream || (s.mode == disc.Play && s.menuRequested)
 	eligible := s.isTitlePlaylistLocked()
-	s.startingTitle = eligible
+	s.startingTitle = eligible && !s.isWarmPopupLocked()
 	// The authored playlist is the primary signal, including for discs that
 	// start playback directly.
 	ready := ev.Playlist >= 0 && s.markNavigationReadyLocked("playlist")
@@ -831,7 +853,17 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 		} else {
 			s.mu.Lock()
 			if s.playlistEpoch == epoch && s.canHandoffLocked() {
+				// Finish suspending the compositor before a warm input can resume it.
+				if s.feeder != nil {
+					_ = s.feeder.Close()
+					s.feeder = nil
+				}
+				if s.encoder != nil {
+					s.encoder.Stop()
+					_ = s.encoder.SetVideo(videoSpec{})
+				}
 				s.mode = disc.Play
+				s.featurePlaylist = pl
 				s.startingTitle = false
 				s.menuRequested = false
 				s.seekPosition = nil
@@ -846,12 +878,6 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 				out := cloneDiscState(s.state)
 				s.mu.Unlock()
 
-				// Suspend encoder & menu feeder while native play mode runs (no transcode).
-				s.stopFeeder()
-				if s.encoder != nil {
-					s.encoder.Stop()
-					_ = s.encoder.SetVideo(videoSpec{})
-				}
 				return out, nil
 			}
 			s.mu.Unlock()
