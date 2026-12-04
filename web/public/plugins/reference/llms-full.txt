@@ -41120,6 +41120,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.contributes.mediaKinds[].levels[].container` | `boolean` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].key` | `string` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].label` | `string` | false | {} |
+| `ether.contributes.mediaKinds[].levels[].labelPlural` | `string` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].launchable` | `boolean` | false | {} |
 | `ether.contributes.mediaKinds[].levels[].media` | `any` | false | {"enum":["video","music","audiobook","book","podcast","photo"]} |
 | `ether.contributes.mediaKinds[].levels[].members` | `boolean` | false | {} |
@@ -41134,6 +41135,7 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
 | `ether.contributes.mediaKinds[].levels[].role` | `string` | false | {} |
 | `ether.contributes.mediaKinds[].library` | `object` | false | {} |
 | `ether.contributes.mediaKinds[].library.card` | `any` | false | {"enum":["poster","landscape","square"]} |
+| `ether.contributes.mediaKinds[].library.catalogueField` | `string` | false | {} |
 | `ether.contributes.mediaKinds[].library.dateDisplay` | `any` | false | {"enum":["year","date"]} |
 | `ether.contributes.mediaKinds[].library.experience` | `string` | false | {"pattern":"^[a-z][a-z0-9-]{0,31}$"} |
 | `ether.contributes.mediaKinds[].library.icon` | `string` | false | {} |
@@ -42181,6 +42183,9 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                         "label": {
                           "type": "string"
                         },
+                        "labelPlural": {
+                          "type": "string"
+                        },
                         "launchable": {
                           "type": "boolean"
                         },
@@ -42247,6 +42252,9 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
                           "landscape",
                           "square"
                         ]
+                      },
+                      "catalogueField": {
+                        "type": "string"
                       },
                       "dateDisplay": {
                         "enum": [
