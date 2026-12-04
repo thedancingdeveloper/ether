@@ -391,13 +391,18 @@ func TestParseRange(t *testing.T) {
 
 type deviceRecorder struct {
 	authenticatedRanges
-	mu  sync.Mutex
-	ids map[frontend.RatingKey][]string
+	mu   sync.Mutex
+	ids  map[frontend.RatingKey][]string
+	pins map[frontend.RatingKey][]string
 }
 
 func (f *deviceRecorder) ServeAuthenticated(w http.ResponseWriter, _ *http.Request, _ string, request frontend.PlanRequest) {
 	f.mu.Lock()
 	f.ids[request.Item] = append(f.ids[request.Item], request.Device.ID)
+	if f.pins == nil {
+		f.pins = map[frontend.RatingKey][]string{}
+	}
+	f.pins[request.Item] = append(f.pins[request.Item], request.PinnedRelease)
 	f.mu.Unlock()
 	w.WriteHeader(http.StatusPartialContent)
 	_, _ = w.Write([]byte("x"))
@@ -458,6 +463,15 @@ func TestReadyStreamScopesDevicePerFile(t *testing.T) {
 	}
 	if !strings.HasPrefix(heat[0], "webdav-") || !strings.HasPrefix(ronin[0], "webdav-") {
 		t.Fatalf("device ids lost connection prefix: %q %q", heat[0], ronin[0])
+	}
+	// Each stream is pinned to the exact release whose size and ETag the
+	// tree advertised, never left for the resolver to pick again.
+	for key, want := range map[frontend.RatingKey]string{101: ready.entries[0].ReleaseID, 303: "rel-ronin"} {
+		for _, got := range rec.pins[key] {
+			if got != want || got == "" {
+				t.Fatalf("item %d pinned %q, want %q", key, got, want)
+			}
+		}
 	}
 }
 

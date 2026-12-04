@@ -188,7 +188,8 @@ func (s *lazyStreams) issueOutput(ctx context.Context, credential string, req fr
 			Version            string
 			ExpectedSourceETag string
 			DetailSource       string
-		}{s.protocol, viewer.ID, req.Device.ID, req.Item, req.Version, req.ExpectedSourceETag, req.DetailSource})
+			PinnedRelease      string `json:",omitempty"`
+		}{s.protocol, viewer.ID, req.Device.ID, req.Item, req.Version, req.ExpectedSourceETag, req.DetailSource, req.PinnedRelease})
 		if err != nil {
 			return "", core.ErrNotAvailable
 		}

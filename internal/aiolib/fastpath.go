@@ -34,6 +34,13 @@ func (l *Library) ReadyRelease(ctx context.Context, catalogKey int64, season, ep
 	return l.Store.ReadyRelease(ctx, catalogKey, season, episode, profile)
 }
 
+// ReadyReleaseByID returns the ready row holding releaseID, or ErrNotFound.
+// It lets a caller that already knows the exact validated release (the
+// WebDAV /ready tree) play it without a slot or profile lookup.
+func (l *Library) ReadyReleaseByID(ctx context.Context, releaseID string) (ValidatedRelease, error) {
+	return l.Store.ReadyReleaseByReleaseID(ctx, releaseID)
+}
+
 // LoadNZB reads the stored .nzb for a release.
 func (l *Library) LoadNZB(ctx context.Context, blobKey string) ([]byte, error) {
 	if l.Load == nil {

@@ -454,8 +454,10 @@ func (i *instance) readyCached(ctx context.Context, e *ReadyEntry, rng byteRange
 	return buf, true
 }
 
-// readyStream hands bytes outside the probe cache to the normal lazy
-// playback path for the entry's catalogue item.
+// readyStream hands bytes outside the probe cache to the lazy playback path
+// for the entry's catalogue item, pinned to the exact validated release whose
+// size and ETag the tree advertised: no fresh search, and never a release of
+// another size (which would make the client's ranges unsatisfiable).
 func (i *instance) readyStream(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string, e *ReadyEntry) {
 	key := e.Key
 	if e.Show {
@@ -466,7 +468,7 @@ func (i *instance) readyStream(w http.ResponseWriter, r *http.Request, viewer *f
 		}
 		key = k
 	}
-	i.streamItem(w, r, viewer, readyDevice(device, e), credential, key)
+	i.streamItem(w, r, viewer, readyDevice(device, e), credential, key, e.ReleaseID)
 }
 
 // readyDevice scopes the playback device to one ready file. Every request in

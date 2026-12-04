@@ -256,7 +256,7 @@ func (*authenticatedRanges) ServeHTTP(http.ResponseWriter, *http.Request) {
 }
 func (f *authenticatedRanges) ServeAuthenticated(w http.ResponseWriter, r *http.Request, credential string, request frontend.PlanRequest) {
 	f.calls++
-	if credential != "grant" || request.Viewer.ID != 7 || request.Protocol != "webdav" || request.Item != frontend.RatingKey(1000000000000042) || !strings.HasPrefix(request.Device.ID, "webdav-") || !request.Intent.Options.DirectPlay || r.Header.Get("Range") != "bytes=0-2" {
+	if credential != "grant" || request.Viewer.ID != 7 || request.Protocol != "webdav" || request.Item != frontend.RatingKey(1000000000000042) || !strings.HasPrefix(request.Device.ID, "webdav-") || !request.Intent.Options.DirectPlay || request.PinnedRelease != "" || r.Header.Get("Range") != "bytes=0-2" {
 		http.Error(w, "wrong scope", 500)
 		return
 	}
