@@ -331,6 +331,61 @@ func TestInputWaitsForAuthoredNavigation(t *testing.T) {
 	}
 }
 
+func TestInputWaitsForPlaylistAfterVisibleStartupOverlay(t *testing.T) {
+	ctx := t.Context()
+	sidecar := NewFakeSidecar(FakeSidecarConfig{})
+	s, err := NewSession(disc.Disc{Context: ctx}, sidecar, WithEncoderDisabled(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	for _, update := range []OverlayUpdate{
+		{Cmd: OverlayInit, Plane: 1, CanvasWidth: 1, CanvasHeight: 1},
+		{Cmd: OverlayDraw, Plane: 1, Rect: disc.Rect{Width: 1, Height: 1},
+			Stride: 4, Format: PixelFormatBGRA, Pixels: []byte{255, 255, 255, 255}},
+		{Cmd: OverlayFlush, Plane: 1},
+	} {
+		if err := s.PushOverlay(ctx, update); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !s.canvas.Visible() {
+		t.Fatal("expected visible graphics after startup flush")
+	}
+
+	input := disc.DiscInput{Action: "key", Key: "down"}
+	assertBlocked := func(signal string) {
+		t.Helper()
+		var notReady disc.NavigationNotReady
+		if _, err := s.HandleInput(ctx, input); !errors.As(err, &notReady) {
+			t.Fatalf("input after %s = %v, want NavigationNotReady", signal, err)
+		}
+		if keys, _, _ := sidecar.RecordedInputs(); len(keys) != 0 || s.State().NavigationReady {
+			t.Fatalf("%s opened navigation or relayed input: keys = %+v", signal, keys)
+		}
+	}
+	assertBlocked("visible plane-1 flush")
+	if err := s.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventMenu, MenuActive: true}); err != nil {
+		t.Fatal(err)
+	}
+	assertBlocked("menu became active")
+
+	if err := s.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventPlaylist, Playlist: 1, MenuActive: true}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.Advance(ctx)
+	if err != nil || !state.NavigationReady {
+		t.Fatalf("playlist did not publish readiness: %+v, %v", state, err)
+	}
+	if _, err := s.HandleInput(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	if keys, _, _ := sidecar.RecordedInputs(); len(keys) != 1 || keys[0].Key != input.Key {
+		t.Fatalf("relayed keys = %+v, want one %q", keys, input.Key)
+	}
+}
+
 func TestHandoffUsesAuthoredSeekInsteadOfHostClock(t *testing.T) {
 	var target disc.PlaybackTarget
 	s, err := NewSession(disc.Disc{Context: t.Context(), Playback: func(_ context.Context, next disc.PlaybackTarget) (disc.PlaybackPlan, error) {
@@ -419,6 +474,7 @@ func TestShrek2RecordedTitleStartsWithMenuStillActive(t *testing.T) {
 				_ = s.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayInit, Plane: 1, CanvasWidth: 1, CanvasHeight: 1})
 				_ = s.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayDraw, Plane: 1, Rect: disc.Rect{Width: 1, Height: 1}, Format: PixelFormatRGBA, Pixels: []byte{0, 0, 0, 255}})
 				push(MediaEvent{Kind: MediaEventMenu, MenuActive: true})
+				push(MediaEvent{Kind: MediaEventPlaylist, Playlist: 1, MenuActive: true})
 				if _, err := s.HandleInput(ctx, disc.DiscInput{Action: "key", Key: "ok"}); err != nil {
 					t.Fatal(err)
 				}
@@ -464,7 +520,7 @@ func TestStreamToPlayHandoffAndPopup(t *testing.T) {
 		fake = NewFakeSidecar(FakeSidecarConfig{
 			Width:           1280,
 			Height:          720,
-			MenuPlaylist:    -1,
+			MenuPlaylist:    1,
 			MainPlaylist:    800,
 			MainDurationSec: 7200,
 			MainChapters:    14,
@@ -743,7 +799,7 @@ func TestEndToEndFakeSidecarFFmpegStreamAndGlassToGlassLatency(t *testing.T) {
 		fake = NewFakeSidecar(FakeSidecarConfig{
 			Width:           640,
 			Height:          360,
-			MenuPlaylist:    -1,
+			MenuPlaylist:    1,
 			MainPlaylist:    800,
 			MainDurationSec: 5400,
 		})

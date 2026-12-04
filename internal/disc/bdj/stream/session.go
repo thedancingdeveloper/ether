@@ -288,14 +288,6 @@ func (s *Session) PushOverlay(ctx context.Context, upd OverlayUpdate) error {
 		return errors.New("bdj/stream: session closed")
 	}
 	_, _, err := s.canvas.Apply(upd)
-	if err == nil && upd.Cmd == OverlayFlush && upd.Plane == 1 && s.canvas.interactiveVisible() {
-		s.mu.Lock()
-		ready := s.markNavigationReadyLocked()
-		s.mu.Unlock()
-		if ready {
-			s.notifyHost()
-		}
-	}
 	return err
 }
 
@@ -419,7 +411,6 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 		s.topMenuAvail = ev.TopMenu
 		s.menuActive = ev.MenuActive
 		if ev.MenuActive {
-			notify = s.markNavigationReadyLocked()
 			if !s.startingTitle {
 				s.cancelHandoffTimerLocked("menu active")
 			}
@@ -545,8 +536,9 @@ func (s *Session) handlePlaylistEvent(ctx context.Context, ev MediaEvent) error 
 	inStream := s.mode == disc.Stream
 	eligible := s.isTitlePlaylistLocked()
 	s.startingTitle = eligible
-	// A real playlist selection is the authored startup signal for video
-	// menus and the fallback for titles that start playback directly.
+	// Graphics flushes and menu visibility can precede BD-J key listener
+	// setup. Wait for the authored playlist selection, which also covers
+	// discs that start playback directly.
 	ready := ev.Playlist >= 0 && s.markNavigationReadyLocked()
 	if s.log != nil {
 		s.log.InfoContext(ctx, "BD-J playlist selected", "playlist", ev.Playlist, "duration_seconds", dur, "position_seconds", ev.PositionSeconds,
@@ -966,8 +958,8 @@ func (s *Session) stopNavigationTimerLocked() {
 	}
 }
 
-// A runtime that stays alive without authoring graphics, a menu, or a
-// playlist must eventually publish a terminal state to stop client retries.
+// A runtime that never selects a playlist must eventually publish a terminal
+// state to stop client retries.
 func (s *Session) expireNavigation() {
 	s.mu.Lock()
 	if s.closed || s.mode == disc.Ended || s.state.NavigationReady {

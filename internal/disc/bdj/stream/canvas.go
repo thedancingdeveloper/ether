@@ -108,12 +108,6 @@ func (c *Canvas) Dimensions() (int, int) {
 	return c.width, c.height
 }
 
-func (c *Canvas) interactiveVisible() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.planes[1].visible
-}
-
 // Visible reports whether any active plane currently has non-transparent pixels
 // in its flushed front buffer.
 func (c *Canvas) Visible() bool {
