@@ -460,6 +460,12 @@ func (i *instance) episodeKey(r *http.Request, viewer *frontend.Viewer, device f
 	return 0, errNotFound
 }
 
+// readyAllowed reports whether viewer may use the /ready tree: only the
+// owner/admin acting as themselves, never a delegated or regular viewer.
+func readyAllowed(viewer *frontend.Viewer) bool {
+	return viewer != nil && viewer.IsOwner && !viewer.Delegated
+}
+
 // isReadyPath reports whether p (already stripped of /webdav) is in the
 // /ready tree.
 func isReadyPath(p string) bool {

@@ -65,10 +65,15 @@ func (f *fakeReady) OpenHeadTail(_ context.Context, id string, size int64) (core
 func readyServer(t *testing.T, ready *fakeReady) (*httptest.Server, func(method, path string, hdr map[string]string) (int, string, http.Header)) {
 	t.Helper()
 	identity := frontendtest.Identity{ResolveFunc: func(_ context.Context, token string) (*frontend.Viewer, error) {
-		if token != "grant" {
-			return nil, errors.New("bad grant")
+		switch token {
+		case "grant":
+			return &frontend.Viewer{ID: 7, IsOwner: true}, nil
+		case "delegated":
+			return &frontend.Viewer{ID: 9, IsOwner: true, Delegated: true}, nil
+		case "viewer":
+			return &frontend.Viewer{ID: 8}, nil
 		}
-		return &frontend.Viewer{ID: 7}, nil
+		return nil, errors.New("bad grant")
 	}}
 	sessions := frontendtest.Sessions{OpenFunc: func(context.Context, frontend.OpenRequest) (frontend.Session, error) {
 		t.Fatal("ready tree opened a playback session")
@@ -86,7 +91,15 @@ func readyServer(t *testing.T, ready *fakeReady) (*httptest.Server, func(method,
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.SetBasicAuth("7", "grant")
+		switch user := hdr["X-Test-User"]; user {
+		case "":
+			req.SetBasicAuth("7", "grant")
+		case "anonymous":
+		default:
+			id, token, _ := strings.Cut(user, ":")
+			req.SetBasicAuth(id, token)
+		}
+		delete(hdr, "X-Test-User")
 		for k, v := range hdr {
 			req.Header.Set(k, v)
 		}
@@ -115,6 +128,52 @@ func newFakeReady() *fakeReady {
 }
 
 const heatFile = "/webdav/ready/Movies/Heat%20%281995%29/Heat%20%281995%29.mkv"
+
+func TestReadyTreeIsOwnerOnly(t *testing.T) {
+	_, do := readyServer(t, newFakeReady())
+	cases := []struct {
+		method, path string
+		hdr          map[string]string
+		ownerStatus  int
+	}{
+		{"OPTIONS", "/webdav/ready", nil, http.StatusNoContent},
+		{"OPTIONS", heatFile, nil, http.StatusNoContent},
+		{"PROPFIND", "/webdav/ready/", map[string]string{"Depth": "1"}, http.StatusMultiStatus},
+		{"PROPFIND", heatFile, map[string]string{"Depth": "0"}, http.StatusMultiStatus},
+		{http.MethodHead, heatFile, nil, http.StatusOK},
+		{http.MethodGet, heatFile, map[string]string{"Range": "bytes=0-15"}, http.StatusPartialContent},
+	}
+	callers := []struct {
+		user string
+		want func(owner int) int
+	}{
+		{"", func(owner int) int { return owner }},
+		{"8:viewer", func(int) int { return http.StatusForbidden }},
+		{"9:delegated", func(int) int { return http.StatusForbidden }},
+		{"anonymous", func(int) int { return http.StatusUnauthorized }},
+	}
+	for _, c := range cases {
+		for _, caller := range callers {
+			hdr := map[string]string{"X-Test-User": caller.user}
+			for k, v := range c.hdr {
+				hdr[k] = v
+			}
+			if got, _, _ := do(c.method, c.path, hdr); got != caller.want(c.ownerStatus) {
+				t.Errorf("%q %s %s = %d, want %d", caller.user, c.method, c.path, got, caller.want(c.ownerStatus))
+			}
+		}
+	}
+	// Regular viewers keep the rest of /webdav, and the root does not list ready.
+	viewer := func(depth string) map[string]string {
+		return map[string]string{"X-Test-User": "8:viewer", "Depth": depth}
+	}
+	if got, _, _ := do("OPTIONS", "/webdav/", viewer("")); got != http.StatusNoContent {
+		t.Errorf("viewer OPTIONS /webdav/ = %d, want 204", got)
+	}
+	if got, body, _ := do("PROPFIND", "/webdav/", viewer("1")); got != http.StatusMultiStatus || strings.Contains(body, "/webdav/ready") {
+		t.Errorf("viewer PROPFIND /webdav/ = %d %s", got, body)
+	}
+}
 
 func TestReadyTreeOptionsAndPropfind(t *testing.T) {
 	ready := newFakeReady()

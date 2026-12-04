@@ -382,7 +382,7 @@ func TestPMSConsolidationPipeline(t *testing.T) {
 			if tok != "grant" {
 				return nil, errors.New("bad grant")
 			}
-			return &frontend.Viewer{ID: 7}, nil
+			return &frontend.Viewer{ID: 7, IsOwner: true}, nil
 		}},
 		Experience: frontendtest.Experience{},
 		Sessions: frontendtest.Sessions{OpenFunc: func(context.Context, frontend.OpenRequest) (frontend.Session, error) {

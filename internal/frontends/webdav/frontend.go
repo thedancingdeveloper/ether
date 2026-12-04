@@ -118,11 +118,18 @@ func (i *instance) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("DAV", "1")
 	w.Header().Set("Allow", "OPTIONS, PROPFIND, GET, HEAD")
 	w.Header().Set("Cache-Control", "private, no-store")
+	readyPath := i.ready != nil && isReadyPath(r.URL.Path)
+	if readyPath && !readyAllowed(viewer) {
+		// The ready tree lists every ReleaseReady slot without per-viewer
+		// library filtering, so only the owner/admin may use it.
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
 	if r.Method == "OPTIONS" {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if i.ready != nil && isReadyPath(r.URL.Path) {
+	if readyPath {
 		i.serveReady(w, r, viewer, device, credential)
 		return
 	}

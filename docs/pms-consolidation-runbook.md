@@ -35,9 +35,17 @@ normal playback path. `Depth: infinity` PROPFIND is refused (403).
 
 ## 2. rclone mount
 
-The mount is read-only and authenticates with a viewer app password: the
+The mount is read-only and authenticates with an app password: the
 username is the viewer ID, the password is the app password from the viewer
-portal (**Connect an app**). Use a dedicated viewer for the PMS host.
+portal (**Connect an app**).
+
+The account must be the **owner/admin** (the owner acting as themselves, not
+a delegated session). `/webdav/ready` lists every ready slot with no
+per-viewer library filtering, so it answers `403 Forbidden` to any other
+viewer on every method (`OPTIONS`, `PROPFIND`, `HEAD`, `GET`) and
+`401 Unauthorized` without credentials. Regular viewers keep the rest of
+`/webdav`. Use an owner app password reserved for the PMS host, so it can be
+revoked on its own.
 
 Store the password obscured, never in a command line or unit file in clear:
 
