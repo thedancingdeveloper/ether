@@ -463,6 +463,14 @@ func (i *instance) discProblem(w http.ResponseWriter, r *http.Request, v *fronte
 		i.unavailable(w, r)
 	case errors.Is(err, frontend.ErrDiscInvalid):
 		problem(w, 400, "request", "invalid_request")
+	case errors.Is(err, frontend.ErrDiscViewerCapacity):
+		// Not a server limit: this viewer already has its disc menus open on
+		// other devices. Closing one frees the slot immediately.
+		send(w, http.StatusConflict, object{"error": object{
+			"class": "capacity", "code": "disc_session_viewer_limit",
+			"message": "You already have the maximum number of disc menus open on other devices. Close one to open this disc.",
+			"retry":   object{"allowed": false},
+		}})
 	case errors.Is(err, frontend.ErrDiscCapacity):
 		w.Header().Set("Retry-After", "5")
 		problem(w, 503, "capacity", "disc_session_capacity")

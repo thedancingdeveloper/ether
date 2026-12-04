@@ -59,5 +59,6 @@ var (
 	ErrDiscMenuResourcesMissing  = disc.ErrMenuResourcesMissing
 	ErrDiscInvalid               = disc.ErrInvalid
 	ErrDiscCapacity              = disc.ErrCapacity
+	ErrDiscViewerCapacity        = disc.ErrViewerCapacity
 	ErrDiscBackgroundUnavailable = disc.ErrBackgroundUnavailable
 )

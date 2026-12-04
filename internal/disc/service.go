@@ -19,10 +19,12 @@ import (
 )
 
 var (
-	ErrNotFound    = errors.New("disc session not found")
-	ErrCapacity    = errors.New("disc session capacity reached")
-	ErrUnsupported = errors.New("disc menus unavailable for this source")
-	ErrNeedsBDJ    = fmt.Errorf("%w: this disc needs Blu-ray Java menus", ErrUnsupported)
+	ErrNotFound = errors.New("disc session not found")
+	ErrCapacity = errors.New("disc session capacity reached")
+	// ErrViewerCapacity is the per-viewer cap; it also matches ErrCapacity.
+	ErrViewerCapacity = fmt.Errorf("%w: viewer already has the maximum open disc menus", ErrCapacity)
+	ErrUnsupported    = errors.New("disc menus unavailable for this source")
+	ErrNeedsBDJ       = fmt.Errorf("%w: this disc needs Blu-ray Java menus", ErrUnsupported)
 	// ErrMenuResourcesMissing marks a BD-J disc whose release carries no image
 	// the menu could draw, so opening it would show invisible buttons.
 	ErrMenuResourcesMissing  = fmt.Errorf("%w: this disc's menu graphics are missing", ErrUnsupported)
@@ -272,7 +274,11 @@ func (s *Service) reserve(ctx context.Context, owner Owner, req DiscSessionReque
 			}
 		}
 		if len(previous) == 0 {
-			if count >= s.opts.MaxPerViewer || active >= s.opts.MaxSessions {
+			if count >= s.opts.MaxPerViewer {
+				s.mu.Unlock()
+				return nil, nil, ErrViewerCapacity
+			}
+			if active >= s.opts.MaxSessions {
 				s.mu.Unlock()
 				return nil, nil, ErrCapacity
 			}
