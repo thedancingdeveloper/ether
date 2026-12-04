@@ -3,11 +3,13 @@ package bdj
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -213,7 +215,11 @@ func (s *Sidecar) Start(ctx context.Context, d disc.Disc, feed stream.Feed) erro
 	if err != nil {
 		return err
 	}
-	if err := p.start(run, s.config.Stderr, feed, temp); err != nil {
+	stderr := s.config.Stderr
+	if stderr == nil && d.Logger != nil && d.Logger.Enabled(ctx, slog.LevelDebug) {
+		stderr = &touchTreeLog{ctx: ctx, log: d.Logger}
+	}
+	if err := p.start(run, stderr, feed, temp); err != nil {
 		return err
 	}
 	started, s.proc = true, p
@@ -476,4 +482,36 @@ func (s *Sidecar) NotifyPlayback(ctx context.Context, ev stream.PlaybackEvent) e
 	var buf [8]byte
 	le.PutUint64(buf[:], tick)
 	return s.send(ctx, clockCommand, buf[:])
+}
+
+// touchTreeLog forwards one bounded diagnostic line. Other Xlet stderr is discarded.
+type touchTreeLog struct {
+	ctx      context.Context
+	log      *slog.Logger
+	line     []byte
+	overflow bool
+	reported bool
+}
+
+func (l *touchTreeLog) Write(data []byte) (int, error) {
+	size := len(data)
+	for len(data) != 0 && !l.reported {
+		line, rest, complete := bytes.Cut(data, []byte{'\n'})
+		if len(l.line)+len(line) > 8192 {
+			l.overflow = true
+		}
+		if !l.overflow {
+			l.line = append(l.line, line...)
+		}
+		if complete {
+			if tree, ok := bytes.CutPrefix(l.line, []byte("ETHER_BDJ_TOUCH_TREE ")); ok && !l.overflow {
+				l.log.DebugContext(l.ctx, "BD-J touch component tree", "tree", string(tree))
+				l.reported = true
+			}
+			l.line = l.line[:0]
+			l.overflow = false
+		}
+		data = rest
+	}
+	return size, nil
 }

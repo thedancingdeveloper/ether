@@ -148,6 +148,10 @@ replace(file, """        Component focusOwner = KeyboardFocusManager.getCurrentK
         final int eventId = id, eventButton = button;
         eq.postEvent(new InvocationEvent(Toolkit.getDefaultToolkit(), new Runnable() {
             public void run() {
+                if (eventId == MouseEvent.MOUSE_PRESSED && !touchTreeDumped) {
+                    touchTreeDumped = true;
+                    dumpTouchTree(focus);
+                }
                 // Resolve the target in the Xlet's event queue. The wire coordinates
                 // are in the root graphics plane, not relative to keyboard focus.
                 Component root = focus;
@@ -188,3 +192,49 @@ replace(java + "Libbluray.java", """                if ((param & 0x40000000) != 
                 if ((param & 0x40000000) != 0) {
                     result = java.awt.BDJHelper.postMouseEvent(MouseEvent.MOUSE_CLICKED) || result;
                 }""")
+
+
+replace("src/libbluray/bdj/java/java/awt/BDJHelper.java",
+        "    private static final Logger logger", """    private static boolean touchTreeDumped;
+
+    private static void dumpTouchTree(Component focus) {
+        Component root = focus;
+        while (root.getParent() != null) {
+            root = root.getParent();
+        }
+        StringBuffer tree = new StringBuffer("ETHER_BDJ_TOUCH_TREE ");
+        appendTouchTree(tree, root, focus, 0, 0, 0, 32);
+        System.err.println(tree.toString());
+    }
+
+    private static int appendTouchTree(StringBuffer tree, Component component, Component focus,
+            int depth, int x, int y, int remaining) {
+        if (remaining == 0 || depth > 12 || tree.length() > 6000) {
+            return 0;
+        }
+        if (depth != 0) {
+            x += component.getX();
+            y += component.getY();
+        }
+        String name = component.getClass().getName();
+        tree.append(depth).append(':').append(name.substring(0, Math.min(name.length(), 120)));
+        tree.append('(').append(x).append(',').append(y).append(',')
+            .append(component.getWidth()).append(',').append(component.getHeight()).append(')');
+        if (component == focus) tree.append(" focus-owner");
+        if (component.isVisible()) tree.append(" visible");
+        if (component.isFocusable()) tree.append(" focusable");
+        if (component instanceof org.havi.ui.HNavigable) tree.append(" HNavigable");
+        if (component instanceof org.havi.ui.HActionable) tree.append(" HActionable");
+        tree.append("; ");
+        remaining--;
+        if (component instanceof Container) {
+            Container parent = (Container) component;
+            for (int i = 0; i < parent.getComponentCount() && remaining > 0; i++) {
+                remaining = appendTouchTree(tree, parent.getComponent(i), focus,
+                        depth + 1, x, y, remaining);
+            }
+        }
+        return remaining;
+    }
+
+    private static final Logger logger""")
