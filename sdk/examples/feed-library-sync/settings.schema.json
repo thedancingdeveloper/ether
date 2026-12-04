@@ -2,7 +2,7 @@
   "fields": [
     {
       "key": "feeds",
-      "kind": "list",
+      "kind": "text",
       "label": "$t:feeds_label",
       "hint": "$t:feeds_hint"
     },

@@ -213,9 +213,62 @@ export function parseFeedEntry(raw: unknown, index: number): { feed?: Feed; erro
   return { feed };
 }
 
+function splitFeedText(text: string): unknown[] {
+  const trimmed = text.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith("[")) {
+    try {
+      const arr = JSON.parse(trimmed);
+      if (Array.isArray(arr)) return arr;
+    } catch (_) {
+      // fall through to object scanner so the user gets a clear error
+    }
+  }
+  // Scan balanced JSON objects so NDJSON, pretty-printed JSON, and
+  // single-line space-separated "{...} {...}" pastes all parse cleanly.
+  const out: unknown[] = [];
+  let i = 0;
+  while (i < trimmed.length) {
+    while (i < trimmed.length && /\s/.test(trimmed[i])) i++;
+    if (i >= trimmed.length) break;
+    if (trimmed[i] !== "{") {
+      const nl = trimmed.indexOf("\n", i);
+      const end = nl === -1 ? trimmed.length : nl;
+      out.push(trimmed.slice(i, end));
+      i = end + 1;
+      continue;
+    }
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    let j = i;
+    for (; j < trimmed.length; j++) {
+      const ch = trimmed[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === "\\") esc = true;
+        else if (ch === "\"") inStr = false;
+      } else {
+        if (ch === "\"") inStr = true;
+        else if (ch === "{") depth++;
+        else if (ch === "}") {
+          depth--;
+          if (depth === 0) {
+            j++;
+            break;
+          }
+        }
+      }
+    }
+    out.push(trimmed.slice(i, j));
+    i = j;
+  }
+  return out;
+}
+
 export function parseFeeds(settings: Record<string, any>): { feeds: Feed[]; errors: string[] } {
   const raw = settings.feeds;
-  const entries: unknown[] = Array.isArray(raw) ? raw : typeof raw === "string" && raw.trim() ? raw.split("\n") : [];
+  const entries: unknown[] = Array.isArray(raw) ? raw : typeof raw === "string" ? splitFeedText(raw) : [];
   const feeds: Feed[] = [];
   const errors: string[] = [];
   entries.forEach((e, i) => {
@@ -547,6 +600,50 @@ export function handle(req: { path?: string; body?: unknown }) {
       case "/ether/configure": {
         const { errors } = parseFeeds(parseBody(req.body));
         return ok({ errors: errors.length ? { feeds: errors.join("; ") } : {} });
+      }
+      case "/ether/test": {
+        const body = parseBody(req.body);
+        const cfg = body && Object.keys(body).length > 0 && body.feeds !== undefined ? body : currentSettings();
+        const { feeds, errors } = parseFeeds(cfg);
+        if (errors.length > 0) {
+          return ok({ ok: false, message: errors.join("; ") });
+        }
+        const enabled = feeds.filter((f) => f.enabled);
+        const details: string[] = [];
+        let needTMDB = false;
+        let needTrakt = false;
+        for (const f of enabled) {
+          if (f.source === "tmdb_discover") needTMDB = true;
+          if (f.source === "trakt") needTrakt = true;
+        }
+        if (needTMDB) {
+          const key = secret("tmdb_api_key");
+          if (!key) {
+            return ok({ ok: false, message: "tmdb_api_key is required for tmdb_discover feeds" });
+          }
+          const isV4 = key.includes(".");
+          const headers: Record<string, string> = isV4 ? { Authorization: `Bearer ${key}` } : {};
+          const url = isV4
+            ? "https://api.themoviedb.org/3/configuration"
+            : `https://api.themoviedb.org/3/configuration?api_key=${q(key)}`;
+          getJSON(url, headers);
+          details.push("TMDB API credentials verified.");
+        }
+        if (needTrakt) {
+          const cid = secret("trakt_client_id");
+          if (!cid) {
+            return ok({ ok: false, message: "trakt_client_id is required for trakt feeds" });
+          }
+          details.push("Trakt client ID configured.");
+        }
+        details.push(`${enabled.length} enabled feed(s) parsed cleanly.`);
+        return ok({
+          ok: true,
+          message: enabled.length > 0
+            ? `Verified ${enabled.length} feed(s).`
+            : "Plugin ready (no feeds configured yet).",
+          details,
+        });
       }
       case "/ether/job/sync": {
         const s = runSync(parseBody(req.body).force === true, "schedule");
