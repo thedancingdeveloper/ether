@@ -1,0 +1,85 @@
+package aiolib
+
+import (
+	"context"
+	"time"
+)
+
+// ReadyEntry is one playable ready slot with exact, stable file metadata
+// taken from validated_releases and its cached container probe. It is what a
+// scoped read-only file tree (such as WebDAV's /ready root) lists.
+type ReadyEntry struct {
+	CatalogKey int64
+	MediaType  string // MediaMovie or MediaShow
+	Title      string // movie title, or the show title for episodes
+	Year       int
+	Season     int
+	Episode    int
+	ReleaseID  string
+	// Size is the exact probed file size (MediaInfo.Size), never an estimate.
+	Size      int64
+	CheckedAt time.Time
+}
+
+// ReadyEntries lists exactly one entry per ready (catalog_key, season,
+// episode) slot whose monitor has a title and whose cached probe decodes with
+// a positive exact size. Slot selection matches ReadyReleaseForSlot with an
+// empty profile: an unprofiled row first, then the most recently checked.
+// Only monitored titles are listed; the TMDB catalogue is never consulted.
+func (l *Library) ReadyEntries(ctx context.Context) ([]ReadyEntry, error) {
+	if l == nil || l.Store == nil {
+		return nil, nil
+	}
+	rows, err := l.Store.db.QueryContext(ctx, `SELECT v.catalog_key, v.season, v.episode, v.release_id, v.probe_json, v.checked_at, m.media_type, m.title, m.year
+FROM validated_releases v JOIN library_monitors m ON m.catalog_key = v.catalog_key
+WHERE v.status = ? AND m.title <> ''
+ORDER BY v.catalog_key, v.season, v.episode, CASE WHEN v.quality_profile = '' THEN 0 ELSE 1 END, v.checked_at DESC, v.id DESC`, ReleaseReady)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type slot struct {
+		key      int64
+		season   int
+		episode  int
+		consumed bool
+	}
+	var (
+		out  []ReadyEntry
+		last slot
+		seen bool
+	)
+	for rows.Next() {
+		var (
+			e         ReadyEntry
+			probeJSON string
+			checkedAt int64
+		)
+		if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &e.ReleaseID, &probeJSON, &checkedAt, &e.MediaType, &e.Title, &e.Year); err != nil {
+			return nil, err
+		}
+		cur := slot{key: e.CatalogKey, season: e.Season, episode: e.Episode}
+		if seen && cur.key == last.key && cur.season == last.season && cur.episode == last.episode {
+			if last.consumed {
+				continue
+			}
+		} else {
+			last, seen = cur, true
+		}
+		// The first decodable row of a slot wins; a row whose probe is
+		// stale or undecodable falls through to the next candidate.
+		cached, derr := DecodeProbeJSON(probeJSON)
+		if derr != nil || cached == nil || cached.Info.Size <= 0 {
+			continue
+		}
+		if e.MediaType == MediaShow && (e.Season < 0 || e.Episode <= 0) {
+			last.consumed = true
+			continue
+		}
+		e.Size = cached.Info.Size
+		e.CheckedAt = time.Unix(checkedAt, 0).UTC()
+		out = append(out, e)
+		last.consumed = true
+	}
+	return out, rows.Err()
+}

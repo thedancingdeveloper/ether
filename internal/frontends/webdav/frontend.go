@@ -16,16 +16,20 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
 )
 
-type Frontend struct{}
+type Frontend struct {
+	// Ready, when set, mounts the /webdav/ready tree of pre-validated
+	// releases with exact metadata. Nil leaves it unmounted.
+	Ready ReadyLibrary
+}
 
 func (Frontend) Describe() frontend.Descriptor {
 	return frontend.Descriptor{ID: "webdav", Name: "Files", Version: "1.0", Clients: []string{"Infuse", "VLC", "Kodi", "rclone"}, SettingsSchema: frontend.AccountSchema("files")}
 }
-func (Frontend) Mount(_ context.Context, host frontend.Host) (frontend.Instance, error) {
+func (f Frontend) Mount(_ context.Context, host frontend.Host) (frontend.Instance, error) {
 	if host.Identity == nil || host.Experience == nil || host.Sessions == nil {
 		return nil, errors.New("webdav requires identity, experience and sessions")
 	}
-	i := &instance{host: host}
+	i := &instance{host: host, ready: f.Ready}
 	if err := i.registerRoutes(); err != nil {
 		return nil, err
 	}
@@ -53,6 +57,7 @@ func (i *instance) registerRoutes() error {
 
 type instance struct {
 	host   frontend.Host
+	ready  ReadyLibrary
 	router *route.Router
 }
 
@@ -115,6 +120,10 @@ func (i *instance) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if r.Method == "OPTIONS" {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if i.ready != nil && isReadyPath(r.URL.Path) {
+		i.serveReady(w, r, viewer, device, credential)
 		return
 	}
 	i.handleFile(w, r, viewer, device, credential)
