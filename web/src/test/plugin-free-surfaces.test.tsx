@@ -60,6 +60,19 @@ describe("Console surfaces without installed plugins", () => {
     const catalogues = await screen.findByRole("region", { name: "Catalogues" }, wait);
     expect(await within(catalogues).findByRole("link", { name: "Manage TMDB" })).toBeVisible();
     const main = screen.getByRole("main");
+    // Tabs appear once every enabled section has reported in; wait for the
+    // settled set so the snapshot never captures a half-loaded page.
+    for (const name of [
+      "RPDB",
+      "PosterFlow",
+      "Plex Media Server Sync",
+      "Radarr",
+      "Sonarr",
+      "Language model",
+      "TheIntroDB",
+    ]) {
+      await within(main).findByRole("tab", { name }, wait);
+    }
     expect({
       groups: within(main)
         .getAllByRole("region")
