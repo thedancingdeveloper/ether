@@ -402,7 +402,7 @@ func (s *Service) GuideWindowForChannels(ctx context.Context, u *core.User, from
 						return GuideWindow{}, currentPersonal.Err()
 					}
 				} else if entry := virtualEntries[c.ID]; entry != nil && !now.Before(entry.from) && !now.Add(time.Second).After(entry.until) {
-					ps = s.readyProgrammes(c, entry.raw.slice(c.ID, now, now.Add(time.Second)))
+					ps = s.readyProgrammes(c, entry.guide.slice(c.ID, now, now.Add(time.Second)))
 				}
 				if len(ps) > 0 {
 					current[i] = ps[0]

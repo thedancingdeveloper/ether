@@ -983,13 +983,15 @@ func (s *Service) buildVirtualSnapshot(ctx context.Context, c Channel, now time.
 			rawChannel = gated
 		}
 		raw := Schedule(rawChannel, from, until)
-		playback := raw
+		playback, guide := raw, raw
 		if !timeline && !reflect.DeepEqual(c, gated) {
-			playback = Schedule(gated, from, until)
-		}
-		guide := playback
-		if !timeline && gated.clipDuration != nil {
-			guide = s.broadcastGuide(gated, from, until)
+			start, end, insert := guideScheduleBounds(gated, from, until)
+			rundown := Schedule(gated, start, end)
+			playback = rundown
+			if !start.Equal(from) || !end.Equal(until) {
+				playback = programmeSlice(rundown, from, until)
+			}
+			guide = projectGuide(rundown, gated, from, until, insert)
 		}
 		type tagIdentity struct {
 			key                        core.RatingKey

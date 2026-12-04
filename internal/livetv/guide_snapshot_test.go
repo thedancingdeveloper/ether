@@ -272,3 +272,43 @@ func TestGuideRefreshOnlyBuildsRequestedChannels(t *testing.T) {
 		t.Fatal("refresh did not constrain both snapshots to the requested channel")
 	}
 }
+
+func TestVirtualGuideAndBroadcastShareProgrammeBoundary(t *testing.T) {
+	ctx := t.Context()
+	c := podChannel()
+	c.Look.BreakPattern.Inside = false
+	c.Items = append(c.Items, Item{Key: 2, Title: "Next show", DurationMS: 24 * 60 * 1000})
+	now := c.Epoch.Add(time.Minute)
+	s := &Service{
+		o:             Options{Graphics: testGraphics{cached: true}, Now: func() time.Time { return now }},
+		reelSnapshots: map[string]*ReelSnapshot{c.reel.ID: c.reel},
+	}
+	entry, err := s.buildVirtualGuideSnapshot(ctx, c, now, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.virtualGuide.entries = map[string]*virtualGuideSnapshot{c.ID: entry}
+	guide := s.viewerGuide(ctx, c, now, now.Add(time.Hour))
+	if len(guide) < 2 || guide[0].Item.Key != 1 || guide[1].Item.Key != 2 {
+		t.Fatalf("expected the first two shows in the guide: %+v", guide)
+	}
+	boundary := guide[1].Start
+	if !guide[0].End.Equal(boundary) || !boundary.After(guide[0].Start.Add(22*time.Minute)) {
+		t.Fatal("the first guide slot must include the scheduled break")
+	}
+
+	// A reel refresh can finish before the next guide compilation. Until that
+	// snapshot is published, the switcher must keep the current guide's cuts.
+	s.reelSnapshots[c.reel.ID] = &ReelSnapshot{ID: c.reel.ID, Anchor: c.reel.Anchor}
+	now = boundary.Add(-time.Second)
+	planner := &scheduleBroadcastPlanner{s: s, channel: c, window: s.snapshotBroadcastSchedule(ctx, c, now, now.Add(12*time.Minute), false)}
+	current, next := planner.plans(now)
+	if !current.end.Equal(boundary) || next == nil || next.mediaKey != guide[1].Item.Key || !next.start.Equal(boundary) {
+		t.Fatalf("before guide boundary %v: current ends %v, next %+v", boundary, current.end, next)
+	}
+	now = boundary
+	current, _ = planner.plans(now)
+	if current.mediaKey != guide[1].Item.Key || !current.start.Equal(boundary) {
+		t.Fatalf("at guide boundary %v: on-air key %v, start %v", boundary, current.mediaKey, current.start)
+	}
+}
