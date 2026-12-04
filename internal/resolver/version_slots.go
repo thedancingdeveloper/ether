@@ -47,6 +47,17 @@ func parseVersionSlot(id string) (versionSlot, bool) {
 	return v, e == nil && v.id() == id
 }
 
+func (v versionSlot) placeholderHeight(profile core.QualityProfile) int {
+	height := v.Height
+	if height == 0 {
+		height = profile.MaxHeight
+	}
+	if height <= 0 {
+		height = 1080
+	}
+	return height
+}
+
 // VersionSlots describes the owner's menu without searching or resolving media.
 // Cached release facts can label and order the choices for the requesting
 // device. Only the normal admission path opens a selected slot.
@@ -276,13 +287,7 @@ func (s *Service) versionSlotsWithResults(ctx context.Context, req core.ResolveR
 	out := make([]core.ReleaseVariant, len(slots))
 	wanted := wantedAudio(profile, req.User, s.catalogLanguage())
 	for i, slot := range slots {
-		height := slot.Height
-		if height == 0 {
-			height = profile.MaxHeight
-		}
-		if height <= 0 {
-			height = 1080
-		}
+		height := slot.placeholderHeight(profile)
 		label := slotLabel(slot)
 		r := core.Release{ID: slot.id(), Name: label, Info: core.ReleaseInfo{Height: height, VideoCodec: "h264", AudioCodec: "aac", Source: core.SourceWEBDL}}
 		var info core.MediaInfo

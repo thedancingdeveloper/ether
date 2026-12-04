@@ -2,6 +2,7 @@ package resolver
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ type searchPreparation struct {
 	req             core.ResolveRequest
 	search          core.SearchRequest
 	profile         core.QualityProfile
+	preferredID     string
 	disabled        bool
 	deferValidation bool
 	checks          candidateChecks
@@ -50,16 +52,42 @@ type searchPreparation struct {
 const earlyCheckLimit = 32
 
 func newSearchPreparation(ctx context.Context, s *Service, req core.ResolveRequest, search core.SearchRequest, profile core.QualityProfile, pin string) *searchPreparation {
+	preferredID := req.Prefer
+	explicitSlot := core.IsExplicitVersionSlotSelector(req.Prefer)
+	if core.IsAutoVersionSelector(req.Prefer) {
+		preferredID = ""
+	} else if explicitSlot {
+		// A displayed offer already identifies the intended release.
+		preferredID = core.PlaybackVersionOffer(ctx, req.Prefer).ID
+	}
+	unboundSlot := explicitSlot && preferredID == ""
+	slot, validSlot := parseVersionSlot(req.Prefer)
+	progressiveSlot := unboundSlot && validSlot && playbackSearch(ctx)
 	// The progressive search detaches from the caller's admission context.
 	// Keep cache-only preparation on that context so it cannot search live.
-	return &searchPreparation{ctx: ctx, svc: s, req: req, search: search, profile: profile,
-		disabled:        core.CachedIndexerSearch(ctx) || pin != "" || req.PreferredOnly || core.IsExplicitVersionSlotSelector(req.Prefer) || usesPluginRanking(profile),
-		deferValidation: s.resolverCfg().OptimisticStart || !core.IsAutoVersionSelector(req.Prefer),
+	p := &searchPreparation{ctx: ctx, svc: s, req: req, search: search, profile: profile,
+		preferredID:     preferredID,
+		disabled:        core.CachedIndexerSearch(ctx) || pin != "" || req.PreferredOnly || (unboundSlot && !progressiveSlot) || usesPluginRanking(profile),
+		deferValidation: s.resolverCfg().OptimisticStart,
 		byID:            map[string]*candidateCheck{},
 		byIdentity:      map[string]*candidateCheck{},
 		identities:      map[string]bool{},
 		releases:        map[string]core.Release{},
 		seen:            map[string]bool{}}
+	if progressiveSlot && !p.disabled {
+		minHeight := slot.placeholderHeight(profile)
+		p.offerReady = func(results []core.Release) bool {
+			// A cold placeholder has no release ID yet. Let the normal
+			// version picker fill that exact slot from the arrived rows,
+			// at the displayed resolution. Admission still checks health.
+			offers, err := s.versionSlotsWithResults(ctx, req, core.MaxVariants, true, results, true)
+			return err == nil && slices.ContainsFunc(offers, func(v core.ReleaseVariant) bool {
+				return v.ID == req.Prefer && v.Release.Info.Height >= minHeight &&
+					(v.Availability == core.VersionInstant || v.Availability == core.VersionCached)
+			})
+		}
+	}
+	return p
 }
 
 func discoveryIdentity(rel core.Release) string {
@@ -99,10 +127,15 @@ func (p *searchPreparation) arrived(batch []core.Release) {
 			r.Info = releaseparse.Parse(r.Name)
 		}
 		p.all = append(p.all, r)
-		added = append(added, r)
+		if p.preferredID == "" || r.ID == p.preferredID {
+			added = append(added, r)
+		}
 	}
 	if p.first.IsZero() {
 		p.first = time.Now()
+	}
+	if p.offerReady != nil && reorder {
+		p.offerCount = 0 // Cache discovery can make an already-seen offer ready.
 	}
 	if p.offerReady != nil || p.deferValidation {
 		return
@@ -400,6 +433,9 @@ func (p *searchPreparation) searchLive(ctx context.Context, indexer core.Streami
 			why := "source discovery finished on playable candidate"
 			if p.offerReady != nil {
 				why = "source discovery found an eligible disc offer"
+				if core.IsExplicitVersionSlotSelector(p.req.Prefer) {
+					why = "source discovery found an eligible version"
+				}
 			}
 			if len(ready) == 0 {
 				ready = p.overdueResults(ctx)
@@ -477,7 +513,12 @@ func (p *searchPreparation) overdueResults(ctx context.Context) []core.Release {
 	if p.disabled || p.offerReady != nil || p.first.IsZero() || len(p.all) == 0 || time.Since(p.first) < playStartDeadline {
 		return nil
 	}
-	if !core.IsAutoVersionSelector(p.req.Prefer) && !p.seen[p.req.Prefer] {
+	if core.IsExplicitVersionSlotSelector(p.req.Prefer) {
+		// An unhealthy offer needs a complete search for equivalent sources.
+		// The healthy-offer fast path is handled by readyResults.
+		return nil
+	}
+	if p.preferredID != "" && !p.seen[p.preferredID] {
 		// Keep waiting for an explicit release until an indexer returns it.
 		return nil
 	}

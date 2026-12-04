@@ -1759,6 +1759,7 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		cands = s.demoteBackingOffUsenet(cands, &trace)
 	}
 	prioritizeOwnerTracks(cands)
+	early.attach(cands)
 	// resolvePreferred drops the preferred release from cands in place.
 	var preferredCand *candidate
 	if prefer := cmp.Or(req.Prefer, pinID); prefer != "" {
@@ -1790,7 +1791,6 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		lead = append(lead, *preferredCand)
 	}
 	cands = preferred.candidates
-	early.attach(cands)
 	optimisticErr := preferred.transient
 	preferTried := preferred.attempted
 
