@@ -36,9 +36,10 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 		probeCacher  *aiolib.ProbeCacher
 		probeNS      *blobcache.Namespace
 		probeDeleter aiolib.BlobDeleter
+		nzbNS        *blobcache.Namespace
 	)
 	if a.mediaFiles != nil {
-		nzbNS := a.mediaFiles.Namespace(aiolibNZBNamespace, blobcache.Quota{})
+		nzbNS = a.mediaFiles.Namespace(aiolibNZBNamespace, blobcache.Quota{})
 		nzbStore, err = aiolib.NewBlobCacheNZBStore(nzbNS)
 		if err != nil {
 			return fmt.Errorf("aiolib nzb store: %w", err)
@@ -72,6 +73,7 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 		Store:      st,
 		Load:       loadNZB,
 		ProbeBlobs: probeNS,
+		NZBBlobs:   nzbNS,
 	}
 
 	if a.resolver != nil {

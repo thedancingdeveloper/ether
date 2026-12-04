@@ -1,10 +1,12 @@
 package aiolib
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/blobcache"
 	"github.com/braedonsaunders/ether/internal/core"
 )
 
@@ -124,5 +126,90 @@ func TestReadyEntriesExcludesKeepLocalTitles(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].CatalogKey != 1 || got[1].CatalogKey != 3 {
 		t.Fatalf("entries = %+v, want keys 1 and 3 (keep-local key 2 excluded)", got)
+	}
+}
+
+func TestReadyEntriesSkipsReleasesWithEvictedBlobs(t *testing.T) {
+	ctx := context.Background()
+	st, c := newTestStore(t)
+	cache, err := blobcache.Open(t.TempDir(), blobcache.Options{SweepPeriod: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cache.Close() })
+	nzbNS := cache.Namespace("aiolib-nzb-test", blobcache.Quota{})
+	probeNS := cache.Namespace("aiolib-probe-test", blobcache.Quota{})
+	lib := &Library{Store: st, NZBBlobs: nzbNS, ProbeBlobs: probeNS}
+
+	probe := mustBuildProbeJSON(t, CachedProbe{
+		Info:     core.MediaInfo{Container: "mkv", Duration: time.Hour, Size: 100, FileSize: 100, Streams: []core.StreamInfo{{Index: 0, Type: "video", Codec: "h264"}}},
+		FileSize: 100,
+	})
+	putBlob := func(ns *blobcache.Namespace, key string) blobcache.Ref {
+		t.Helper()
+		data := []byte("payload:" + key)
+		ref, err := ns.Put(ctx, key, bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	type rel struct {
+		nzb, head, tail blobcache.Ref
+	}
+	// add stores a ready release with all three blobs cached and returns refs.
+	add := func(key int64, id, profile string) rel {
+		t.Helper()
+		r := rel{
+			nzb:  putBlob(nzbNS, "nzb/"+id),
+			head: putBlob(probeNS, id+"/head"),
+			tail: putBlob(probeNS, id+"/tail"),
+		}
+		if _, err := st.UpsertValidatedRelease(ctx, ValidatedRelease{
+			CatalogKey: key, ReleaseID: id, ReleaseTitle: id, QualityProfile: profile, Indexer: "i", Status: ReleaseReady, ProbeJSON: probe,
+			NZBBlobKey: r.nzb.String(), HeadBlobKey: r.head.String(), TailBlobKey: r.tail.String(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	evict := func(ns *blobcache.Namespace, ref blobcache.Ref) {
+		t.Helper()
+		if ok, err := ns.Delete(ref); err != nil || !ok {
+			t.Fatalf("delete %s: %v %v", ref, ok, err)
+		}
+	}
+	for key := int64(1); key <= 5; key++ {
+		if _, err := st.UpsertMonitor(ctx, Monitor{CatalogKey: key, MediaType: MediaMovie, TMDBID: key, Title: "M"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(1, "intact", "")
+	evict(nzbNS, add(2, "no-nzb", "").nzb)
+	evict(probeNS, add(3, "no-head", "").head)
+	evict(probeNS, add(4, "no-tail", "").tail)
+	// Slot 5: the older release is intact; the newer, preferred one lost
+	// its NZB, so the intact older (profiled) one is listed instead.
+	add(5, "older-intact", "hd")
+	c.t = c.t.Add(time.Hour)
+	evict(nzbNS, add(5, "newer-evicted", "").nzb)
+
+	got, err := lib.ReadyEntries(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ReleaseID != "intact" || got[1].ReleaseID != "older-intact" {
+		t.Fatalf("entries = %+v, want intact and older-intact only", got)
+	}
+
+	// With every candidate of slot 5 evicted, the slot is left out.
+	older, ok := nzbNS.LookupKey("nzb/older-intact")
+	if !ok {
+		t.Fatal("older-intact nzb missing before eviction")
+	}
+	evict(nzbNS, older)
+	got, err = lib.ReadyEntries(ctx)
+	if err != nil || len(got) != 1 || got[0].ReleaseID != "intact" {
+		t.Fatalf("entries = %+v %v, want intact only", got, err)
 	}
 }

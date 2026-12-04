@@ -76,6 +76,10 @@ rclone mount :webdav: /mnt/ether \
   --vfs-read-ahead 0 \
   --buffer-size 16M \
   --transfers 4 \
+  --low-level-retries 1 \
+  --retries 1 \
+  --timeout 10s \
+  --contimeout 5s \
   --no-modtime \
   --log-level INFO \
   --log-file /var/log/rclone-ether.log
@@ -96,6 +100,12 @@ Why these values:
   window, so scans never open an NNTP stream, while sequential playback still
   doubles its chunk size up to 64M. A single viewer seeking around cannot
   open a large range that pins NNTP connections for data it never plays.
+- `--low-level-retries 1`, `--retries 1`, `--timeout 10s`,
+  `--contimeout 5s`: a failing or slow read returns an I/O error within
+  seconds instead of retrying for minutes. Plex holds its SQLite write lock
+  while a scan reads a file, so a stuck FUSE read would otherwise stall the
+  whole library. `/webdav/ready` already omits releases whose NZB or
+  head/tail probe blobs were evicted, so such errors should be rare.
 - `--buffer-size 16M`: enough to absorb jitter for one stream. Memory is
   roughly `buffer-size × open files`; with 50 concurrent streams this is
   800 MiB. Do not raise it (or read-ahead) to "fix" buffering; that makes

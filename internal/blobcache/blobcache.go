@@ -1238,6 +1238,21 @@ func (n *Namespace) Open(ref Ref) (ByteSource, error) {
 	return n.open(ref, true)
 }
 
+// Has reports whether ref is stored, unexpired and present on disk with its
+// recorded size. It reads no blob bytes and does not touch the LRU access
+// time, so listing callers can check presence without pinning blobs hot.
+func (n *Namespace) Has(ref Ref) bool {
+	if n == nil || ref == "" {
+		return false
+	}
+	src, err := n.open(ref, false)
+	if err != nil {
+		return false
+	}
+	_ = src.Close()
+	return true
+}
+
 func (n *Namespace) open(ref Ref, recordAccess bool) (ByteSource, error) {
 	unlock, err := n.cache.guard(context.Background())
 	if err != nil {
