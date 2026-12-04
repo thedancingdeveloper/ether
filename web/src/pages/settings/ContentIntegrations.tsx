@@ -21,9 +21,16 @@ function endpoint({ pluginId, service }: ContentService) {
 
 function statusLabel(source: ContentService) {
   if (!source.enabled) return t("Off");
-  if (source.health === "loading") return t("Loading catalogue…");
+  if (source.health === "loading")
+    return source.service.lastSync ? t("Refreshing…") : t("Importing…");
   if (source.health === "error") return t("Needs attention");
   return source.health === "ok" ? t("Ready") : t("On");
+}
+
+function statusVariant(source: ContentService) {
+  if (source.enabled && source.health === "ok") return "success";
+  if (source.enabled && source.health === "error") return "warning";
+  return "secondary";
 }
 
 function ServiceFields({
@@ -149,11 +156,7 @@ export function ContentIntegrationCards({
                   ? t("{count} titles", { count: formatNumber(source.itemCount) })
                   : undefined
               }
-              status={
-                <Badge variant={source.enabled && source.health === "ok" ? "success" : "secondary"}>
-                  {statusLabel(source)}
-                </Badge>
-              }
+              status={<Badge variant={statusVariant(source)}>{statusLabel(source)}</Badge>}
               enabled={source.enabled}
               busy={busy === source.id}
               disabled={!!busy || !!source.service.locks?.enabled}
@@ -229,8 +232,8 @@ export function ContentIntegrationPanel({
       name={source.name}
       logo={<SourceIcon source={source} size={40} />}
       enabled={source.enabled}
-      ready={source.health !== "error"}
       statusLabel={statusLabel(source)}
+      statusVariant={statusVariant(source)}
       toggleHelp={source.service.locks?.enabled}
       disabled={busy || !!source.service.locks?.enabled}
       onToggle={(enabled) => void perform(() => update(source, { enabled }))}

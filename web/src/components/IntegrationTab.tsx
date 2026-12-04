@@ -12,6 +12,7 @@ export function IntegrationTab({
   enabled,
   ready = true,
   statusLabel,
+  statusVariant,
   onToggle,
   toggleHelp,
   disabled,
@@ -27,6 +28,7 @@ export function IntegrationTab({
   enabled: boolean;
   ready?: boolean;
   statusLabel?: string;
+  statusVariant?: "secondary" | "success" | "warning";
   onToggle?: (on: boolean) => void;
   disabled?: boolean;
   toggleHelp?: string;
@@ -44,8 +46,10 @@ export function IntegrationTab({
         </div>
         <div className="min-w-0 flex-1 space-y-1.5">
           <h2 className="text-lg font-semibold text-fg">{name}</h2>
-          <Badge variant={!enabled ? "secondary" : ready ? "success" : "warning"}>
-            {!enabled ? t("Off") : ready ? (statusLabel ?? t("Connected")) : t("Needs a key")}
+          <Badge
+            variant={statusVariant ?? (!enabled ? "secondary" : ready ? "success" : "warning")}
+          >
+            {!enabled ? t("Off") : (statusLabel ?? (ready ? t("Connected") : t("Needs a key")))}
           </Badge>
           {toggleHelp ? <p className="text-xs text-fg-muted">{toggleHelp}</p> : null}
         </div>

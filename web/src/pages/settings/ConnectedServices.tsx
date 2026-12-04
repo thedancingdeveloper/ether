@@ -25,7 +25,7 @@ import { useOwnerViewerPath } from "../../components/pickers";
 import { SaveBar } from "../../components/SaveBar";
 import { localized, t, tn } from "../../i18n";
 import { api, apiFetch, ApiError, errorMessage, type TestFn } from "../../lib/api";
-import { useAsync } from "../../lib/hooks";
+import { useAsync, useInterval } from "../../lib/hooks";
 import type { EtherConfig } from "../../lib/types";
 import { MetadataCatalogue } from "./MetadataCatalogue";
 import {
@@ -606,6 +606,10 @@ export function ConnectedServices({
   useStreamEvent("plugins.changed", reloadPlugins);
   const contentServices = (catalogue.data ?? []).filter(
     (source): source is ContentService => !!source.service,
+  );
+  useInterval(
+    () => void catalogue.reload(),
+    contentServices.some((source) => source.enabled && source.health === "loading") ? 5000 : null,
   );
   const enrichmentByProvider = new Map<string, ContentService>();
   for (const source of contentServices) {
@@ -1583,10 +1587,6 @@ function ServiceOverview({
         title={t("Catalogues")}
         footer={
           <div className="space-y-4">
-            <ContentIntegrationCards
-              services={contentServices.filter((source) => source.service.role === "catalog")}
-              reload={reloadContentServices}
-            />
             <Button variant="secondary" onClick={() => setAddingSource(true)}>
               <Plus size={14} />
               {t("Stremio add-on")}
@@ -1623,6 +1623,10 @@ function ServiceOverview({
           />
         ))}
       </IntegrationGroup>
+      <ContentIntegrationCards
+        services={contentServices.filter((source) => source.service.role === "catalog")}
+        reload={reloadContentServices}
+      />
       {catalogue.error ? (
         <ErrorPanel error={catalogue.error} onRetry={() => void catalogue.reload()} />
       ) : null}
