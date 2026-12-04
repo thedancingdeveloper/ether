@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +12,24 @@ import (
 func TestArrIntegrationProvisioning(t *testing.T) {
 	dir := t.TempDir()
 	sources := filepath.Join(dir, "sources.json")
-	if err := os.WriteFile(sources, []byte(`{"arrIntegrations":[{"id":"file","kind":"sonarr","name":"File shows","url":"http://sonarr:8989/","apiKeyFile":"sonarr.key","mode":"full","downloadClient":{"etherUrl":"http://ether:32450","remotePath":"/downloads"},"arrPath":"/shows","etherPath":"/srv/shows","arrMountPath":"/debrid","etherMountPath":"/mnt/zurg"}]}`), 0600); err != nil {
+	etherPath := filepath.Join(dir, "shows")
+	etherMountPath := filepath.Join(dir, "zurg")
+	keyFile := "sonarr.key"
+	data, err := json.Marshal(sourcesFile{ArrIntegrations: []arrSourceEntry{{
+		APIKeyFile: &keyFile,
+		ArrIntegration: ArrIntegration{
+			ID: "file", Kind: "sonarr", Name: "File shows", URL: "http://sonarr:8989/", Mode: "full",
+			ArrSyncSettings: ArrSyncSettings{
+				ArrPath: "/shows", EtherPath: etherPath,
+				ArrMountPath: "/debrid", EtherMountPath: etherMountPath,
+			},
+			DownloadClient: ArrDownloadClient{EtherURL: "http://ether:32450", RemotePath: "/downloads"},
+		},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sources, data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "sonarr.key"), []byte("sonarr-key\n"), 0600); err != nil {
@@ -29,7 +47,8 @@ func TestArrIntegrationProvisioning(t *testing.T) {
 		t.Fatal("file and environment connections were not normalized and locked")
 	}
 	if file, env := cfg.ArrIntegrations[0], cfg.ArrIntegrations[1]; file.Mode != "full" ||
-		file.ArrMountPath != "/debrid" || file.EtherMountPath != "/mnt/zurg" || env.Mode != "readonly" ||
+		file.ArrPath != "/shows" || file.EtherPath != etherPath ||
+		file.ArrMountPath != "/debrid" || file.EtherMountPath != etherMountPath || env.Mode != "readonly" ||
 		!file.HandlesDownloads() || file.DownloadClient.RemotePath != "/downloads" || env.HandleDownloads == nil || *env.HandleDownloads ||
 		!slices.Equal(cfg.SourceFileLocks().ArrEnvironment, []string{"env"}) {
 		t.Fatalf("mount mapping or default mode was not normalized: %s, %s", file.Mode, env.Mode)
