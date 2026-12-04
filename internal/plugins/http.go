@@ -1332,7 +1332,7 @@ func (m *Manager) handleAction(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(resp.Body)
 		return
 	}
-	if err := m.startActionJob(id, resp.Body); err != nil {
+	if _, err := m.startJob(id, resp.Body, nil, "", true); err != nil {
 		m.fail(w, err)
 		return
 	}

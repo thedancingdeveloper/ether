@@ -50,10 +50,11 @@ type ActionJobStatus struct {
 }
 
 type actionJob struct {
-	mu     sync.Mutex
-	status ActionJobStatus
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu          sync.Mutex
+	status      ActionJobStatus
+	cancel      context.CancelFunc
+	done        chan struct{}
+	interactive atomic.Bool
 }
 
 func (j *actionJob) snapshot() ActionJobStatus { j.mu.Lock(); defer j.mu.Unlock(); return j.status }
@@ -475,15 +476,19 @@ func validViewJobName(name string) bool {
 	return true
 }
 
-// startActionJob runs owner-started work. At most ActionJobConcurrency owner or
-// scheduled jobs and ResolverJobConcurrency resolver jobs run concurrently per
-// plugin; at most sixteen route snapshots are retained per plugin.
+// startActionJob runs background work requested by a plugin view.
 func (m *Manager) startActionJob(pluginID string, body json.RawMessage) error {
 	_, err := m.startResolverJob(pluginID, body, nil, "")
 	return err
 }
 
 func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessage, suffix string) (*actionJob, error) {
+	return m.startJob(pluginID, body, initial, suffix, false)
+}
+
+// startJob shares route deduplication and the action job cap between scheduled
+// and manual work. Only the owner action handler can promote a background job.
+func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffix string, interactive bool) (*actionJob, error) {
 	var out struct {
 		Job   string          `json:"job"`
 		Label json.RawMessage `json:"label"`
@@ -511,7 +516,11 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 	m.jobsMu.Lock()
 	defer m.jobsMu.Unlock()
 	if old, ok := m.jobs.Load(key); ok && old.(*actionJob).snapshot().State == "running" {
-		return old.(*actionJob), nil
+		job := old.(*actionJob)
+		if interactive {
+			job.interactive.Store(true)
+		}
+		return job, nil
 	}
 	isResolver := suffix != ""
 	resolverPrefix := pluginID + "|resolver|"
@@ -567,6 +576,7 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 	m.pruneJobHistory(pluginID, key, path)
 	ctx, cancel := context.WithTimeout(context.Background(), m.runtimeCeilings(pluginID).deadline)
 	j := &actionJob{cancel: cancel, done: make(chan struct{}), status: ActionJobStatus{Path: path, Label: label, State: "running", Started: time.Now().UTC(), TotalLimitMS: m.runtimeCeilings(pluginID).deadline.Milliseconds(), AttemptLimit: ActionJobAttempts}}
+	j.interactive.Store(interactive || isResolver)
 	m.jobs.Store(key, j)
 	go func() {
 		runtime.LockOSThread() // Do not unlock: this lowered-priority thread is discarded on return.
@@ -584,11 +594,14 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 			}
 			return m.store.redactKnown(context.Background(), pluginID, s)
 		}
+		// A manual action may promote an already queued run of the same route.
+		// Check its priority again while waiting and before dispatching each step.
+		busy := func() bool {
+			return !j.interactive.Load() && m.deps.Busy != nil && m.deps.Busy()
+		}
 		err := runActionJobWithHook(ctx, j, ActionJobAttempts, func(ctx context.Context, token json.RawMessage) (Response, error) {
-			if !isResolver {
-				if err := wasm.WaitBackground(ctx, m.deps.Busy); err != nil {
-					return Response{}, err
-				}
+			if err := wasm.WaitBackground(ctx, busy); err != nil {
+				return Response{}, err
 			}
 			payload := map[string]json.RawMessage{}
 			_ = json.Unmarshal(initial, &payload)
@@ -599,11 +612,11 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 				payload["continuation"] = token
 			}
 			encoded, _ := json.Marshal(payload)
-			callCtx := ctx
-			if !isResolver {
-				callCtx = WithBackgroundCall(ctx)
+			foreground := j.interactive.Load()
+			if !foreground {
+				ctx = WithBackgroundCall(ctx)
 			}
-			return m.Call(callCtx, pluginID, Request{Method: "POST", Path: path, Body: encoded, Foreground: isResolver})
+			return m.Call(ctx, pluginID, Request{Method: "POST", Path: path, Body: encoded, Foreground: foreground})
 		}, nil, redact)
 		if err != nil {
 			state := "error"
