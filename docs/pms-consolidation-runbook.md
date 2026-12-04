@@ -71,10 +71,9 @@ rclone mount :webdav: /mnt/ether \
   --vfs-cache-mode full \
   --vfs-cache-max-size 50G \
   --vfs-cache-max-age 6h \
-  --vfs-cache-min-free-space 20G \
-  --vfs-read-chunk-size 16M \
-  --vfs-read-chunk-size-limit 128M \
-  --vfs-read-ahead 64M \
+  --vfs-read-chunk-size 512K \
+  --vfs-read-chunk-size-limit 64M \
+  --vfs-read-ahead 0 \
   --buffer-size 16M \
   --transfers 4 \
   --no-modtime \
@@ -91,15 +90,18 @@ Why these values:
   keeps library scans from re-listing on every stat. WebDAV has no change
   notification, so polling is off. New titles appear within 15 minutes; send
   `SIGHUP` to rclone (or `rclone rc vfs/refresh`) to see them sooner.
-- `--vfs-read-chunk-size 16M` with `--vfs-read-chunk-size-limit 128M`: a
-  viewer starts with small range requests and grows them only while it keeps
-  reading. A single viewer seeking around cannot open a large range that pins
-  NNTP connections for data it never plays.
-- `--buffer-size 16M` and `--vfs-read-ahead 64M`: enough to absorb jitter
-  for one stream. Memory is roughly `buffer-size × open files`; with 50
-  concurrent streams this is 800 MiB. Do not raise these to "fix" buffering;
-  raising them makes every viewer fetch more and starves the shared NNTP
-  connection pool.
+- `--vfs-read-chunk-size 512K`, `--vfs-read-ahead 0` and
+  `--vfs-read-chunk-size-limit 64M` (validated live): small first reads keep
+  Plex's aligned tail and header probes inside Ether's 2 MiB `ProbeBlobs`
+  window, so scans never open an NNTP stream, while sequential playback still
+  doubles its chunk size up to 64M. A single viewer seeking around cannot
+  open a large range that pins NNTP connections for data it never plays.
+- `--buffer-size 16M`: enough to absorb jitter for one stream. Memory is
+  roughly `buffer-size × open files`; with 50 concurrent streams this is
+  800 MiB. Do not raise it (or read-ahead) to "fix" buffering; that makes
+  every viewer fetch more and starves the shared NNTP connection pool.
+- No `--vfs-cache-min-free-space`: older distro rclone packages reject the
+  flag and the mount fails to start. `--vfs-cache-max-size` bounds the cache.
 - `--vfs-cache-mode full` with a bounded `--vfs-cache-max-size` and
   `--vfs-cache-max-age`: Plex scans, thumbnails and repeat viewers of the
   same file reuse local bytes instead of refetching. The cap keeps the cache
@@ -110,10 +112,15 @@ Why these values:
 - `--no-modtime`: modtimes come from Ether's `Last-Modified` and never change
   for a given release; skipping per-file modtime reads saves round trips.
 
+Behind a reverse proxy or ingress (for example Traefik), set
+`ETHER_TRUSTED_PROXIES` to the proxy's addresses so Ether takes the client IP
+from forwarded headers; otherwise every rclone request appears to come from
+the proxy.
+
 Tuning for a large userbase: estimate concurrent streams × average bitrate
 and compare with what the NNTP providers sustain. If streams buffer while
-NNTP connections are saturated, lower `--vfs-read-chunk-size-limit` and
-`--vfs-read-ahead` first. If streams buffer with NNTP idle, the bottleneck is
+NNTP connections are saturated, lower `--vfs-read-chunk-size-limit`
+first. If streams buffer with NNTP idle, the bottleneck is
 elsewhere (network, Ether node CPU); look at Ether's playback metrics before
 touching rclone.
 

@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -359,5 +361,77 @@ func TestParseRange(t *testing.T) {
 		if ok != c.ok || (err != nil) != c.bad || (ok && !c.bad && (r.start != c.start || r.end != c.e)) {
 			t.Fatalf("%q: %+v %v %v", c.h, r, ok, err)
 		}
+	}
+}
+
+type deviceRecorder struct {
+	authenticatedRanges
+	mu  sync.Mutex
+	ids map[frontend.RatingKey][]string
+}
+
+func (f *deviceRecorder) ServeAuthenticated(w http.ResponseWriter, _ *http.Request, _ string, request frontend.PlanRequest) {
+	f.mu.Lock()
+	f.ids[request.Item] = append(f.ids[request.Item], request.Device.ID)
+	f.mu.Unlock()
+	w.WriteHeader(http.StatusPartialContent)
+	_, _ = w.Write([]byte("x"))
+}
+
+func TestReadyStreamScopesDevicePerFile(t *testing.T) {
+	ready := newFakeReady()
+	ready.entries = append(ready.entries, ReadyEntry{Key: 303, Title: "Ronin", Year: 1998, ReleaseID: "rel-ronin", Size: 256, CheckedAt: ready.entries[0].CheckedAt})
+	ready.data["rel-ronin"] = bytes.Repeat([]byte("q"), 256)
+	rec := &deviceRecorder{ids: map[frontend.RatingKey][]string{}}
+	identity := frontendtest.Identity{ResolveFunc: func(_ context.Context, token string) (*frontend.Viewer, error) {
+		if token != "grant" {
+			return nil, errors.New("bad grant")
+		}
+		return &frontend.Viewer{ID: 7, IsOwner: true}, nil
+	}}
+	host := frontend.Host{
+		Identity: identity, Experience: frontendtest.Experience{}, Sessions: frontendtest.Sessions{}, LazyStreams: rec, Capabilities: frontendtest.Capabilities{},
+		ClientIP: func(*http.Request) (netip.Addr, bool) { return netip.MustParseAddr("192.0.2.1"), true },
+	}
+	inst, err := (Frontend{Ready: ready}).Mount(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(inst.Handler())
+	defer srv.Close()
+	get := func(path, rng string) {
+		req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.SetBasicAuth("7", "grant")
+		req.Header.Set("Range", rng)
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusPartialContent {
+			t.Fatalf("%s %s: %d", path, rng, res.StatusCode)
+		}
+	}
+	const roninFile = "/webdav/ready/Movies/Ronin%20%281998%29/Ronin%20%281998%29.mkv"
+	// Mid-file ranges fall outside the probe window and reach the stream path.
+	get(heatFile, "bytes=100-149")
+	get(heatFile, "bytes=150-199")
+	get(roninFile, "bytes=100-149")
+	heat, ronin := rec.ids[101], rec.ids[303]
+	if len(heat) != 2 || len(ronin) != 1 {
+		t.Fatalf("calls heat=%v ronin=%v", heat, ronin)
+	}
+	if heat[0] != heat[1] {
+		t.Fatalf("same file got different devices %q %q", heat[0], heat[1])
+	}
+	if heat[0] == ronin[0] {
+		t.Fatalf("different files share device %q", heat[0])
+	}
+	if !strings.HasPrefix(heat[0], "webdav-") || !strings.HasPrefix(ronin[0], "webdav-") {
+		t.Fatalf("device ids lost connection prefix: %q %q", heat[0], ronin[0])
 	}
 }

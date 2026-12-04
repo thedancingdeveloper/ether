@@ -2,6 +2,8 @@ package webdav
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -414,7 +416,23 @@ func (i *instance) readyStream(w http.ResponseWriter, r *http.Request, viewer *f
 		}
 		key = k
 	}
-	i.streamItem(w, r, viewer, device, credential, key)
+	i.streamItem(w, r, viewer, readyDevice(device, e), credential, key)
+}
+
+// readyDevice scopes the playback device to one ready file. Every request in
+// a mount shares one app password, so the connection-level device ID would
+// be the same for every file, and the broker keeps one playback session per
+// device: two concurrent files would evict each other. Range requests for
+// the same file keep the same ID and reuse the warm session. The caller's
+// device is a value, so other /webdav paths are unaffected.
+func readyDevice(device frontend.Device, e *ReadyEntry) frontend.Device {
+	id := e.ReleaseID
+	if id == "" {
+		id = fmt.Sprintf("%d-s%de%d", e.Key, e.Season, e.Episode)
+	}
+	sum := sha256.Sum256([]byte(id))
+	device.ID += "-" + hex.EncodeToString(sum[:6])
+	return device
 }
 
 func (i *instance) episodeKey(r *http.Request, viewer *frontend.Viewer, device frontend.Device, e *ReadyEntry) (frontend.RatingKey, error) {
