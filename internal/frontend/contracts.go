@@ -1375,6 +1375,8 @@ const (
 	AutoResumeSource       = core.AutoResumeSource
 	AutoSourceSelection    = core.AutoSourceSelection
 	AutoSourceBelow4K      = core.AutoSourceBelow4K
+	AutoEncoderBusy        = core.AutoEncoderBusy
+	AutoEncoderDisabled    = core.AutoEncoderDisabled
 )
 
 type PlayPlan struct {
