@@ -802,6 +802,19 @@ func (r *KindResolver) AwaitKindSource(ctx context.Context, viewer *core.Viewer,
 	if err != nil || !playable {
 		return ctx, err
 	}
+	// A replay reopens the saved winner instead of searching again (W415).
+	// Resolving first only revived the saved row and was then ignored by the
+	// open, so skip it; the open falls back to a fresh resolve if it fails.
+	if src, ok := r.reopenableSavedWinner(ctx, item, part); ok && !r.isSourceBackingOff(src) {
+		if r.log != nil {
+			r.log.Debug("plex part: reopening saved kind winner without resolve",
+				"plugin", rec.PluginID,
+				"item", item.ID,
+				"source", logredact.Source(src.ID),
+			)
+		}
+		return ctx, nil
+	}
 	playCtx := core.WithoutLocalResponse(core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback))
 	result, err := r.resolveCandidates(playCtx, rec, lib, item, part, accept)
 	if err != nil {
@@ -3059,6 +3072,37 @@ func flightKeyForItemSource(ref core.ItemRef, partIdx *int, source string) resol
 	return fk
 }
 
+// savedWinnerForOpen applies the rule that admits the saved winner of
+// plugin_resolutions to open step 1: a positive row that is not expired, or an
+// expired usenet release the vault can still serve (W415), and that has not
+// failed in playback. It does not look at exclusions or provider backoff.
+func (r *KindResolver) savedWinnerForOpen(ctx context.Context, item core.KindItem, partIdx *int) (src core.PlayableSource, ok, expired bool, err error) {
+	src, ok, expired, err = r.items.GetPartResolutionForOpen(ctx, item.Ref, partIdx)
+	if err != nil || !ok {
+		return src, false, expired, err
+	}
+	if expired {
+		ok = r.canReuseVaultedSource(src)
+	} else {
+		ok = !r.usenetPlaybackFailed(src)
+	}
+	return src, ok, expired, nil
+}
+
+// reopenableSavedWinner reports the saved winner an open of this item would
+// reopen in step 1, so a caller can skip a resolve whose answer the open would
+// not use. Read errors count as "none".
+func (r *KindResolver) reopenableSavedWinner(ctx context.Context, item core.KindItem, partIdx *int) (core.PlayableSource, bool) {
+	if r == nil || r.items == nil || item.Unavailable != nil {
+		return core.PlayableSource{}, false
+	}
+	src, ok, _, err := r.savedWinnerForOpen(ctx, item, partIdx)
+	if err != nil || !ok {
+		return core.PlayableSource{}, false
+	}
+	return src, true
+}
+
 func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec pluginitems.KindRecord, lib core.Library, item core.KindItem, partIdx *int, accept, exclude []string) (_ kindstream.ByteSource, winner core.PlayableSource, err error) {
 	var candidates []core.PlayableSource
 	// Only the caller's own exclude marks the open as a failover in stats;
@@ -3132,11 +3176,11 @@ func (r *KindResolver) openItemByteSourceExcluding(ctx context.Context, rec plug
 	// still has. Respect explicit exclusions and provider backoff.
 	var backingOffCached *core.PlayableSource
 	var cachedBudgetExhausted bool
-	cachedSrc, ok, expired, err := r.items.GetPartResolutionForOpen(ctx, item.Ref, partIdx)
+	cachedSrc, ok, expired, err := r.savedWinnerForOpen(ctx, item, partIdx)
 	if err != nil {
 		return nil, core.PlayableSource{}, err
 	}
-	if ok && (!expired || r.canReuseVaultedSource(cachedSrc)) {
+	if ok {
 		cachedID := playableSourceRelease(cachedSrc, item.Title).ID
 		if slices.Contains(exclude, cachedID) || (cachedSrc.ID != "" && slices.Contains(exclude, cachedSrc.ID)) {
 			_ = r.items.InvalidatePartResolution(ctx, item.Ref, partIdx)
