@@ -3030,15 +3030,15 @@ under `ether.contributes.screens`. A navigation screen opens the document at
 To use a library's navigation slot in Vela, set `libraryKind` to the key of one
 of the same plugin's `ether.contributes.mediaKinds`. Each kind can be bound to
 one screen, and that screen must use navigation placement. For example, a plugin
-that declares the `game` kind can contribute:
+that declares the `recordings` kind can contribute:
 
 ```json
 {
-  "id": "games",
-  "title": "Games",
+  "id": "recordings",
+  "title": "Recordings",
   "placement": "navigation",
-  "libraryKind": "game",
-  "pages": {"index": "screens/games.json"}
+  "libraryKind": "recordings",
+  "pages": {"index": "screens/recordings.json"}
 }
 ```
 
