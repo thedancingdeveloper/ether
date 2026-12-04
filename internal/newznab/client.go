@@ -348,25 +348,21 @@ func chargeBudgetExpiry(ctx context.Context) bool {
 }
 
 // searchClient returns a shallow copy of c.guarded whose Timeout reflects the
-// current live requestTimeout() so config reloads take effect immediately.
-func (c *Client) searchClient() *http.Client {
+// live per-request timeout when it is shorter than the context deadline.
+func (c *Client) searchClient(ctx context.Context) *http.Client {
 	hc := *c.guarded
 	cfg := c.Config()
 	if !c.customHTTP || cfg.TimeoutSeconds > 0 || hc.Timeout == 0 {
 		hc.Timeout = c.requestTimeout()
 	}
-	return &hc
-}
-
-// noteCapsTimeout settles a caps request that ended with the search context:
-// the indexer's own budget expiring counts once against the breaker, a caller
-// leaving early does not.
-func (c *Client) noteCapsTimeout(ctx context.Context, br *breaker, err error, started time.Time) {
-	elapsed := time.Since(started)
-	if callerLeft(ctx) {
-		return
+	// net/http starts a separate Request.Cancel timer for wrapped transports
+	// even when the request context has an earlier deadline. If that timer
+	// runs before the context deadline callback, caps can fail while the
+	// search still looks live and the breaker never sees the budget expiry.
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= hc.Timeout {
+		hc.Timeout = 0
 	}
-	c.recordSearchTimeout(ctx, br, err, elapsed)
+	return &hc
 }
 
 func (c *Client) setOnEvent(fn func(Event)) {
@@ -954,7 +950,7 @@ func (c *Client) fetchCaps(ctx context.Context) (*Caps, error) {
 	if err := c.reserve(capsPurpose(hctx), "hit"); err != nil {
 		return nil, err
 	}
-	body, err := c.get(hctx, c.searchClient(), u, 5<<20, id)
+	body, err := c.get(hctx, c.searchClient(hctx), u, 5<<20, id)
 	if err != nil && c.canFallbackNewznabPath(err, usedNewznab) {
 		alt, aerr := c.apiURLForPath(url.Values{"t": {"caps"}}, id, true)
 		if aerr != nil {
@@ -963,7 +959,7 @@ func (c *Client) fetchCaps(ctx context.Context) (*Caps, error) {
 		if err := c.reserve(capsPurpose(hctx), "hit"); err != nil {
 			return nil, err
 		}
-		if body, err = c.get(hctx, c.searchClient(), alt, 5<<20, id); err == nil {
+		if body, err = c.get(hctx, c.searchClient(hctx), alt, 5<<20, id); err == nil {
 			usedNewznab = true
 			c.newznabPath.Store(true)
 		}
@@ -1696,7 +1692,7 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 			}
 			return rs, serr
 		}
-		body, err := c.get(ctx, c.searchClient(), u, 20<<20, id)
+		body, err := c.get(ctx, c.searchClient(ctx), u, 20<<20, id)
 		if err != nil && c.canFallbackNewznabPath(err, usedNewznab) {
 			// {base}/api answered 404: retry once on {base}/api/newznab.
 			alt, aerr := c.apiURLForPath(params, id, true)
@@ -1706,7 +1702,7 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 			if err := c.reserve(ctx, "hit"); err != nil {
 				return nil, err
 			}
-			if body, err = c.get(ctx, c.searchClient(), alt, 20<<20, id); err == nil {
+			if body, err = c.get(ctx, c.searchClient(ctx), alt, 20<<20, id); err == nil {
 				c.rememberNewznabPath(ctx)
 			}
 		}
@@ -1891,8 +1887,7 @@ func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Rel
 		return nil, capsErr
 	}
 	if capsErr != nil && ctx.Err() != nil {
-		c.noteCapsTimeout(ctx, br, capsErr, capsStarted)
-		return nil, capsErr
+		return nil, c.noteCapsTimeout(ctx, br, capsErr, capsStarted)
 	}
 	cats = routedCategories(cfg, caps, req)
 	if len(cats) == 0 {
@@ -2429,8 +2424,7 @@ func (c *Client) SearchRescue(ctx context.Context, req core.SearchRequest) ([]co
 		return nil, capsErr
 	}
 	if capsErr != nil && ctx.Err() != nil {
-		c.noteCapsTimeout(ctx, c.searchBreaker(ctx), capsErr, capsStarted)
-		return nil, capsErr
+		return nil, c.noteCapsTimeout(ctx, c.searchBreaker(ctx), capsErr, capsStarted)
 	}
 	cats := routedCategories(cfg, caps, req)
 	if len(cats) == 0 {
