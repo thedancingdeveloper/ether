@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/ids"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/paging"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
 )
@@ -334,6 +335,28 @@ func personTypesOnly(q frontend.ItemQuery) (only bool, excluded bool) {
 	return true, personExcluded(q)
 }
 
+func (i *instance) peopleQuery(r *http.Request, v *frontend.Viewer, term string, limit int) frontend.PeopleQuery {
+	q := frontend.PeopleQuery{ViewID: facetView(r), Query: term, Limit: limit}
+	number, err := ids.ParseGUID(ids.View, firstLibraryParent(r))
+	if err != nil || !ids.PersonalView(number) {
+		return q
+	}
+	// Personal library IDs name viewer-owned home rows. Resolve the same
+	// shelf as Items and send only its title keys to the credit index.
+	q.ViewID = ""
+	q.ItemKeys = []frontend.RatingKey{}
+	if shelf, ok := i.personalByNumber(r, v, number); ok {
+		titles := shelf.titles
+		if shelf.row.RankedTop10 {
+			titles = titles[:min(10, len(titles))]
+		}
+		for _, title := range titles {
+			q.ItemKeys = append(q.ItemKeys, title.Key)
+		}
+	}
+	return q
+}
+
 func (i *instance) personSearchHints(r *http.Request, v *frontend.Viewer, term string, offset, limit int) ([]any, int, error) {
 	reader, ok := i.host.Experience.(frontend.PeopleReader)
 	if !ok {
@@ -347,7 +370,7 @@ func (i *instance) personSearchHints(r *http.Request, v *frontend.Viewer, term s
 	if limit <= 0 {
 		limit = 50
 	}
-	people, err := reader.People(r.Context(), v, device(r), frontend.PeopleQuery{ViewID: facetView(r), Query: term, Limit: min(offset+limit, 100)})
+	people, err := reader.People(r.Context(), v, device(r), i.peopleQuery(r, v, term, min(offset+limit, 100)))
 	if err != nil {
 		return nil, 0, err
 	}

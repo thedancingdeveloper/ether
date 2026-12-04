@@ -154,7 +154,7 @@ func (i *instance) searchPersons(w http.ResponseWriter, r *http.Request, v *fron
 	if limit <= 0 {
 		limit = 50
 	}
-	people, err := reader.People(r.Context(), v, device(r), frontend.PeopleQuery{ViewID: facetView(r), Query: term, Limit: min(offset+limit, 100)})
+	people, err := reader.People(r.Context(), v, device(r), i.peopleQuery(r, v, term, min(offset+limit, 100)))
 	if err != nil {
 		// A browse list answers empty, never an error the app shows (#421).
 		i.logFacetFailure("person", err)

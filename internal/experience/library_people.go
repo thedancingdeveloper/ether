@@ -18,6 +18,12 @@ func (s *Service) libraryPeople(ctx context.Context, viewer *core.Viewer, q fron
 	if err != nil {
 		return nil, err
 	}
+	if q.ItemKeys != nil {
+		if len(q.ItemKeys) == 0 {
+			return nil, nil
+		}
+		return s.peopleMatchingLibraryFilter(ctx, v, core.Filter{LocalOnly: true, IncludeKeys: q.ItemKeys}, q.Limit, terms, exact)
+	}
 	lib, mt, err := s.browseLibraryScope(ctx, v, q.ViewID)
 	if err != nil || lib.Source == core.LibraryPlugin {
 		return nil, err
@@ -30,7 +36,11 @@ func (s *Service) libraryPeople(ctx context.Context, viewer *core.Viewer, q fron
 	if err != nil || f.IncludeKeys != nil && len(f.IncludeKeys) == 0 {
 		return nil, err
 	}
-	credits, err := s.d.LibraryPeopleIndex(ctx, f, terms, q.Limit)
+	return s.peopleMatchingLibraryFilter(ctx, v, f, q.Limit, terms, exact)
+}
+
+func (s *Service) peopleMatchingLibraryFilter(ctx context.Context, v *core.User, f core.Filter, limit int, terms []string, exact string) ([]frontend.PersonDetail, error) {
+	credits, err := s.d.LibraryPeopleIndex(ctx, f, terms, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -49,5 +59,5 @@ func (s *Service) libraryPeople(ctx context.Context, viewer *core.Viewer, q fron
 			out = append(out, person)
 		}
 	}
-	return mergePeopleLists(out, nil, exact, q.Limit), nil
+	return mergePeopleLists(out, nil, exact, limit), nil
 }

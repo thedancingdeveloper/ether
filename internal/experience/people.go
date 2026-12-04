@@ -461,6 +461,9 @@ func (s *Service) people(ctx context.Context, viewer *core.Viewer, device core.D
 	}
 	terms := peopleTerms(q.Query)
 	exact := strings.Join(peopleFoldedWords(q.Query), " ")
+	if q.ItemKeys != nil {
+		return s.libraryPeople(ctx, viewer, q, terms, exact)
+	}
 
 	pluginMatches, pluginErr := s.pluginPeopleForScope(ctx, viewer, q)
 	if pluginErr != nil {

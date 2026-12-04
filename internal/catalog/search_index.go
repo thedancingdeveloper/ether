@@ -257,9 +257,9 @@ func (c *Catalog) MatchLibraryPeople(ctx context.Context, f core.Filter, terms [
 		return nil, err
 	}
 	var query string
-	if f.CollectionMembers != 0 {
-		// Drive a fixed library from its membership index so people whose
-		// credits exist only in a small library still appear.
+	if f.CollectionMembers != 0 || f.IncludeKeys != nil {
+		// Join the fixed membership or the personal shelf's title keys
+		// against indexed credits before applying the person limit.
 		nameMatch := ""
 		if len(terms) > 0 {
 			names, nameArgs := c.matchPeopleSQL(terms, limit)

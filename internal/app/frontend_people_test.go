@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,6 +21,8 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/frontendtest"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/authhdr"
+	"github.com/braedonsaunders/ether/internal/frontend/kit/ids"
+	"github.com/braedonsaunders/ether/internal/frontends/mediabrowser"
 	"github.com/braedonsaunders/ether/internal/frontends/silo"
 	"github.com/braedonsaunders/ether/internal/identity"
 	"github.com/braedonsaunders/ether/internal/plextv"
@@ -639,5 +643,70 @@ func TestSiloPortraitRejectsStaleMovieThumbBeforeEpochCapture(t *testing.T) {
 	}
 	if err := reader.AuthorizePersonImage(ctx, viewer, device, key, current[0], nil); err != nil {
 		t.Fatalf("current exact portrait denied: %v", err)
+	}
+}
+
+type fixedPeopleShelf struct {
+	frontend.Experience
+	frontend.PeopleReader
+	titles []frontend.Title
+}
+
+func (e fixedPeopleShelf) Rows(context.Context, frontend.RowRequest) ([]frontend.Row, error) {
+	return []frontend.Row{{ID: "fixed-order", Title: "Fixed Movie Order", Items: e.titles}}, nil
+}
+
+func TestJellyfinPeopleSearchInFixedOrderPersonalLibrary(t *testing.T) {
+	ctx := t.Context()
+	a := setupTestApp(t, true)
+	if err := a.users.SetOwner(ctx, plextv.Account{ID: 42, Username: "owner"}, "owner-token"); err != nil {
+		t.Fatal(err)
+	}
+	viewer, err := a.users.Owner(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	movies := []frontend.Title{
+		{Key: core.MovieKey(9799), Type: core.TypeMovie, Title: "The Fast and the Furious", Released: time.Unix(1, 0), Cast: []core.Person{{TMDB: 12835, Name: "Vin Diesel"}}},
+		{Key: core.MovieKey(1), Type: core.TypeMovie, Title: "Outside the library", Released: time.Unix(1, 0), Cast: []core.Person{{TMDB: 42, Name: "Vin Outside"}}},
+	}
+	for _, movie := range movies {
+		if err := a.catalog.UpsertTitle(ctx, movie, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exp, err := a.newSurfaceExperience("jellyfin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst, err := (mediabrowser.Jellyfin{MachineID: "test"}).Mount(ctx, frontend.Host{
+		Experience: fixedPeopleShelf{Experience: exp, PeopleReader: exp.(frontend.PeopleReader), titles: movies[:1]},
+		Identity: frontendtest.Identity{ResolveFunc: func(context.Context, string) (*frontend.Viewer, error) {
+			return viewer, nil
+		}},
+		Sessions: frontendtest.Sessions{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = inst.Close(context.Background()) })
+
+	// The wire ID is derived from the viewer and the fixed row's ID.
+	hash := sha256.Sum256([]byte(strconv.FormatInt(viewer.ID, 10) + "\nfixed-order"))
+	parent, err := ids.GUID(ids.View, int64(binary.BigEndian.Uint64(hash[:8])&(uint64(ids.PersonalViewBit)-1))|ids.PersonalViewBit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/Persons?ParentId="+parent+"&SearchTerm=Vin", nil)
+	r.Header.Set("X-Emby-Token", "grant")
+	r.Header.Set("X-Emby-Device-Id", "ipad")
+	inst.Handler().ServeHTTP(w, r)
+	var page struct {
+		Items            []struct{ Name string }
+		TotalRecordCount int
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil || page.TotalRecordCount != 1 || len(page.Items) != 1 || page.Items[0].Name != "Vin Diesel" {
+		t.Fatalf("want only Vin Diesel in the fixed-order library, got %d %s", w.Code, w.Body)
 	}
 }
