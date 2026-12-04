@@ -52,9 +52,29 @@ type fakeReady struct {
 	data    map[string][]byte
 	opens   atomic.Int64
 	gaps    atomic.Int64
+
+	mu    sync.Mutex
+	calls int
+	err   error
+	gate  chan struct{} // when set, ReadyEntries blocks until it is closed
 }
 
-func (f *fakeReady) ReadyEntries(context.Context) ([]ReadyEntry, error) { return f.entries, nil }
+func (f *fakeReady) ReadyEntries(context.Context) ([]ReadyEntry, error) {
+	f.mu.Lock()
+	f.calls++
+	gate, entries, err := f.gate, append([]ReadyEntry(nil), f.entries...), f.err
+	f.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	return entries, err
+}
+
+func (f *fakeReady) entriesCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
 func (f *fakeReady) OpenHeadTail(_ context.Context, id string, size int64) (core.HeadTailWindow, error) {
 	f.opens.Add(1)
 	d, ok := f.data[id]
@@ -65,6 +85,11 @@ func (f *fakeReady) OpenHeadTail(_ context.Context, id string, size int64) (core
 }
 
 func readyServer(t *testing.T, ready *fakeReady) (*httptest.Server, func(method, path string, hdr map[string]string) (int, string, http.Header)) {
+	t.Helper()
+	return readyServerWith(t, Frontend{Ready: ready})
+}
+
+func readyServerWith(t *testing.T, fe Frontend) (*httptest.Server, func(method, path string, hdr map[string]string) (int, string, http.Header)) {
 	t.Helper()
 	identity := frontendtest.Identity{ResolveFunc: func(_ context.Context, token string) (*frontend.Viewer, error) {
 		switch token {
@@ -82,7 +107,7 @@ func readyServer(t *testing.T, ready *fakeReady) (*httptest.Server, func(method,
 		return frontend.Session{}, nil
 	}}
 	host := frontend.Host{Identity: identity, Experience: frontendtest.Experience{}, Sessions: sessions}
-	inst, err := (Frontend{Ready: ready}).Mount(context.Background(), host)
+	inst, err := fe.Mount(context.Background(), host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,5 +458,146 @@ func TestReadyStreamScopesDevicePerFile(t *testing.T) {
 	}
 	if !strings.HasPrefix(heat[0], "webdav-") || !strings.HasPrefix(ronin[0], "webdav-") {
 		t.Fatalf("device ids lost connection prefix: %q %q", heat[0], ronin[0])
+	}
+}
+
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+func TestReadyTreeCachedWithinTTL(t *testing.T) {
+	ready := newFakeReady()
+	clock := &fakeClock{t: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)}
+	_, do := readyServerWith(t, Frontend{Ready: ready, ReadyCacheTTL: 15 * time.Second, Now: clock.now})
+
+	for range 3 {
+		if code, _, _ := do("PROPFIND", "/webdav/ready/Movies/", map[string]string{"Depth": "1"}); code != http.StatusMultiStatus {
+			t.Fatalf("PROPFIND = %d", code)
+		}
+		if code, _, _ := do(http.MethodHead, heatFile, nil); code != http.StatusOK {
+			t.Fatalf("HEAD = %d", code)
+		}
+		if code, _, _ := do(http.MethodGet, heatFile, map[string]string{"Range": "bytes=0-15"}); code != http.StatusPartialContent {
+			t.Fatalf("GET = %d", code)
+		}
+		clock.advance(4 * time.Second)
+	}
+	if n := ready.entriesCalls(); n != 1 {
+		t.Fatalf("ReadyEntries calls within TTL = %d, want 1", n)
+	}
+
+	// After expiry the tree is rebuilt and sees added and removed entries.
+	ready.mu.Lock()
+	ready.entries = []ReadyEntry{{Key: 303, Title: "Ronin", Year: 1998, ReleaseID: "rel-ronin", Size: 256, CheckedAt: ready.entries[0].CheckedAt}}
+	ready.mu.Unlock()
+	if _, body, _ := do("PROPFIND", "/webdav/ready/Movies/", map[string]string{"Depth": "1"}); !strings.Contains(body, "Heat") {
+		t.Fatal("cached tree should still list Heat before expiry")
+	}
+	clock.advance(15 * time.Second)
+	_, body, _ := do("PROPFIND", "/webdav/ready/Movies/", map[string]string{"Depth": "1"})
+	if strings.Contains(body, "Heat") || !strings.Contains(body, "Ronin") {
+		t.Fatalf("refreshed tree did not pick up changes: %s", body)
+	}
+	if code, _, _ := do(http.MethodHead, heatFile, nil); code != http.StatusNotFound {
+		t.Fatalf("removed file HEAD = %d", code)
+	}
+	if n := ready.entriesCalls(); n != 2 {
+		t.Fatalf("ReadyEntries calls after expiry = %d, want 2", n)
+	}
+}
+
+func TestReadyTreeErrorsAreNotCached(t *testing.T) {
+	ready := newFakeReady()
+	ready.err = errors.New("db locked")
+	_, do := readyServerWith(t, Frontend{Ready: ready})
+	if code, _, _ := do(http.MethodHead, heatFile, nil); code != http.StatusServiceUnavailable {
+		t.Fatalf("failing HEAD = %d", code)
+	}
+	ready.mu.Lock()
+	ready.err = nil
+	ready.mu.Unlock()
+	if code, _, _ := do(http.MethodHead, heatFile, nil); code != http.StatusOK {
+		t.Fatalf("retry HEAD = %d", code)
+	}
+	if code, _, _ := do(http.MethodHead, heatFile, nil); code != http.StatusOK {
+		t.Fatalf("cached HEAD = %d", code)
+	}
+	if n := ready.entriesCalls(); n != 2 {
+		t.Fatalf("ReadyEntries calls = %d, want 2 (one failure, one success)", n)
+	}
+}
+
+func TestReadyTreeCacheDisabledWithNegativeTTL(t *testing.T) {
+	ready := newFakeReady()
+	_, do := readyServerWith(t, Frontend{Ready: ready, ReadyCacheTTL: -1})
+	for range 3 {
+		do(http.MethodHead, heatFile, nil)
+	}
+	if n := ready.entriesCalls(); n != 3 {
+		t.Fatalf("ReadyEntries calls = %d, want 3", n)
+	}
+}
+
+func TestReadyTreeConcurrentColdRequestsCoalesce(t *testing.T) {
+	ready := newFakeReady()
+	gate := make(chan struct{})
+	ready.gate = gate
+	clock := &fakeClock{t: time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)}
+	_, do := readyServerWith(t, Frontend{Ready: ready, Now: clock.now})
+
+	run := func() {
+		const n = 16
+		var wg sync.WaitGroup
+		codes := make([]int, n)
+		for k := range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if k%2 == 0 {
+					codes[k], _, _ = do("PROPFIND", "/webdav/ready/", map[string]string{"Depth": "1"})
+				} else {
+					codes[k], _, _ = do(http.MethodHead, heatFile, nil)
+				}
+			}()
+		}
+		// Let the requests pile up behind the in-flight refresh.
+		deadline := time.Now().Add(2 * time.Second)
+		for ready.entriesCalls() == 0 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(20 * time.Millisecond)
+		close(gate)
+		wg.Wait()
+		for k, c := range codes {
+			if c != http.StatusMultiStatus && c != http.StatusOK {
+				t.Fatalf("request %d = %d", k, c)
+			}
+		}
+	}
+	run()
+	if n := ready.entriesCalls(); n != 1 {
+		t.Fatalf("cold cache ReadyEntries calls = %d, want 1", n)
+	}
+	clock.advance(DefaultReadyCacheTTL)
+	gate = make(chan struct{})
+	ready.mu.Lock()
+	ready.gate = gate
+	ready.mu.Unlock()
+	run()
+	if n := ready.entriesCalls(); n != 2 {
+		t.Fatalf("expired cache ReadyEntries calls = %d, want 2", n)
 	}
 }

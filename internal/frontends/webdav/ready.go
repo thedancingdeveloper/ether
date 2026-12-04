@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
@@ -139,6 +140,56 @@ func buildReadyTree(entries []ReadyEntry) *readyNode {
 	return root
 }
 
+// DefaultReadyCacheTTL is how long a built /ready tree is reused. A
+// scanner walking the tree issues one PROPFIND per directory; without the
+// cache each one re-queries every ready release and rebuilds the tree.
+const DefaultReadyCacheTTL = 15 * time.Second
+
+// readyCache holds the last built /ready tree. The tree is immutable once
+// built, so requests share it without copying. Refreshes are serialised
+// under mu, so concurrent requests on a cold or expired cache wait for one
+// ReadyEntries call instead of each issuing their own. Errors are never
+// cached.
+type readyCache struct {
+	ttl time.Duration
+	now func() time.Time
+
+	mu   sync.Mutex
+	tree *readyNode
+	at   time.Time
+}
+
+func newReadyCache(ttl time.Duration, now func() time.Time) *readyCache {
+	if ttl == 0 {
+		ttl = DefaultReadyCacheTTL
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &readyCache{ttl: ttl, now: now}
+}
+
+func (c *readyCache) get(ctx context.Context, lib ReadyLibrary) (*readyNode, error) {
+	if c == nil || c.ttl < 0 {
+		entries, err := lib.ReadyEntries(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return buildReadyTree(entries), nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tree != nil && c.now().Sub(c.at) < c.ttl {
+		return c.tree, nil
+	}
+	entries, err := lib.ReadyEntries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.tree, c.at = buildReadyTree(entries), c.now()
+	return c.tree, nil
+}
+
 func sortReady(n *readyNode) {
 	sort.Slice(n.children, func(a, b int) bool { return n.children[a].name < n.children[b].name })
 	for _, c := range n.children {
@@ -158,12 +209,11 @@ func readyETag(e *ReadyEntry) string {
 
 func (i *instance) serveReady(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string) {
 	rel := strings.TrimPrefix(r.URL.Path, ReadyPrefix)
-	entries, err := i.ready.ReadyEntries(r.Context())
+	node, err := i.readyTree.get(r.Context(), i.ready)
 	if err != nil {
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	node := buildReadyTree(entries)
 	parts := strings.Split(strings.Trim(rel, "/"), "/")
 	if len(parts) == 1 && parts[0] == "" {
 		parts = nil

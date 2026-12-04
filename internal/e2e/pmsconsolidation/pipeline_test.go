@@ -390,7 +390,11 @@ func TestPMSConsolidationPipeline(t *testing.T) {
 			return frontend.Session{}, errors.New("e2e: no playback")
 		}},
 	}
-	inst, err := (webdav.Frontend{Ready: readyAdapter{lib: lib}}).Mount(ctx, host)
+	// The ready tree is cached for a short TTL; each scan below steps the
+	// clock past it, like a scanner returning after the TTL.
+	var readyClock atomic.Int64
+	readyNow := func() time.Time { return time.Unix(readyClock.Load(), 0) }
+	inst, err := (webdav.Frontend{Ready: readyAdapter{lib: lib}, Now: readyNow}).Mount(ctx, host)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,6 +421,7 @@ func TestPMSConsolidationPipeline(t *testing.T) {
 	}
 	// Walk the tree the way rclone does: Depth 1 PROPFIND per directory.
 	listFiles := func() map[string]bool {
+		readyClock.Add(int64(webdav.DefaultReadyCacheTTL / time.Second))
 		files := map[string]bool{}
 		queue := []string{"/webdav/ready/"}
 		for len(queue) > 0 {

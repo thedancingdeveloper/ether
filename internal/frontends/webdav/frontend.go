@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
@@ -20,6 +21,13 @@ type Frontend struct {
 	// Ready, when set, mounts the /webdav/ready tree of pre-validated
 	// releases with exact metadata. Nil leaves it unmounted.
 	Ready ReadyLibrary
+	// ReadyCacheTTL bounds how long the built /ready tree is reused before
+	// ReadyEntries is queried again. Zero uses DefaultReadyCacheTTL; a
+	// negative value disables the cache.
+	ReadyCacheTTL time.Duration
+	// Now overrides the clock used for ReadyCacheTTL (tests). Nil uses
+	// time.Now.
+	Now func() time.Time
 }
 
 func (Frontend) Describe() frontend.Descriptor {
@@ -29,7 +37,7 @@ func (f Frontend) Mount(_ context.Context, host frontend.Host) (frontend.Instanc
 	if host.Identity == nil || host.Experience == nil || host.Sessions == nil {
 		return nil, errors.New("webdav requires identity, experience and sessions")
 	}
-	i := &instance{host: host, ready: f.Ready}
+	i := &instance{host: host, ready: f.Ready, readyTree: newReadyCache(f.ReadyCacheTTL, f.Now)}
 	if err := i.registerRoutes(); err != nil {
 		return nil, err
 	}
@@ -56,9 +64,10 @@ func (i *instance) registerRoutes() error {
 }
 
 type instance struct {
-	host   frontend.Host
-	ready  ReadyLibrary
-	router *route.Router
+	host      frontend.Host
+	ready     ReadyLibrary
+	readyTree *readyCache
+	router    *route.Router
 }
 
 func (i *instance) Handler() http.Handler {
