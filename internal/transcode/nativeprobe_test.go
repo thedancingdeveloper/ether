@@ -518,6 +518,41 @@ func seekHeadFor(tracksPos, infoPos uint64) []byte {
 		el(mkvSeek, el(mkvSeekID, ebmlID(mkvInfo)), elU(mkvSeekPosition, infoPos)))
 }
 
+func TestProbeSourceSkipsLargeUnneededMP4Boxes(t *testing.T) {
+	data, err := os.ReadFile("testdata/nativeprobe/h264_aac_movtext_faststart.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	boxes, err := readBoxes(data, 0, len(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var padded []byte
+	for _, box := range boxes {
+		if box.typ == "moov" {
+			padded = append(padded, mkBox("moov", mkBox("free", make([]byte, nativeReadBudget)), box.payload(data))...)
+		} else {
+			padded = append(padded, data[box.start:box.end]...)
+		}
+	}
+	started := time.Now()
+	want, err := ProbeSource(t.Context(), bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ProbeHeader(t.Context(), bytes.NewReader(padded), int64(len(padded)), DefaultHeaderProbeBudget)
+	if err != nil {
+		t.Fatalf("probe of large moov: %v", err)
+	}
+	want.Size, want.BitrateKbps = got.Size, got.BitrateKbps
+	wantJSON, _ := json.Marshal(want)
+	gotJSON, _ := json.Marshal(got)
+	if !bytes.Equal(wantJSON, gotJSON) {
+		t.Fatalf("large MP4 changed probe facts\nwant: %s\n got: %s", wantJSON, gotJSON)
+	}
+	t.Logf("container facts with %d bytes of padding took %s including the control probe", nativeReadBudget, time.Since(started))
+}
+
 func TestProbeSourceDefersToFFprobe(t *testing.T) {
 	avcc := fixturePrivate(t, "h264_aac_srt_chapters.mkv", "V_MPEG4/ISO/AVC")
 	video := func(extra ...[]byte) []byte {
