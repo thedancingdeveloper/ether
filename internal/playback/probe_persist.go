@@ -390,11 +390,8 @@ func (m *Manager) WithCachedVariantInfo(ctx context.Context, user *core.User, ti
 			if user != nil {
 				uid = user.ID
 			}
-			if relID != "" && relID != out[i].ID && m.hasLiveOrCachedRelease(uid, title.Key, relID) {
+			if relID != "" && m.hasLiveOrCachedRelease(uid, title.Key, relID) {
 				out[i].Availability = core.VersionInstant
-				out[i].AvailabilityNote = ""
-			} else if !out[i].Info.Estimated && len(out[i].Info.Streams) > 0 && (out[i].Availability == "" || out[i].Availability == core.VersionFetch) {
-				out[i].Availability = core.VersionCached
 				out[i].AvailabilityNote = ""
 			}
 		}

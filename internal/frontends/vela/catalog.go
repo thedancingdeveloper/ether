@@ -133,6 +133,9 @@ func watchWire(s frontend.WatchStatus) object {
 		"notInterested":   s.IsNotInterested,
 		"thumbsUp":        thumbsUp(s),
 	}
+	if s.Duration > 0 {
+		out["durationSeconds"] = s.Duration.Seconds()
+	}
 	if !s.LastViewedAt.IsZero() {
 		out["lastViewedAt"] = s.LastViewedAt.UTC().Format(time.RFC3339)
 	}

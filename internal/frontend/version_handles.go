@@ -113,3 +113,9 @@ type ListedVersionHandles interface {
 type OfflineVersionHandles interface {
 	ResolveOfflineVersion(context.Context, VersionScope, core.RatingKey, string) (VersionTarget, error)
 }
+
+// VersionDeliveryChecker tests a version's cached facts against the surface's
+// playback negotiation. False with no error means delivery is unverified.
+type VersionDeliveryChecker interface {
+	CheckVersionDelivery(PlanRequest, ReleaseVariant) (bool, *core.VersionIneligibleError)
+}

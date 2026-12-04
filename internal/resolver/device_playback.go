@@ -300,7 +300,7 @@ func (s *Service) includeVideoCopyVersion(ctx context.Context, req core.ResolveR
 			if !ok {
 				info = estimateVariantInfo(req.Title, sizedForEpisode(r), wanted)
 			}
-			availability, note := s.classifyVariantAvailability(ctx, req.Title.Key, r, info, false, true)
+			availability, note := s.classifyVariantAvailability(ctx, req.Title.Key, r, false, true)
 			v := core.ReleaseVariant{ID: r.ID, Release: r, Info: info, Edition: r.Info.Edition, Label: variantLabel(r, "alt"), Availability: availability, AvailabilityNote: note}
 			plays[v.ID] = true
 			if len(versions) < limit || len(versions) == 1 {

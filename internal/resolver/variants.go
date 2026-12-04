@@ -182,7 +182,7 @@ func (s *Service) variants(ctx context.Context, req core.ResolveRequest, max int
 		vs[i].Remembered = i == 0 && autoRemembered
 		// A preferred pin is marked only as the eligible Auto winner.
 		vs[i].Pinned = hasOwnerPin && vs[i].Release.ID == ownerPin.Release.ID && (!ownerPin.Fallback || (i == 0 && vs[i].Auto))
-		vs[i].Availability, vs[i].AvailabilityNote = s.classifyVariantAvailability(ctx, req.Title.Key, vs[i].Release, vs[i].Info, false, ok)
+		vs[i].Availability, vs[i].AvailabilityNote = s.classifyVariantAvailability(ctx, req.Title.Key, vs[i].Release, false, ok)
 		for _, c := range pool {
 			if c.rel.ID != vs[i].Release.ID {
 				continue

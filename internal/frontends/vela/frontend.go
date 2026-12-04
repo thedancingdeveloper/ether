@@ -475,10 +475,13 @@ func failWithPolicy(w http.ResponseWriter, policy any, viewer *frontend.Viewer, 
 		return
 	}
 
+	var ineligible *frontend.VersionIneligibleError
 	var incompatible *frontend.NoCompatiblePathError
 	var reqLang *frontend.RequiredAudioLanguageError
 	var changed *bootstrapChangedError
 	switch {
+	case errors.As(err, &ineligible):
+		send(w, http.StatusConflict, object{"error": object{"class": "source", "code": "version_unavailable", "reason": ineligible.Code, "retry": object{"allowed": false}}})
 	case errors.As(err, &incompatible):
 		message := "no compatible playback path"
 		if errors.Is(err, frontend.ErrVideoTranscodingDisabled) {

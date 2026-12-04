@@ -604,7 +604,7 @@ func (s *Service) SetLocalCacheLookup(fn func(releaseID string) bool) {
 	s.cfgMu.Unlock()
 }
 
-func (s *Service) classifyVariantAvailability(ctx context.Context, titleKey core.RatingKey, rel core.Release, info core.MediaInfo, placeholder, searchWarm bool) (core.VersionAvailability, string) {
+func (s *Service) classifyVariantAvailability(ctx context.Context, titleKey core.RatingKey, rel core.Release, placeholder, searchWarm bool) (core.VersionAvailability, string) {
 	if placeholder {
 		if searchWarm {
 			return core.VersionUnavailable, "No matching release found"
@@ -620,7 +620,7 @@ func (s *Service) classifyVariantAvailability(ctx context.Context, titleKey core
 	if hasLocal != nil && hasLocal(rel.ID) {
 		return core.VersionInstant, ""
 	}
-	if s.knownCached(rel) || s.recentlyVerified(ctx, rel.ID) || (!info.Estimated && len(info.Streams) > 0) {
+	if s.knownCached(rel) || s.recentlyVerified(ctx, rel.ID) {
 		return core.VersionCached, ""
 	}
 	if rel.Protocol == core.ProtocolTorrent {

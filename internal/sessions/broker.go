@@ -844,6 +844,13 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 			return frontend.PlayPlan{}, core.ErrNotFound
 		}
 	}
+	if req.Intent.ExactVersion && !discStart && !req.Intent.Estimate && !core.IsAutoVersionSelector(req.Version) {
+		offered := b.shownVersionOffer(req.Protocol, v.ID, req.Device.ID, versionHandle)
+		offered = versionDeliveryFacts(chosen, offered)
+		if _, err := b.checkVersionDelivery(req, offered, clientCap); err != nil {
+			return frontend.PlayPlan{}, err
+		}
+	}
 	if req.Intent.Estimate {
 		var info core.MediaInfo
 		if chosen != nil {
@@ -1109,6 +1116,11 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	dec, originalChoice, err := b.admitWithClientCap(ps, &req, planClientCap, b.admitPlanDecision)
 	decisionAt := b.deps.Now()
 	if err != nil {
+		if req.Protocol == "vela" && req.Intent.ExactVersion && !discStart {
+			if refusal := versionIneligibility(err); refusal != nil {
+				return frontend.PlayPlan{}, refusal
+			}
+		}
 		return frontend.PlayPlan{}, err
 	}
 	ps, pinned, pinErr = b.pinOriginalRuntime(ctx, &req, ps, dec, pinned)

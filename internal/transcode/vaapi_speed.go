@@ -360,6 +360,8 @@ func (m *Manager) vaapiToneMapCap(info core.MediaInfo, d core.Decision) int {
 	return targetH
 }
 
+const ReasonEncoderToneMapCapacity = "encoder_tonemap_capacity"
+
 // ErrVAAPIToneCapacity indicates that a measured tone-map path can keep up
 // on an idle host but cannot sustain real-time output under the current load.
 var ErrVAAPIToneCapacity = fmt.Errorf("VAAPI tone-mapping capacity in use: %w", core.ErrStreamLimit)
@@ -379,7 +381,7 @@ func (m *Manager) checkVAAPITone(s runSpec) error {
 	}
 	if !measured {
 		if _, lowerUnavailable := m.vaapiSpeed.measuredLowerUnavailable(key, vulkanOff); lowerUnavailable {
-			return &GraphError{Message: slowVAAPIToneMapMessage()}
+			return &GraphError{Message: slowVAAPIToneMapMessage(), Code: ReasonEncoderToneMapCapacity}
 		}
 		return nil
 	}
@@ -395,7 +397,7 @@ func (m *Manager) checkVAAPITone(s runSpec) error {
 	if choice.contended {
 		return ErrVAAPIToneCapacity
 	}
-	return &GraphError{Message: slowVAAPIToneMapMessage()}
+	return &GraphError{Message: slowVAAPIToneMapMessage(), Code: ReasonEncoderToneMapCapacity}
 }
 
 func slowVAAPIToneMapMessage() string {
@@ -417,6 +419,9 @@ func (m *Manager) AdmitDecision(info core.MediaInfo, d core.Decision) error {
 	spec := runSpec{Info: info, Decision: d, Accel: m.hw, Features: m.feat}
 	if err := graphFailure(spec); err != nil {
 		return err
+	}
+	if m.vaapiToneMapCap(info, d) > 0 {
+		return &GraphError{Message: slowVAAPIToneMapMessage(), Code: ReasonEncoderToneMapCapacity}
 	}
 	return m.checkVAAPITone(spec)
 }

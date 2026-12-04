@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -182,6 +183,10 @@ func (b *Broker) qualityVariants(info core.MediaInfo, dec core.Decision, s *brok
 				reason := "encoder_unavailable"
 				if d.ToneMap {
 					reason = "encoder_tonemap_unavailable"
+				}
+				var graph *transcode.GraphError
+				if errors.As(err, &graph) && graph.Code != "" {
+					reason = graph.Code
 				}
 				limits = append(limits, core.QualityLimitation{Height: variant.Rung.Height, Reason: reason})
 				continue

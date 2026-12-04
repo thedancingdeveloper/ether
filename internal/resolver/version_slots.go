@@ -325,7 +325,7 @@ func (s *Service) versionSlotsWithResults(ctx context.Context, req core.ResolveR
 				v.AutoSelectionReason = autoReason
 			}
 			v.Pinned = hasOwnerPin && !placeholder && r.ID == ownerPin.Release.ID && (!ownerPin.Fallback || i == 0)
-			v.Availability, v.AvailabilityNote = s.classifyVariantAvailability(ctx, req.Title.Key, r, info, placeholder, searchWarm)
+			v.Availability, v.AvailabilityNote = s.classifyVariantAvailability(ctx, req.Title.Key, r, placeholder, searchWarm)
 		}
 		out[i] = v
 	}
@@ -345,7 +345,7 @@ func (s *Service) versionSlotsWithResults(ctx context.Context, req core.ResolveR
 			if !ok {
 				info = estimateVariantInfo(req.Title, r, wanted)
 			}
-			availability, note := s.classifyVariantAvailability(ctx, req.Title.Key, r, info, false, searchWarm)
+			availability, note := s.classifyVariantAvailability(ctx, req.Title.Key, r, false, searchWarm)
 			if availability == core.VersionUnavailable {
 				continue
 			}

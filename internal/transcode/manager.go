@@ -833,7 +833,7 @@ func (m *Manager) Decide(info core.MediaInfo, caps core.ClientCaps, opts core.De
 		capacityLimited = true
 	}
 	if capacityLimited && d.ToneMap {
-		d.ReasonCode = "encoder_tonemap_capacity"
+		d.ReasonCode = ReasonEncoderToneMapCapacity
 		d.Reason = strings.Replace(d.Reason, clientToneMapLimitReason, "tone-map output limited by server encoder capacity", 1)
 	}
 	return m.enhanceDecision(info, caps, opts, d)

@@ -477,3 +477,50 @@ func TestSwitchVersionRevisionChangedAfterPinRollsBack(t *testing.T) {
 		t.Fatalf("failed switch left playID=%s pins=%v", playID, f.src.pins)
 	}
 }
+
+func TestVersionDeliveryRejectsCachedIneligiblePinAndSwitch(t *testing.T) {
+	ctx := t.Context()
+	offer := core.ReleaseVariant{
+		ID: "slot:b", Release: core.Release{ID: "edition-b"}, Availability: core.VersionCached,
+		Info: core.MediaInfo{Container: "mkv", Streams: []core.StreamInfo{
+			{Type: "video", Codec: "hevc", Width: 3840, Height: 2160, DolbyVision: true, DolbyVisionProfile: 5},
+			{Type: "audio", Index: 1, Codec: "truehd", Channels: 8},
+		}},
+	}
+	f := newSwitchOriginalFixture(t, func(d *BrokerDeps) {
+		variants := d.Variants
+		d.Variants = func(ctx context.Context, viewer *core.Viewer, title *core.Title, caps core.ClientCaps) ([]core.ReleaseVariant, error) {
+			rows, err := variants(ctx, viewer, title, caps)
+			for i := range rows {
+				if rows[i].ID == offer.ID {
+					rows[i] = offer
+				}
+			}
+			return rows, err
+		}
+	}, nil)
+	f.req.Caps.NoVideoTranscode = true
+	assertRefused := func(operation string, err error) {
+		t.Helper()
+		var refusal *core.VersionIneligibleError
+		if !errors.As(err, &refusal) || refusal.Code != core.VersionVideoTranscodingDisabled {
+			t.Fatalf("%s: got %v, want video_transcoding_disabled", operation, err)
+		}
+	}
+	ready, refusal := f.b.CheckVersionDelivery(f.req, offer)
+	if ready || refusal == nil {
+		t.Fatalf("cached version delivery = %v, %v", ready, refusal)
+	}
+	assertRefused("list", refusal)
+	_, current := f.open(t, f.req)
+	pin := f.req
+	pin.Version = f.handles[offer.ID]
+	pin.Intent.ExactVersion = true
+	_, err := f.b.Plan(ctx, pin)
+	assertRefused("pin", err)
+	_, err = f.b.SwitchVersion(ctx, f.access, current.ID, pin.Version, 0)
+	assertRefused("switch", err)
+	if _, opened := f.src.Session(offer.Release.ID); opened {
+		t.Fatal("an ineligible cached version was opened")
+	}
+}

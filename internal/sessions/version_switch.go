@@ -123,6 +123,7 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 		}
 	}
 	slotSelector := core.IsExplicitVersionSlotSelector(targetSelector)
+	offered := b.shownVersionOffer(s.public.Protocol, viewer.ID, s.public.Device.ID, normalizeVersionHandle(versionHandle))
 	if chosen != nil && chosen.Availability == core.VersionUnavailable && !slotSelector {
 		return frontend.PlayPlan{}, core.ErrVersionUnavailable
 	}
@@ -137,7 +138,6 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 		return frontend.PlayPlan{}, core.ErrNotAvailable
 	}
 	if slotSelector {
-		offered := b.shownVersionOffer(s.public.Protocol, viewer.ID, s.public.Device.ID, normalizeVersionHandle(versionHandle))
 		var selection frontend.PlayIntent
 		carryVersionTracks(s, entry.Info, offered.Info, false, &selection)
 		ctx = core.WithVersionVariantOffer(ctx, targetSelector, offered, offeredAudioLanguage(selection, offered.Info))
@@ -158,6 +158,12 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 			ExactVersion:     !isAuto,
 			OriginalPlayback: entry.Requested.OriginalPlayback,
 		},
+	}
+	if !core.IsAutoVersionSelector(targetSelector) {
+		offered = versionDeliveryFacts(chosen, offered)
+		if _, err := b.checkVersionDelivery(planReq, offered, s.clientCap); err != nil {
+			return frontend.PlayPlan{}, err
+		}
 	}
 	if !isPlugin && isAuto && !entry.Requested.AudioSet && !s.manualSubtitle &&
 		(s.allowTranscoding == nil || *s.allowTranscoding) {
@@ -296,6 +302,11 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 	dec, originalChoice, err := b.admitWithClientCap(ps, &planReq, s.clientCap, b.admitPlanDecision)
 	decisionAt := b.deps.Now()
 	if err != nil {
+		if planReq.Protocol == "vela" && !isAuto {
+			if refusal := versionIneligibility(err); refusal != nil {
+				return frontend.PlayPlan{}, refusal
+			}
+		}
 		return frontend.PlayPlan{}, err
 	}
 	if dec.Reason == "original_runtime" && etag == "" {

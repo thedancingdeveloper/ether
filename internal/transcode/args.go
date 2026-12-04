@@ -2135,7 +2135,7 @@ func planVideo(s runSpec, v *core.StreamInfo) videoPlan {
 		return p
 	}
 	if s.vaapiToneDecision != nil && s.vaapiToneDecision.Route == "unavailable" {
-		p.err = &GraphError{Message: slowVAAPIToneMapMessage()}
+		p.err = &GraphError{Message: slowVAAPIToneMapMessage(), Code: ReasonEncoderToneMapCapacity}
 		return p
 	}
 	codec := d.VideoCodec

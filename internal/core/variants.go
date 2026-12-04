@@ -165,3 +165,23 @@ func IsAutoVersionSelector(selector string) bool {
 func IsExplicitVersionSlotSelector(selector string) bool {
 	return strings.HasPrefix(selector, VersionSelectorPrefix) && !IsAutoVersionSelector(selector)
 }
+
+// VersionIneligibilityCode identifies a terminal delivery refusal for the
+// selected release under the current client and server capabilities.
+type VersionIneligibilityCode string
+
+const (
+	VersionVideoTranscodingDisabled VersionIneligibilityCode = "video_transcoding_disabled"
+	VersionToneMapCapacity          VersionIneligibilityCode = "encoder_tonemap_capacity"
+	VersionEncoderUnavailable       VersionIneligibilityCode = "encoder_unavailable"
+	VersionNoCompatiblePath         VersionIneligibilityCode = "no_compatible_path"
+)
+
+type VersionIneligibleError struct {
+	Code  VersionIneligibilityCode
+	Cause error
+}
+
+func (e *VersionIneligibleError) Error() string        { return string(e.Code) }
+func (e *VersionIneligibleError) Unwrap() error        { return e.Cause }
+func (e *VersionIneligibleError) Is(target error) bool { return target == ErrVersionUnavailable }
