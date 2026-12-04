@@ -718,12 +718,21 @@ func TestSearchCategoryCapabilityStatuses(t *testing.T) {
 			if tc.capabilityErr != nil {
 				wantErr = tc.capabilityErr
 			}
-			if !errors.Is(err, wantErr) {
+			if tc.want == "category_unsupported" {
+				// Skipped, not failed: the search itself reports no error.
+				if err != nil {
+					t.Fatalf("search error = %v, want nil", err)
+				}
+			} else if !errors.Is(err, wantErr) {
 				t.Fatalf("search error = %v, want %v", err, wantErr)
 			}
 			st := statusByID(res.Indexers)[cfg.ID]
-			if st.Status != core.IndexerStatusError || st.Error != tc.want {
-				t.Fatalf("indexer status = %+v, want error/%s", st, tc.want)
+			wantStatus := core.IndexerStatusError
+			if tc.want == "category_unsupported" {
+				wantStatus = core.IndexerStatusSkipped
+			}
+			if st.Status != wantStatus || st.Error != tc.want {
+				t.Fatalf("indexer status = %+v, want %s/%s", st, wantStatus, tc.want)
 			}
 		})
 	}

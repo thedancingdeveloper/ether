@@ -217,6 +217,11 @@ func buildIndexerStatus(ctx context.Context, id, name, configuredName string, re
 			st.Status = core.IndexerStatusSkipped
 			st.Reason = core.IndexerSkipReasonPaused
 			st.MS = 0
+		case errors.Is(err, ErrCategoryUnsupported):
+			// A backend that does not answer the category was never asked.
+			st.Status = core.IndexerStatusSkipped
+			st.Error = classifyIndexerError(err)
+			st.MS = 0
 		case errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)):
 			st.Status = core.IndexerStatusTimedOut
 		default:
@@ -769,6 +774,10 @@ func snapshotSearchSlots(slots []searchSlot, searchStart time.Time, unfinishedSt
 		case s.err != nil && errors.Is(s.err, ErrIndexerPaused):
 			st.Status = core.IndexerStatusSkipped
 			st.Reason = core.IndexerSkipReasonPaused
+			st.MS = 0
+		case s.err != nil && errors.Is(s.err, ErrCategoryUnsupported):
+			st.Status = core.IndexerStatusSkipped
+			st.Error = classifyIndexerError(s.err)
 			st.MS = 0
 		case s.err != nil:
 			hasError = true
