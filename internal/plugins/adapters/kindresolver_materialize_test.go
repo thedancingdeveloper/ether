@@ -6,11 +6,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
+	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/kindstream"
+	"github.com/braedonsaunders/ether/internal/plugins"
 	"github.com/braedonsaunders/ether/internal/plugins/clientlaunch"
 	"github.com/braedonsaunders/ether/internal/segcache"
 )
@@ -48,11 +51,11 @@ func TestMaterializeSelectedReleaseCacheAdmission(t *testing.T) {
 		source = &materializeFixture{Reader: bytes.NewReader([]byte("bytes"))}
 		return source, nil
 	}
-	ref, err := cacheSelectedLaunchRelease(ctx, ns, "release", 6, "", open)
+	ref, err := cacheSelectedLaunchRelease(ctx, ns, "release", 6, nil, open)
 	if err != nil || !source.closed || openCount != 1 {
 		t.Fatalf("first materialization: ref %s, open count %d, error %v", ref, openCount, err)
 	}
-	if reuse, err := cacheSelectedLaunchRelease(ctx, ns, "release", 6, "", open); reuse != ref || err != nil || openCount != 1 {
+	if reuse, err := cacheSelectedLaunchRelease(ctx, ns, "release", 6, nil, open); reuse != ref || err != nil || openCount != 1 {
 		t.Fatalf("cache hit opened upstream: %s %d %v", reuse, openCount, err)
 	}
 	playing, err := ns.Open(ref)
@@ -60,7 +63,7 @@ func TestMaterializeSelectedReleaseCacheAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer playing.Close()
-	if _, err = cacheSelectedLaunchRelease(ctx, ns, "another", 6, "", open); !errors.Is(err, blobcache.ErrTooLarge) {
+	if _, err = cacheSelectedLaunchRelease(ctx, ns, "another", 6, nil, open); !errors.Is(err, blobcache.ErrTooLarge) {
 		t.Fatalf("inadequate cache: %v", err)
 	}
 	if _, ok := ns.LookupKey("release"); !ok {
@@ -68,7 +71,7 @@ func TestMaterializeSelectedReleaseCacheAdmission(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err = cacheSelectedLaunchRelease(cancelled, ns, "cancelled", 6, "", open); !errors.Is(err, context.Canceled) || openCount != 2 {
+	if _, err = cacheSelectedLaunchRelease(cancelled, ns, "cancelled", 6, nil, open); !errors.Is(err, context.Canceled) || openCount != 2 {
 		t.Fatalf("cancelled materialization opened upstream: %d, %v", openCount, err)
 	}
 }
@@ -120,3 +123,88 @@ func TestMaterializeSingleZIPMemberRejectsAmbiguity(t *testing.T) {
 		t.Fatalf("oversized member: %v", err)
 	}
 }
+
+func TestMaterializedArchiveSelectsExactPayloadFromPack(t *testing.T) {
+	ctx := context.Background()
+	limits := plugins.RuntimeLimits{FetchBytes: 8 << 20, ArchiveMemberBytes: 8 << 20, ArchiveExpandedBytes: 16 << 20, ArchiveMembers: 512}
+	for _, file := range []string{"7z/store_multi.7z", "altmount/compressed.rar"} {
+		t.Run(file, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("..", "..", "archive", "testdata", file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := &materializeFixture{Reader: bytes.NewReader(data)}
+			members, err := plugins.ListFrontendArchiveMembers(ctx, bytes.NewReader(data), limits)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var chosen plugins.ArchiveMember
+			for _, member := range members {
+				if !member.Unsafe && member.Size > 0 {
+					chosen = member
+					break
+				}
+			}
+			if chosen.Name == "" {
+				t.Fatal("fixture has no regular payload")
+			}
+			release := clientlaunch.ReleaseSpec{ArchiveMemberName: chosen.Name}
+			reader, size, err := selectedMaterializedArchiveMember(ctx, source, release, limits, int64(chosen.Size))
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload, err := io.ReadAll(reader)
+			reader.Close()
+			if err != nil || int64(len(payload)) != size || uint64(size) != chosen.Size {
+				t.Fatalf("size=%d read=%d err=%v", size, len(payload), err)
+			}
+			release.ArchiveMemberExtensions = []string{"rejected"}
+			if _, _, err := selectedMaterializedArchiveMember(ctx, source, release, limits, int64(chosen.Size)); !errors.Is(err, core.ErrSourceUnavailable) {
+				t.Fatalf("wrong extension: %v", err)
+			}
+		})
+	}
+}
+
+func TestDeferredLaunchPayloadSelectsZIPMember(t *testing.T) {
+	var archive bytes.Buffer
+	zipper := zip.NewWriter(&archive)
+	for _, path := range []string{"Payload (Europe).bin", "Payload (USA).bin", "Other (USA).bin"} {
+		member, err := zipper.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(member, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zipper.Close(); err != nil {
+		t.Fatal(err)
+	}
+	limits := plugins.RuntimeLimits{FetchBytes: 1 << 20, ArchiveMemberBytes: 1 << 20, ArchiveExpandedBytes: 1 << 20, ArchiveMembers: 10}
+	source := namedMaterializeFixture{
+		materializeFixture: materializeFixture{Reader: bytes.NewReader(archive.Bytes())},
+		name:               "Collection.zip",
+	}
+	selector := &core.ReleaseFileSelector{Title: "payload", Extensions: []string{"bin"}, PreferredTags: []string{"usa"}}
+	member, _, err := deferredLaunchPayload(context.Background(), &source, selector, limits, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer member.Close()
+	data, err := io.ReadAll(member)
+	if err != nil || string(data) != "Payload (USA).bin" {
+		t.Fatalf("wrong member %q: %v", data, err)
+	}
+	selector.Title = "missing"
+	if _, _, err := deferredLaunchPayload(context.Background(), &source, selector, limits, 32); !errors.Is(err, core.ErrNoMatchingReleaseFile) {
+		t.Fatalf("missing payload: %v", err)
+	}
+}
+
+type namedMaterializeFixture struct {
+	materializeFixture
+	name string
+}
+
+func (f namedMaterializeFixture) Name() string { return f.name }

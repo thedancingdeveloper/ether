@@ -2967,6 +2967,28 @@ extension; zero or multiple matches fail. Set a positive `maxBytes` within the p
 and member limits. Ether uses its ordinary owner-configured release opener
 and archive readers. Provider URLs and credentials remain on the server.
 
+For a cached debrid result, `release_files` accepts an optional
+`archiveFile` with the exact outer path returned by a prior file listing.
+The named ZIP, 7z or supported RAR file receives a `members` list under the
+plugin's archive grants. Other entries and their indices stay the same.
+Send the selected member path back in the release declaration.
+
+If a listing is unavailable, a launch release may instead specify
+`archiveMemberExtensions` (up to 16 lowercase extensions without dots),
+`archiveMemberName` (an exact path or unique basename), or both. The host
+serves a member only when exactly one safe, nonempty entry passes all declared
+selectors and fits the byte cap. The archive itself remains subject to the
+plugin's fetch and extraction grants.
+
+For a torrent with no available file list, use `fileSelector` in place
+of `file` and `member`. It contains a normalized `title`, allowed
+`extensions`, and optional ranked `preferredTags` and `excludedTags`.
+The title uses lowercase letters and numbers with single spaces between words.
+Ether applies normal debrid admission on the first scoped Play byte request,
+matches against the actual file list, and checks the contents of a selected
+archive if necessary. It returns `503 preparing` while a provider downloads
+and `409 no_matching_file` when the selection is absent or ambiguous.
+
 On the first byte GET under a Play ticket, Ether materializes the selected
 payload into a quota-bound blob in the item's library, reusing existing
 cached bytes when available. Cancelling the request cancels the open or copy.
@@ -3097,6 +3119,33 @@ An authenticated `scope: "viewer"` source may also use
 `ether.kinds.browse(kind, query)` to page through a declared kind it owns.
 For example, set `parentId` and pass the returned `nextCursor` to paginate
 children through the same indexed, viewer-authorized library projection.
+
+## Paged plugin sources
+
+From renderer 28, a `from: "plugin"` source can be paged. Declare which page
+param carries the cursor and which response keys hold the items and the next
+cursor:
+
+```json
+{
+  "params": { "after": { "type": "string" } },
+  "sources": {
+    "list": {
+      "from": "plugin",
+      "route": "system-games",
+      "args": { "after": "{param.after}" },
+      "paging": { "cursorParam": "after", "itemsKey": "items", "nextKey": "next" }
+    }
+  }
+}
+```
+
+`cursorParam` must be a declared string param, and the source's `args` must
+pass it as `{param.<cursorParam>}`. Each name uses the camelCase param rule.
+Paging applies only to plugin sources. Return `items` as an array and `next` as
+an opaque cursor, or omit `next` on the last page. When a grid bound to
+`src.list.items` reaches its end, Vela re-runs only this source with the cursor
+set and appends the new items. It stops when the cursor is missing or repeats.
 
 
 ## Source: internal/config/plugins.go#OfficialCatalogueURL
@@ -4000,6 +4049,7 @@ type KindMatchResponse struct {
 | `probe` | `bool` | may be omitted (see validation for conditions) | Probe asks usenet_check to read container facts after the article check passes, using the candidate's fileIndex when present. |
 | `fileCount` | `int` | may be omitted (see validation for conditions) | FileCount optionally hints how many files a torrent contains when Ether has not seen its file list yet (e.g. a magnet for a large collection), so zip-only debrid caches are checked via cached-only add. |
 | `skipProbe` | `bool` | may be omitted (see validation for conditions) | SkipProbe (release_files, Usenet releases only) skips the PAR2/yEnc content probe when every file name in the NZB is readable. A file whose size is already known keeps it; any other file gets a size estimated from the NZB and marked SizeApproximate. If any name is obfuscated the probe still runs. The answer's ProbeSkipped says which happened. Older hosts ignore the field and probe as usual. |
+| `archiveFile` | `string` | may be omitted (see validation for conditions) | ArchiveFile asks release_files to list members of this exact outer file in a cached release. Large archives are read within the plugin's data grants. The default returns the provider's file list unchanged. |
 | `stream` | `bool` | may be omitted (see validation for conditions) | Stream, when true on indexer_search, starts the indexer fan-out and returns immediately with a searchId handle to poll via indexer_search_results or stop via indexer_search_cancel. |
 | `searchId` | `string` | may be omitted (see validation for conditions) | SearchID identifies a streaming search started by indexer_search with stream:true; required on indexer_search_results and indexer_search_cancel. |
 | `waitMs` | `int` | may be omitted (see validation for conditions) | WaitMS sets how long indexer_search_results waits (in milliseconds, capped at 10000 ms) for at least one new arrival or search completion before returning. Zero returns immediately with arrivals buffered so far. |
@@ -4061,6 +4111,10 @@ type SourceQuery struct {
 	// probe still runs. The answer's ProbeSkipped says which happened.
 	// Older hosts ignore the field and probe as usual.
 	SkipProbe bool `json:"skipProbe,omitempty"`
+	// ArchiveFile asks release_files to list members of this exact outer file
+	// in a cached release. Large archives are read within the plugin's data
+	// grants. The default returns the provider's file list unchanged.
+	ArchiveFile string `json:"archiveFile,omitempty"`
 	// Stream, when true on indexer_search, starts the indexer fan-out and
 	// returns immediately with a searchId handle to poll via
 	// indexer_search_results or stop via indexer_search_cancel.
@@ -6050,10 +6104,11 @@ type ActionJobStatus struct {
 
 ``````
 type actionJob struct {
-	mu     sync.Mutex
-	status ActionJobStatus
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu          sync.Mutex
+	status      ActionJobStatus
+	cancel      context.CancelFunc
+	done        chan struct{}
+	interactive atomic.Bool
 }
 ``````
 
@@ -6572,9 +6627,7 @@ func validViewJobName(name string) bool {
 ## Source: internal/plugins/action_jobs.go#*Manager.startActionJob
 
 ``````
-// startActionJob runs owner-started work. At most ActionJobConcurrency owner or
-// scheduled jobs and ResolverJobConcurrency resolver jobs run concurrently per
-// plugin; at most sixteen route snapshots are retained per plugin.
+// startActionJob runs background work requested by a plugin view.
 func (m *Manager) startActionJob(pluginID string, body json.RawMessage) error {
 	_, err := m.startResolverJob(pluginID, body, nil, "")
 	return err
@@ -6585,6 +6638,16 @@ func (m *Manager) startActionJob(pluginID string, body json.RawMessage) error {
 
 ``````
 func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessage, suffix string) (*actionJob, error) {
+	return m.startJob(pluginID, body, initial, suffix, false)
+}
+``````
+
+## Source: internal/plugins/action_jobs.go#*Manager.startJob
+
+``````
+// startJob shares route deduplication and the action job cap between scheduled
+// and manual work. Only the owner action handler can promote a background job.
+func (m *Manager) startJob(pluginID string, body, initial json.RawMessage, suffix string, interactive bool) (*actionJob, error) {
 	var out struct {
 		Job   string          `json:"job"`
 		Label json.RawMessage `json:"label"`
@@ -6612,7 +6675,11 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 	m.jobsMu.Lock()
 	defer m.jobsMu.Unlock()
 	if old, ok := m.jobs.Load(key); ok && old.(*actionJob).snapshot().State == "running" {
-		return old.(*actionJob), nil
+		job := old.(*actionJob)
+		if interactive {
+			job.interactive.Store(true)
+		}
+		return job, nil
 	}
 	isResolver := suffix != ""
 	resolverPrefix := pluginID + "|resolver|"
@@ -6668,6 +6735,7 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 	m.pruneJobHistory(pluginID, key, path)
 	ctx, cancel := context.WithTimeout(context.Background(), m.runtimeCeilings(pluginID).deadline)
 	j := &actionJob{cancel: cancel, done: make(chan struct{}), status: ActionJobStatus{Path: path, Label: label, State: "running", Started: time.Now().UTC(), TotalLimitMS: m.runtimeCeilings(pluginID).deadline.Milliseconds(), AttemptLimit: ActionJobAttempts}}
+	j.interactive.Store(interactive || isResolver)
 	m.jobs.Store(key, j)
 	go func() {
 		runtime.LockOSThread() // Do not unlock: this lowered-priority thread is discarded on return.
@@ -6685,11 +6753,14 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 			}
 			return m.store.redactKnown(context.Background(), pluginID, s)
 		}
+		// A manual action may promote an already queued run of the same route.
+		// Check its priority again while waiting and before dispatching each step.
+		busy := func() bool {
+			return !j.interactive.Load() && m.deps.Busy != nil && m.deps.Busy()
+		}
 		err := runActionJobWithHook(ctx, j, ActionJobAttempts, func(ctx context.Context, token json.RawMessage) (Response, error) {
-			if !isResolver {
-				if err := wasm.WaitBackground(ctx, m.deps.Busy); err != nil {
-					return Response{}, err
-				}
+			if err := wasm.WaitBackground(ctx, busy); err != nil {
+				return Response{}, err
 			}
 			payload := map[string]json.RawMessage{}
 			_ = json.Unmarshal(initial, &payload)
@@ -6700,11 +6771,11 @@ func (m *Manager) startResolverJob(pluginID string, body, initial json.RawMessag
 				payload["continuation"] = token
 			}
 			encoded, _ := json.Marshal(payload)
-			callCtx := ctx
-			if !isResolver {
-				callCtx = WithBackgroundCall(ctx)
+			foreground := j.interactive.Load()
+			if !foreground {
+				ctx = WithBackgroundCall(ctx)
 			}
-			return m.Call(callCtx, pluginID, Request{Method: "POST", Path: path, Body: encoded, Foreground: isResolver})
+			return m.Call(ctx, pluginID, Request{Method: "POST", Path: path, Body: encoded, Foreground: foreground})
 		}, nil, redact)
 		if err != nil {
 			state := "error"
@@ -43733,6 +43804,11 @@ func (p *Plugin) CallDetailed(ctx context.Context, req Request) (resp Response, 
           "type": "boolean",
           "description": "release_files, Usenet releases only. Skip the PAR2/yEnc content probe when every non-PAR2 file name in the NZB is readable. A file whose size is already known keeps that exact size; every other file gets a size estimated from the NZB segment totals and marked sizeApproximate (check the flag per file, never treat an approximate size as exact). If any non-PAR2 name is obfuscated the probe still runs. The answer's probeSkipped says which happened; hosts without this field ignore it and probe as usual."
         },
+        "archiveFile": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "release_files for cached debrid releases: list members of this exact outer archive path."
+        },
         "nzbRef": {
           "type": "string",
           "description": "Opaque Ether NZB search or vault reference."
@@ -62035,6 +62111,7 @@ type KindChangesRequest struct {
 | `probe` | `bool` | may be omitted (see validation for conditions) | Probe asks usenet_check to read container facts after the article check passes, using the candidate's fileIndex when present. |
 | `fileCount` | `int` | may be omitted (see validation for conditions) | FileCount optionally hints how many files a torrent contains when passing a magnet or infoHash without a file list (e.g. large collection torrents held as zip-only caches on TorBox). |
 | `skipProbe` | `bool` | may be omitted (see validation for conditions) | SkipProbe (release_files, Usenet releases only) skips the PAR2/yEnc content probe when every file name in the NZB is readable. A file whose size is already known keeps it; any other file gets a size estimated from the NZB and marked SizeApproximate. If any name is obfuscated the probe still runs. The answer's ProbeSkipped says which happened. Older hosts ignore the field and probe as usual. |
+| `archiveFile` | `string` | may be omitted (see validation for conditions) | ArchiveFile lists members of this exact outer file in a cached release. |
 
 
 ## Source: sdk/go/kinds.go#SourceQuery
@@ -62117,6 +62194,8 @@ type SourceQuery struct {
 	// probe still runs. The answer's ProbeSkipped says which happened.
 	// Older hosts ignore the field and probe as usual.
 	SkipProbe bool `json:"skipProbe,omitempty"`
+	// ArchiveFile lists members of this exact outer file in a cached release.
+	ArchiveFile string `json:"archiveFile,omitempty"`
 }
 ``````
 
@@ -84365,6 +84444,8 @@ export interface SourceQuery {
   fileCount?: number;
   /** release_files for a Usenet release: skip the PAR2/yEnc content probe when every file name is readable. A file whose size is already known keeps it; any other file gets a size estimated from the NZB and marked `sizeApproximate`; if any name is obfuscated the probe still runs. The result says which happened in `probeSkipped`. Hosts without this field ignore it and probe as usual. */
   skipProbe?: boolean;
+  /** release_files for cached debrid releases: inspect members of this exact outer file. */
+  archiveFile?: string;
 }
 
 export type IndexerSearchState = "answered" | "pending" | "timed_out" | "skipped" | "error";

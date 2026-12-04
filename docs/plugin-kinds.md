@@ -2058,6 +2058,28 @@ extension; zero or multiple matches fail. Set a positive `maxBytes` within the p
 and member limits. Ether uses its ordinary owner-configured release opener
 and archive readers. Provider URLs and credentials remain on the server.
 
+For a cached debrid result, `release_files` accepts an optional
+`archiveFile` with the exact outer path returned by a prior file listing.
+The named ZIP, 7z or supported RAR file receives a `members` list under the
+plugin's archive grants. Other entries and their indices stay the same.
+Send the selected member path back in the release declaration.
+
+If a listing is unavailable, a launch release may instead specify
+`archiveMemberExtensions` (up to 16 lowercase extensions without dots),
+`archiveMemberName` (an exact path or unique basename), or both. The host
+serves a member only when exactly one safe, nonempty entry passes all declared
+selectors and fits the byte cap. The archive itself remains subject to the
+plugin's fetch and extraction grants.
+
+For a torrent with no available file list, use `fileSelector` in place
+of `file` and `member`. It contains a normalized `title`, allowed
+`extensions`, and optional ranked `preferredTags` and `excludedTags`.
+The title uses lowercase letters and numbers with single spaces between words.
+Ether applies normal debrid admission on the first scoped Play byte request,
+matches against the actual file list, and checks the contents of a selected
+archive if necessary. It returns `503 preparing` while a provider downloads
+and `409 no_matching_file` when the selection is absent or ambiguous.
+
 On the first byte GET under a Play ticket, Ether materializes the selected
 payload into a quota-bound blob in the item's library, reusing existing
 cached bytes when available. Cancelling the request cancels the open or copy.

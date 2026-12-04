@@ -2478,6 +2478,9 @@ func (r *KindResolver) ResolveSources(ctx context.Context, pluginID string, q co
 		return r.requestPluginNZB(ctx, q)
 
 	case "release_files":
+		if len(q.ArchiveFile) > 1024 {
+			return nil, core.ErrSourceUnavailable
+		}
 		cand := core.SourceCandidate{
 			InfoHash:   strings.ToLower(strings.TrimSpace(q.InfoHash)),
 			Magnet:     strings.TrimSpace(q.Magnet),
@@ -2600,6 +2603,9 @@ func (r *KindResolver) ResolveSources(ctx context.Context, pluginID string, q co
 			return []core.SourceCandidate{r.publicLegacyCandidate(ctx, cand)}, nil
 		}
 		workKey := "release_files:torrent:" + rel.ID
+		if q.ArchiveFile != "" {
+			workKey += ":archive:" + pluginID + ":" + q.ArchiveFile
+		}
 		if handed, ok := r.takeSourceHandoff(workKey); ok {
 			noteResolveSourceWork(ctx, workKey, true)
 			return handed, nil
@@ -2628,6 +2634,13 @@ func (r *KindResolver) ResolveSources(ctx context.Context, pluginID string, q co
 					outCand.Cached = true
 					if knownLookup, ok := r.debrid.(debridKnownCachedByBackend); ok && outCand.InfoHash != "" {
 						outCand.CachedBy = knownLookup.KnownCachedBy(outCand.InfoHash, nil)
+					}
+					if q.ArchiveFile != "" {
+						var listErr error
+						files, listErr = r.inspectCachedArchive(workCtx, pluginID, outRel, files, q.ArchiveFile)
+						if listErr != nil {
+							return nil, listErr
+						}
 					}
 					outCand.Files = files
 					outCand.FileCount = len(files)

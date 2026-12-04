@@ -57,6 +57,10 @@ func (a *App) openMaterializedLaunchRelease(ctx context.Context, access clientla
 			return nil, &clientlaunch.ResourceProblem{
 				Status: http.StatusServiceUnavailable, Code: "preparing", Message: "The configured source is preparing the release.",
 			}
+		case errors.Is(err, core.ErrNoMatchingReleaseFile):
+			return nil, &clientlaunch.ResourceProblem{
+				Status: http.StatusConflict, Code: "no_matching_file", Message: "No matching file was found in the release.",
+			}
 		case errors.Is(err, blobcache.ErrTooLarge), errors.Is(err, kindstream.ErrSizeLimitExceeded):
 			return nil, &clientlaunch.ResourceProblem{
 				Status: http.StatusInsufficientStorage, Code: "source_too_large", Message: "The selected file does not fit in the media cache budget.",

@@ -1241,6 +1241,8 @@ export interface SourceQuery {
   fileCount?: number;
   /** release_files for a Usenet release: skip the PAR2/yEnc content probe when every file name is readable. A file whose size is already known keeps it; any other file gets a size estimated from the NZB and marked `sizeApproximate`; if any name is obfuscated the probe still runs. The result says which happened in `probeSkipped`. Hosts without this field ignore it and probe as usual. */
   skipProbe?: boolean;
+  /** release_files for cached debrid releases: inspect members of this exact outer file. */
+  archiveFile?: string;
 }
 
 export type IndexerSearchState = "answered" | "pending" | "timed_out" | "skipped" | "error";

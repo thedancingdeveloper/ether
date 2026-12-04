@@ -1009,6 +1009,18 @@ func chooseNonVideoFile(files []File, target *core.ReleaseTarget) (File, error) 
 // target.AllowNonVideo is set) or picks the main playable video: the target
 // episode or largest video.
 func ChooseFile(files []File, target *core.ReleaseTarget) (File, error) {
+	if target != nil && target.FileSelector != nil {
+		paths := make([]string, len(files))
+		for i, file := range files {
+			if file.Size > 0 {
+				paths[i] = file.Path
+			}
+		}
+		if index := target.FileSelector.Best(paths, true); index >= 0 {
+			return files[index], nil
+		}
+		return File{}, fmt.Errorf("debrid: %w: %w", core.ErrNoMatchingReleaseFile, core.ErrWrongContent)
+	}
 	exactMatch := func(f File) bool {
 		want := strings.ReplaceAll(target.ExactFile, "\\", "/")
 		if want == "" {

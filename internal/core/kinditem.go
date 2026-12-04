@@ -551,6 +551,10 @@ type SourceQuery struct {
 	// probe still runs. The answer's ProbeSkipped says which happened.
 	// Older hosts ignore the field and probe as usual.
 	SkipProbe bool `json:"skipProbe,omitempty"`
+	// ArchiveFile asks release_files to list members of this exact outer file
+	// in a cached release. Large archives are read within the plugin's data
+	// grants. The default returns the provider's file list unchanged.
+	ArchiveFile string `json:"archiveFile,omitempty"`
 	// Stream, when true on indexer_search, starts the indexer fan-out and
 	// returns immediately with a searchId handle to poll via
 	// indexer_search_results or stop via indexer_search_cancel.

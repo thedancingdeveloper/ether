@@ -366,3 +366,46 @@ func TestTorBoxCachedOnlyUnexpectedQueuedIsCleanedUp(t *testing.T) {
 		t.Fatalf("expected queued_id 456 to be deleted on cached-only cleanup, got %v", f.controlQueuedDeletes)
 	}
 }
+
+func TestTorBoxQueuedReleaseSelectsDeferredFile(t *testing.T) {
+	f := &fakeTorBoxQueuedServer{
+		activeSlots: 3, activeLimit: 3, createReturnsActiveCnt: true,
+		queued: []tbQueued{{ID: "456", Hash: testHash, Name: "Collection", Type: "torrent"}},
+	}
+	srv := httptest.NewServer(f.handler(t))
+	defer srv.Close()
+	svc := newTorBoxQueuedService(t, srv.URL, false)
+	rel := core.Release{
+		ID: "r1", Name: "Collection", Protocol: core.ProtocolTorrent, InfoHash: testHash,
+		Target: &core.ReleaseTarget{AllowNonVideo: true, FileSelector: &core.ReleaseFileSelector{
+			Title: "payload 2", Extensions: []string{"bin"}, PreferredTags: []string{"usa"},
+		}},
+	}
+	if _, err := svc.QueueDownload(t.Context(), rel); !errors.Is(err, core.ErrDownloadQueued) {
+		t.Fatalf("expected queued download, got %v", err)
+	}
+	f.mu.Lock()
+	f.queued = nil
+	f.torrents = []tbTorrent{{
+		ID: "77", Hash: testHash, Name: "Collection",
+		DownloadPresent: true, DownloadFinished: true, DownloadState: "completed",
+		Files: []tbFile{
+			{ID: "1", Name: "Collection/Payload 2 (Europe).bin", Size: 13},
+			{ID: "2", Name: "Collection/Payload 2 (USA).bin", Size: 14},
+			{ID: "3", Name: "Collection/Payload 3 (USA).bin", Size: 15},
+		},
+	}}
+	f.mu.Unlock()
+
+	raw, err := svc.Acquire(t.Context(), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := DecodePayload(raw)
+	if err != nil || !strings.HasSuffix(payload.Path, "Payload 2 (USA).bin") {
+		t.Fatalf("wrong member %q: %v", payload.Path, err)
+	}
+	if f.createCalls != 1 {
+		t.Fatalf("debrid added torrent %d times, want one", f.createCalls)
+	}
+}

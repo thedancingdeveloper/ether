@@ -148,6 +148,11 @@
           "type": "boolean",
           "description": "release_files, Usenet releases only. Skip the PAR2/yEnc content probe when every non-PAR2 file name in the NZB is readable. A file whose size is already known keeps that exact size; every other file gets a size estimated from the NZB segment totals and marked sizeApproximate (check the flag per file, never treat an approximate size as exact). If any non-PAR2 name is obfuscated the probe still runs. The answer's probeSkipped says which happened; hosts without this field ignore it and probe as usual."
         },
+        "archiveFile": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "release_files for cached debrid releases: list members of this exact outer archive path."
+        },
         "nzbRef": {
           "type": "string",
           "description": "Opaque Ether NZB search or vault reference."

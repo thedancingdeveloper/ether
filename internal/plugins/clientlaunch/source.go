@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path"
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/braedonsaunders/ether/internal/core"
 )
 
 var launchMemberExtension = regexp.MustCompile(`^[a-z0-9]{1,10}$`)
@@ -15,24 +18,51 @@ var launchInfoHash = regexp.MustCompile(`^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$`)
 // ReleaseSpec identifies one exact payload file or archive member. Indexer
 // references are opaque, and the client never receives this declaration.
 type ReleaseSpec struct {
-	NZBRef             string `json:"nzbRef,omitempty"`
-	TorrentRef         string `json:"torrentRef,omitempty"`
-	InfoHash           string `json:"infoHash,omitempty"`
-	File               string `json:"file"`
-	Member             string `json:"member,omitempty"`
-	FileCount          int    `json:"fileCount,omitempty"`
-	MaxBytes           int64  `json:"maxBytes"`
-	ZIPMemberExtension string `json:"zipMemberExtension,omitempty"`
+	NZBRef                  string                    `json:"nzbRef,omitempty"`
+	TorrentRef              string                    `json:"torrentRef,omitempty"`
+	InfoHash                string                    `json:"infoHash,omitempty"`
+	File                    string                    `json:"file"`
+	Member                  string                    `json:"member,omitempty"`
+	FileCount               int                       `json:"fileCount,omitempty"`
+	MaxBytes                int64                     `json:"maxBytes"`
+	ZIPMemberExtension      string                    `json:"zipMemberExtension,omitempty"`
+	ArchiveMemberExtensions []string                  `json:"archiveMemberExtensions,omitempty"`
+	ArchiveMemberName       string                    `json:"archiveMemberName,omitempty"`
+	FileSelector            *core.ReleaseFileSelector `json:"fileSelector,omitempty"`
 }
 
 func (s ReleaseSpec) Valid() bool {
 	if s.MaxBytes <= 0 || s.FileCount < 0 || s.FileCount > 65535 ||
-		!validReleasePath(s.File) || s.Member != "" && !validReleasePath(s.Member) {
+		s.Member != "" && !validReleasePath(s.Member) {
+		return false
+	}
+	if s.FileSelector != nil {
+		if !s.FileSelector.Valid() || s.NZBRef != "" || s.File != "" || s.Member != "" ||
+			s.ZIPMemberExtension != "" || len(s.ArchiveMemberExtensions) > 0 || s.ArchiveMemberName != "" {
+			return false
+		}
+	} else if !validReleasePath(s.File) {
 		return false
 	}
 	if s.ZIPMemberExtension != "" && (s.Member != "" || s.NZBRef != "" ||
 		!strings.HasSuffix(strings.ToLower(s.File), ".zip") || !launchMemberExtension.MatchString(s.ZIPMemberExtension)) {
 		return false
+	}
+	if len(s.ArchiveMemberExtensions) > 0 || s.ArchiveMemberName != "" {
+		switch strings.ToLower(path.Ext(s.File)) {
+		case ".zip", ".7z", ".rar":
+		default:
+			return false
+		}
+		if s.Member != "" || s.ZIPMemberExtension != "" || len(s.ArchiveMemberExtensions) > 16 ||
+			s.ArchiveMemberName != "" && !validReleasePath(s.ArchiveMemberName) {
+			return false
+		}
+		for _, extension := range s.ArchiveMemberExtensions {
+			if !launchMemberExtension.MatchString(extension) {
+				return false
+			}
+		}
 	}
 	if s.NZBRef != "" {
 		return s.TorrentRef == "" && s.InfoHash == "" && validReleaseRef(s.NZBRef)

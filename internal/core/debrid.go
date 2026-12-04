@@ -52,6 +52,8 @@ type ReleaseTarget struct {
 	FileIndex *int `json:"fileIndex,omitempty"`
 	// ExactFile selects a plugin-requested path or unambiguous basename.
 	ExactFile string `json:"exactFile,omitempty"`
+	// FileSelector resolves an exact file after a provider reveals the list.
+	FileSelector *ReleaseFileSelector `json:"fileSelector,omitempty"`
 	// AllowNonVideo permits an explicit FileIndex/ExactFile, archive member
 	// selector (Member/MemberIndex), or non-video MIME target to choose a
 	// non-video file instead of requiring video.
@@ -258,7 +260,7 @@ func (t ReleaseTarget) fileSelectionKey() string {
 	if t.Track != nil && (t.Track.Disc > 0 || t.Track.Number > 0 || strings.TrimSpace(t.Track.Title) != "") {
 		trackKey = fmt.Sprintf("d=%d|n=%d|t=%s", t.Track.Disc, t.Track.Number, strings.ToLower(strings.TrimSpace(t.Track.Title)))
 	}
-	if t.FileIndex == nil && exact == "" && member == "" && t.MemberIndex == nil && trackKey == "" {
+	if t.FileIndex == nil && exact == "" && member == "" && t.MemberIndex == nil && trackKey == "" && t.FileSelector == nil {
 		return ""
 	}
 	var b strings.Builder
@@ -276,6 +278,9 @@ func (t ReleaseTarget) fileSelectionKey() string {
 	}
 	if trackKey != "" {
 		fmt.Fprintf(&b, "tr=%s|", trackKey)
+	}
+	if s := t.FileSelector; s != nil {
+		fmt.Fprintf(&b, "selector=%q:%q:%q:%q|", s.Title, s.Extensions, s.PreferredTags, s.ExcludedTags)
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:8])

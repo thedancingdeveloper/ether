@@ -1271,6 +1271,9 @@ func payloadKey(rel core.Release) string {
 		if rel.Target.ExactFile != "" {
 			k += fmt.Sprintf("|exactFile:%q", rel.Target.ExactFile)
 		}
+		if rel.Target.FileSelector != nil {
+			k = rel.ScopedContentID(k)
+		}
 		if rel.Target.AllowNonVideo {
 			k += "|allowNonVideo"
 		}
