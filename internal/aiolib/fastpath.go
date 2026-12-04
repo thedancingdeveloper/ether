@@ -19,10 +19,11 @@ type Library struct {
 	Store      *Store
 	Load       NZBLoadFunc
 	ProbeBlobs *blobcache.Namespace
-	// NZBBlobs, when set, is the namespace holding validated .nzb blobs.
-	// ReadyEntries skips releases whose NZB blob is no longer in it.
-	NZBBlobs *blobcache.Namespace
-	Logger   *slog.Logger
+	// NZBs, when set, reports whether a release's .nzb is still stored
+	// (normally the durable *FileNZBStore). ReadyEntries skips releases
+	// whose .nzb is gone; ProbeBlobs is a speed cache and never gates it.
+	NZBs   NZBPresence
+	Logger *slog.Logger
 }
 
 func (l *Library) logger() *slog.Logger {

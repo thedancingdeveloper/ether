@@ -3,6 +3,7 @@ package aiolib
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,7 +130,7 @@ func TestReadyEntriesExcludesKeepLocalTitles(t *testing.T) {
 	}
 }
 
-func TestReadyEntriesSkipsReleasesWithEvictedBlobs(t *testing.T) {
+func TestReadyEntriesGatesOnNZBNotProbeBlobs(t *testing.T) {
 	ctx := context.Background()
 	st, c := newTestStore(t)
 	cache, err := blobcache.Open(t.TempDir(), blobcache.Options{SweepPeriod: -1})
@@ -139,7 +140,11 @@ func TestReadyEntriesSkipsReleasesWithEvictedBlobs(t *testing.T) {
 	t.Cleanup(func() { _ = cache.Close() })
 	nzbNS := cache.Namespace("aiolib-nzb-test", blobcache.Quota{})
 	probeNS := cache.Namespace("aiolib-probe-test", blobcache.Quota{})
-	lib := &Library{Store: st, NZBBlobs: nzbNS, ProbeBlobs: probeNS}
+	nzbs, err := NewFileNZBStore(t.TempDir(), nzbNS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib := &Library{Store: st, NZBs: nzbs, ProbeBlobs: probeNS}
 
 	probe := mustBuildProbeJSON(t, CachedProbe{
 		Info:     core.MediaInfo{Container: "mkv", Duration: time.Hour, Size: 100, FileSize: 100, Streams: []core.StreamInfo{{Index: 0, Type: "video", Codec: "h264"}}},
@@ -198,8 +203,9 @@ func TestReadyEntriesSkipsReleasesWithEvictedBlobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].ReleaseID != "intact" || got[1].ReleaseID != "older-intact" {
-		t.Fatalf("entries = %+v, want intact and older-intact only", got)
+	// Evicted probe blobs only lose the fast path: no-head and no-tail stay listed.
+	if ids := readyIDs(got); ids != "intact,no-head,no-tail,older-intact" {
+		t.Fatalf("entries = %+v, want intact,no-head,no-tail,older-intact", got)
 	}
 
 	// With every candidate of slot 5 evicted, the slot is left out.
@@ -209,7 +215,15 @@ func TestReadyEntriesSkipsReleasesWithEvictedBlobs(t *testing.T) {
 	}
 	evict(nzbNS, older)
 	got, err = lib.ReadyEntries(ctx)
-	if err != nil || len(got) != 1 || got[0].ReleaseID != "intact" {
-		t.Fatalf("entries = %+v %v, want intact only", got, err)
+	if ids := readyIDs(got); err != nil || ids != "intact,no-head,no-tail" {
+		t.Fatalf("entries = %+v %v, want intact,no-head,no-tail", got, err)
 	}
+}
+
+func readyIDs(es []ReadyEntry) string {
+	ids := make([]string, len(es))
+	for i, e := range es {
+		ids[i] = e.ReleaseID
+	}
+	return strings.Join(ids, ",")
 }
