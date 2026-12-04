@@ -17,22 +17,25 @@ import (
 )
 
 type launchTestHost struct {
-	calls   int
-	origin  clientnet.RequestOrigin
-	parent  string
-	intent  frontend.ClientLaunchIntent
-	problem bool
+	calls    int
+	origin   clientnet.RequestOrigin
+	parent   string
+	intent   frontend.ClientLaunchIntent
+	problem  bool
+	retry    *frontend.ClientLaunchRetry
+	deviceID string
 }
 
 func (s *launchTestHost) Scoped(path string) bool { return strings.HasPrefix(path, "/vela/v0/launch/") }
 func (s *launchTestHost) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
-func (s *launchTestHost) Launch(_ context.Context, _ *frontend.Viewer, _ frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, parent string, intent frontend.ClientLaunchIntent) (json.RawMessage, int, string, string) {
+func (s *launchTestHost) Launch(_ context.Context, _ *frontend.Viewer, _ frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, request frontend.ClientLaunchRequest) (json.RawMessage, int, string, string) {
 	s.calls++
 	s.origin = origin
-	s.parent = parent
-	s.intent = intent
+	s.parent = request.ParentOrigin
+	s.intent = request.Intent
+	s.retry, s.deviceID = request.Retry, request.DeviceID
 	if s.problem {
 		return nil, 409, "setup_required", "Add the required file."
 	}
@@ -93,6 +96,13 @@ func TestClientLaunchUsesTitleAuthAndPreservesProxyPrefix(t *testing.T) {
 	calls := backend.calls
 	if w := request("Bearer tok", "https://vela.example", `{"intent":"unknown"}`); w.Code != http.StatusBadRequest || backend.calls != calls {
 		t.Fatalf("unknown intent: HTTP %d", w.Code)
+	}
+	if w := request("Bearer tok", "https://vela.example", `{"intent":"prefetch","retry":{"ticket":"previous","reason":"source_download_timeout"}}`); w.Code != http.StatusBadRequest || backend.calls != calls {
+		t.Fatalf("prefetch retry: HTTP %d", w.Code)
+	}
+	w = request("Bearer tok", "https://vela.example", `{"intent":"play","deviceId":"spoofed","retry":{"ticket":"previous","reason":"source_download_timeout"}}`)
+	if w.Code != http.StatusOK || backend.retry == nil || backend.retry.Ticket != "previous" || backend.deviceID != "dev1" {
+		t.Fatalf("retry or authenticated device was lost: HTTP %d, retry=%+v device=%q", w.Code, backend.retry, backend.deviceID)
 	}
 	backend.problem = true
 	w = request("Bearer tok", "https://vela.example", `{"parentOrigin":"https://vela.example"}`)

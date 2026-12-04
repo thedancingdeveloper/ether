@@ -1951,8 +1951,9 @@ id?, payload?}`. Receivers accept only the message types for their direction.
   that nonce. The player may emit `startRequired` while it waits for a user
   gesture and emits `ready` when startup completes.
 - After `init`, a player may emit `startupProgress` with `{phase}`, where
-  `phase` is `loading` while assets are being loaded or `starting` while
-  the runtime initializes. The embedder can show localized status until `ready`.
+  `phase` is `loading` while assets are being loaded, `downloading` while
+  a scoped request is acquiring content, or `starting` while the runtime
+  initializes. The embedder can show localized status until `ready`.
 - A player may emit `controls` with `{keyboard: [{code, key, label}]}`.
   Each `code` is a DOM KeyboardEvent code. The short plain-text `key` and
   `label` describe that input for the embedder's controls help.
@@ -2117,6 +2118,24 @@ can use only already cached materializations and return 409
 replies to `init` with an error code `play_required` in that case so the
 embedder can retry once under a new Play ticket. A payload that cannot fit
 in the media cache returns `source_too_large`.
+
+A materialized release can declare an opaque `candidateRef`. Reusing that
+identifier for the same candidate does not alter its media cache key. If a
+scoped GET reported `503 preparing` for that candidate and the player reaches
+its download deadline, the player can reply to `init` with
+`source_download_timeout`. The embedder may make one new Play POST with
+`retry: {ticket, reason: "source_download_timeout"}`, using the 48-character
+ticket from the previous scoped player URL. It sends the same retry object
+with any further preparation polls for this one attempt.
+
+Ether checks the previous ticket's lifetime, viewer, authenticated device
+and title and admits one logical retry per ticket. The plugin receives only
+`previousAttempt: {candidateRef, reason}` on its resolve and preparation
+routes. It excludes the failed candidate and can select another. A retry
+that cannot select a different source returns an actionable error. The
+replacement launch keeps the title identity and declares compatibility for
+the newly selected content, so older checkpoints remain available when
+compatible.
 
 ## Integrations
 

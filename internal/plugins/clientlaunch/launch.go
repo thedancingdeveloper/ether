@@ -113,18 +113,22 @@ type ticket struct {
 	expiry     time.Time
 	origin     string
 	parent     string
+	device     string
 }
 
 type ticketEntry struct {
-	grant      ticket
-	planDigest [sha256.Size]byte
-	titleID    string
-	response   json.RawMessage
-	sequence   uint64
-	mu         sync.Mutex
-	until      time.Time
-	access     Access
-	allowed    bool
+	grant          ticket
+	planDigest     [sha256.Size]byte
+	titleID        string
+	response       json.RawMessage
+	sequence       uint64
+	mu             sync.Mutex
+	until          time.Time
+	access         Access
+	allowed        bool
+	retryCandidate string // guarded by Service.mu
+	retryClaimed   bool
+	retryUsed      bool
 }
 
 func (s *Service) authorize(ctx context.Context, token string) (ticket, Access, bool) {
@@ -163,7 +167,7 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, origin, parent string) (json.RawMessage, error) {
+func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, origin, parent, device string) (json.RawMessage, error) {
 	if !clientnet.ValidClientLaunchParent(parent) || origin == "" || !clientnet.ValidOrigin(origin) || plan.Script == "" || !validName(plan.Script) {
 		return nil, errors.New("invalid launch plan")
 	}
@@ -234,7 +238,7 @@ func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, ori
 			continue
 		}
 		if grant.item == item && grant.parent == parent && grant.origin == origin && grant.base == base &&
-			entry.titleID == titleID && entry.planDigest == digest && grant.expiry.Sub(now) >= minReuseLifetime {
+			grant.device == device && !entry.retryUsed && entry.titleID == titleID && entry.planDigest == digest && grant.expiry.Sub(now) >= minReuseLifetime {
 			return bytes.Clone(entry.response), nil
 		}
 		viewerTickets++
@@ -273,7 +277,7 @@ func (s *Service) Issue(viewer int64, item, titleID string, plan Plan, base, ori
 	}
 	s.ticketSeq++
 	s.tickets[token] = &ticketEntry{
-		grant:      ticket{base, viewer, item, plan, resolved, expires, origin, parent},
+		grant:      ticket{base, viewer, item, plan, resolved, expires, origin, parent, device},
 		planDigest: digest, titleID: titleID, response: bytes.Clone(body), sequence: s.ticketSeq,
 	}
 	return body, nil
@@ -405,6 +409,9 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	file, err := s.Open(r.Context(), access, grant.plan, resource)
 	if err != nil {
+		if spec.Release != nil {
+			s.recordRetryCandidate(token, spec.Release.CandidateRef, err)
+		}
 		writeResourceProblem(w, r, err)
 		return
 	}

@@ -21,6 +21,8 @@ import (
 )
 
 func materializedKey(item core.ItemRef, release clientlaunch.ReleaseSpec) string {
+	// The retry correlation ID does not change source bytes or identity.
+	release.CandidateRef = ""
 	identity, _ := json.Marshal(release)
 	sum := sha256.Sum256(append([]byte(item.String()+"\x00"), identity...))
 	return fmt.Sprintf("client-release:%x", sum)

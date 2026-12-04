@@ -80,7 +80,7 @@ func TestIssueEvictsOldestViewerTicket(t *testing.T) {
 
 func issueTestLaunch(t *testing.T, s *Service, viewer int64, item string, plan Plan) launchResponse {
 	t.Helper()
-	body, err := s.Issue(viewer, item, item, plan, "https://ether.example", "https://ether.example", "https://vela.example")
+	body, err := s.Issue(viewer, item, item, plan, "https://ether.example", "https://ether.example", "https://vela.example", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestScopedPlayerAndStorage(t *testing.T) {
 	}
 	issue := func(viewer int64, p Plan) string {
 		t.Helper()
-		body, err := s.Issue(viewer, "test-item", "sample-title", p, "https://ether.example/proxy", "https://ether.example", "https://vela.example")
+		body, err := s.Issue(viewer, "test-item", "sample-title", p, "https://ether.example/proxy", "https://ether.example", "https://vela.example", "")
 		if err != nil {
 			t.Fatal(err)
 		}

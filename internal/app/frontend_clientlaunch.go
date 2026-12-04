@@ -99,7 +99,7 @@ func (a *App) launchItem(ctx context.Context, viewer int64, itemRef string) (cor
 	return ref, item, lib, nil
 }
 
-func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewer, key frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, parent string, intent frontend.ClientLaunchIntent) (json.RawMessage, int, string, string) {
+func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewer, key frontend.RatingKey, titleID string, origin clientnet.RequestOrigin, request frontend.ClientLaunchRequest) (json.RawMessage, int, string, string) {
 	if !key.IsPluginKey() || s.app.pluginsRT == nil {
 		return nil, 409, "not_launchable", ""
 	}
@@ -111,16 +111,30 @@ func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewe
 	if err != nil {
 		return nil, 409, "not_launchable", ""
 	}
-	if intent == frontend.LaunchPrefetch {
+	if request.Intent == frontend.LaunchPrefetch {
 		ctx = plugins.WithLocalLaunchPrefetch(ctx)
 	}
-	body, _ := json.Marshal(map[string]any{"item": item, "clientLaunch": true, "titleId": titleID, "intent": intent})
+	resolve := map[string]any{"item": item, "clientLaunch": true, "titleId": titleID, "intent": request.Intent}
+	var previous clientlaunch.PreviousAttempt
+	retryTerminal := false
+	if request.Retry != nil {
+		var finish func(bool)
+		var ok bool
+		previous, finish, ok = s.BeginRetry(viewer.ID, request.DeviceID, ref.String(), titleID, request.Retry.Ticket, request.Retry.Reason)
+		if !ok {
+			return nil, http.StatusConflict, "invalid_launch_retry", "The previous attempt cannot be retried. Start again from the title."
+		}
+		defer func() { finish(retryTerminal) }()
+		resolve["previousAttempt"] = previous
+	}
+	body, _ := json.Marshal(resolve)
 	// Reuse the resolver preparation lane for a first-use runtime download.
 	route := "/ether/v1/kinds/" + ref.Kind() + "/resolve"
 	resp, err := s.app.pluginsRT.mgr.Call(ctx, ref.Plugin(), plugins.Request{Method: http.MethodPost, Path: route, Body: body})
 	if resp.Status == 202 || resp.Status == 503 {
 		return nil, 503, "preparing", ""
 	}
+	retryTerminal = true
 	if err != nil || resp.Status != 200 {
 		if code, message := resolveLaunchProblem(resp); err == nil && code != "" {
 			return nil, http.StatusConflict, code, message
@@ -133,13 +147,20 @@ func (s *surfaceClientLaunch) Launch(ctx context.Context, viewer *frontend.Viewe
 	if json.Unmarshal(resp.Body, &reply) != nil {
 		return nil, 409, "runtime_unavailable", ""
 	}
-	if intent == frontend.LaunchPrefetch {
+	if request.Retry != nil {
+		for _, resource := range reply.Launch.Resources {
+			if resource.Release != nil && resource.Release.CandidateRef == previous.CandidateRef {
+				return nil, http.StatusConflict, "no_alternate_source", "No other matching release was found."
+			}
+		}
+	}
+	if request.Intent == frontend.LaunchPrefetch {
 		s.app.warmLaunchPlan(ctx, libID, item, &reply.Launch)
 	} else {
 		reply.Launch.PrefetchOnly = false
 		reply.Launch.CacheOnly = false
 	}
-	desc, err := s.Issue(viewer.ID, ref.String(), titleID, reply.Launch, origin.BaseURL(""), origin.Scheme+"://"+origin.Host, parent)
+	desc, err := s.Issue(viewer.ID, ref.String(), titleID, reply.Launch, origin.BaseURL(""), origin.Scheme+"://"+origin.Host, request.ParentOrigin, request.DeviceID)
 	if err != nil {
 		return nil, 409, "runtime_unavailable", ""
 	}

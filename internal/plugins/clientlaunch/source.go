@@ -29,9 +29,13 @@ type ReleaseSpec struct {
 	ArchiveMemberExtensions []string                  `json:"archiveMemberExtensions,omitempty"`
 	ArchiveMemberName       string                    `json:"archiveMemberName,omitempty"`
 	FileSelector            *core.ReleaseFileSelector `json:"fileSelector,omitempty"`
+	CandidateRef            string                    `json:"candidateRef,omitempty"`
 }
 
 func (s ReleaseSpec) Valid() bool {
+	if s.CandidateRef != "" && !validReleaseRef(s.CandidateRef) {
+		return false
+	}
 	if s.MaxBytes <= 0 || s.FileCount < 0 || s.FileCount > 65535 ||
 		s.Member != "" && !validReleasePath(s.Member) {
 		return false

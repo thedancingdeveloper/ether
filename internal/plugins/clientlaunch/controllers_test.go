@@ -27,7 +27,7 @@ func TestControllerRelayScopesInputToAssignedSlot(t *testing.T) {
 	plan := Plan{Descriptor: json.RawMessage(`{"url":"{launch}/controllers/socket"}`), Script: "player.mjs",
 		PadDir: "assets/pad", Controller: &Controller{Players: 4, Buttons: []string{"A"}, Analog: true},
 		Companion: &CompanionSpec{FirstSlot: 2, LastSlot: 4, Dir: "assets/pad", Configuration: json.RawMessage(`{"buttons":["A"]}`)}}
-	raw, err := s.Issue(1, "item", "title", plan, server.URL, server.URL, "")
+	raw, err := s.Issue(1, "item", "title", plan, server.URL, server.URL, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

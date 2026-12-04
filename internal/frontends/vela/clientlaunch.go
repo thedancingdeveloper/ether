@@ -27,10 +27,7 @@ func (i *instance) launchClient(w http.ResponseWriter, r *http.Request) {
 		problem(w, 409, "conflict", "not_launchable")
 		return
 	}
-	var body struct {
-		ParentOrigin string                      `json:"parentOrigin"`
-		Intent       frontend.ClientLaunchIntent `json:"intent"`
-	}
+	var body frontend.ClientLaunchRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	err = decoder.Decode(&body)
 	if err == nil {
@@ -52,12 +49,18 @@ func (i *instance) launchClient(w http.ResponseWriter, r *http.Request) {
 		problem(w, 400, "request", "invalid_launch_intent")
 		return
 	}
+	if body.Retry != nil && body.Intent != frontend.LaunchPlay {
+		problem(w, 400, "request", "invalid_launch_retry")
+		return
+	}
+	device := requestDevice(r)
+	body.DeviceID = device.ID
 	origin, ok := i.host.Origin(r)
 	if !ok {
 		problem(w, 400, "request", "invalid_origin")
 		return
 	}
-	detail, err := i.host.Experience.Item(r.Context(), frontend.ItemRequest{Viewer: viewer, Device: requestDevice(r), Key: k})
+	detail, err := i.host.Experience.Item(r.Context(), frontend.ItemRequest{Viewer: viewer, Device: device, Key: k})
 	if err != nil {
 		fail(w, err, r)
 		return
@@ -66,7 +69,7 @@ func (i *instance) launchClient(w http.ResponseWriter, r *http.Request) {
 		problem(w, 409, "conflict", "not_launchable")
 		return
 	}
-	desc, status, code, message := i.host.ClientLaunch.Launch(r.Context(), viewer, k, ids.RatingKeyGUID(k), origin, body.ParentOrigin, body.Intent)
+	desc, status, code, message := i.host.ClientLaunch.Launch(r.Context(), viewer, k, ids.RatingKeyGUID(k), origin, body)
 	if status != 200 {
 		if status == http.StatusServiceUnavailable {
 			w.Header().Set("Retry-After", "3")

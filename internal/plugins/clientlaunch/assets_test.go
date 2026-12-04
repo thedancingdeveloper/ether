@@ -40,7 +40,7 @@ func TestRuntimeAssetResponses(t *testing.T) {
 		},
 	}
 	const base = "https://ether.example"
-	issued, err := s.Issue(7, "test-item", "test-title", Plan{Script: "entry.mjs", Descriptor: json.RawMessage(`{}`)}, base, base, "")
+	issued, err := s.Issue(7, "test-item", "test-title", Plan{Script: "entry.mjs", Descriptor: json.RawMessage(`{}`)}, base, base, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

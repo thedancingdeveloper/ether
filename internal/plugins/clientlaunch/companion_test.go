@@ -41,7 +41,7 @@ func TestCompanionBundleUsesScopedAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := service.Issue(42, "item", "title", plan, base, "https://ether.example", parent)
+	response, err := service.Issue(42, "item", "title", plan, base, "https://ether.example", parent, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestLaunchRejectsInvalidCompanionAndMenu(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"script":"player.mjs","descriptor":{},`+invalid+`}`), &plan); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := service.Issue(1, "item", "title", plan, "https://ether.example", "https://ether.example", ""); err == nil {
+		if _, err := service.Issue(1, "item", "title", plan, "https://ether.example", "https://ether.example", "", ""); err == nil {
 			t.Fatalf("accepted invalid plan: %s", invalid)
 		}
 	}

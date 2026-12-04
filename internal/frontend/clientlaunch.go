@@ -13,7 +13,20 @@ import (
 type ClientLaunch interface {
 	http.Handler
 	Scoped(path string) bool
-	Launch(ctx context.Context, viewer *Viewer, key RatingKey, titleID string, origin clientnet.RequestOrigin, parent string, intent ClientLaunchIntent) (descriptor json.RawMessage, status int, code, message string)
+	Launch(ctx context.Context, viewer *Viewer, key RatingKey, titleID string, origin clientnet.RequestOrigin, request ClientLaunchRequest) (descriptor json.RawMessage, status int, code, message string)
+}
+
+// ClientLaunchRequest contains the caller's device scope and optional retry.
+type ClientLaunchRequest struct {
+	ParentOrigin string             `json:"parentOrigin,omitempty"`
+	Intent       ClientLaunchIntent `json:"intent,omitempty"`
+	Retry        *ClientLaunchRetry `json:"retry,omitempty"`
+	DeviceID     string             `json:"-"`
+}
+
+type ClientLaunchRetry struct {
+	Ticket string `json:"ticket"`
+	Reason string `json:"reason"`
 }
 
 const ImageResume = "resume"
