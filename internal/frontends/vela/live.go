@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
 )
+
+const maxCompactLiveChannels = 2048
 
 func (i *instance) liveETag(r *http.Request, payload any) string {
 	return `"` + hashJSON([]any{
@@ -71,7 +74,17 @@ func (i *instance) channels(w http.ResponseWriter, r *http.Request) {
 		fail(w, e, r)
 		return
 	}
-	cursor, e := i.readLiveCursor(r, scope, hashJSON([]any{"channels", limit(r)}))
+	pageLimit := limit(r)
+	q := r.URL.Query()
+	compact := q.Get("compact") == "1"
+	query := []any{"channels", pageLimit}
+	if compact {
+		if n, err := strconv.Atoi(q.Get("limit")); err == nil && n > 0 {
+			pageLimit = min(n, maxCompactLiveChannels)
+		}
+		query = []any{"channels", pageLimit, "compact"}
+	}
+	cursor, e := i.readLiveCursor(r, scope, hashJSON(query))
 	if e != nil {
 		fail(w, e, r)
 		return
@@ -87,7 +100,7 @@ func (i *instance) channels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := min(cursor.Offset, len(channels))
-	end := start + min(limit(r), len(channels)-start)
+	end := start + min(pageLimit, len(channels)-start)
 	tag := i.liveETag(r, []any{"channels", snapshot, start, end, end < len(channels)})
 	if liveNotModified(w, r, tag) {
 		return
@@ -107,7 +120,7 @@ func (i *instance) channels(w http.ResponseWriter, r *http.Request) {
 		}
 		r = r.WithContext(ctx)
 	}
-	out := []object{}
+	out := make([]object, 0, len(selected))
 	memo := newLiveArtCache()
 	for _, c := range selected {
 		art, err := i.liveArtworkCached(r, token, 0, c.ID, c.Images, memo)

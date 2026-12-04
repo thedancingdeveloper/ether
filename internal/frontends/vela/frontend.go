@@ -1254,6 +1254,9 @@ func (i *instance) capabilitiesForLive(live bool) object {
 			caps[plexProfileEnrollFeature] = true
 		}
 	}
+	if live {
+		caps["features"].(object)["liveLineupBatch"] = object{"available": true, "maxLimit": maxCompactLiveChannels}
+	}
 	if _, ok := i.liveGuideWindowReader(); ok {
 		caps["liveGuideWindow"] = object{
 			"maxChannels":      frontend.MaxLiveGuideWindowChannels,
