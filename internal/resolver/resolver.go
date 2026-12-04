@@ -1257,6 +1257,10 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 			return res, err, true
 		}
 		id := pin.Release.ID
+		if checkTimedOut(err) {
+			// A later validation pass must not start over at this pin.
+			s.noteFailedHealth(id)
+		}
 		reason := candidateReason(&trace, id)
 		if trace.PinStatus != "" {
 			reason = trace.PinStatus
@@ -1274,6 +1278,9 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		if res, err, done := preferOwnerPin(); done {
 			return res, err
 		}
+	}
+	if failedPreference != "" {
+		exclude[failedPreference] = true
 	}
 	titleVC := s.viewerTitleChoiceForResolve(req, exclude)
 	if titleVC != nil {

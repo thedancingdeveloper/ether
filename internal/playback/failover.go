@@ -119,8 +119,8 @@ func (m *Manager) preparedResolution(ctx context.Context, s *session, profile co
 		return nil, nil, false
 	}
 	offer := core.PlaybackVersionOffer(ctx, prefer)
-	if res != nil && core.IsExplicitVersionSlotSelector(prefer) &&
-		(m.isReleaseStale(s.ident.key, res.Release.ID) || (offer.ID != "" && offer.ID != res.Release.ID)) {
+	if res != nil && ((!s.exact && m.isReleaseStale(s.ident.key, res.Release.ID)) ||
+		(core.IsExplicitVersionSlotSelector(prefer) && offer.ID != "" && offer.ID != res.Release.ID)) {
 		return nil, nil, false
 	}
 	if res != nil && (!m.rememberedReleaseMatchesTitle(ctx, res.Release, s.title) || !payloadMatchesTitle(res.NZB, s.title)) {
@@ -208,7 +208,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			// Resolve only the explicit pick. Resolving a fresh automatic
 			// fallback would health-check a source we then discard in favour
 			// of the already checked remembered source below.
-			pick, err := m.deps.Resolver.Resolve(core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback), core.ResolveRequest{Title: s.title, Client: s.caps, User: &s.user, Prefer: s.prefer, PreferredOnly: true, PlayedRelease: auto.Release.ID})
+			pick, err := m.deps.Resolver.Resolve(core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback), core.ResolveRequest{Title: s.title, Client: s.caps, User: &s.user, Prefer: s.prefer, PreferredOnly: true, PlayedRelease: auto.Release.ID, Exclude: auto.FailedReleases})
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -231,16 +231,30 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 	var preparedFallback *core.Resolution
 	var preparedFacts *probeCache
 	var preparedResume bool
+	var preparedTried []string
+	if res != nil && !s.exact {
+		preparedTried = slices.Clone(res.FailedReleases)
+		if id := res.PreferenceFailed; id != "" && !slices.Contains(preparedTried, id) {
+			preparedTried = append(preparedTried, id)
+		}
+	}
 	if auto && res != nil && s.offlineOriginal == nil && !core.DiscNavigation(ctx) &&
 		!s.caps.Download && s.caps.BroadcastBitrateKbps == 0 && !m.hasAuthoritativeAutoChoice(s, res.Release.ID) {
 		if checker, ok := m.deps.Resolver.(interface {
 			RecheckPreparedAuto(context.Context, core.ResolveRequest, *core.Resolution) (*core.Resolution, error)
 		}); ok && !s.isKind() {
 			u := m.effectiveResolveUser(ctx, s.user)
-			req := core.ResolveRequest{Title: s.title, Client: s.caps, User: &u, Prefer: s.prefer}
+			req := core.ResolveRequest{Title: s.title, Client: s.caps, User: &u, Prefer: s.prefer, Exclude: slices.Clone(preparedTried)}
 			m.mu.Lock()
+			for _, id := range m.staleReleasesLocked(s.ident.key, m.now()) {
+				if !slices.Contains(req.Exclude, id) {
+					req.Exclude = append(req.Exclude, id)
+				}
+			}
 			for id := range m.openFailures[s.ident.key] {
-				req.Exclude = append(req.Exclude, id)
+				if !slices.Contains(req.Exclude, id) {
+					req.Exclude = append(req.Exclude, id)
+				}
 			}
 			m.mu.Unlock()
 			resolveCtx := releasehealth.WithLookupBudget(core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback))
@@ -248,6 +262,10 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				return checker.RecheckPreparedAuto(ctx, req, res)
 			})
 			if recheckErr == nil && next != nil {
+				preparedTried = append(preparedTried, next.FailedReleases...)
+				if next.PreferenceFailed != "" && !slices.Contains(preparedTried, next.PreferenceFailed) {
+					preparedTried = append(preparedTried, next.PreferenceFailed)
+				}
 				if next.Release.ID == res.Release.ID {
 					// Keep the warmed probe when the resolver returned the same payload.
 					if !bytes.Equal(next.NZB, res.NZB) {
@@ -297,8 +315,15 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 			}
 		}
 	}
+	// Warm-up and its admission recheck are part of the same source
+	// selection. Keep their failures out of later startup and redecisions.
+	if res != nil {
+		for _, id := range preparedTried {
+			m.noteStaleRelease(s.ident.key, id, s.title, res.Release.ID, "failed validation during source preparation")
+		}
+	}
+	tried := preparedTried
 	var (
-		tried            []string
 		audioRejected    []core.Release
 		alternates       []core.Release
 		lastErr          error
@@ -510,7 +535,7 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 				searchScopeOK = searchScopeOK && searchScope.revision == rankedPool.Revision
 				reuseAudioVerdict = rankedPool.Reusable
 			}
-			if err == nil && len(tried) == 0 && s.prefer != "" && !s.exact && !isSlot && !res.MatchesVersion(s.prefer) {
+			if err == nil && attempt == 0 && s.prefer != "" && !s.exact && !isSlot && !res.MatchesVersion(s.prefer) {
 				m.notePreferenceStale(ctx, s, res.Release.ID, "picked version was unavailable; resolver selected Auto")
 			}
 			if err != nil {
@@ -971,7 +996,7 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 			exclude = append(exclude, id)
 		}
 	}
-	if isSlot {
+	if !s.exact {
 		for _, id := range m.staleReleasesLocked(s.ident.key, m.now()) {
 			if !slices.Contains(exclude, id) {
 				exclude = append(exclude, id)
@@ -1134,10 +1159,11 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 	if res == nil || res.Release.ID == "" || len(res.NZB) == 0 {
 		return nil, fmt.Errorf("%w: resolver returned no usable release", core.ErrNotAvailable)
 	}
-	if id := res.PreferenceFailed; id != "" && !slices.Contains(*tried, id) {
+	if id := res.PreferenceFailed; id != "" && !slices.Contains(exclude, id) {
 		// The preferred release could not be used: later sequential and
 		// raced attempts of this session must not return to it.
 		*tried = append(*tried, id)
+		m.noteStaleRelease(s.ident.key, id, s.title, res.Release.ID, "preferred release failed validation")
 	}
 	if search.KnownWrong(res.Release) || (remaining == search.Remaining() && !search.Admit()) {
 		return nil, core.ErrNotAvailable

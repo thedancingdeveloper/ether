@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -140,13 +141,32 @@ func TestPreferredPinFallsBackWhenUnhealthy(t *testing.T) {
 // Only a strict pin may start on an inconclusive health sample: a preference
 // has an alternative, so a timed-out sample falls back like a failure.
 func TestPreferredPinDoesNotKeepUnverifiedSample(t *testing.T) {
-	ctx := context.Background()
-	svc := New(&fakeIndexer{releases: movieReleases()}, timeoutHealth(map[string]error{"sd720": context.DeadlineExceeded}), nil, testCfg(), Options{})
+	ctx := t.Context()
+	var checks atomic.Int32
+	health := windowHealth(func(_ context.Context, id string) (bool, error) {
+		if id == "sd720" {
+			checks.Add(1)
+			return false, context.DeadlineExceeded
+		}
+		return true, nil
+	})
+	svc := New(&fakeIndexer{releases: movieReleases()}, health, openTestDB(t), testCfg(), Options{})
 	defer svc.Close()
 	preferRelease(t, svc, "sd720", true)
-	res, err := svc.Resolve(ctx, core.ResolveRequest{Title: matrixTitle(), Client: webCaps()})
-	if err != nil || res.Release.ID == "sd720" || res.PreferenceFailed != "sd720" {
-		t.Fatalf("unverified preference: %+v %v", res, err)
+	viewer := &core.User{ID: 7, Username: "carol"}
+	rel, _ := svc.LookupRelease("sd720")
+	if err := svc.RecordViewerChoice(ctx, viewer.ID, matrixTitle(), "", rel, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		res, err := svc.Resolve(ctx, core.ResolveRequest{Title: matrixTitle(), Client: webCaps(), User: viewer})
+		if err != nil || res.Release.ID == "sd720" || res.PreferenceFailed != "sd720" {
+			t.Fatalf("unverified preference: %+v %v", res, err)
+		}
+		if got := checks.Load(); got != 1 {
+			t.Fatalf("timed-out preference checked %d times, want 1", got)
+		}
 	}
 }
 
