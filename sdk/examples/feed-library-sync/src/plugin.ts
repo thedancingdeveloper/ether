@@ -603,7 +603,7 @@ export function handle(req: { path?: string; body?: unknown }) {
       }
       case "/ether/test": {
         const body = parseBody(req.body);
-        const cfg = body && Object.keys(body).length > 0 && body.feeds !== undefined ? body : currentSettings();
+        const cfg = body && Object.keys(body).length > 0 && body.feeds !== undefined ? body : ((ether.settings.get() || {}) as Record<string, any>);
         const { feeds, errors } = parseFeeds(cfg);
         if (errors.length > 0) {
           return ok({ ok: false, message: errors.join("; ") });
