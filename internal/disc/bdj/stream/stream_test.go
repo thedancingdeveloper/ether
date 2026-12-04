@@ -1230,3 +1230,34 @@ func TestPointerPressHitsPlayInFittedPortraitPicture(t *testing.T) {
 		t.Fatalf("tap handed off playlist %d, want 800", played)
 	}
 }
+
+func TestWarmBackCallsAuthoredTopMenuOnRetainedSidecar(t *testing.T) {
+	ctx := t.Context()
+	fake := NewFakeSidecar(FakeSidecarConfig{Width: 320, Height: 180, MenuPlaylist: 1})
+	eng := NewEngine(func() Sidecar { return fake }, WithEncoderDisabled(true))
+	defer eng.Close()
+
+	state, err := eng.Start(ctx, disc.Disc{
+		Format: disc.BDJ, Context: ctx,
+		Request: disc.DiscSessionRequest{Start: "topMenu"},
+		Stream:  func(http.Handler) (string, error) { return "/menu/", nil },
+	})
+	if err != nil || state.Mode != disc.Stream {
+		t.Fatalf("initial state = %q, %v", state.Mode, err)
+	}
+	s := eng.session
+	s.mu.Lock()
+	s.mode = disc.Play
+	s.state = disc.DiscState{Mode: disc.Play, NavigationReady: true, Menus: &disc.DiscMenus{Top: true}}
+	s.topMenuAvail = true
+	s.mu.Unlock()
+
+	state, err = eng.Input(ctx, disc.DiscInput{Action: "key", Key: "back"})
+	if err != nil || state.Mode != disc.Stream || state.Stream == nil || !s.canvas.Visible() {
+		t.Fatalf("warm Back state = %+v, %v", state, err)
+	}
+	keys, _, _ := fake.RecordedInputs()
+	if len(keys) != 1 || keys[0].Key != "topMenu" {
+		t.Fatalf("sidecar keys = %v, want a single topMenu", keys)
+	}
+}
