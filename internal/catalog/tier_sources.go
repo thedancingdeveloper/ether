@@ -75,6 +75,7 @@ var tierTouchSources = []touchSource{
 	{table: "state_playlist_items", column: "rating_key", tierA: true},
 	{table: "state_playlists", column: "smart_uri", form: touchScan},
 	{table: "collections_members", column: "key", tierA: true},
+	{table: "arr_titles", column: "key", tierA: true},
 	{table: "collections_specs", column: "spec_json", form: touchScan},
 	{table: "episodeorder_preferences", column: "show_key", tierA: true},
 	{table: "episodeorder_release_preferences", column: "show_key", tierA: true},
@@ -229,6 +230,11 @@ var tierUntouchedTables = []string{
 	// title only ends the grant.
 	"safety_offline_download_grants",
 	"collections_addon_imports",
+	// Arr download jobs store release files. Connections, categories and
+	// webhook registrations store integration state.
+	"arr_download_categories", "arr_download_connections", "arr_download_jobs", "arr_webhooks",
+	// Expiring audio fallback verdicts are rebuilt on playback.
+	"playback_audio_fallback",
 	// A derived index of the title references in collections_specs, which
 	// is already a touch source (touchScan); provider speed tests hold no
 	// title at all.
