@@ -995,8 +995,9 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 		ctx = core.WithOnDemandPlay(ctx, &core.OnDemandPlay{})
 	}
 	req = s.withClientDeliveryBudget(req)
-	// Continuations and concrete version offers belong to one playback request.
-	if previous, final := core.ValidationPass(ctx); previous != nil || final || core.PlaybackAudioSearch(ctx) != nil || preparedAutoSource(ctx) != nil || core.PlaybackVersionOffer(ctx, req.Prefer).ID != "" {
+	// Continuations, concrete offers and negotiated decisions are request-specific.
+	selection, _ := core.PlaybackSourceDecision(ctx)
+	if previous, final := core.ValidationPass(ctx); previous != nil || final || core.PlaybackAudioSearch(ctx) != nil || preparedAutoSource(ctx) != nil || core.PlaybackVersionOffer(ctx, req.Prefer).ID != "" || selection.Decide != nil {
 		return s.resolve(context.WithValue(ctx, observationTitleKey{}, req.Title), req, profile, q, dec)
 	}
 	videoOff, _ := s.transcodeSettingsFor(req.Client)
@@ -1344,9 +1345,21 @@ func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile 
 		if len(discovered) > 0 {
 			trace.Discovery = append(trace.Discovery, DiscoveryTrace{Path: "feed", Count: len(discovered)})
 		}
+	}
+
+	if !retry && !forgotten && pin == nil && showVC == nil && titleVC == nil && !hasExclude && !early.disabled {
+		if res := s.resolveReadyAuto(ctx, req, sreq, profile, prepared, library, discovered, &trace); res != nil {
+			if req.Prefer != "" {
+				selector, slotRelease = req.Prefer, res.Release.ID
+			}
+			s.RefillSearchCache(t)
+			return res, nil
+		}
+	}
+
+	if len(discovered) > 0 {
 		early.arrived(discovered)
 		early.startFeed()
-
 		// A locally verified feed answer can avoid a search. A slow feed
 		// gets only 100ms head start, then keeps checking alongside search.
 		if !hdrAuto && len(library) == 0 && len(discovered) > 0 && !early.disabled && !early.deferValidation {
