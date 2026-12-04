@@ -21,8 +21,11 @@ type w10Editions struct {
 	rs *resolver.Service
 }
 
-func (e w10Editions) VersionSlots(ctx context.Context, req core.ResolveRequest, max int, allowDiscovery bool) ([]core.ReleaseVariant, error) {
-	return e.rs.VersionSlots(ctx, req, max, allowDiscovery)
+func (e w10Editions) VersionSlots(ctx context.Context, req core.ResolveRequest, max int, _ bool) ([]core.ReleaseVariant, error) {
+	// Exercise logical slots from a cold menu. A labeled menu can bind an
+	// alternate to a concrete release, which Plex intentionally keeps when
+	// changing the delivery bitrate. Warm-up still runs normally.
+	return e.rs.VersionSlots(ctx, req, max, false)
 }
 
 type w10Health struct {
