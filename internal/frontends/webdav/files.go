@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/caps"
@@ -334,9 +337,7 @@ func (i *instance) handleFile(w http.ResponseWriter, r *http.Request, viewer *fr
 	}
 	ip, ok := i.host.ClientIP(r)
 	if !ok {
-		if i.host.Log != nil {
-			i.host.Log.Warn("webdav stream refused: unable to resolve client IP (check server.trustedProxies / ETHER_TRUSTED_PROXIES if behind a reverse proxy)", "remote_addr", r.RemoteAddr, "path", r.URL.Path)
-		}
+		i.warnClientIP(r)
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -347,4 +348,40 @@ func (i *instance) handleFile(w http.ResponseWriter, r *http.Request, viewer *fr
 		return
 	}
 	lazy.ServeAuthenticated(w, r.WithContext(ctx), credential, frontend.PlanRequest{Viewer: viewer, Device: device, Protocol: "webdav", Item: node.title.Key, Caps: profile.Client, Intent: frontend.PlayIntent{Options: frontend.DecideOptions{DirectPlay: true}}})
+}
+
+var proxyWarnings struct {
+	sync.Mutex
+	window time.Time
+	peers  map[netip.Addr]struct{}
+}
+
+func allowProxyWarning(peer netip.Addr, now time.Time) bool {
+	proxyWarnings.Lock()
+	defer proxyWarnings.Unlock()
+	if !now.Before(proxyWarnings.window) {
+		proxyWarnings.window = now.Add(time.Minute)
+		proxyWarnings.peers = make(map[netip.Addr]struct{})
+	}
+	if _, seen := proxyWarnings.peers[peer]; seen || len(proxyWarnings.peers) >= 128 {
+		return false
+	}
+	proxyWarnings.peers[peer] = struct{}{}
+	return true
+}
+
+func (i *instance) warnClientIP(r *http.Request) {
+	if i.host.Log == nil {
+		return
+	}
+	addr := "unknown"
+	var peer netip.Addr
+	if endpoint, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		peer = endpoint.Addr().WithZone("").Unmap()
+		addr = peer.String()
+	}
+	if allowProxyWarning(peer, time.Now()) {
+		i.host.Log.Warn("WebDAV could not resolve the client IP. A reverse proxy may not be trusted yet. Check Away From Home → Trusted reverse proxies (server.trustedProxyCIDRs / ETHER_TRUSTED_PROXIES).",
+			"remote_addr", addr, "path", "/webdav/*")
+	}
 }

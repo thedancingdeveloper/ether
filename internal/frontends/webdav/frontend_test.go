@@ -429,6 +429,9 @@ func TestWebDAVGETUsesMountDeviceID(t *testing.T) {
 	}
 }
 func TestWebDAVGETLogsWarningWhenClientIPUnavailable(t *testing.T) {
+	proxyWarnings.Lock()
+	clear(proxyWarnings.peers)
+	proxyWarnings.Unlock()
 	movie := frontend.Title{Key: frontend.RatingKey(1000000000000042), Type: "movie", Title: "Film", Year: 2024}
 	var logBuf bytes.Buffer
 	host := frontend.Host{
@@ -456,16 +459,31 @@ func TestWebDAVGETLogsWarningWhenClientIPUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/webdav/Movies/Film%20%282024%29/Film%20%282024%29.mkv", nil)
-	req.SetBasicAuth("7", "grant")
-	req.Header.Set("Range", "bytes=0-1")
-	w := httptest.NewRecorder()
-	inst.Handler().ServeHTTP(w, req)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status=%d want=503", w.Code)
+	for _, peer := range []string{"192.0.2.11:1010", "192.0.2.11:2020", "192.0.2.12:1010"} {
+		req := httptest.NewRequest(http.MethodGet, "/webdav/Movies/Film%20%282024%29/Film%20%282024%29.mkv?private=query", nil)
+		req.RemoteAddr = peer
+		req.SetBasicAuth("7", "grant")
+		req.Header.Set("Range", "bytes=0-1")
+		w := httptest.NewRecorder()
+		inst.Handler().ServeHTTP(w, req)
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status=%d want=503", w.Code)
+		}
 	}
-	if !strings.Contains(logBuf.String(), "trustedProxies") {
-		t.Fatalf("expected trustedProxies hint in warning log, got: %q", logBuf.String())
+	logs := logBuf.String()
+	for _, value := range []string{"server.trustedProxyCIDRs", "ETHER_TRUSTED_PROXIES", "remote_addr=192.0.2.11", "remote_addr=192.0.2.12", "path=/webdav/*"} {
+		want := 2
+		if strings.HasPrefix(value, "remote_addr=") {
+			want = 1
+		}
+		if strings.Count(logs, value) != want {
+			t.Fatalf("unexpected count of %q in %q", value, logs)
+		}
+	}
+	for _, private := range []string{"Film", "private=query", ":1010", ":2020", "grant"} {
+		if strings.Contains(logs, private) {
+			t.Fatalf("warning leaked %q in %q", private, logs)
+		}
 	}
 }
 func TestWebDAVHeadAcceptRangesAndETag(t *testing.T) {
