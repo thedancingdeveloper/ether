@@ -1,0 +1,15 @@
+{
+  "summary": "Keeps Ether libraries filled from MDBList, Trakt and TMDB Discover feeds.",
+  "adds": "Syncs list feeds into Ether libraries",
+  "command_sync": "Sync feeds now",
+  "feeds_label": "Configure Feeds",
+  "feeds_hint": "One feed per line as a JSON object with source, media_type, target_library and the source options.",
+  "interval_label": "Sync interval (hours)",
+  "interval_hint": "How often scheduled syncs run, which Sync feeds now ignores.",
+  "tmdb_label": "TMDB API key",
+  "tmdb_hint": "Needed for TMDB Discover feeds; a v3 key or a v4 read token works.",
+  "trakt_label": "Trakt client ID",
+  "trakt_hint": "Needed for Trakt feeds.",
+  "mdblist_label": "MDBList API key",
+  "mdblist_hint": "Optional, and only needed for private lists."
+}

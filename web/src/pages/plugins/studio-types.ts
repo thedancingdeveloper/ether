@@ -146,6 +146,7 @@ export interface StudioInstallPreview {
         sources?: string;
         ai?: string;
         media?: string;
+        aiolib?: string;
         storage?: string;
         secrets?: string[];
       };
