@@ -328,6 +328,9 @@ func (i *instance) handleFile(w http.ResponseWriter, r *http.Request, viewer *fr
 	}
 	ip, ok := i.host.ClientIP(r)
 	if !ok {
+		if i.host.Log != nil {
+			i.host.Log.Warn("webdav stream refused: unable to resolve client IP (check server.trustedProxies / ETHER_TRUSTED_PROXIES if behind a reverse proxy)", "remote_addr", r.RemoteAddr, "path", r.URL.Path)
+		}
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 		return
 	}
