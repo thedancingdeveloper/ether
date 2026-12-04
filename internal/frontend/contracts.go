@@ -1372,6 +1372,7 @@ const (
 	AutoSourceDelivery     = core.AutoSourceDelivery
 	AutoResumeSource       = core.AutoResumeSource
 	AutoSourceSelection    = core.AutoSourceSelection
+	AutoSourceBelow4K      = core.AutoSourceBelow4K
 )
 
 type PlayPlan struct {

@@ -95,6 +95,28 @@ var autoSelectionMessages = map[frontend.AutoSelectionReason][20]string{
 		"Automaattinen valinta valitsi lähteen toistoasetusten ja saatavuuden perusteella.",
 		"Automatická volba vybrala zdroj podle nastavení přehrávání a dostupnosti.",
 	},
+	frontend.AutoSourceBelow4K: {
+		"Ether selected a source below 4K based on playback preferences and availability.",
+		"Ether hat anhand der Wiedergabeeinstellungen und der Verfügbarkeit eine Quelle unterhalb von 4K ausgewählt.",
+		"Ether seleccionó una fuente de resolución inferior a 4K según las preferencias de reproducción y la disponibilidad.",
+		"Ether a sélectionné une source de résolution inférieure à la 4K selon les préférences de lecture et la disponibilité.",
+		"Ether ha scelto una fonte con risoluzione inferiore al 4K in base alle preferenze di riproduzione e alla disponibilità.",
+		"Ether は、再生設定とソースの利用状況に基づき、4K 未満のソースを選びました。",
+		"Ether가 재생 환경설정과 사용 가능 여부에 따라 4K 미만의 소스를 선택했습니다.",
+		"Ether koos op basis van afspeelvoorkeuren en beschikbaarheid een bron onder 4K.",
+		"Ether valgte en kilde under 4K basert på avspillingsinnstillinger og tilgjengelighet.",
+		"Ether wybrał źródło o rozdzielczości poniżej 4K na podstawie preferencji odtwarzania i dostępności.",
+		"O Ether selecionou uma fonte com resolução inferior a 4K com base nas preferências de reprodução e na disponibilidade.",
+		"Ether выбрал источник с разрешением ниже 4K с учётом настроек воспроизведения и доступности.",
+		"Ether valde en källa med lägre upplösning än 4K utifrån uppspelningsinställningar och tillgänglighet.",
+		"Ether, oynatma tercihlerine ve kullanılabilirliğe göre 4K'nın altında bir kaynak seçti.",
+		"Ether вибрав джерело з роздільною здатністю нижче за 4K з огляду на налаштування відтворення та доступність.",
+		"Ether 根据播放偏好和可用性选择了低于 4K 的片源。",
+		"Ether 依據播放偏好和可用性選擇了低於 4K 的來源。",
+		"Ether valgte en kilde under 4K ud fra afspilningsindstillinger og tilgængelighed.",
+		"Ether valitsi alle 4K:n lähteen toistoasetusten ja saatavuuden perusteella.",
+		"Ether vybral zdroj s rozlišením nižším než 4K podle nastavení přehrávání a dostupnosti.",
+	},
 }
 
 func autoSelectionReason(code frontend.AutoSelectionReason, languages string) object {

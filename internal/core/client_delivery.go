@@ -22,6 +22,7 @@ const (
 	AutoSourceDelivery     AutoSelectionReason = "source_delivery"
 	AutoResumeSource       AutoSelectionReason = "resume_source"
 	AutoSourceSelection    AutoSelectionReason = "source_selection"
+	AutoSourceBelow4K      AutoSelectionReason = "source_below_4k"
 )
 
 // UploadBudgetReason identifies the configured per-stream allowance.

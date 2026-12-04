@@ -416,7 +416,7 @@ func (b *Broker) SwitchVersion(ctx context.Context, a frontend.SessionAccess, se
 	hls, hlsContainer := b.hlsPlanOutput(ps, planReq, dec)
 	httpOK, httpContainer := b.httpPlanOutput(ps, planReq, dec)
 	var autoReason core.AutoSelectionReason
-	if a.Protocol == "vela" && isAuto && !pinned && ps.Resolution != nil {
+	if a.Protocol == "vela" && !pinned && ps.Resolution != nil && (isAuto || ps.Resolution.AutoSelectionReason == core.AutoSourceBelow4K) {
 		autoReason = admittedAutoReason(ps.Resolution)
 	}
 	return frontend.PlayPlan{
