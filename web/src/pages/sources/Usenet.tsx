@@ -415,7 +415,10 @@ export function UsenetProviders({
 
   async function reorder(list: typeof providers) {
     try {
-      await commit(orderProviders(list, isDeclaredSource, sourceLockNote), t("Provider order saved"));
+      await commit(
+        orderProviders(list, isDeclaredSource, sourceLockNote),
+        t("Provider order saved"),
+      );
     } catch (e) {
       toastError(t("Couldn't reorder providers"), e);
     }

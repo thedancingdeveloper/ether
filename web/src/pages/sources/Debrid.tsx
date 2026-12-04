@@ -41,7 +41,12 @@ import type {
   DebridProviderStatus,
   EtherConfig,
 } from "../../lib/types";
-import { environmentLockNote, SchemaField, useSettingsSchema, type FieldDef } from "../settings/SchemaForm";
+import {
+  environmentLockNote,
+  SchemaField,
+  useSettingsSchema,
+  type FieldDef,
+} from "../settings/SchemaForm";
 import { PluginSourceCards, SourceCard, debridFix } from "./cards";
 import { addableKinds, debridKindsFrom, kindInfo, kindLabel, kindOptions } from "./debrid-kinds";
 import { debridMark } from "./marks";
@@ -390,7 +395,10 @@ export function DebridSources({
 
   async function reorder(list: typeof providers) {
     try {
-      await commit(orderProviders(list, isDeclaredSource, sourceLockNote), t("Provider order saved"));
+      await commit(
+        orderProviders(list, isDeclaredSource, sourceLockNote),
+        t("Provider order saved"),
+      );
     } catch (e) {
       toastError(t("Couldn't reorder providers"), e);
     }

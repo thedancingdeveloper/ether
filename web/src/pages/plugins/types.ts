@@ -614,9 +614,10 @@ export function buildGrantItems(detail: PluginDetail): GrantItem[] {
   if (d.viewers?.watch_history && d.viewers.watch_history !== "none") {
     items.push({
       key: "viewers.watch_history",
-      label: d.viewers.watch_history === "own_items"
-        ? t("See what each viewer recently played from this plugin")
-        : t("Reads watch history"),
+      label:
+        d.viewers.watch_history === "own_items"
+          ? t("See what each viewer recently played from this plugin")
+          : t("Reads watch history"),
       revocable: true,
     });
   }
