@@ -437,10 +437,17 @@ func (i *instance) discAsset(w http.ResponseWriter, r *http.Request) {
 
 func (i *instance) discProblem(w http.ResponseWriter, r *http.Request, v *frontend.Viewer, err error) {
 	var stale frontend.DiscStaleRevision
+	var notReady frontend.DiscNavigationNotReady
 	var wireErr *discWireError
 	switch {
 	case errors.As(err, &stale):
 		send(w, 409, object{"error": object{"class": "conflict", "code": "stale_revision", "message": "stale disc revision", "detail": object{"session": stale.Session}}})
+	case errors.As(err, &notReady):
+		w.Header().Set("Retry-After", "1")
+		send(w, http.StatusTooEarly, object{"error": object{
+			"class": "conflict", "code": "navigation_not_ready", "message": "Disc navigation is still starting.",
+			"retry": object{"allowed": true},
+		}})
 	case errors.Is(err, frontend.ErrDiscNotFound):
 		problem(w, 404, "not-found", "not_found")
 	case errors.Is(err, frontend.ErrDiscMenuResourcesMissing):

@@ -30,6 +30,11 @@ var (
 	ErrBackgroundUnavailable = errors.New("disc menu background video unavailable")
 )
 
+// NavigationNotReady indicates a retryable input rejection before BD-J navigation starts.
+type NavigationNotReady struct{}
+
+func (NavigationNotReady) Error() string { return "disc navigation is not ready" }
+
 type StaleRevision struct{ Session DiscSession }
 
 func (StaleRevision) Error() string { return "stale disc revision" }
@@ -594,6 +599,9 @@ func (s *Service) releaseResources(ss *session) {
 func (ss *session) setState(state DiscState) {
 	ss.stateMu.Lock()
 	defer ss.stateMu.Unlock()
+	if state.Mode != "" && state.Mode != Ended && !state.Preparing && ss.value.Format != BDJ {
+		state.NavigationReady = true
+	}
 	if state.Mode == "" || ss.value.State.Mode == Ended || reflect.DeepEqual(ss.value.State, state) {
 		return
 	}
@@ -707,6 +715,9 @@ func (s *Service) Input(ctx context.Context, owner Owner, id string, input DiscI
 		if input.Revision != value.Revision || !input.valid() {
 			return DiscSession{}, ErrInvalid
 		}
+		if value.Format == BDJ {
+			return DiscSession{}, NavigationNotReady{}
+		}
 		return value, nil
 	}
 	if input.Revision < value.Revision {
@@ -717,6 +728,9 @@ func (s *Service) Input(ctx context.Context, owner Owner, id string, input DiscI
 	}
 	if value.State.Mode == Ended {
 		return value, nil
+	}
+	if value.Format == BDJ && !value.State.NavigationReady {
+		return DiscSession{}, NavigationNotReady{}
 	}
 	if input.Action == "key" {
 		input.PositionSeconds = nil

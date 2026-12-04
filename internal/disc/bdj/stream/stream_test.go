@@ -284,6 +284,51 @@ func TestLiveHLSBufferBlockingReloadAndDiscontinuity(t *testing.T) {
 	}
 }
 
+func TestInputWaitsForAuthoredNavigation(t *testing.T) {
+	ctx := t.Context()
+	sidecar := NewFakeSidecar(FakeSidecarConfig{})
+	s, err := NewSession(disc.Disc{Context: ctx}, sidecar, WithEncoderDisabled(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.PushOverlay(ctx, OverlayUpdate{Cmd: OverlayFlush, Plane: 1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []MediaEvent{
+		{Kind: MediaEventTitle, Title: 1},
+		{Kind: MediaEventPlaylist, Playlist: -1}, // PLAYLIST_STOP
+		{Kind: MediaEventTime, PTS: 90000},
+	} {
+		if err := s.PushMediaEvent(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input := disc.DiscInput{Action: "key", Key: "down"}
+	var notReady disc.NavigationNotReady
+	if _, err := s.HandleInput(ctx, input); !errors.As(err, &notReady) {
+		t.Fatalf("early input error = %v, want NavigationNotReady", err)
+	}
+	if keys, _, _ := sidecar.RecordedInputs(); len(keys) != 0 || s.State().NavigationReady {
+		t.Fatalf("early input reached sidecar or opened gate: keys = %+v", keys)
+	}
+
+	if err := s.PushMediaEvent(ctx, MediaEvent{Kind: MediaEventPlaylist, Playlist: 0}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.Advance(ctx)
+	if err != nil || !state.NavigationReady {
+		t.Fatalf("authored playlist did not publish readiness: %+v, %v", state, err)
+	}
+	if _, err := s.HandleInput(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	if keys, _, _ := sidecar.RecordedInputs(); len(keys) != 1 || keys[0].Key != input.Key {
+		t.Fatalf("applied keys = %+v, want one %q", keys, input.Key)
+	}
+}
+
 func TestHandoffUsesAuthoredSeekInsteadOfHostClock(t *testing.T) {
 	var target disc.PlaybackTarget
 	s, err := NewSession(disc.Disc{Context: t.Context(), Playback: func(_ context.Context, next disc.PlaybackTarget) (disc.PlaybackPlan, error) {

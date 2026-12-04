@@ -44,6 +44,8 @@ type (
 	TitleDisc          = disc.TitleDisc
 )
 
+type DiscNavigationNotReady = disc.NavigationNotReady
+
 const (
 	DiscDVD  = disc.DVD
 	DiscHDMV = disc.HDMV

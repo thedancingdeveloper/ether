@@ -23,6 +23,7 @@ const (
 	defaultPlaySwitchDebounce = 250 * time.Millisecond
 	defaultMinPlayHandoffDur  = 60 * time.Second
 	defaultInputStateWait     = 30 * time.Millisecond
+	navigationStartupTimeout  = 30 * time.Second
 )
 
 // Config tunes BD-J stream-mode compositing, encoding, and play-mode handoff.
@@ -147,6 +148,8 @@ type Session struct {
 	topMenuAvail     bool
 	popupAvail       bool
 	title            *disc.DiscTitle
+
+	navigationTimer *time.Timer
 
 	handoffTimer   *time.Timer
 	pendingHandoff bool
@@ -285,6 +288,14 @@ func (s *Session) PushOverlay(ctx context.Context, upd OverlayUpdate) error {
 		return errors.New("bdj/stream: session closed")
 	}
 	_, _, err := s.canvas.Apply(upd)
+	if err == nil && upd.Cmd == OverlayFlush && upd.Plane == 1 && s.canvas.interactiveVisible() {
+		s.mu.Lock()
+		ready := s.markNavigationReadyLocked()
+		s.mu.Unlock()
+		if ready {
+			s.notifyHost()
+		}
+	}
 	return err
 }
 
@@ -408,6 +419,7 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 		s.topMenuAvail = ev.TopMenu
 		s.menuActive = ev.MenuActive
 		if ev.MenuActive {
+			notify = s.markNavigationReadyLocked()
 			if !s.startingTitle {
 				s.cancelHandoffTimerLocked("menu active")
 			}
@@ -472,6 +484,7 @@ func (s *Session) PushMediaEvent(ctx context.Context, ev MediaEvent) error {
 		}
 		s.mu.Lock()
 		s.cancelHandoffTimerLocked("sidecar exited")
+		s.stopNavigationTimerLocked()
 		s.mode = disc.Ended
 		message := "The Blu-ray menu runtime exited. Reopen the disc menu to retry."
 		if ev.Error != "" && s.log != nil {
@@ -532,6 +545,9 @@ func (s *Session) handlePlaylistEvent(ctx context.Context, ev MediaEvent) error 
 	inStream := s.mode == disc.Stream
 	eligible := s.isTitlePlaylistLocked()
 	s.startingTitle = eligible
+	// A real playlist selection is the authored startup signal for video
+	// menus and the fallback for titles that start playback directly.
+	ready := ev.Playlist >= 0 && s.markNavigationReadyLocked()
 	if s.log != nil {
 		s.log.InfoContext(ctx, "BD-J playlist selected", "playlist", ev.Playlist, "duration_seconds", dur, "position_seconds", ev.PositionSeconds,
 			"canvas_visible", s.canvas.Visible(), "menu_active", s.menuActive, "nav_menu_active", ev.MenuActive, "still_active", s.stillActive, "title_handoff", s.startingTitle, "eligible", eligible)
@@ -540,6 +556,10 @@ func (s *Session) handlePlaylistEvent(ctx context.Context, ev MediaEvent) error 
 		s.maybeScheduleHandoffLocked()
 	}
 	s.mu.Unlock()
+
+	if ready {
+		s.notifyHost()
+	}
 
 	// If we are in stream mode and have readable M2TS clips for this playlist,
 	// attach the playlist video feeder to FFmpeg's overlay filter (unless we're
@@ -726,10 +746,11 @@ func (s *Session) Advance(ctx context.Context) (disc.DiscState, error) {
 				s.menuRequested = false
 				s.seekPosition = nil
 				s.state = disc.DiscState{
-					Mode:  disc.Play,
-					Plan:  plan,
-					Menus: &disc.DiscMenus{Top: s.topMenuAvail, Popup: s.popupAvail},
-					Title: cloneTitle(s.title),
+					Mode:            disc.Play,
+					NavigationReady: s.state.NavigationReady,
+					Plan:            plan,
+					Menus:           &disc.DiscMenus{Top: s.topMenuAvail, Popup: s.popupAvail},
+					Title:           cloneTitle(s.title),
 				}
 				s.stateDirty = false
 				out := cloneDiscState(s.state)
@@ -762,6 +783,15 @@ func (s *Session) HandleInput(ctx context.Context, in disc.DiscInput) (disc.Disc
 	if s.closed {
 		s.mu.Unlock()
 		return disc.DiscState{}, errors.New("bdj/stream: session closed")
+	}
+	if s.mode == disc.Ended {
+		state := cloneDiscState(s.state)
+		s.mu.Unlock()
+		return state, nil
+	}
+	if !s.state.NavigationReady {
+		s.mu.Unlock()
+		return disc.DiscState{}, disc.NavigationNotReady{}
 	}
 	curMode := s.mode
 	pointer := s.pointer
@@ -890,6 +920,7 @@ func (s *Session) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.stopNavigationTimerLocked()
 	s.cancelHandoffTimerLocked("session closed")
 	s.signalStateLocked()
 	s.mu.Unlock()
@@ -915,6 +946,46 @@ func (s *Session) replaceFeeder(next *playlistFeeder) {
 
 func (s *Session) stopFeeder() {
 	s.replaceFeeder(nil)
+}
+
+func (s *Session) markNavigationReadyLocked() bool {
+	if s.closed || s.mode == disc.Ended || s.state.NavigationReady {
+		return false
+	}
+	s.stopNavigationTimerLocked()
+	s.state.NavigationReady = true
+	s.stateDirty = true
+	s.signalStateLocked()
+	return true
+}
+
+func (s *Session) stopNavigationTimerLocked() {
+	if s.navigationTimer != nil {
+		s.navigationTimer.Stop()
+		s.navigationTimer = nil
+	}
+}
+
+// A runtime that stays alive without authoring graphics, a menu, or a
+// playlist must eventually publish a terminal state to stop client retries.
+func (s *Session) expireNavigation() {
+	s.mu.Lock()
+	if s.closed || s.mode == disc.Ended || s.state.NavigationReady {
+		s.mu.Unlock()
+		return
+	}
+	s.navigationTimer = nil
+	s.mode = disc.Ended
+	s.state = disc.DiscState{
+		Mode: disc.Ended, Reason: "navigation_timeout",
+		Message: "The Blu-ray disc did not start navigation. Reopen the disc menu to retry.",
+	}
+	s.stateDirty = true
+	s.signalStateLocked()
+	s.cancel()
+	s.mu.Unlock()
+	s.hls.Close()
+	s.notifyHost()
 }
 
 func (s *Session) signalStateLocked() {
@@ -982,7 +1053,8 @@ func (s *Session) buildStreamStateLocked() disc.DiscState {
 	}
 
 	return disc.DiscState{
-		Mode: disc.Stream,
+		Mode:            disc.Stream,
+		NavigationReady: s.state.NavigationReady,
 		Stream: &disc.DiscStream{
 			Plan:    plan,
 			Width:   s.outW,
@@ -1088,19 +1160,23 @@ func (e *Engine) Start(ctx context.Context, d disc.Disc) (disc.DiscState, error)
 		_ = sc.Close()
 		return disc.DiscState{}, err
 	}
+	d.Context = sess.ctx
 	if err := sc.Start(ctx, d, sess); err != nil {
 		_ = sess.Close()
 		_ = sc.Close()
 		return disc.DiscState{}, fmt.Errorf("bdj/stream: start sidecar: %w", err)
 	}
+	sess.mu.Lock()
+	if !sess.state.NavigationReady && sess.mode != disc.Ended {
+		sess.navigationTimer = time.AfterFunc(navigationStartupTimeout, sess.expireNavigation)
+	}
 	if capable, ok := sc.(interface{ SupportsPointer() bool }); ok && d.Request.Pointer && capable.SupportsPointer() {
-		sess.mu.Lock()
 		sess.pointer = true
 		if sess.state.Stream != nil {
 			sess.state.Stream.Pointer = true
 		}
-		sess.mu.Unlock()
 	}
+	sess.mu.Unlock()
 	e.mu.Lock()
 	e.sidecar = sc
 	e.session = sess
