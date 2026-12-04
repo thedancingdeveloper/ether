@@ -539,8 +539,14 @@ func TestMigrationTranslatesToPostgres(t *testing.T) {
 	if outV3 := store.TranslateDDL(schemaV3); !strings.Contains(outV3, "validation_queue_claim_prioritized") {
 		t.Fatalf("validation_queue_claim_prioritized missing from translated V3 DDL:\n%s", outV3)
 	}
-	if v := store.KnownMigrations()["aio_library"]; v != 4 {
-		t.Fatalf("aio_library registered at version %d, want 4", v)
+	if v := store.KnownMigrations()["aio_library"]; v != 5 {
+		t.Fatalf("aio_library registered at version %d, want 5", v)
+	}
+	outV5 := store.TranslateDDL(schemaV5)
+	for _, col := range []string{"ADD COLUMN arr_ownership", "ADD COLUMN arr_has_file", "ADD COLUMN has_file"} {
+		if !strings.Contains(outV5, col) {
+			t.Fatalf("schemaV5 %q missing from translated DDL:\n%s", col, outV5)
+		}
 	}
 	outV4 := store.TranslateDDL(schemaV4)
 	if !strings.Contains(outV4, "ADD COLUMN title") || !strings.Contains(outV4, "ADD COLUMN year") {

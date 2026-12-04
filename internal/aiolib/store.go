@@ -46,15 +46,19 @@ func b2i(b bool) int {
 
 // ---- monitors ----
 
-const monitorCols = `catalog_key, media_type, tmdb_id, tvdb_id, title, year, monitor_mode, monitor_specials, quality_profile, added_at, updated_at`
+const monitorCols = `catalog_key, media_type, tmdb_id, tvdb_id, title, year, monitor_mode, monitor_specials, quality_profile, added_at, updated_at, arr_ownership, arr_has_file`
+
+// monitorInsertCols omits the Arr state columns, which only SetArrState writes.
+const monitorInsertCols = `catalog_key, media_type, tmdb_id, tvdb_id, title, year, monitor_mode, monitor_specials, quality_profile, added_at, updated_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanMonitor(r scanner) (Monitor, error) {
 	var m Monitor
-	var specials int
-	err := r.Scan(&m.CatalogKey, &m.MediaType, &m.TMDBID, &m.TVDBID, &m.Title, &m.Year, &m.MonitorMode, &specials, &m.QualityProfile, &m.AddedAt, &m.UpdatedAt)
+	var specials, hasFile int
+	err := r.Scan(&m.CatalogKey, &m.MediaType, &m.TMDBID, &m.TVDBID, &m.Title, &m.Year, &m.MonitorMode, &specials, &m.QualityProfile, &m.AddedAt, &m.UpdatedAt, &m.ArrOwnership, &hasFile)
 	m.MonitorSpecials = specials != 0
+	m.ArrHasFile = hasFile != 0
 	return m, err
 }
 
@@ -75,7 +79,7 @@ func (s *Store) UpsertMonitor(ctx context.Context, m Monitor) (Monitor, error) {
 		return Monitor{}, fmt.Errorf("aiolib: invalid monitor mode %q", m.MonitorMode)
 	}
 	now := s.unix()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO library_monitors(`+monitorCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO library_monitors(`+monitorInsertCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(catalog_key) DO UPDATE SET media_type=excluded.media_type, tmdb_id=excluded.tmdb_id, tvdb_id=excluded.tvdb_id,
  title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE library_monitors.title END,
  year=CASE WHEN excluded.year>0 THEN excluded.year ELSE library_monitors.year END,
@@ -187,7 +191,7 @@ ON CONFLICT(catalog_key,season,episode) DO UPDATE SET monitored=excluded.monitor
 // ListEpisodeMonitors returns a title's episode monitors in season/episode
 // order. onlyMonitored restricts to monitored episodes.
 func (s *Store) ListEpisodeMonitors(ctx context.Context, catalogKey int64, onlyMonitored bool) ([]EpisodeMonitor, error) {
-	q := `SELECT catalog_key,season,episode,monitored,air_date FROM library_episode_monitors WHERE catalog_key=?`
+	q := `SELECT catalog_key,season,episode,monitored,air_date,has_file FROM library_episode_monitors WHERE catalog_key=?`
 	if onlyMonitored {
 		q += ` AND monitored<>0`
 	}
@@ -199,11 +203,12 @@ func (s *Store) ListEpisodeMonitors(ctx context.Context, catalogKey int64, onlyM
 	var out []EpisodeMonitor
 	for rows.Next() {
 		var e EpisodeMonitor
-		var mon int
-		if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &mon, &e.AirDate); err != nil {
+		var mon, hasFile int
+		if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &mon, &e.AirDate, &hasFile); err != nil {
 			return nil, err
 		}
 		e.Monitored = mon != 0
+		e.HasFile = hasFile != 0
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -229,7 +234,7 @@ func (s *Store) ListEpisodeMonitorsByKeys(ctx context.Context, catalogKeys []int
 		for i, k := range chunk {
 			args[i] = k
 		}
-		q := `SELECT catalog_key,season,episode,monitored,air_date FROM library_episode_monitors WHERE catalog_key IN (` + placeholders + `)`
+		q := `SELECT catalog_key,season,episode,monitored,air_date,has_file FROM library_episode_monitors WHERE catalog_key IN (` + placeholders + `)`
 		if onlyMonitored {
 			q += ` AND monitored<>0`
 		}
@@ -239,12 +244,13 @@ func (s *Store) ListEpisodeMonitorsByKeys(ctx context.Context, catalogKeys []int
 		}
 		for rows.Next() {
 			var e EpisodeMonitor
-			var mon int
-			if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &mon, &e.AirDate); err != nil {
+			var mon, hasFile int
+			if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &mon, &e.AirDate, &hasFile); err != nil {
 				rows.Close()
 				return nil, err
 			}
 			e.Monitored = mon != 0
+			e.HasFile = hasFile != 0
 			out[e.CatalogKey] = append(out[e.CatalogKey], e)
 		}
 		if err := rows.Err(); err != nil {
