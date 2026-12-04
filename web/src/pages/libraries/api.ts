@@ -209,6 +209,7 @@ export interface LibraryLiveSession {
 export interface KindLevel {
   key: string;
   label: string;
+  labelPlural?: string;
   role?: MediaRole;
   playable?: boolean;
   container?: boolean;
@@ -379,6 +380,7 @@ export interface Library {
   createdAt: string;
   updatedAt: string;
   itemCount?: number;
+  containerCount?: number;
   storedItems?: number;
   pluginItems?: number;
   maxPluginItems?: number;

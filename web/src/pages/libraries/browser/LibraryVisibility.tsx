@@ -619,10 +619,12 @@ export function RulesPanel({
             role="status"
           >
             <Eye className="shrink-0 text-success" size={24} aria-hidden />
-            {t("{shown} shown · {hidden} hidden", {
-              shown: formatNumber(visible),
-              hidden: formatNumber(preview.data?.hidden ?? 0),
-            })}
+            {preview.data
+              ? t("{shown} shown · {hidden} hidden", {
+                  shown: formatNumber(visible),
+                  hidden: formatNumber(preview.data.hidden),
+                })
+              : null}
           </div>
         </div>
         <aside

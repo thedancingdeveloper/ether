@@ -256,6 +256,7 @@ export function LibraryPage() {
         <div className={tab === "settings" || tab === "tabs" ? "[&>div]:!mb-0" : undefined}>
           <SubtabNav
             ariaLabel={t("Library sections")}
+            className="library-section-tabs"
             active={tab}
             onSelect={(key) =>
               navigate(key === "browse" ? `/libraries/${id}` : `/libraries/${id}/${key}`)

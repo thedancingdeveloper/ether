@@ -7307,6 +7307,7 @@
   "m_13975b28333c0f": "Importováno: {imported} · Selhalo: {failed}",
   "m_139b8ded964f74": "Dny a hodiny používají časové pásmo tohoto prohlížeče. Doba sledování nezahrnuje přestávky delší než 60 sekund ani souběžné relace, které nelze přiřadit k zařízení.",
   "m_139d73afa66352": "{name} už je v Živé TV",
+  "m_139ef51d791cf9": "{titles} v {count} {groups}",
   "m_139f9e2a0da9bd": "Server se zastavuje",
   "m_139feae600c4f3": "Vrstvy scény",
   "m_13a08dee03b280": "Nabídky disků",

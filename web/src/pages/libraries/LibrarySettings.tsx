@@ -51,6 +51,7 @@ import { TitlesComeFrom } from "./TitlesComeFrom";
 import { NarrowingEditor } from "./NarrowingEditor";
 import {
   DeleteGuardChoice,
+  formatCatalogueHierarchy,
   formatItemStorageSummary,
   formatStoredCapSummary,
   formatSyncStatusLine,
@@ -148,7 +149,9 @@ function libraryKindValue(lib: Library): string {
   if (lib.source === "plugin") {
     const kind = lib.kind?.label?.trim() || lib.kindKey || lib.name;
     const plugin = lib.pluginName?.trim() || lib.pluginId?.trim() || "";
-    return plugin ? t("{kind} from {plugin}", { kind, plugin }) : kind;
+    return plugin && kind.toLocaleLowerCase() !== plugin.toLocaleLowerCase()
+      ? t("{kind} from {plugin}", { kind, plugin })
+      : kind;
   }
   return lib.mediaType === "show" ? t("TV shows") : t("Movies");
 }
@@ -628,8 +631,26 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
   if (library.source === "plugin" && cache.loading && !cache.data) return <LoadingRows />;
   if (!draft) return <LoadingRows />;
   const adapterOnly = Boolean(draft.presentApps.adapterOnly);
-  const sourceNames =
-    registry.data?.filter((source) => draft.sources.includes(source.id)).map(sourceLabel) ?? [];
+  const attachedSources =
+    registry.data?.filter((source) => draft.sources.includes(source.id)) ?? [];
+  const sourceNames = attachedSources.map(sourceLabel);
+  const hierarchy = formatCatalogueHierarchy(library);
+  const loadInProgress = attachedSources.some(({ health }) => health === "loading");
+  const catalogueHealth = attachedSources.some(
+    ({ health }) => health === "error" || health === "attention",
+  )
+    ? "warn"
+    : attachedSources.some(({ health }) => health === "ok")
+      ? "ok"
+      : undefined;
+  const guard = library.source === "plugin" && resolveDeleteGuard(library.sync);
+  const summaryHealth = guard
+    ? "warn"
+    : library.sync?.lastError
+      ? "error"
+      : library.source === "plugin"
+        ? catalogueHealth
+        : health.find((item) => item.id === "catalog")?.level;
   const save = async () => {
     setSaving(true);
     setError(null);
@@ -854,10 +875,11 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
           </div>
           {library.itemCount !== undefined ? (
             <p className="mt-4 text-2xl font-semibold">
-              {tn(library.itemCount, "{count} title", "{count} titles")}
+              {hierarchy ?? tn(library.itemCount, "{count} title", "{count} titles")}
             </p>
           ) : null}
-          {library.source === "plugin" &&
+          {!hierarchy &&
+          library.source === "plugin" &&
           typeof (library.storedItems ?? library.itemCount) === "number" &&
           typeof library.maxPluginItems === "number" &&
           library.maxPluginItems > 0 ? (
@@ -868,45 +890,22 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
               )}
             </p>
           ) : null}
-          <div className="mt-3">
-            {library.source === "plugin" && library.sync?.running ? (
+          {library.sync?.running || loadInProgress ? (
+            <div className="mt-3">
               <Badge variant="secondary" className="gap-1">
                 <RefreshCw size={11} className="animate-spin" aria-hidden />
-                {library.sync.phase === "reindexing" ? t("Reindexing") : t("Syncing")}
+                {library.sync?.phase === "reindexing"
+                  ? t("Reindexing")
+                  : loadInProgress
+                    ? t("Importing…")
+                    : t("Syncing")}
               </Badge>
-            ) : (
-              <LevelBadge
-                label={
-                  library.source === "plugin" && resolveDeleteGuard(library.sync)
-                    ? t("Needs review")
-                    : sourceNames.length > 0 &&
-                        registry.data
-                          ?.filter((s) => draft.sources.includes(s.id))
-                          .every((s) => s.health === "unknown")
-                      ? t("Not loaded yet")
-                      : undefined
-                }
-                level={
-                  library.source === "plugin" && resolveDeleteGuard(library.sync)
-                    ? "warn"
-                    : library.sync?.lastError
-                      ? "error"
-                      : sourceNames.length > 0 &&
-                          registry.data
-                            ?.filter((s) => draft.sources.includes(s.id))
-                            .every((s) => s.health === "unknown")
-                        ? "unknown"
-                        : registry.data?.some(
-                              (source) =>
-                                draft.sources.includes(source.id) &&
-                                ["error", "attention"].includes(source.health),
-                            )
-                          ? "warn"
-                          : (health.find((item) => item.id === "catalog")?.level ?? "unknown")
-                }
-              />
-            )}
-          </div>
+            </div>
+          ) : summaryHealth && summaryHealth !== "unknown" ? (
+            <div className="mt-3">
+              <LevelBadge label={guard ? t("Needs review") : undefined} level={summaryHealth} />
+            </div>
+          ) : null}
           <p className="mt-4 text-sm text-fg-muted">
             {t("Titles from: {sources}", { sources: sourceNames.join(", ") })}
           </p>
@@ -959,7 +958,12 @@ function PluginLibrarySyncSection({
   const [busyAction, setBusyAction] = useState<"sync" | "full" | "keep" | "force" | null>(null);
   const running = Boolean(library.sync?.running);
   const guard = running ? null : resolveDeleteGuard(library.sync);
-  const capSummary = formatItemStorageSummary(library);
+  const capSummary =
+    library.containerCount !== undefined &&
+    library.storedItems !== undefined &&
+    library.maxPluginItems
+      ? formatStoredCapSummary(library.storedItems, library.maxPluginItems)
+      : formatItemStorageSummary(library);
   const status = guard
     ? ""
     : formatSyncStatusLine(library.sync, {

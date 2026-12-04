@@ -807,3 +807,21 @@ func TestLocalizedConsoleKindLabels(t *testing.T) {
 		t.Fatal("localizing labels mutated the stored kind declaration")
 	}
 }
+
+func TestLibraryConsoleCountsTitlesAndContainers(t *testing.T) {
+	decl := plugins.MediaKindMeta{Levels: []plugins.KindLevel{
+		{Key: "collection", Container: true},
+		{Key: "entry", Launchable: true},
+		{Key: "part"},
+	}}
+	tally := map[string]int{"collection": 5, "entry": 4812, "part": 10}
+	titles, containers := kindLibraryCounts(decl, tally, 4827)
+	if titles != 4812 || containers == nil || *containers != 5 {
+		t.Fatalf("launchable hierarchy counted %d titles and %v containers", titles, containers)
+	}
+	decl.Levels[1].Launchable = false
+	titles, containers = kindLibraryCounts(decl, tally, 4827)
+	if titles != 10 || containers == nil || *containers != 5 {
+		t.Fatalf("media hierarchy counted %d titles and %v containers", titles, containers)
+	}
+}

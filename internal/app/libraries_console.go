@@ -156,6 +156,7 @@ type libraryDTO struct {
 	NoVisibleTitles   bool                        `json:"noVisibleTitles,omitempty"`
 	VisibilityPending bool                        `json:"visibilityPending,omitempty"`
 	ItemCount         *int                        `json:"itemCount,omitempty"`
+	ContainerCount    *int                        `json:"containerCount,omitempty"`
 	StoredItems       *int                        `json:"storedItems,omitempty"`
 	PluginItems       *int                        `json:"pluginItems,omitempty"`
 	MaxPluginItems    *int                        `json:"maxPluginItems,omitempty"`
@@ -234,8 +235,37 @@ func localizedConsoleKind(decl plugins.MediaKindMeta, resolve func(string) (stri
 	decl.Levels = slices.Clone(decl.Levels)
 	for i := range decl.Levels {
 		decl.Levels[i].Label = label(decl.Levels[i].Label, "")
+		decl.Levels[i].LabelPlural = label(decl.Levels[i].LabelPlural, "")
 	}
 	return decl
+}
+
+// kindLibraryCounts separates titles from the hierarchy that groups them.
+func kindLibraryCounts(decl plugins.MediaKindMeta, tally map[string]int, stored int) (int, *int) {
+	if len(decl.Levels) == 0 {
+		return stored, nil
+	}
+	root := decl.Levels[0]
+	parents := make(map[string]bool)
+	for _, level := range decl.Levels {
+		if parent := decl.LevelParent(level.Key); parent != "" {
+			parents[parent] = true
+		}
+	}
+	if !parents[root.Key] {
+		return tally[root.Key], nil
+	}
+	hasLaunchable := slices.ContainsFunc(decl.Levels, func(level plugins.KindLevel) bool {
+		return level.Launchable
+	})
+	count := 0
+	for _, level := range decl.Levels {
+		if level.Launchable || !hasLaunchable && !level.Members && !parents[level.Key] {
+			count += tally[level.Key]
+		}
+	}
+	containers := tally[root.Key]
+	return count, &containers
 }
 
 func (c *librariesConsole) decorateLocalized(ctx context.Context, lib core.Library, locale string) libraryDTO {
@@ -274,11 +304,8 @@ func (c *librariesConsole) decorateLocalized(ctx context.Context, lib core.Libra
 						stored += v
 					}
 					dto.StoredItems = &stored
-					n := stored
-					if len(decl.Levels) > 0 {
-						n = tally[decl.Levels[0].Key]
-					}
-					dto.ItemCount = &n
+					n, containers := kindLibraryCounts(decl, tally, stored)
+					dto.ItemCount, dto.ContainerCount = &n, containers
 					switch {
 					case n == 0 || emptyByPolicy:
 						dto.NoVisibleTitles = true

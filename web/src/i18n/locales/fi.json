@@ -6975,6 +6975,7 @@
   "m_13975b28333c0f": "Tuotu: {imported} · Epäonnistui: {failed}",
   "m_139b8ded964f74": "Päivät ja tunnit käyttävät tämän selaimen aikavyöhykettä. Katseluaika ei sisällä yli 60 sekunnin taukoja eikä samanaikaisia istuntoja, joita ei voida yhdistää laitteeseen.",
   "m_139d73afa66352": "{name} on jo Live-TV:ssä",
+  "m_139ef51d791cf9": "{titles} · {count} {groups}",
   "m_139f9e2a0da9bd": "Palvelin pysähtyy",
   "m_139feae600c4f3": "Kohtauksen tasot",
   "m_13a08dee03b280": "Levyvalikot",

@@ -7140,6 +7140,7 @@
   "m_13975b28333c0f": "Importations : {imported} · Échecs : {failed}",
   "m_139b8ded964f74": "Les jours et les heures utilisent le fuseau horaire de ce navigateur. Le temps de visionnage exclut les interruptions de plus de 60 secondes et les sessions simultanées qui ne peuvent pas être associées à un appareil.",
   "m_139d73afa66352": "{name} est déjà dans Télévision en direct",
+  "m_139ef51d791cf9": "{titles} sur {count} {groups}",
   "m_139f9e2a0da9bd": "Arrêt du serveur",
   "m_139feae600c4f3": "Calques de la scène",
   "m_13a08dee03b280": "Menus de disque",

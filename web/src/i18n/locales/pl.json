@@ -7307,6 +7307,7 @@
   "m_13975b28333c0f": "Zaimportowano: {imported} · Błędy: {failed}",
   "m_139b8ded964f74": "Dni i godziny korzystają ze strefy czasowej tej przeglądarki. Czas oglądania nie obejmuje przerw dłuższych niż 60 sekund ani jednoczesnych sesji, których nie można przypisać do urządzenia.",
   "m_139d73afa66352": "{name} jest już w Telewizji na żywo",
+  "m_139ef51d791cf9": "{titles} w {count} {groups}",
   "m_139f9e2a0da9bd": "Serwer się zatrzymuje",
   "m_139feae600c4f3": "Warstwy sceny",
   "m_13a08dee03b280": "Menu płyt",

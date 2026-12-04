@@ -37,6 +37,7 @@ import { NewLibraryDrawer } from "./LibraryEditor";
 import { LibraryPage } from "./LibraryPage";
 import { LibraryVisibilityWarning } from "./LibraryVisibilityWarning";
 import {
+  formatCatalogueHierarchy,
   formatDeleteGuardSummary,
   formatItemStorageSummary,
   resolveDeleteGuard,
@@ -279,7 +280,7 @@ function LibrariesList() {
                         : ""}
                       {lib.source === "plugin" &&
                       typeof (lib.storedItems ?? lib.itemCount) === "number"
-                        ? ` · ${formatItemStorageSummary(lib)}`
+                        ? ` · ${formatCatalogueHierarchy(lib) ?? formatItemStorageSummary(lib)}`
                         : typeof lib.itemCount === "number"
                           ? ` · ${tn(lib.itemCount, "{count} item", "{count} items", {
                               count: formatNumber(lib.itemCount, 0),

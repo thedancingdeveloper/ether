@@ -261,6 +261,9 @@ func validateMediaKind(m Manifest, k MediaKindMeta, base string, hasProvider boo
 		}
 		levelKeys[lv.Key] = true
 		label(lbase+".label", lv.Label, 40)
+		if lv.LabelPlural != "" {
+			label(lbase+".labelPlural", lv.LabelPlural, 40)
+		}
 		if lv.Media != "" && !core.ValidMediaClass(lv.Media) {
 			add(lbase+".media", "must be video, music, audiobook, book, podcast or photo")
 		}

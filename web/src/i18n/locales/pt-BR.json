@@ -7140,6 +7140,7 @@
   "m_13975b28333c0f": "Importados: {imported} · Falhas: {failed}",
   "m_139b8ded964f74": "Os dias e horários usam o fuso horário deste navegador. O tempo assistido exclui pausas maiores que 60 segundos e sessões simultâneas que não podem ser associadas a um dispositivo.",
   "m_139d73afa66352": "{name} já está em TV ao vivo",
+  "m_139ef51d791cf9": "{titles} em {count} {groups}",
   "m_139f9e2a0da9bd": "Servidor parando",
   "m_139feae600c4f3": "Camadas da cena",
   "m_13a08dee03b280": "Menus de disco",
