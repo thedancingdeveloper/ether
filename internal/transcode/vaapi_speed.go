@@ -499,7 +499,10 @@ func (m *Manager) AdmitDecision(info core.MediaInfo, d core.Decision) error {
 	if err := graphFailure(spec); err != nil {
 		return err
 	}
-	if m.vaapiToneMapCap(info, d) > 0 {
+	// Auto planning starts QSV at a cheaper rung while it calibrates. Explicit
+	// starts can still exercise the QSV encoder and its rate-control retries
+	// until a measurement establishes that the requested rung is too slow.
+	if m.hw.Name == AccelVAAPI && m.vaapiToneMapCap(info, d) > 0 {
 		return &GraphError{Message: slowVAAPIToneMapMessage(), Code: ReasonEncoderToneMapCapacity}
 	}
 	return m.checkVAAPITone(spec)
