@@ -10,6 +10,7 @@ import (
 type sloConfig struct {
 	MaxDecisionP95MS float64
 	MaxTTFBP95MS     float64
+	MaxSeekTTFBP95MS float64
 	MaxSeekP95MS     float64
 	MaxStalls        int // <0 disables check
 	MinAggregateMbps float64
@@ -28,6 +29,7 @@ type baselineDiff struct {
 	DecisionP95DeltaMS float64 `json:"decisionP95DeltaMs"`
 	TTFBP50DeltaMS     float64 `json:"ttfbP50DeltaMs"`
 	TTFBP95DeltaMS     float64 `json:"ttfbP95DeltaMs"`
+	SeekTTFBP95DeltaMS float64 `json:"seekTtfbP95DeltaMs,omitempty"`
 	SeekP95DeltaMS     float64 `json:"seekP95DeltaMs,omitempty"`
 	AggregateMbpsDelta float64 `json:"aggregateMbpsDelta"`
 	StallsDelta        int     `json:"stallsDelta"`
@@ -43,6 +45,11 @@ func evaluateSLOs(rep summaryReport, slo sloConfig) []sloViolation {
 	if slo.MaxTTFBP95MS > 0 && rep.TTFBP95MS > slo.MaxTTFBP95MS {
 		out = append(out, sloViolation{
 			Metric: "ttfb_p95_ms", Actual: rep.TTFBP95MS, Limit: slo.MaxTTFBP95MS, Operator: "<=",
+		})
+	}
+	if slo.MaxSeekTTFBP95MS > 0 && rep.TotalSeeks > 0 && rep.SeekTTFBP95MS > slo.MaxSeekTTFBP95MS {
+		out = append(out, sloViolation{
+			Metric: "seek_ttfb_p95_ms", Actual: rep.SeekTTFBP95MS, Limit: slo.MaxSeekTTFBP95MS, Operator: "<=",
 		})
 	}
 	if slo.MaxSeekP95MS > 0 && rep.TotalSeeks > 0 && rep.SeekP95MS > slo.MaxSeekP95MS {
@@ -78,6 +85,7 @@ func computeBaselineDiff(path string, cur summaryReport) (*baselineDiff, error) 
 		DecisionP95DeltaMS: round2(cur.DecisionP95MS - base.DecisionP95MS),
 		TTFBP50DeltaMS:     round2(cur.TTFBP50MS - base.TTFBP50MS),
 		TTFBP95DeltaMS:     round2(cur.TTFBP95MS - base.TTFBP95MS),
+		SeekTTFBP95DeltaMS: round2(cur.SeekTTFBP95MS - base.SeekTTFBP95MS),
 		SeekP95DeltaMS:     round2(cur.SeekP95MS - base.SeekP95MS),
 		AggregateMbpsDelta: round2(cur.AggregateMbps - base.AggregateMbps),
 		StallsDelta:        cur.TotalStalls - base.TotalStalls,
@@ -87,8 +95,12 @@ func computeBaselineDiff(path string, cur summaryReport) (*baselineDiff, error) 
 func printSLOsAndDiff(w io.Writer, rep summaryReport) {
 	if rep.BaselineDiff != nil {
 		d := rep.BaselineDiff
-		fmt.Fprintf(w, "Baseline diff (%s): decision p50=%+.1fms p95=%+.1fms | ttfb p50=%+.1fms p95=%+.1fms | agg=%+.2f Mbps | stalls=%+d\n",
-			d.BaselinePath, d.DecisionP50DeltaMS, d.DecisionP95DeltaMS, d.TTFBP50DeltaMS, d.TTFBP95DeltaMS, d.AggregateMbpsDelta, d.StallsDelta)
+		seekDiff := ""
+		if d.SeekTTFBP95DeltaMS != 0 || d.SeekP95DeltaMS != 0 {
+			seekDiff = fmt.Sprintf(" | seek_ttfb p95=%+.1fms seek p95=%+.1fms", d.SeekTTFBP95DeltaMS, d.SeekP95DeltaMS)
+		}
+		fmt.Fprintf(w, "Baseline diff (%s): decision p50=%+.1fms p95=%+.1fms | ttfb p50=%+.1fms p95=%+.1fms%s | agg=%+.2f Mbps | stalls=%+d\n",
+			d.BaselinePath, d.DecisionP50DeltaMS, d.DecisionP95DeltaMS, d.TTFBP50DeltaMS, d.TTFBP95DeltaMS, seekDiff, d.AggregateMbpsDelta, d.StallsDelta)
 	}
 	if len(rep.SLOViolations) > 0 {
 		fmt.Fprintf(w, "SLO VIOLATIONS (%d):\n", len(rep.SLOViolations))

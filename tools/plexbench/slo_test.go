@@ -13,6 +13,7 @@ func TestSLOsAndBaselineDiff(t *testing.T) {
 		DecisionP95MS: 200,
 		TTFBP50MS:     3,
 		TTFBP95MS:     5,
+		SeekTTFBP95MS: 400,
 		SeekP95MS:     1000,
 		AggregateMbps: 40,
 		TotalStalls:   0,
@@ -23,6 +24,7 @@ func TestSLOsAndBaselineDiff(t *testing.T) {
 		TTFBP50MS:     4,
 		TTFBP95MS:     8,
 		TotalSeeks:    2,
+		SeekTTFBP95MS: 650,
 		SeekP95MS:     1500,
 		AggregateMbps: 30,
 		TotalStalls:   2,
@@ -36,17 +38,18 @@ func TestSLOsAndBaselineDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("computeBaselineDiff: %v", err)
 	}
-	if diff.DecisionP95DeltaMS != 50 || diff.AggregateMbpsDelta != -10 || diff.StallsDelta != 2 {
+	if diff.DecisionP95DeltaMS != 50 || diff.SeekTTFBP95DeltaMS != 250 || diff.SeekP95DeltaMS != 500 || diff.AggregateMbpsDelta != -10 || diff.StallsDelta != 2 {
 		t.Fatalf("unexpected baseline diff: %+v", diff)
 	}
 	viols := evaluateSLOs(cur, sloConfig{
 		MaxDecisionP95MS: 220,
 		MaxTTFBP95MS:     10,
+		MaxSeekTTFBP95MS: 500,
 		MaxSeekP95MS:     1200,
 		MaxStalls:        1,
 		MinAggregateMbps: 35,
 	})
-	if len(viols) != 4 {
-		t.Fatalf("expected 4 SLO violations, got %d: %+v", len(viols), viols)
+	if len(viols) != 5 {
+		t.Fatalf("expected 5 SLO violations, got %d: %+v", len(viols), viols)
 	}
 }

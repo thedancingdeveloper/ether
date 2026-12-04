@@ -109,6 +109,87 @@ func TestExecuteBenchDirectPlayWithSeeks(t *testing.T) {
 	if rep.TotalSeeks != 2 || rangeCalls.Load() < 4 {
 		t.Fatalf("expected 2 total seeks and >=4 range calls, got seeks=%d calls=%d", rep.TotalSeeks, rangeCalls.Load())
 	}
+	if rep.Streams[0].SeekTTFBP95MS <= 0 || rep.SeekTTFBP95MS <= 0 {
+		t.Fatalf("expected positive seek TTFB metrics, got stream=%+v summary=%+v", rep.Streams[0], rep)
+	}
+}
+
+func TestDirectPlaySeekTTFBSeparatedFromTail(t *testing.T) {
+	const fileSize = 64 << 20
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/video/:/transcode/universal/decision":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprintf(w, `{"MediaContainer":{"Metadata":[{"title":"Prefix Seek Movie","duration":3600000,"Media":[{"videoResolution":"4k","container":"mkv","bitrate":20000,"Part":[{"key":"/library/parts/1/file.mkv","size":%d}]}]}]}}`, fileSize)
+		case "/library/parts/1/file.mkv":
+			rng := r.Header.Get("Range")
+			var start, end int64
+			_, _ = fmt.Sscanf(rng, "bytes=%d-%d", &start, &end)
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, fileSize))
+			flusher, _ := w.(http.Flusher)
+			w.WriteHeader(http.StatusPartialContent)
+			if flusher != nil {
+				flusher.Flush()
+			}
+			// Simulate early-prefix serving: headers flush immediately, first body
+			// prefix arrives after 25ms, remainder arrives after another 110ms.
+			if strings.HasPrefix(rng, "bytes=0-") || strings.Contains(rng, "670") {
+				_, _ = w.Write(make([]byte, end-start+1))
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+			_, _ = w.Write(make([]byte, 32<<10))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			time.Sleep(110 * time.Millisecond)
+			_, _ = w.Write(make([]byte, (end-start+1)-(32<<10)))
+		case "/:/timeline":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	ops, err := parseSeekOps("+10m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := benchConfig{
+		BaseURL:     srv.URL,
+		Token:       "tok",
+		RatingKeys:  []string{"1002"},
+		Mode:        "directplay",
+		Concurrency: 1,
+		RampStep:    1,
+		Duration:    350 * time.Millisecond,
+		ChunkBytes:  64 << 10,
+		HeadBytes:   64 << 10,
+		Timeout:     5 * time.Second,
+		Pace:        true,
+		Seeks:       ops,
+		SeekEvery:   30 * time.Millisecond,
+	}
+	rep, err := executeBench(context.Background(), srv.Client(), cfg)
+	if err != nil {
+		t.Fatalf("executeBench: %v", err)
+	}
+	if rep.PassedStreams != 1 || rep.TotalSeeks != 1 {
+		t.Fatalf("expected 1 passed stream and 1 seek, got %+v", rep)
+	}
+	// Seek TTFB must include the 25ms wait for the first body byte (not 0ms header flush),
+	// and stay well below the 135ms+ full-chunk completion time.
+	if rep.SeekTTFBP95MS < 20 {
+		t.Fatalf("SeekTTFBP95MS=%.1fms too low; did not wait for first body byte", rep.SeekTTFBP95MS)
+	}
+	if rep.SeekP95MS < 120 {
+		t.Fatalf("SeekP95MS=%.1fms too low; did not include tail transfer", rep.SeekP95MS)
+	}
+	if rep.SeekTTFBP95MS >= rep.SeekP95MS-50 {
+		t.Fatalf("expected SeekTTFBP95MS (%.1fms) well below SeekP95MS (%.1fms)", rep.SeekTTFBP95MS, rep.SeekP95MS)
+	}
 }
 
 func TestExecuteBenchHLSAutoFallbackAndSeeks(t *testing.T) {
