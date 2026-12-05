@@ -29,6 +29,10 @@ interface Feed {
   min_rating: number;
   min_votes: number;
   released_within_days: number;
+  aired_within_days: number;
+  year_from: number;
+  year_to: number;
+  sort_by: string;
   exclude_genres: string;
   max_items: number;
 }
@@ -67,9 +71,18 @@ export const KV_SUMMARY = "state:last_summary";
 
 const DEFAULT_INTERVAL_HOURS = 12;
 const DEFAULT_MAX_ITEMS = 50;
-const HARD_MAX_ITEMS = 500;
+const HARD_MAX_ITEMS = 2000;
 const MAX_FEEDS = 50;
-const MAX_UPSERTS_PER_RUN = 1500;
+const MAX_UPSERTS_PER_RUN = 2500;
+
+const ALLOWED_TMDB_SORTS = new Set([
+  "popularity.desc",
+  "vote_count.desc",
+  "vote_average.desc",
+  "primary_release_date.desc",
+  "first_air_date.desc",
+  "revenue.desc",
+]);
 const MAX_ERRORS_PER_FEED = 10;
 const ITEM_ERROR_ABORT = 5;
 const TIMEOUT_MS = 25000;
@@ -207,6 +220,10 @@ export function parseFeedEntry(raw: unknown, index: number): { feed?: Feed; erro
     min_rating: num(o.min_rating, 0),
     min_votes: Math.floor(num(o.min_votes, 0)),
     released_within_days: Math.floor(num(o.released_within_days, 0)),
+    aired_within_days: Math.floor(num(o.aired_within_days, 0)),
+    year_from: Math.floor(num(o.year_from, 0)),
+    year_to: Math.floor(num(o.year_to, 0)),
+    sort_by: ALLOWED_TMDB_SORTS.has(str(o.sort_by)) ? str(o.sort_by) : "popularity.desc",
     exclude_genres: listOf(o.exclude_genres).join(","),
     max_items: Math.max(1, Math.min(HARD_MAX_ITEMS, Math.floor(num(o.max_items, DEFAULT_MAX_ITEMS)))),
   };
@@ -398,16 +415,28 @@ function isoDay(ms: number): string {
 
 export function tmdbQuery(feed: Feed, page: number, now: number): string {
   const movie = feed.media_type === "movie";
-  const p: string[] = ["include_adult=false", "sort_by=popularity.desc", "page=" + page];
+  const sortBy = ALLOWED_TMDB_SORTS.has(feed.sort_by) ? feed.sort_by : "popularity.desc";
+  const p: string[] = ["include_adult=false", "sort_by=" + q(sortBy), "page=" + page];
   if (feed.origin_countries) p.push("with_origin_country=" + q(feed.origin_countries));
   if (feed.language) p.push("with_original_language=" + q(feed.language));
   if (feed.min_rating > 0) p.push("vote_average.gte=" + feed.min_rating);
   if (feed.min_votes > 0) p.push("vote_count.gte=" + feed.min_votes);
   if (feed.exclude_genres) p.push("without_genres=" + q(feed.exclude_genres));
+  const field = movie ? "primary_release_date" : "first_air_date";
   if (feed.released_within_days > 0) {
-    const field = movie ? "primary_release_date" : "first_air_date";
     p.push(`${field}.gte=${isoDay(now - feed.released_within_days * 86400000)}`);
     p.push(`${field}.lte=${isoDay(now)}`);
+  } else {
+    if (feed.year_from >= 1880 && feed.year_from <= 2200) {
+      p.push(`${field}.gte=${feed.year_from}-01-01`);
+    }
+    if (feed.year_to >= 1880 && feed.year_to <= 2200) {
+      p.push(`${field}.lte=${feed.year_to}-12-31`);
+    }
+  }
+  if (!movie && feed.aired_within_days > 0) {
+    p.push(`air_date.gte=${isoDay(now - feed.aired_within_days * 86400000)}`);
+    p.push(`air_date.lte=${isoDay(now)}`);
   }
   return p.join("&");
 }
@@ -421,7 +450,7 @@ function fetchTMDBDiscover(feed: Feed): Item[] {
   const seen = new Set<number>();
   const kind = feed.media_type === "movie" ? "movie" : "tv";
   const now = Date.now();
-  const pages = Math.min(25, Math.ceil(feed.max_items / 20));
+  const pages = Math.min(100, Math.ceil(feed.max_items / 20));
   for (let pg = 1; pg <= pages && out.length < feed.max_items; pg++) {
     const auth = bearer ? "" : "&api_key=" + q(key);
     const doc = getJSON(

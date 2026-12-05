@@ -1,7 +1,7 @@
 {
   "id": "org.ether.feed-library-sync",
   "name": "Feed Library Sync",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "Sync MDBList, Trakt and TMDB Discover feeds into Ether libraries.",
   "ether": {
     "protocol": 1,
