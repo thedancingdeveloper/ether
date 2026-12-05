@@ -486,7 +486,7 @@ export function runSync(force: boolean, trigger: string): Summary {
       summary.error = errMsg(err);
     }
   }
-  ether.kv.put(KV_LAST_RUN, summary.at);
+  if (enabled.length > 0) ether.kv.put(KV_LAST_RUN, summary.at);
   ether.kv.put(KV_SUMMARY, JSON.stringify(summary));
   return summary;
 }
@@ -599,6 +599,9 @@ export function handle(req: { path?: string; body?: unknown }) {
         return ok({ status: "ok" });
       case "/ether/configure": {
         const { errors } = parseFeeds(parseBody(req.body));
+        if (errors.length === 0) {
+          try { ether.kv.delete(KV_LAST_RUN); } catch (_) { try { ether.kv.put(KV_LAST_RUN, ""); } catch (_) {} }
+        }
         return ok({ errors: errors.length ? { feeds: errors.join("; ") } : {} });
       }
       case "/ether/test": {
