@@ -62,3 +62,10 @@ A run makes at most 1500 upserts; the rest are reported as deferred and picked u
 on the next run.
 
 The Go integration test is `internal/app/feed_library_sync_plugin_test.go`.
+
+## Extended TMDB Discover fields (`source: "tmdb_discover"`)
+
+- `aired_within_days` (TV only): filters on TMDB `air_date.gte`/`air_date.lte` so returning multi-season shows with recent episodes are included (unlike `released_within_days`, which filters on `first_air_date`). Pair with `"monitor_mode": "latest_season"` on returning-TV feeds to avoid queueing decades of back-catalog episodes.
+- `year_from` / `year_to`: filters on `primary_release_date` (movies) or `first_air_date` (TV) when `released_within_days` is not set, useful for non-overlapping decade slices.
+- `sort_by`: one of `popularity.desc` (default), `vote_count.desc`, `vote_average.desc`, `primary_release_date.desc`, `first_air_date.desc`, `revenue.desc`.
+- `max_items`: up to `2000` items per feed (100 TMDB pages; up to `2500` new monitor upserts per sync run, with overflow automatically deferred to the next run).
