@@ -650,6 +650,103 @@ func (s *Store) ListQueue(ctx context.Context, state string) ([]QueueItem, error
 	return out, rows.Err()
 }
 
+// QueueStateCounts returns the number of queue rows per state using a single
+// GROUP BY, without loading rows.
+func (s *Store) QueueStateCounts(ctx context.Context) (map[string]int, error) {
+	return s.groupCounts(ctx, `SELECT state, COUNT(*) FROM validation_queue GROUP BY state`)
+}
+
+// ReleaseStatusCounts returns the number of validated releases per status.
+func (s *Store) ReleaseStatusCounts(ctx context.Context) (map[string]int, error) {
+	return s.groupCounts(ctx, `SELECT status, COUNT(*) FROM validated_releases GROUP BY status`)
+}
+
+func (s *Store) groupCounts(ctx context.Context, q string) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]int)
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		out[k] = n
+	}
+	return out, rows.Err()
+}
+
+// queueStateOrder is the activity page's display priority.
+var queueStateOrder = []string{QueueRunning, QueueQueued, QueueFailed, QueueDone}
+
+// ListQueuePage returns one bounded page of queue rows. With a state filter
+// only that state is paged; without one, rows are ordered running, queued,
+// failed, done and each state is newest-updated first (updated_at DESC, id
+// DESC). counts must be the per-state totals (QueueStateCounts); total is the
+// number of rows matching the filter. limit is clamped to [1, 500] (default
+// 100) and offset to >= 0.
+func (s *Store) ListQueuePage(ctx context.Context, state string, limit, offset int, counts map[string]int) ([]QueueItem, int, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	states := queueStateOrder
+	if state != "" {
+		states = []string{state}
+	}
+	items := make([]QueueItem, 0, limit)
+	total := 0
+	skip := offset
+	for _, st := range states {
+		n := counts[st]
+		total += n
+		if len(items) >= limit {
+			continue
+		}
+		if skip >= n {
+			skip -= n
+			continue
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT `+queueCols+` FROM validation_queue WHERE state=? ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+			st, limit-len(items), skip)
+		if err != nil {
+			return nil, 0, err
+		}
+		for rows.Next() {
+			it, err := scanQueue(rows)
+			if err != nil {
+				rows.Close()
+				return nil, 0, err
+			}
+			items = append(items, it)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, 0, err
+		}
+		rows.Close()
+		skip = 0
+	}
+	return items, total, nil
+}
+
+// ListRecentReleasesByStatus returns up to limit monitored releases with the
+// given status, newest check first.
+func (s *Store) ListRecentReleasesByStatus(ctx context.Context, status string, limit int) ([]ValidatedRelease, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	return s.queryReleases(ctx, `SELECT `+releaseCols+` FROM validated_releases WHERE status=? AND catalog_key IN (SELECT catalog_key FROM library_monitors) ORDER BY checked_at DESC, id DESC LIMIT ?`, status, limit)
+}
+
 // ListQueueByKey returns validation_queue rows for a single catalog_key,
 // using the validation_queue_target index instead of scanning the full table.
 func (s *Store) ListQueueByKey(ctx context.Context, catalogKey int64) ([]QueueItem, error) {

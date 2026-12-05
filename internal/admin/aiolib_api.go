@@ -2376,30 +2376,39 @@ func (h *Handler) handleAIOLibActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx := r.Context()
-	allQueue, err := st.ListQueue(ctx, "")
-	if err != nil {
-		h.log.Warn("aiolib activity list queue", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "failed to load validation queue")
+	limit, offset, vErrs := parseActivityPaging(r)
+	if len(vErrs) > 0 {
+		writeValidationError(w, vErrs)
 		return
 	}
 
+	ctx := r.Context()
+	stateCounts, err := st.QueueStateCounts(ctx)
+	if err != nil {
+		h.log.Warn("aiolib activity queue counts", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to load validation queue")
+		return
+	}
 	counts := map[string]int{
 		aiolib.QueueQueued:  0,
 		aiolib.QueueRunning: 0,
 		aiolib.QueueFailed:  0,
 		aiolib.QueueDone:    0,
 	}
-	filteredQueue := make([]aiolib.QueueItem, 0, len(allQueue))
-	failedJobs := make([]aiolib.QueueItem, 0)
-	for _, it := range allQueue {
-		counts[it.State]++
-		if it.State == aiolib.QueueFailed {
-			failedJobs = append(failedJobs, it)
-		}
-		if stateFilter == "" || it.State == stateFilter {
-			filteredQueue = append(filteredQueue, it)
-		}
+	for k, v := range stateCounts {
+		counts[k] = v
+	}
+	queue, queueTotal, err := st.ListQueuePage(ctx, stateFilter, limit, offset, counts)
+	if err != nil {
+		h.log.Warn("aiolib activity list queue", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to load validation queue")
+		return
+	}
+	failedJobs, _, err := st.ListQueuePage(ctx, aiolib.QueueFailed, aiolibActivityDefaultLimit, 0, counts)
+	if err != nil {
+		h.log.Warn("aiolib activity list failed jobs", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to load validation queue")
+		return
 	}
 
 	budgets, err := h.aiolibBudgetViews(ctx, st)
@@ -2409,43 +2418,75 @@ func (h *Handler) handleAIOLibActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	monitors, err := st.ListMonitors(ctx, aiolib.MonitorFilter{})
+	releaseCounts, err := st.ReleaseStatusCounts(ctx)
 	if err != nil {
-		h.log.Warn("aiolib activity list monitors", "err", err)
-		writeError(w, http.StatusInternalServerError, "internal", "failed to load monitors")
-		return
-	}
-	allKeys := make([]int64, 0, len(monitors))
-	for _, m := range monitors {
-		allKeys = append(allKeys, m.CatalogKey)
-	}
-	relsByKey, err := st.ListValidatedReleasesByKeys(ctx, allKeys)
-	if err != nil {
-		h.log.Warn("aiolib activity list releases", "err", err)
+		h.log.Warn("aiolib activity release counts", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal", "failed to load validated releases")
 		return
 	}
-	decayed := make([]aiolibValidatedReleaseView, 0)
-	failed := make([]aiolibValidatedReleaseView, 0)
-	for _, m := range monitors {
-		for _, rel := range relsByKey[m.CatalogKey] {
-			switch rel.Status {
-			case aiolib.ReleaseDecayed:
-				decayed = append(decayed, toValidatedReleaseView(rel))
-			case aiolib.ReleaseFailed:
-				failed = append(failed, toValidatedReleaseView(rel))
-			}
-		}
+	decayedRels, err := st.ListRecentReleasesByStatus(ctx, aiolib.ReleaseDecayed, aiolibActivityDefaultLimit)
+	if err != nil {
+		h.log.Warn("aiolib activity list decayed releases", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to load validated releases")
+		return
+	}
+	failedRels, err := st.ListRecentReleasesByStatus(ctx, aiolib.ReleaseFailed, aiolibActivityDefaultLimit)
+	if err != nil {
+		h.log.Warn("aiolib activity list failed releases", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to load validated releases")
+		return
+	}
+	decayed := make([]aiolibValidatedReleaseView, 0, len(decayedRels))
+	for _, rel := range decayedRels {
+		decayed = append(decayed, toValidatedReleaseView(rel))
+	}
+	failed := make([]aiolibValidatedReleaseView, 0, len(failedRels))
+	for _, rel := range failedRels {
+		failed = append(failed, toValidatedReleaseView(rel))
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"queue":        toQueueItemViews(filteredQueue),
-		"queue_counts": counts,
-		"budgets":      budgets,
-		"decayed":      decayed,
-		"failed":       failed,
-		"failed_jobs":  toQueueItemViews(failedJobs),
+		"queue":          toQueueItemViews(queue),
+		"queue_counts":   counts,
+		"queue_total":    queueTotal,
+		"queue_limit":    limit,
+		"queue_offset":   offset,
+		"queue_has_more": offset+len(queue) < queueTotal,
+		"release_counts": releaseCounts,
+		"budgets":        budgets,
+		"decayed":        decayed,
+		"failed":         failed,
+		"failed_jobs":    toQueueItemViews(failedJobs),
 	})
+}
+
+const (
+	aiolibActivityDefaultLimit = 100
+	aiolibActivityMaxLimit     = 500
+)
+
+// parseActivityPaging reads the optional limit and offset query parameters
+// for the activity queue page. limit defaults to 100 and is capped at 500.
+func parseActivityPaging(r *http.Request) (limit, offset int, errs []FieldError) {
+	limit = aiolibActivityDefaultLimit
+	q := r.URL.Query()
+	if v := strings.TrimSpace(q.Get("limit")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			errs = append(errs, FieldError{Field: "limit", Message: "limit must be a positive integer"})
+		} else {
+			limit = min(n, aiolibActivityMaxLimit)
+		}
+	}
+	if v := strings.TrimSpace(q.Get("offset")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			errs = append(errs, FieldError{Field: "offset", Message: "offset must be a non-negative integer"})
+		} else {
+			offset = n
+		}
+	}
+	return limit, offset, errs
 }
 
 func (h *Handler) aiolibBudgetViews(ctx context.Context, st *aiolib.Store) ([]aiolibBudgetView, error) {

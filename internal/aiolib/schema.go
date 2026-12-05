@@ -12,6 +12,7 @@ func init() {
 	store.Register("aio_library", 2, schemaV2)
 	store.Register("aio_library", 3, schemaV3)
 	store.Register("aio_library", 4, schemaV4)
+	store.Register("aio_library", 5, schemaV5)
 }
 
 // schemaV1 is standard SQLite DDL; internal/store translates it for PostgreSQL.
@@ -104,6 +105,11 @@ CREATE INDEX IF NOT EXISTS validation_queue_claim_prioritized ON validation_queu
 const schemaV4 = `
 ALTER TABLE library_monitors ADD COLUMN title TEXT NOT NULL DEFAULT '';
 ALTER TABLE library_monitors ADD COLUMN year INTEGER NOT NULL DEFAULT 0;
+`
+
+const schemaV5 = `
+CREATE INDEX IF NOT EXISTS validation_queue_state_recent ON validation_queue(state, updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS validated_releases_status_recent ON validated_releases(status, checked_at DESC, id DESC);
 `
 
 // Media types.
