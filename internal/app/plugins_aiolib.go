@@ -157,6 +157,11 @@ func (p *pluginAIOLib) EnsureLibrary(ctx context.Context, req plugins.AIOLibEnsu
 	if err != nil {
 		return plugins.AIOLibEnsureResult{}, err
 	}
+	if err := a.libraries.MarkPluginManaged(ctx, lib.ID, req.PluginID, req.PluginName); err != nil {
+		// Without the marker the library would be editable: undo the create.
+		_ = a.libraries.Purge(ctx, lib.ID)
+		return plugins.AIOLibEnsureResult{}, err
+	}
 	a.publishLibrarySections()
 	return ensureResult(lib, true), nil
 }

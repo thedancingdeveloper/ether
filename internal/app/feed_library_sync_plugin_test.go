@@ -329,6 +329,10 @@ func TestFeedLibrarySyncPluginEndToEnd(t *testing.T) {
 	if len(ex) != 2 {
 		t.Fatalf("webdav Existing Picks = %v", ex)
 	}
+	// Libraries the plugin created are read-only yet still served above.
+	if info, managed, err := a.libraries.PluginManaged(ctx, core.LibraryID(newL.ID)); err != nil || !managed || info.PluginID != rec.ID {
+		t.Fatalf("plugin-created library managed = %+v %v %v, want read-only for %s", info, managed, err, rec.ID)
+	}
 }
 
 // putFeedReady stores a ready validated release for a monitor, as the

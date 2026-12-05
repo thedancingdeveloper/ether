@@ -42,6 +42,10 @@ type AIOLibEnsureRequest struct {
 	LibraryID int64  `json:"library_id,omitempty"`
 	Name      string `json:"name,omitempty"`
 	MediaType string `json:"media_type,omitempty"`
+	// PluginID and PluginName identify the calling plugin. The host fills them
+	// in; they are never read from the plugin's arguments.
+	PluginID   string `json:"-"`
+	PluginName string `json:"-"`
 }
 
 // AIOLibEnsureResult is the libraries.ensure result.
@@ -209,6 +213,7 @@ func (h *host) LibrariesEnsure(ctx context.Context, req AIOLibEnsureRequest) (AI
 		}
 		return AIOLibEnsureResult{Name: req.Name, MediaType: req.MediaType}, nil
 	}
+	req.PluginID, req.PluginName = r.ID, r.Name
 	res, err := b.EnsureLibrary(ctx, req)
 	if err != nil {
 		return AIOLibEnsureResult{}, err
