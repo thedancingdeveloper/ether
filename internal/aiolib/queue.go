@@ -1684,14 +1684,13 @@ func releaseDedupeKey(r core.Release) string {
 }
 
 // queueIndexerContext tags the validation queue's indexer searches and NZB
-// downloads as unattended warm-up work, so newznab counts them as
+// downloads as background analysis work, so newznab counts them as
 // background (backgroundSearch): they take background host slots, leaving
-// the last per-host slot to interactive and playback searches.
+// the last per-host slot to interactive and playback searches, and respect
+// the 80% background / 20% playback reserve without being capped by
+// newznab's 10% warmupShare discovery ceiling.
 func queueIndexerContext(ctx context.Context) context.Context {
-	if core.IndexerPurpose(ctx) == core.IndexerPurposeOther {
-		ctx = core.WithIndexerPurpose(ctx, core.IndexerPurposeWarmup)
-	}
-	return core.WithUnattendedSearch(ctx)
+	return core.WithBackgroundAnalysis(ctx)
 }
 
 // indexerSearchOutcome is one indexer's share of a job's candidate search.

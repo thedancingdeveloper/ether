@@ -39,7 +39,7 @@ func TestProcessJobSearchesIndexersConcurrently(t *testing.T) {
 		name := fmt.Sprintf("idx-%d", i)
 		f := &fakeIndexer{name: name, nzbs: map[string][]byte{}}
 		f.searchHook = func(sctx context.Context, _ core.SearchRequest) ([]core.Release, error) {
-			if !core.SpeculativeIndexerWork(sctx) {
+			if !core.IsBackgroundAnalysis(sctx) || core.IndexerPurpose(sctx) == core.IndexerPurposeWarmup {
 				untagged.Add(1)
 			}
 			started.Done()
