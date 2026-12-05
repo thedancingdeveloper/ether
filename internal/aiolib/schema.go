@@ -13,6 +13,7 @@ func init() {
 	store.Register("aio_library", 3, schemaV3)
 	store.Register("aio_library", 4, schemaV4)
 	store.Register("aio_library", 5, schemaV5)
+	store.Register("aio_library", 6, schemaV6)
 }
 
 // schemaV1 is standard SQLite DDL; internal/store translates it for PostgreSQL.
@@ -113,6 +114,13 @@ const schemaV5 = `
 ALTER TABLE library_monitors ADD COLUMN arr_ownership TEXT NOT NULL DEFAULT '';
 ALTER TABLE library_monitors ADD COLUMN arr_has_file INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE library_episode_monitors ADD COLUMN has_file INTEGER NOT NULL DEFAULT 0;
+`
+
+// schemaV6 indexes the activity page's bounded queue and release reads so
+// they page by recency without scanning or sorting whole tables.
+const schemaV6 = `
+CREATE INDEX IF NOT EXISTS validation_queue_state_recent ON validation_queue(state, updated_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS validated_releases_status_recent ON validated_releases(status, checked_at DESC, id DESC);
 `
 
 // Media types.

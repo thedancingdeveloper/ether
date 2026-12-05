@@ -839,8 +839,11 @@ export const api = {
   },
 
   // ---- AIO Library activity & manual actions --------------------------------
-  libraryActivity: (state?: string, signal?: AbortSignal) =>
-    apiFetch<LibraryActivityResponse>(`/library/activity${qs({ state })}`, { signal }),
+  libraryActivity: (state?: string, signal?: AbortSignal, offset?: number) =>
+    apiFetch<LibraryActivityResponse>(
+      `/library/activity${qs({ state, offset: offset || undefined })}`,
+      { signal },
+    ),
   reverifyLibraryRelease: (
     catalogKey: number,
     body: {

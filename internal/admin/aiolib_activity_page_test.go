@@ -1,0 +1,104 @@
+package admin_test
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"testing"
+
+	"github.com/braedonsaunders/ether/internal/aiolib"
+)
+
+func TestAIOLibActivityQueueIsBoundedAndPaginated(t *testing.T) {
+	h := newAIOLibHarness(t)
+	ctx := context.Background()
+	const total = 230
+	for i := 1; i <= total; i++ {
+		if _, _, err := h.store.Enqueue(ctx, int64(10000+i), 0, 0, aiolib.ReasonManual, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Move some rows out of queued: 3 stay running, 20 fail, 7 finish.
+	for i := 0; i < 30; i++ {
+		job, err := h.store.ClaimNextPrioritized(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case i < 20:
+			if err := h.store.Fail(ctx, job.ID, "boom", 0, 1); err != nil {
+				t.Fatal(err)
+			}
+		case i < 27:
+			if err := h.store.Ack(ctx, job.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	type resp struct {
+		Queue []struct {
+			ID    int64  `json:"id"`
+			State string `json:"state"`
+		} `json:"queue"`
+		QueueCounts  map[string]int `json:"queue_counts"`
+		QueueTotal   int            `json:"queue_total"`
+		QueueLimit   int            `json:"queue_limit"`
+		QueueOffset  int            `json:"queue_offset"`
+		QueueHasMore bool           `json:"queue_has_more"`
+	}
+	get := func(query string) resp {
+		t.Helper()
+		rec := h.do(http.MethodGet, "/api/library/activity"+query, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET activity%s: %d %s", query, rec.Code, rec.Body)
+		}
+		var out resp
+		decode(t, rec, &out)
+		return out
+	}
+
+	def := get("")
+	if len(def.Queue) != 100 || def.QueueLimit != 100 || def.QueueOffset != 0 || def.QueueTotal != total || !def.QueueHasMore {
+		t.Fatalf("default page: len=%d limit=%d offset=%d total=%d more=%v", len(def.Queue), def.QueueLimit, def.QueueOffset, def.QueueTotal, def.QueueHasMore)
+	}
+	want := map[string]int{aiolib.QueueRunning: 3, aiolib.QueueFailed: 20, aiolib.QueueDone: 7, aiolib.QueueQueued: total - 30}
+	for k, v := range want {
+		if def.QueueCounts[k] != v {
+			t.Fatalf("count %s = %d, want %d (%+v)", k, def.QueueCounts[k], v, def.QueueCounts)
+		}
+	}
+	if def.Queue[0].State != aiolib.QueueRunning || def.Queue[3].State != aiolib.QueueQueued {
+		t.Fatalf("unexpected ordering: %+v", def.Queue[:5])
+	}
+
+	seen := map[int64]bool{}
+	for off := 0; ; off += 100 {
+		p := get("?limit=100&offset=" + strconv.Itoa(off))
+		for _, it := range p.Queue {
+			if seen[it.ID] {
+				t.Fatalf("duplicate id %d at offset %d", it.ID, off)
+			}
+			seen[it.ID] = true
+		}
+		if !p.QueueHasMore {
+			break
+		}
+	}
+	if len(seen) != total {
+		t.Fatalf("paged %d rows, want %d", len(seen), total)
+	}
+
+	f := get("?state=failed&limit=5")
+	if len(f.Queue) != 5 || f.QueueTotal != 20 || !f.QueueHasMore {
+		t.Fatalf("failed page: len=%d total=%d more=%v", len(f.Queue), f.QueueTotal, f.QueueHasMore)
+	}
+	if capped := get("?limit=9999"); capped.QueueLimit != 500 || len(capped.Queue) != total || capped.QueueHasMore {
+		t.Fatalf("cap: limit=%d len=%d more=%v", capped.QueueLimit, len(capped.Queue), capped.QueueHasMore)
+	}
+	for _, bad := range []string{"?limit=0", "?limit=x", "?offset=-1"} {
+		if rec := h.do(http.MethodGet, "/api/library/activity"+bad, ""); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: got %d want 400", bad, rec.Code)
+		}
+	}
+}

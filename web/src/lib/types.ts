@@ -1628,6 +1628,12 @@ export interface LibraryValidatedRelease {
 export interface LibraryActivityResponse {
   queue: LibraryQueueItem[];
   queue_counts: Record<string, number>;
+  /** Rows matching the state filter across the whole queue, not just this page. */
+  queue_total?: number;
+  queue_limit?: number;
+  queue_offset?: number;
+  queue_has_more?: boolean;
+  release_counts?: Record<string, number>;
   budgets: LibraryBudgetStatus[];
   decayed: LibraryValidatedRelease[];
   failed: LibraryValidatedRelease[];

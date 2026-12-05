@@ -193,6 +193,43 @@ describe("Activity › Library validation queue & indexer budgets", () => {
     );
   });
 
+  it("shows the true queue total and pages with offset instead of rendering every row", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const row = (id: number) => ({
+      id,
+      catalog_key: 9000 + id,
+      season: 0,
+      episode: 0,
+      reason: "manual",
+      state: "queued",
+      attempts: 0,
+      not_before: 0,
+      created_at: nowSec,
+      updated_at: nowSec,
+    });
+    const seen = mockActivityFetch({
+      queue: [row(1), row(2)],
+      queue_counts: { queued: 38426, running: 0, failed: 0, done: 0 },
+      queue_total: 38426,
+      queue_limit: 2,
+      queue_offset: 0,
+      queue_has_more: true,
+      budgets: [],
+      decayed: [],
+      failed: [],
+      failed_jobs: [],
+    });
+    renderActivity();
+
+    expect(await screen.findByText("Showing 2 of 38,426", undefined, WAIT)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(
+      () =>
+        expect(seen.some((c) => c.url.endsWith("/ether/api/library/activity?offset=2"))).toBe(true),
+      WAIT,
+    );
+  });
+
   it("triggers re-verify and blocklist replacement actions on decayed releases", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const seen = mockActivityFetch(

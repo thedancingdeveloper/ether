@@ -266,9 +266,15 @@ function ReleaseAttentionRow({
  * owner attention.
  */
 export function LibraryActivity({ stateFilter }: { stateFilter: string }) {
+  const [offset, setOffset] = useState(0);
+  const [prevFilter, setPrevFilter] = useState(stateFilter);
+  if (prevFilter !== stateFilter) {
+    setPrevFilter(stateFilter);
+    setOffset(0);
+  }
   const activity = useAsync(
-    (signal) => api.libraryActivity(stateFilter || undefined, signal),
-    [stateFilter],
+    (signal) => api.libraryActivity(stateFilter || undefined, signal, offset),
+    [stateFilter, offset],
   );
   useInterval(() => void activity.reload(), LIBRARY_POLL_MS);
 
@@ -288,6 +294,10 @@ export function LibraryActivity({ stateFilter }: { stateFilter: string }) {
   const failedJobs = counts.failed ?? data.failed_jobs?.length ?? 0;
   const done = counts.done ?? 0;
   const queue = data.queue ?? [];
+  const queueTotal = data.queue_total ?? queue.length;
+  const pageStart = data.queue_offset ?? offset;
+  const pageSize = data.queue_limit ?? 100;
+  const hasMore = data.queue_has_more ?? false;
   const budgets = data.budgets ?? [];
   const decayed = data.decayed ?? [];
   const failedReleases = data.failed ?? [];
@@ -405,6 +415,36 @@ export function LibraryActivity({ stateFilter }: { stateFilter: string }) {
               ))}
             </ul>
           )}
+          {queueTotal > 0 ? (
+            <div className="mt-3 flex items-center justify-between gap-2 text-sm text-fg-muted">
+              <span>
+                {t("Showing {shown} of {total}", {
+                  shown: formatNumber(queue.length, 0),
+                  total: formatNumber(queueTotal, 0),
+                })}
+              </span>
+              {pageStart > 0 || hasMore ? (
+                <span className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={pageStart === 0}
+                    onClick={() => setOffset(Math.max(0, pageStart - pageSize))}
+                  >
+                    {t("Previous")}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!hasMore}
+                    onClick={() => setOffset(pageStart + pageSize)}
+                  >
+                    {t("Next")}
+                  </Button>
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </DashboardPanel>
 
         <DashboardPanel title={t("Indexer daily budgets")} icon={<Gauge size={16} />}>
