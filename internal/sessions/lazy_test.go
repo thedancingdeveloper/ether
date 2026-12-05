@@ -613,3 +613,92 @@ func TestLazyWritePlaybackErrorRequiredAudioLanguage(t *testing.T) {
 		t.Fatalf("writePlaybackError(RequiredAudioLanguageError) = %d %q, want 422 with %q", w.Code, w.Body.String(), langErr.Error())
 	}
 }
+
+type fakeWebDAVGrants struct{}
+
+func (fakeWebDAVGrants) GrantReference(_ context.Context, surface, credential string) (string, *core.Viewer, error) {
+	if surface != "webdav" || credential != "account-credential-secret" {
+		return "", nil, core.ErrUnauthorized
+	}
+	return "webdav-grant-ref", &core.Viewer{ID: 1}, nil
+}
+func (fakeWebDAVGrants) ValidateGrantReference(_ context.Context, surface, ref string, viewer int64) error {
+	if surface != "webdav" || ref != "webdav-grant-ref" || viewer != 1 {
+		return core.ErrUnauthorized
+	}
+	return nil
+}
+
+func TestWebDAVServeAuthenticatedExceedsLazyViewerCap(t *testing.T) {
+	ctx := context.Background()
+	db := store.OpenTest(t)
+	active := func(_ context.Context, id int64) (*core.Viewer, error) { return &core.Viewer{ID: id}, nil }
+	events := NewEventBus(nil, active)
+	defer events.Close()
+	pb := &fakePlayback{sessions: map[string]*core.PlaySession{}, limit: maxLazyViewerCapabilities + 20}
+	lookup := func(_ context.Context, _ *core.Viewer, _ core.Device, key core.RatingKey) (*core.Title, error) {
+		return &core.Title{Key: key}, nil
+	}
+	broker, err := NewBroker(BrokerDeps{
+		SurfacePolicy: testSessionPolicy,
+		Events:        events,
+		Playback:      pb,
+		Transcoder:    fakeBrokerTranscoder{},
+		Progress:      &fakeProgress{},
+		ActiveViewer:  active,
+		CanPlay:       func(*core.Viewer, bool, time.Time) bool { return true },
+		BitrateLimit:  func(*core.Viewer) int { return 0 },
+		OnTimeline:    func(*core.Viewer, core.RatingKey, time.Duration, time.Duration, string) {},
+		Lookup:        lookup,
+		MediaLookup:   lookup,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broker.Close(ctx)
+	lazy, err := NewLazyStreams(db, broker, "webdav", fakeWebDAVGrants{}, time.Hour, func(*http.Request) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate Plex/rclone scanning more distinct per-file device IDs than
+	// maxLazyViewerCapabilities within a single hour.
+	totalFiles := maxLazyViewerCapabilities + 10
+	for n := 1; n <= totalFiles; n++ {
+		req := frontend.PlanRequest{
+			Viewer:   &core.Viewer{ID: 1},
+			Device:   core.Device{ID: fmt.Sprintf("webdav-file-%d", n)},
+			Protocol: "webdav",
+			Item:     core.MovieKey(int64(n)),
+			Intent:   frontend.PlayIntent{Options: frontend.DecideOptions{DirectPlay: true}},
+		}
+		w := httptest.NewRecorder()
+		lazy.(frontend.AuthenticatedLazyStreams).ServeAuthenticated(w, httptest.NewRequest(http.MethodGet, "/webdav/ready/movie.mkv", nil), "account-credential-secret", req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("file %d/%d: status=%d body=%s", n, totalFiles, w.Code, w.Body.String())
+		}
+	}
+
+	var persisted int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions_lazy_streams WHERE protocol='webdav'`).Scan(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if persisted > maxLazyViewerCapabilities {
+		t.Fatalf("persisted webdav lazy rows = %d, exceeds cap %d", persisted, maxLazyViewerCapabilities)
+	}
+
+	// Consecutive Range GET for a recently opened file still reuses the session.
+	beforePrepares := pb.prepares
+	reuseReq := frontend.PlanRequest{
+		Viewer:   &core.Viewer{ID: 1},
+		Device:   core.Device{ID: fmt.Sprintf("webdav-file-%d", totalFiles)},
+		Protocol: "webdav",
+		Item:     core.MovieKey(int64(totalFiles)),
+		Intent:   frontend.PlayIntent{Options: frontend.DecideOptions{DirectPlay: true}},
+	}
+	w := httptest.NewRecorder()
+	lazy.(frontend.AuthenticatedLazyStreams).ServeAuthenticated(w, httptest.NewRequest(http.MethodGet, "/webdav/ready/movie.mkv", nil), "account-credential-secret", reuseReq)
+	if w.Code != http.StatusOK || pb.prepares != beforePrepares {
+		t.Fatalf("reuse status=%d prepares=%d want %d", w.Code, pb.prepares, beforePrepares)
+	}
+}
