@@ -54,12 +54,24 @@ export function LibraryQueueFilter({
   );
 }
 
-function formatTarget(catalogKey: number, season: number, episode: number): string {
+function formatTarget(
+  catalogKey: number,
+  season: number,
+  episode: number,
+  title?: string,
+  year?: number,
+): string {
+  const cleanTitle = title?.trim();
+  const base = cleanTitle
+    ? year && year > 0
+      ? `${cleanTitle} (${year})`
+      : cleanTitle
+    : `#${catalogKey}`;
   if (season > 0 || episode > 0) {
     const code = `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
-    return `#${catalogKey} · ${code}`;
+    return `${base} · ${code}`;
   }
-  return `#${catalogKey}`;
+  return base;
 }
 
 function unixTime(seconds: number): Date | null {
@@ -132,8 +144,8 @@ function QueueRow({ item }: { item: LibraryQueueItem }) {
     <li className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="font-mono text-sm font-medium text-fg">
-            {formatTarget(item.catalog_key, item.season, item.episode)}
+          <span className={item.title?.trim() ? "text-sm font-medium text-fg" : "font-mono text-sm font-medium text-fg"}>
+            {formatTarget(item.catalog_key, item.season, item.episode, item.title, item.year)}
           </span>
           <QueueStateBadge state={item.state} />
           <Badge variant="outline">{reasonLabel(item.reason)}</Badge>
@@ -239,8 +251,14 @@ function ReleaseAttentionRow({
           {release.par2_repairable ? <Badge variant="secondary">PAR2</Badge> : null}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
-          <span className="font-mono">
-            {formatTarget(release.catalog_key, release.season, release.episode)}
+          <span className={release.title?.trim() ? undefined : "font-mono"}>
+            {formatTarget(
+              release.catalog_key,
+              release.season,
+              release.episode,
+              release.title,
+              release.year,
+            )}
           </span>
           {release.indexer ? <span>{release.indexer}</span> : null}
           {release.quality_profile ? <span>{release.quality_profile}</span> : null}

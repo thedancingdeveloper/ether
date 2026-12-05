@@ -409,6 +409,8 @@ type aiolibEpisodeMonitorView struct {
 type aiolibValidatedReleaseView struct {
 	ID             int64  `json:"id"`
 	CatalogKey     int64  `json:"catalog_key"`
+	Title          string `json:"title,omitempty"`
+	Year           int    `json:"year,omitempty"`
 	Season         int    `json:"season"`
 	Episode        int    `json:"episode"`
 	ReleaseID      string `json:"release_id"`
@@ -430,6 +432,8 @@ type aiolibValidatedReleaseView struct {
 type aiolibQueueItemView struct {
 	ID         int64  `json:"id"`
 	CatalogKey int64  `json:"catalog_key"`
+	Title      string `json:"title,omitempty"`
+	Year       int    `json:"year,omitempty"`
 	Season     int    `json:"season"`
 	Episode    int    `json:"episode"`
 	Reason     string `json:"reason"`
@@ -2436,17 +2440,77 @@ func (h *Handler) handleAIOLibActivity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "failed to load validated releases")
 		return
 	}
+	keySet := make(map[int64]struct{}, len(queue)+len(failedJobs)+len(decayedRels)+len(failedRels))
+	addKey := func(k int64) {
+		if k > 0 {
+			keySet[k] = struct{}{}
+		}
+	}
+	for _, q := range queue {
+		addKey(q.CatalogKey)
+	}
+	for _, q := range failedJobs {
+		addKey(q.CatalogKey)
+	}
+	for _, rel := range decayedRels {
+		addKey(rel.CatalogKey)
+	}
+	for _, rel := range failedRels {
+		addKey(rel.CatalogKey)
+	}
+	pageKeys := make([]int64, 0, len(keySet))
+	for k := range keySet {
+		pageKeys = append(pageKeys, k)
+	}
+	monitorsByKey, err := st.ListMonitorsByKeys(ctx, pageKeys)
+	if err != nil {
+		h.log.Warn("aiolib activity monitors batch", "err", err)
+		monitorsByKey = nil
+	}
+	storedTitles := h.aiolibStoredTitlesBatch(ctx, pageKeys)
+	resolveTitle := func(k int64) (string, int) {
+		var title string
+		var year int
+		if storedTitles != nil {
+			if ct := storedTitles[core.RatingKey(k)]; ct != nil {
+				title = strings.TrimSpace(ct.Title)
+				year = ct.Year
+			}
+		}
+		if m, ok := monitorsByKey[k]; ok {
+			if title == "" {
+				title = strings.TrimSpace(m.Title)
+			}
+			if year == 0 {
+				year = m.Year
+			}
+		}
+		return title, year
+	}
+
+	queueViews := toQueueItemViews(queue)
+	for i := range queueViews {
+		queueViews[i].Title, queueViews[i].Year = resolveTitle(queueViews[i].CatalogKey)
+	}
+	failedJobViews := toQueueItemViews(failedJobs)
+	for i := range failedJobViews {
+		failedJobViews[i].Title, failedJobViews[i].Year = resolveTitle(failedJobViews[i].CatalogKey)
+	}
 	decayed := make([]aiolibValidatedReleaseView, 0, len(decayedRels))
 	for _, rel := range decayedRels {
-		decayed = append(decayed, toValidatedReleaseView(rel))
+		v := toValidatedReleaseView(rel)
+		v.Title, v.Year = resolveTitle(v.CatalogKey)
+		decayed = append(decayed, v)
 	}
 	failed := make([]aiolibValidatedReleaseView, 0, len(failedRels))
 	for _, rel := range failedRels {
-		failed = append(failed, toValidatedReleaseView(rel))
+		v := toValidatedReleaseView(rel)
+		v.Title, v.Year = resolveTitle(v.CatalogKey)
+		failed = append(failed, v)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"queue":          toQueueItemViews(queue),
+		"queue":          queueViews,
 		"queue_counts":   counts,
 		"queue_total":    queueTotal,
 		"queue_limit":    limit,
@@ -2456,7 +2520,7 @@ func (h *Handler) handleAIOLibActivity(w http.ResponseWriter, r *http.Request) {
 		"budgets":        budgets,
 		"decayed":        decayed,
 		"failed":         failed,
-		"failed_jobs":    toQueueItemViews(failedJobs),
+		"failed_jobs":    failedJobViews,
 	})
 }
 

@@ -140,6 +140,46 @@ func (s *Store) ListMonitors(ctx context.Context, f MonitorFilter) ([]Monitor, e
 
 // DeleteMonitor removes a monitor and all of its episode monitors, validated
 // releases and queue items. It reports whether the monitor existed.
+
+// ListMonitorsByKeys returns library_monitors rows for the given catalog keys,
+// chunked to stay well under SQLite's bind-parameter limit.
+func (s *Store) ListMonitorsByKeys(ctx context.Context, catalogKeys []int64) (map[int64]Monitor, error) {
+	out := make(map[int64]Monitor, len(catalogKeys))
+	if len(catalogKeys) == 0 {
+		return out, nil
+	}
+	const chunkSize = 400
+	for start := 0; start < len(catalogKeys); start += chunkSize {
+		end := min(start+chunkSize, len(catalogKeys))
+		chunk := catalogKeys[start:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(chunk))
+		for i, k := range chunk {
+			args[i] = k
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT `+monitorCols+` FROM library_monitors WHERE catalog_key IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			m, err := scanMonitor(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[m.CatalogKey] = m
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) DeleteMonitor(ctx context.Context, catalogKey int64) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

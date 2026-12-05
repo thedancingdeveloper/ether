@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"testing"
@@ -100,5 +101,69 @@ func TestAIOLibActivityQueueIsBoundedAndPaginated(t *testing.T) {
 		if rec := h.do(http.MethodGet, "/api/library/activity"+bad, ""); rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s: got %d want 400", bad, rec.Code)
 		}
+	}
+}
+
+func TestAIOLibActivityResolvesMonitorTitles(t *testing.T) {
+	h := newAIOLibHarness(t)
+	ctx := context.Background()
+
+	movieKey := int64(1000000000000603)
+	showKey := int64(2000000000001421)
+	if _, err := h.store.UpsertMonitor(ctx, aiolib.Monitor{
+		CatalogKey:  movieKey,
+		MediaType:   aiolib.MediaMovie,
+		TMDBID:      603,
+		Title:       "The Matrix",
+		Year:        1999,
+		MonitorMode: aiolib.ModeAll,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.UpsertMonitor(ctx, aiolib.Monitor{
+		CatalogKey:  showKey,
+		MediaType:   aiolib.MediaShow,
+		TMDBID:      1421,
+		Title:       "Modern Family",
+		Year:        2009,
+		MonitorMode: aiolib.ModeAll,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.store.Enqueue(ctx, movieKey, 0, 0, aiolib.ReasonInitial, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.store.Enqueue(ctx, showKey, 3, 17, aiolib.ReasonDecayReplace, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := h.do(http.MethodGet, "/api/library/activity?limit=10", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Queue []struct {
+			CatalogKey int64  `json:"catalog_key"`
+			Title      string `json:"title"`
+			Year       int    `json:"year"`
+			Season     int    `json:"season"`
+			Episode    int    `json:"episode"`
+		} `json:"queue"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got.Queue) != 2 {
+		t.Fatalf("queue len=%d, want 2", len(got.Queue))
+	}
+	byKey := map[int64]struct{ title string; year int }{}
+	for _, q := range got.Queue {
+		byKey[q.CatalogKey] = struct{ title string; year int }{q.Title, q.Year}
+	}
+	if byKey[movieKey].title != "The Matrix" || byKey[movieKey].year != 1999 {
+		t.Fatalf("movie title/year = %+v, want The Matrix (1999)", byKey[movieKey])
+	}
+	if byKey[showKey].title != "Modern Family" || byKey[showKey].year != 2009 {
+		t.Fatalf("show title/year = %+v, want Modern Family (2009)", byKey[showKey])
 	}
 }
