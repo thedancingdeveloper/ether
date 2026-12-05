@@ -1109,20 +1109,34 @@ func TestQueueWorker_TargetConcurrencyScaling(t *testing.T) {
 	}
 	for _, tc := range cases {
 		capProvider.conns.Store(tc.conns)
-		if got := w.TargetConcurrency(); got != tc.want {
-			t.Fatalf("conns=%d: TargetConcurrency() = %d, want %d", tc.conns, got, tc.want)
+		if got := w.ValidationConcurrency(); got != tc.want {
+			t.Fatalf("conns=%d: ValidationConcurrency() = %d, want %d", tc.conns, got, tc.want)
+		}
+		wantSearch := min(tc.want*SearchStageFactor, DefaultMaxQueueConcurrency)
+		if got := w.TargetConcurrency(); got != wantSearch {
+			t.Fatalf("conns=%d: TargetConcurrency() = %d, want %d", tc.conns, got, wantSearch)
 		}
 	}
 
-	// Active playback throttles concurrency to 1 regardless of pool size.
+	// Active playback scales each stage to a quarter instead of dropping to 1;
+	// the Usenet semaphores protect the viewer per request.
 	capProvider.conns.Store(400)
 	playbackActive.Store(true)
-	if got := w.TargetConcurrency(); got != 1 {
-		t.Fatalf("playback active: TargetConcurrency() = %d, want 1", got)
+	if got := w.ValidationConcurrency(); got != 25 {
+		t.Fatalf("playback active: ValidationConcurrency() = %d, want 25", got)
 	}
+	// Search stage: min(100*2, 128) = 128, a quarter during playback.
+	if got := w.TargetConcurrency(); got != 32 {
+		t.Fatalf("playback active: TargetConcurrency() = %d, want 32", got)
+	}
+	capProvider.conns.Store(8)
+	if got := w.ValidationConcurrency(); got != 1 {
+		t.Fatalf("playback active, small pool: ValidationConcurrency() = %d, want 1", got)
+	}
+	capProvider.conns.Store(400)
 	playbackActive.Store(false)
-	if got := w.TargetConcurrency(); got != 100 {
-		t.Fatalf("playback inactive: TargetConcurrency() = %d, want 100", got)
+	if got := w.ValidationConcurrency(); got != 100 {
+		t.Fatalf("playback inactive: ValidationConcurrency() = %d, want 100", got)
 	}
 
 	// Auto-discovery from Validator when deps.Connections is omitted.
@@ -1136,8 +1150,8 @@ func TestQueueWorker_TargetConcurrencyScaling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := wAuto.TargetConcurrency(); got != 100 {
-		t.Fatalf("auto-discovered validator capacity: TargetConcurrency() = %d, want 100", got)
+	if got := wAuto.ValidationConcurrency(); got != 100 {
+		t.Fatalf("auto-discovered validator capacity: ValidationConcurrency() = %d, want 100", got)
 	}
 
 	// Explicit Concurrency option overrides dynamic calculation.
@@ -1182,15 +1196,15 @@ func TestQueueWorker_TargetConcurrencyPrefersPrefetchCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := w.TargetConcurrency(); got != 3 {
-		t.Fatalf("TargetConcurrency() = %d, want 3 (12/4, not 150/4=37)", got)
+	if got := w.ValidationConcurrency(); got != 3 {
+		t.Fatalf("ValidationConcurrency() = %d, want 3 (12/4, not 150/4=37)", got)
 	}
 
 	// If primary tier has 0 usable prefetch connections, clamp safely to 1
 	// rather than falling back to total MaxConnections().
 	capProvider.prefetchConns.Store(0)
-	if got := w.TargetConcurrency(); got != 1 {
-		t.Fatalf("prefetchConns=0: TargetConcurrency() = %d, want 1", got)
+	if got := w.ValidationConcurrency(); got != 1 {
+		t.Fatalf("prefetchConns=0: ValidationConcurrency() = %d, want 1", got)
 	}
 
 	// Auto-discovery through real *Validator wrapping a PrefetchCapacityProvider fetcher.
@@ -1210,8 +1224,8 @@ func TestQueueWorker_TargetConcurrencyPrefersPrefetchCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := wAuto.TargetConcurrency(); got != 4 {
-		t.Fatalf("auto-discovered Validator TargetConcurrency() = %d, want 4", got)
+	if got := wAuto.ValidationConcurrency(); got != 4 {
+		t.Fatalf("auto-discovered Validator ValidationConcurrency() = %d, want 4", got)
 	}
 }
 
@@ -1411,7 +1425,8 @@ func TestQueueWorker_PlaybackThrottlesParallelRun(t *testing.T) {
 			return Verdict{Status: StatusComplete}, nil
 		},
 	}
-	val.conns.Store(400)
+	// 16 conns -> 4 validation slots; playback scales them to max(1, 4/4) = 1.
+	val.conns.Store(16)
 
 	nzbStore, _ := newTestBlobNZBStore(t)
 	worker, err := NewQueueWorker(QueueWorkerDeps{

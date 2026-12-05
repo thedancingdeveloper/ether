@@ -325,3 +325,53 @@ func TestPrefetchConnectionsRespectsTiersBackfillAndShares(t *testing.T) {
 	p0aPool.sem.Release(core.PriorityLive)
 	p0bPool.sem.Release(core.PriorityLive)
 }
+
+func TestValidationConnectionsSpansTiersAndIgnoresPlaybackPareBack(t *testing.T) {
+	s := startShareServer(t)
+	p0a := s.Provider("p0a", 30)
+	p0a.Priority = 0
+	p0b := s.Provider("p0b", 10)
+	p0b.Priority = 0
+	p1 := s.Provider("p1", 80)
+	p1.Priority = 1
+	block := s.Provider("block", 50)
+	block.Priority = 2
+	block.Backfill = true
+
+	f := newFetcher(t, []config.UsenetProvider{p0a, p0b, p1, block}, Options{MinIdle: -1})
+	var p0aPool, p1Pool *pool
+	f.mu.RLock()
+	for _, p := range f.pools {
+		switch p.cfg.ID {
+		case "p0a":
+			p0aPool = p
+		case "p1":
+			p1Pool = p
+		}
+	}
+	f.mu.RUnlock()
+	// Tier 0 idle ceilings 25+8=33, quiet Tier 1 80/2=40, Backfill 0 => 73.
+	if got := f.ValidationConnections(); got != 73 {
+		t.Fatalf("idle ValidationConnections() = %d, want 73", got)
+	}
+	// A viewer on Tier 0 pares PrefetchConnections back, but the validation
+	// budget keeps the idle ceiling; the semaphore enforces the pare-back.
+	if !p0aPool.sem.TryAcquire(core.PriorityLive) {
+		t.Fatal("acquire live slot on p0a")
+	}
+	if got := f.PrefetchConnections(); got >= 33 {
+		t.Fatalf("PrefetchConnections() = %d, want pared back below 33", got)
+	}
+	if got := f.ValidationConnections(); got != 73 {
+		t.Fatalf("playback ValidationConnections() = %d, want 73", got)
+	}
+	p0aPool.sem.Release(core.PriorityLive)
+	// A live viewer on Tier 1 removes its spill share.
+	if !p1Pool.sem.TryAcquire(core.PriorityLive) {
+		t.Fatal("acquire live slot on p1")
+	}
+	defer p1Pool.sem.Release(core.PriorityLive)
+	if got := f.ValidationConnections(); got != 33 {
+		t.Fatalf("Tier 1 live ValidationConnections() = %d, want 33", got)
+	}
+}

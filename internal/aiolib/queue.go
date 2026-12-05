@@ -507,10 +507,20 @@ type QueueWorkerDeps struct {
 
 // QueueWorkerOptions configures QueueWorker. Zero values take sensible defaults.
 type QueueWorkerOptions struct {
-	// Concurrency sets an explicit parallel worker count. When <= 0,
-	// concurrency is dynamically derived from available NNTP connections
-	// (Connections.MaxConnections() / ConnectionsPerWorker), falling back to 1.
+	// Concurrency sets an explicit search-stage worker count (jobs that
+	// search indexers and download NZBs). When <= 0 it is
+	// SearchStageFactor times the Usenet validation pool size.
 	Concurrency int
+	// ValidationConcurrency sets an explicit Usenet validation pool size
+	// (Validate + Probe). When <= 0 it is derived from idle Usenet capacity
+	// across tiers (ValidationConnections, else PrefetchConnections, else
+	// MaxConnections) / ConnectionsPerWorker, falling back to 1.
+	ValidationConcurrency int
+	// PlaybackConcurrency caps each stage while live playback is active.
+	// When <= 0 each stage scales to max(1, limit/4); playback itself is
+	// protected at the Usenet layer (prefetch priority, reserved live slot
+	// and immediate pare-back).
+	PlaybackConcurrency int
 	// ConnectionsPerWorker is the NNTP connection budget assumed per parallel
 	// worker when sizing dynamically. Defaults to DefaultConnectionsPerWorker (4).
 	ConnectionsPerWorker int
@@ -564,6 +574,9 @@ type QueueWorker struct {
 	targets        TargetResolver
 	connections    ConnectionCapacityProvider
 	prefetchConns  PrefetchCapacityProvider
+	validConns     ValidationCapacityProvider
+	validation     *stagePool
+	jobsInFlight   atomic.Int64
 	playbackActive func() bool
 	onValidated    func(ctx context.Context, rel ValidatedRelease)
 	opts           QueueWorkerOptions
@@ -636,24 +649,38 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 		ranker = CandidateRankerFunc(DefaultRankCandidates)
 	}
 	conns := deps.Connections
-	var prefetchConns PrefetchCapacityProvider
+	var (
+		prefetchConns PrefetchCapacityProvider
+		validConns    ValidationCapacityProvider
+	)
 	if conns != nil {
 		if pp, ok := conns.(PrefetchCapacityProvider); ok {
 			prefetchConns = pp
+		}
+		if vp, ok := conns.(ValidationCapacityProvider); ok {
+			validConns = vp
 		}
 	} else {
 		if v, ok := deps.Validator.(*Validator); ok {
 			if v.hasPrefetchCapacity() {
 				prefetchConns = v
 			}
-		} else if pp, ok := deps.Validator.(PrefetchCapacityProvider); ok {
-			prefetchConns = pp
+			if v.hasValidationCapacity() {
+				validConns = v
+			}
+		} else {
+			if pp, ok := deps.Validator.(PrefetchCapacityProvider); ok {
+				prefetchConns = pp
+			}
+			if vp, ok := deps.Validator.(ValidationCapacityProvider); ok {
+				validConns = vp
+			}
 		}
 		if cp, ok := deps.Validator.(ConnectionCapacityProvider); ok {
 			conns = cp
 		}
 	}
-	return &QueueWorker{
+	w := &QueueWorker{
 		store:          deps.Store,
 		indexers:       deps.Indexers,
 		validator:      deps.Validator,
@@ -664,42 +691,104 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 		targets:        deps.Targets,
 		connections:    conns,
 		prefetchConns:  prefetchConns,
+		validConns:     validConns,
 		playbackActive: deps.PlaybackActive,
 		onValidated:    deps.OnValidated,
 		opts:           opts,
 		log:            log,
 		wakeCh:         make(chan struct{}, 1),
 		budgetWarnLast: make(map[string]time.Time),
-	}, nil
+	}
+	w.validation = newStagePool(w.ValidationConcurrency)
+	return w, nil
 }
 
-// TargetConcurrency returns the current desired number of parallel validation
-// workers based on explicit configuration, primary-tier NNTP prefetch
-// capacity (or total MaxConnections when PrefetchCapacityProvider is not
-// implemented), and whether live playback is active.
+// SearchStageFactor is how many search-stage workers run per Usenet
+// validation slot when Concurrency is not set: enough to keep the
+// validation pool fed while indexer searches and NZB downloads are slow,
+// and a bound on how many downloaded NZBs wait for a slot.
+const SearchStageFactor = 2
+
+// usenetWorkerCapacity sizes the Usenet validation stage from idle
+// capacity across tiers (ValidationConnections), falling back to the
+// top-tier prefetch budget and then total MaxConnections (whichever the
+// provider implements first), divided by
+// ConnectionsPerWorker and clamped to [1, MaxConcurrency]. It does not read
+// the momentary playback pare-back; playback scaling is applied separately.
+func (w *QueueWorker) usenetWorkerCapacity() int {
+	// A capacity provider reporting 0 (no usable primary pool) clamps to 1
+	// rather than falling through to a broader, oversubscribing figure.
+	conns := 0
+	switch {
+	case w.validConns != nil:
+		conns = w.validConns.ValidationConnections()
+	case w.prefetchConns != nil:
+		conns = w.prefetchConns.PrefetchConnections()
+	case w.connections != nil:
+		conns = w.connections.MaxConnections()
+	}
+	return min(max(1, conns/w.opts.ConnectionsPerWorker), w.opts.MaxConcurrency)
+}
+
+// playbackScaled reduces limit while live playback is active: to
+// PlaybackConcurrency when set, else max(1, limit/4).
+func (w *QueueWorker) playbackScaled(limit int) int {
+	if w.playbackActive == nil || !w.playbackActive() {
+		return limit
+	}
+	if w.opts.PlaybackConcurrency > 0 {
+		return min(limit, w.opts.PlaybackConcurrency)
+	}
+	return max(1, limit/4)
+}
+
+// TargetConcurrency returns the current desired number of jobs in flight
+// (search, NZB download and Usenet validation stages together): explicit
+// Concurrency, else SearchStageFactor times the Usenet validation pool,
+// clamped to MaxConcurrency and scaled down (not to 1) during playback.
 func (w *QueueWorker) TargetConcurrency() int {
-	limit := 1
-	if w.opts.Concurrency > 0 {
-		limit = w.opts.Concurrency
-	} else if w.prefetchConns != nil {
-		if conns := w.prefetchConns.PrefetchConnections(); conns > 0 {
-			limit = conns / w.opts.ConnectionsPerWorker
-		}
-	} else if w.connections != nil {
-		if conns := w.connections.MaxConnections(); conns > 0 {
-			limit = conns / w.opts.ConnectionsPerWorker
-		}
+	limit := w.opts.Concurrency
+	if limit <= 0 {
+		limit = w.usenetWorkerCapacity() * SearchStageFactor
 	}
-	if limit < 1 {
-		limit = 1
+	limit = min(max(1, limit), w.opts.MaxConcurrency)
+	return w.playbackScaled(limit)
+}
+
+// ValidationConcurrency returns the current Usenet validation pool size
+// (Validate + Probe in flight): explicit ValidationConcurrency, else idle
+// Usenet capacity / ConnectionsPerWorker, scaled down during playback.
+func (w *QueueWorker) ValidationConcurrency() int {
+	limit := w.opts.ValidationConcurrency
+	if limit <= 0 {
+		limit = w.usenetWorkerCapacity()
 	}
-	if limit > w.opts.MaxConcurrency {
-		limit = w.opts.MaxConcurrency
+	limit = min(max(1, limit), w.opts.MaxConcurrency)
+	return w.playbackScaled(limit)
+}
+
+// QueueStageStats is a snapshot of jobs per pipeline stage.
+type QueueStageStats struct {
+	InFlight              int // jobs claimed and running
+	Searching             int // jobs in search / NZB download (not waiting or validating)
+	AwaitingValidation    int // jobs holding an NZB, queued for a Usenet slot
+	Validating            int // jobs in Usenet Validate + Probe
+	TargetConcurrency     int
+	ValidationConcurrency int
+}
+
+// StageStats reports the current pipeline stage occupancy.
+func (w *QueueWorker) StageStats() QueueStageStats {
+	inUse, waiting := w.validation.stats()
+	total := int(w.jobsInFlight.Load())
+	return QueueStageStats{
+		InFlight:              total,
+		Searching:             max(0, total-inUse-waiting),
+		AwaitingValidation:    waiting,
+		Validating:            inUse,
+		TargetConcurrency:     w.TargetConcurrency(),
+		ValidationConcurrency: w.ValidationConcurrency(),
 	}
-	if w.playbackActive != nil && w.playbackActive() {
-		return 1
-	}
-	return limit
 }
 
 // Wake nudges a running QueueWorker loop to check for queued jobs immediately.
@@ -803,6 +892,7 @@ func (w *QueueWorker) Run(ctx context.Context) error {
 		}
 		s := succeeded.Swap(0)
 		f := failed.Swap(0)
+		st := w.StageStats()
 		depth := -1
 		if queued, err := w.store.ListQueue(ctx, QueueQueued); err == nil {
 			depth = len(queued)
@@ -814,6 +904,9 @@ func (w *QueueWorker) Run(ctx context.Context) error {
 			"queue_depth", depth,
 			"in_flight", inFlight,
 			"target_concurrency", w.TargetConcurrency(),
+			"validation_concurrency", w.ValidationConcurrency(),
+			"awaiting_validation", st.AwaitingValidation,
+			"validating", st.Validating,
 		)
 	}
 
@@ -964,6 +1057,8 @@ func (w *QueueWorker) RunOnce(ctx context.Context) (res JobResult, worked bool, 
 }
 
 func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult, error) {
+	w.jobsInFlight.Add(1)
+	defer w.jobsInFlight.Add(-1)
 	res := JobResult{Job: job}
 
 	target, terminalErr, err := w.resolveTarget(ctx, job)
@@ -993,58 +1088,44 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 		"indexers", len(indexers),
 	)
 	idxByName := make(map[string]BudgetedIndexer, len(indexers))
+	for _, idx := range indexers {
+		idxByName[idx.Name()] = idx
+	}
 	var (
 		rawReleases       []core.Release
 		budgetExhaustions []budgetExhaustion
 		lastSearchErr     error
 	)
-	for _, idx := range indexers {
-		if err := ctx.Err(); err != nil {
-			w.deferShutdown(job.ID)
-			return res, err
+	// Search every indexer concurrently. Results land in per-indexer slots
+	// and merge in configured indexer order, so ranking stays deterministic.
+	searchCtx := queueIndexerContext(ctx)
+	outcomes := make([]indexerSearchOutcome, len(indexers))
+	var swg sync.WaitGroup
+	for i, idx := range indexers {
+		swg.Add(1)
+		go func(i int, idx BudgetedIndexer) {
+			defer swg.Done()
+			outcomes[i] = w.searchIndexer(searchCtx, job, idx, target.Request)
+		}(i, idx)
+	}
+	swg.Wait()
+	if err := ctx.Err(); err != nil {
+		w.deferShutdown(job.ID)
+		return res, err
+	}
+	for _, o := range outcomes {
+		if o.reserveErr != nil {
+			return w.failTransient(ctx, res, fmt.Sprintf("budget reserve %s: %v", o.name, o.reserveErr))
 		}
-		name := idx.Name()
-		idxByName[name] = idx
-		capVal := w.effectiveCap(idx.DailyCap())
-		ok, berr := w.store.TryReserveBackgroundCapped(ctx, name, capVal, w.opts.InteractiveReserve)
-		if berr != nil {
-			return w.failTransient(ctx, res, fmt.Sprintf("budget reserve %s: %v", name, berr))
-		}
-		if !ok {
-			budgetExhaustions = addBudgetExhaustion(budgetExhaustions, name, budgetSourceAIOLibCap)
-			w.log.Debug("aiolib: indexer background budget exhausted", "job_id", job.ID, "indexer", name, "budget_source", budgetSourceAIOLibCap)
-			continue
-		}
-		searchStart := w.opts.Now()
-		rels, serr := idx.Search(ctx, target.Request)
-		searchDur := w.opts.Now().Sub(searchStart)
-		if serr != nil {
-			if ctx.Err() != nil {
-				w.deferShutdown(job.ID)
-				return res, ctx.Err()
-			}
-			if errors.Is(serr, core.ErrBudgetExhausted) {
-				src := classifyBudgetSource(serr)
-				budgetExhaustions = addBudgetExhaustion(budgetExhaustions, name, src)
-				w.log.Debug("aiolib: indexer background budget exhausted", "job_id", job.ID, "indexer", name, "budget_source", src, "duration", searchDur)
-				continue
-			}
-			w.log.Debug("aiolib: indexer search failed", "job_id", job.ID, "indexer", name, "duration", searchDur, "err", serr)
-			lastSearchErr = serr
-			continue
-		}
-		w.log.Debug("aiolib: indexer search completed",
-			"job_id", job.ID,
-			"indexer", name,
-			"results", len(rels),
-			"duration", searchDur,
-		)
-		for _, r := range rels {
-			if r.Indexer == "" {
-				r.Indexer = name
-			}
-			r.ID = releaseIDFor(r)
-			rawReleases = append(rawReleases, r)
+	}
+	for _, o := range outcomes {
+		switch {
+		case o.budgetSource != "":
+			budgetExhaustions = addBudgetExhaustion(budgetExhaustions, o.name, o.budgetSource)
+		case o.err != nil:
+			lastSearchErr = o.err
+		default:
+			rawReleases = append(rawReleases, o.releases...)
 		}
 	}
 
@@ -1168,106 +1249,18 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 		)
 
 		tried++
-		valStart := w.opts.Now()
-		verdict, verr := w.validator.Validate(ctx, nzbData)
-		valDur := w.opts.Now().Sub(valStart)
-		if ctx.Err() != nil {
+		verdict, probeRes, outcome, cerr := w.validateCandidate(ctx, job, cand, fetchedCopy, nzbData)
+		switch outcome {
+		case candidateCanceled:
 			w.deferShutdown(job.ID)
-			return res, ctx.Err()
-		}
-		if verr != nil {
-			if errors.Is(verr, nzb.ErrInvalid) {
-				reason := fmt.Sprintf("invalid nzb: %v", verr)
-				lastBadReason = reason
-				w.log.Debug("aiolib: candidate rejected; invalid nzb",
-					"job_id", job.ID,
-					"release_id", cand.ID,
-					"duration", valDur,
-					"err", verr,
-				)
-				w.markBad(ctx, cand.ID, reason)
-				continue
-			}
-			w.log.Debug("aiolib: candidate validation transient error",
-				"job_id", job.ID,
-				"release_id", cand.ID,
-				"duration", valDur,
-				"err", verr,
-			)
-			lastTransientErr = verr
+			return res, cerr
+		case candidateBad:
+			lastBadReason = cerr.Error()
+			w.markBad(ctx, cand.ID, lastBadReason)
 			continue
-		}
-		if !verdict.Playable() {
-			reason := strings.TrimSpace(verdict.Reason)
-			if reason == "" {
-				reason = string(verdict.Status)
-			}
-			lastBadReason = reason
-			w.log.Debug("aiolib: candidate rejected; validation unplayable",
-				"job_id", job.ID,
-				"release_id", cand.ID,
-				"status", verdict.Status,
-				"reason", reason,
-				"total_articles", verdict.TotalArticles,
-				"missing_articles", verdict.MissingArticles,
-				"missing_blocks", verdict.MissingBlocks,
-				"recovery_blocks", verdict.RecoveryBlocks,
-				"duration", valDur,
-			)
-			w.markBad(ctx, cand.ID, reason)
+		case candidateTransient:
+			lastTransientErr = cerr
 			continue
-		}
-		w.log.Debug("aiolib: candidate validation passed",
-			"job_id", job.ID,
-			"release_id", cand.ID,
-			"status", verdict.Status,
-			"total_articles", verdict.TotalArticles,
-			"missing_articles", verdict.MissingArticles,
-			"missing_blocks", verdict.MissingBlocks,
-			"recovery_blocks", verdict.RecoveryBlocks,
-			"duration", valDur,
-		)
-
-		// Optional head/tail container probe before persisting ready row.
-		var probeRes ProbeResult
-		if w.prober != nil {
-			probeStart := w.opts.Now()
-			pr, perr := w.prober.Probe(ctx, fetchedCopy, nzbData, verdict)
-			probeDur := w.opts.Now().Sub(probeStart)
-			if ctx.Err() != nil {
-				w.deferShutdown(job.ID)
-				return res, ctx.Err()
-			}
-			if perr != nil {
-				if errors.Is(perr, ErrProbeRejected) || IsProbeRejection(perr) {
-					reason := perr.Error()
-					lastBadReason = reason
-					w.log.Debug("aiolib: candidate rejected; probe failed",
-						"job_id", job.ID,
-						"release_id", cand.ID,
-						"duration", probeDur,
-						"err", perr,
-					)
-					w.markBad(ctx, cand.ID, reason)
-					continue
-				}
-				w.log.Debug("aiolib: candidate probe transient error",
-					"job_id", job.ID,
-					"release_id", cand.ID,
-					"duration", probeDur,
-					"err", perr,
-				)
-				lastTransientErr = perr
-				continue
-			}
-			probeRes = pr
-			w.log.Debug("aiolib: candidate probe passed",
-				"job_id", job.ID,
-				"release_id", cand.ID,
-				"head_bytes", probeRes.HeadBytes,
-				"tail_bytes", probeRes.TailBytes,
-				"duration", probeDur,
-			)
 		}
 
 		// Passed validation: persist .nzb and upsert ready row in validated_releases.
@@ -1372,7 +1365,7 @@ func (w *QueueWorker) fetchCandidateNZB(ctx context.Context, cand core.Release, 
 			exhaustions = addBudgetExhaustion(exhaustions, idx.Name(), budgetSourceAIOLibCap)
 			continue
 		}
-		data, err := idx.FetchNZB(ctx, rel)
+		data, err := idx.FetchNZB(queueIndexerContext(ctx), rel)
 		if err == nil {
 			return data, rel, fetchOK, exhaustions, nil
 		}
@@ -1688,4 +1681,194 @@ func releaseDedupeKey(r core.Release) string {
 		return fmt.Sprintf("%s|%d", name, r.Size)
 	}
 	return name
+}
+
+// queueIndexerContext tags the validation queue's indexer searches and NZB
+// downloads as unattended warm-up work, so newznab counts them as
+// background (backgroundSearch): they take background host slots, leaving
+// the last per-host slot to interactive and playback searches.
+func queueIndexerContext(ctx context.Context) context.Context {
+	if core.IndexerPurpose(ctx) == core.IndexerPurposeOther {
+		ctx = core.WithIndexerPurpose(ctx, core.IndexerPurposeWarmup)
+	}
+	return core.WithUnattendedSearch(ctx)
+}
+
+// indexerSearchOutcome is one indexer's share of a job's candidate search.
+type indexerSearchOutcome struct {
+	name         string
+	releases     []core.Release
+	budgetSource string // non-empty when the indexer's budget is exhausted
+	reserveErr   error  // budget store failure; fails the job transiently
+	err          error  // search failure
+}
+
+// searchIndexer reserves one background call on idx and runs the search.
+func (w *QueueWorker) searchIndexer(ctx context.Context, job QueueItem, idx BudgetedIndexer, req core.SearchRequest) indexerSearchOutcome {
+	name := idx.Name()
+	out := indexerSearchOutcome{name: name}
+	if err := ctx.Err(); err != nil {
+		out.err = err
+		return out
+	}
+	capVal := w.effectiveCap(idx.DailyCap())
+	ok, berr := w.store.TryReserveBackgroundCapped(ctx, name, capVal, w.opts.InteractiveReserve)
+	if berr != nil {
+		if ctx.Err() != nil {
+			out.err = ctx.Err()
+			return out
+		}
+		out.reserveErr = berr
+		return out
+	}
+	if !ok {
+		out.budgetSource = budgetSourceAIOLibCap
+		w.log.Debug("aiolib: indexer background budget exhausted", "job_id", job.ID, "indexer", name, "budget_source", budgetSourceAIOLibCap)
+		return out
+	}
+	searchStart := w.opts.Now()
+	rels, serr := idx.Search(ctx, req)
+	searchDur := w.opts.Now().Sub(searchStart)
+	if serr != nil {
+		if errors.Is(serr, core.ErrBudgetExhausted) && ctx.Err() == nil {
+			out.budgetSource = classifyBudgetSource(serr)
+			w.log.Debug("aiolib: indexer background budget exhausted", "job_id", job.ID, "indexer", name, "budget_source", out.budgetSource, "duration", searchDur)
+			return out
+		}
+		if ctx.Err() == nil {
+			w.log.Debug("aiolib: indexer search failed", "job_id", job.ID, "indexer", name, "duration", searchDur, "err", serr)
+		}
+		out.err = serr
+		return out
+	}
+	w.log.Debug("aiolib: indexer search completed",
+		"job_id", job.ID,
+		"indexer", name,
+		"results", len(rels),
+		"duration", searchDur,
+	)
+	out.releases = make([]core.Release, 0, len(rels))
+	for _, r := range rels {
+		if r.Indexer == "" {
+			r.Indexer = name
+		}
+		r.ID = releaseIDFor(r)
+		out.releases = append(out.releases, r)
+	}
+	return out
+}
+
+type candidateOutcome int
+
+const (
+	candidatePassed candidateOutcome = iota
+	candidateBad
+	candidateTransient
+	candidateCanceled
+)
+
+// validateCandidate runs the Usenet stage (Validate, then the optional
+// Probe) for one downloaded NZB inside a slot of the dedicated validation
+// pool. Jobs still searching or downloading NZBs never hold a slot, so slow
+// indexers do not idle Usenet capacity; jobs holding an NZB wait here.
+func (w *QueueWorker) validateCandidate(ctx context.Context, job QueueItem, cand, fetchedCopy core.Release, nzbData []byte) (Verdict, ProbeResult, candidateOutcome, error) {
+	release, err := w.validation.acquire(ctx)
+	if err != nil {
+		return Verdict{}, ProbeResult{}, candidateCanceled, err
+	}
+	defer release()
+
+	valStart := w.opts.Now()
+	verdict, verr := w.validator.Validate(ctx, nzbData)
+	valDur := w.opts.Now().Sub(valStart)
+	if ctx.Err() != nil {
+		return verdict, ProbeResult{}, candidateCanceled, ctx.Err()
+	}
+	if verr != nil {
+		if errors.Is(verr, nzb.ErrInvalid) {
+			reason := fmt.Sprintf("invalid nzb: %v", verr)
+			w.log.Debug("aiolib: candidate rejected; invalid nzb",
+				"job_id", job.ID,
+				"release_id", cand.ID,
+				"duration", valDur,
+				"err", verr,
+			)
+			return verdict, ProbeResult{}, candidateBad, errors.New(reason)
+		}
+		w.log.Debug("aiolib: candidate validation transient error",
+			"job_id", job.ID,
+			"release_id", cand.ID,
+			"duration", valDur,
+			"err", verr,
+		)
+		return verdict, ProbeResult{}, candidateTransient, verr
+	}
+	if !verdict.Playable() {
+		reason := strings.TrimSpace(verdict.Reason)
+		if reason == "" {
+			reason = string(verdict.Status)
+		}
+		w.log.Debug("aiolib: candidate rejected; validation unplayable",
+			"job_id", job.ID,
+			"release_id", cand.ID,
+			"status", verdict.Status,
+			"reason", reason,
+			"total_articles", verdict.TotalArticles,
+			"missing_articles", verdict.MissingArticles,
+			"missing_blocks", verdict.MissingBlocks,
+			"recovery_blocks", verdict.RecoveryBlocks,
+			"duration", valDur,
+		)
+		return verdict, ProbeResult{}, candidateBad, errors.New(reason)
+	}
+	w.log.Debug("aiolib: candidate validation passed",
+		"job_id", job.ID,
+		"release_id", cand.ID,
+		"status", verdict.Status,
+		"total_articles", verdict.TotalArticles,
+		"missing_articles", verdict.MissingArticles,
+		"missing_blocks", verdict.MissingBlocks,
+		"recovery_blocks", verdict.RecoveryBlocks,
+		"duration", valDur,
+	)
+
+	// Optional head/tail container probe before persisting ready row.
+	var probeRes ProbeResult
+	if w.prober != nil {
+		probeStart := w.opts.Now()
+		pr, perr := w.prober.Probe(ctx, fetchedCopy, nzbData, verdict)
+		probeDur := w.opts.Now().Sub(probeStart)
+		if ctx.Err() != nil {
+			return verdict, ProbeResult{}, candidateCanceled, ctx.Err()
+		}
+		if perr != nil {
+			if errors.Is(perr, ErrProbeRejected) || IsProbeRejection(perr) {
+				reason := perr.Error()
+				w.log.Debug("aiolib: candidate rejected; probe failed",
+					"job_id", job.ID,
+					"release_id", cand.ID,
+					"duration", probeDur,
+					"err", perr,
+				)
+				return verdict, ProbeResult{}, candidateBad, errors.New(reason)
+			}
+			w.log.Debug("aiolib: candidate probe transient error",
+				"job_id", job.ID,
+				"release_id", cand.ID,
+				"duration", probeDur,
+				"err", perr,
+			)
+			return verdict, ProbeResult{}, candidateTransient, perr
+		}
+		probeRes = pr
+		w.log.Debug("aiolib: candidate probe passed",
+			"job_id", job.ID,
+			"release_id", cand.ID,
+			"head_bytes", probeRes.HeadBytes,
+			"tail_bytes", probeRes.TailBytes,
+			"duration", probeDur,
+		)
+	}
+
+	return verdict, probeRes, candidatePassed, nil
 }

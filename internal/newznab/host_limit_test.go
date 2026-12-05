@@ -149,10 +149,17 @@ func TestHostLimiterBackgroundFanoutAcrossSharedProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
+	// Background requests may use limit-1 = 2 slots per indexer; a third
+	// background request from the same indexer is refused, not queued.
+	_, releaseDup, err := first.acquireHost(ctx, first.Config().URL)
+	if err != nil {
+		t.Fatalf("second background request for one indexer: %v", err)
+	}
 	_, _, err = first.acquireHost(ctx, first.Config().URL)
 	if !errors.Is(err, core.ErrIndexerHostBusy) || errors.Is(err, core.ErrBudgetExhausted) {
-		t.Fatalf("duplicate background request got %v, want host busy only", err)
+		t.Fatalf("background request over the ceiling got %v, want host busy only", err)
 	}
+	releaseDup()
 	second := clients[1]
 	_, releaseSecond, err := second.acquireHost(ctx, second.Config().URL)
 	if err != nil {
@@ -182,4 +189,40 @@ func TestHostLimiterBackgroundFanoutAcrossSharedProxy(t *testing.T) {
 			t.Errorf("shared proxy request: %v", err)
 		}
 	}
+}
+
+func TestHostLimiterBackgroundUsesAllButOneSlot(t *testing.T) {
+	limiter := NewHostLimiter(DefaultMaxPerHost)
+	const url = "http://proxy.example:9696/api"
+	bg := core.WithIndexerPurpose(t.Context(), core.IndexerPurposeWarmup)
+	bg = core.WithUnattendedSearch(bg)
+	var releases []func()
+	defer func() {
+		for _, r := range releases {
+			r()
+		}
+	}()
+	for i := range DefaultMaxPerHost - 1 {
+		r, err := limiter.Acquire(bg, url, "idx")
+		if err != nil {
+			t.Fatalf("background request %d: %v", i+1, err)
+		}
+		releases = append(releases, r)
+	}
+	if _, err := limiter.Acquire(bg, url, "idx"); !errors.Is(err, core.ErrIndexerHostBusy) {
+		t.Fatalf("background request %d got %v, want host busy", DefaultMaxPerHost, err)
+	}
+	// Another indexer's background request queues for a background slot.
+	waitCtx, cancel := context.WithTimeout(bg, 50*time.Millisecond)
+	defer cancel()
+	if _, err := limiter.Acquire(waitCtx, url, "other"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("background request past the ceiling got %v, want it to queue", err)
+	}
+	// The final slot stays free for an interactive / playback search.
+	play := core.WithIndexerPurpose(t.Context(), core.IndexerPurposePlayback)
+	r, err := limiter.Acquire(play, url, "idx")
+	if err != nil {
+		t.Fatalf("playback search with background saturated: %v", err)
+	}
+	r()
 }

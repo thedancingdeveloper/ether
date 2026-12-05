@@ -101,6 +101,16 @@ func (s *prioSem) effectivePrefetchMaxLocked() int {
 	return s.idlePrefetchMaxLocked()
 }
 
+// idleCeilingLocked is the prefetch ceiling the pool settles at once live
+// and readahead work drains: the idle ceiling with idlePrefetch, else
+// prefetchMax.
+func (s *prioSem) idleCeilingLocked() int {
+	if !s.idlePrefetch {
+		return s.prefetchMax
+	}
+	return s.idlePrefetchMaxLocked()
+}
+
 func (s *prioSem) idlePrefetchMaxLocked() int {
 	idleMax := int(float64(s.size) * 0.85)
 	if s.size >= 8 {
@@ -385,6 +395,7 @@ func (s *prioSem) Close() {
 type semStats struct {
 	InUse, Prefetching, Size int
 	PrefetchMax              int // max concurrent PriorityPrefetch slots
+	IdlePrefetchMax          int // PriorityPrefetch ceiling with no live or readahead work
 	Live                     int // slots held at PriorityLive
 	Waiting                  [numPriorities]int
 }
@@ -392,7 +403,7 @@ type semStats struct {
 func (s *prioSem) stats() semStats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := semStats{InUse: s.inUse, Prefetching: s.prefetching, Size: s.size, PrefetchMax: s.effectivePrefetchMaxLocked(), Live: s.inUse - s.nonLive}
+	st := semStats{InUse: s.inUse, Prefetching: s.prefetching, Size: s.size, PrefetchMax: s.effectivePrefetchMaxLocked(), IdlePrefetchMax: s.idleCeilingLocked(), Live: s.inUse - s.nonLive}
 	for p := range s.waiters {
 		st.Waiting[p] = s.waiters[p].Len()
 	}

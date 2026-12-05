@@ -94,6 +94,14 @@ type PrefetchCapacityProvider interface {
 	PrefetchConnections() int
 }
 
+// ValidationCapacityProvider reports the NNTP connection budget background
+// validation can keep busy across every primary tier, read at the idle
+// prefetch ceiling rather than the momentary playback pare-back (the Usenet
+// semaphores enforce that per request). *usenet.Fetcher satisfies this.
+type ValidationCapacityProvider interface {
+	ValidationConnections() int
+}
+
 // ValidatorOptions configures a Validator. Zero fields take defaults.
 type ValidatorOptions struct {
 	// BatchSize is how many message-IDs are pipelined per STAT batch.
@@ -166,6 +174,20 @@ func (v *Validator) PrefetchConnections() int {
 		return pp.PrefetchConnections()
 	}
 	return 0
+}
+
+// ValidationConnections returns the underlying fetcher's cross-tier
+// validation budget when it implements ValidationCapacityProvider, or 0.
+func (v *Validator) ValidationConnections() int {
+	if vp, ok := v.fetcher.(ValidationCapacityProvider); ok {
+		return vp.ValidationConnections()
+	}
+	return 0
+}
+
+func (v *Validator) hasValidationCapacity() bool {
+	_, ok := v.fetcher.(ValidationCapacityProvider)
+	return ok
 }
 
 func (v *Validator) hasPrefetchCapacity() bool {
