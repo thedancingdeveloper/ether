@@ -226,6 +226,8 @@ func (f *Fetcher) bodyLive(ctx context.Context, id string, groups []string, prog
 	// fetch delivered. ctx.Done can close before its cause reaches pctx.
 	pctx, pcancelCause := context.WithCancelCause(ctx)
 	defer func() { pcancelCause(context.Cause(ctx)) }()
+	var hedgedFlag atomic.Bool
+	pctx = context.WithValue(pctx, hedgedKey{}, &hedgedFlag)
 	primary := make(chan hedgeResult, 1)
 	go func() {
 		part, err := f.bodyChain(pctx, id, groups, core.PriorityLive, &serving, progress)
@@ -258,6 +260,7 @@ func (f *Fetcher) bodyLive(ctx context.Context, id string, groups []string, prog
 			return
 		}
 		if ch, cancel := f.startHedge(ctx, id, groups, serving.Load(), race); ch != nil {
+			hedgedFlag.Store(true)
 			hedged, hcancel, timerC = ch, cancel, nil
 			return
 		}

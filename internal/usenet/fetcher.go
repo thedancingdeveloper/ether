@@ -541,6 +541,30 @@ func validateArticleSlot(ctx context.Context, part *yenc.Part) error {
 	return nil
 }
 
+// poolWaitKey carries a *time.Duration in the context of a body fetch. The
+// body wait writes the time its flight spent waiting for a connection into it
+// when the flight completes, so the fetch log can report pool wait.
+type poolWaitKey struct{}
+
+// hedgedKey carries a *atomic.Bool in the context of a live body fetch. The
+// hedge race sets it once a hedge to another provider has started, so the
+// fetch log can say whether its result came from a hedge.
+type hedgedKey struct{}
+
+// bodyOutcome classifies a body fetch's error for the debug log.
+func bodyOutcome(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, ErrNoSuchArticle):
+		return "no-such-article"
+	case logredact.ErrorKind(err) == "timeout":
+		return "timeout"
+	default:
+		return "other"
+	}
+}
+
 // bodyChain fetches one article through the ordinary coalesced provider
 // chain. serving, when set, tracks the provider currently being asked.
 func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, prio core.Priority, serving *atomic.Pointer[pool], progress *core.ArticleProgress) (*yenc.Part, error) {
@@ -551,6 +575,9 @@ func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, pri
 	if !metered {
 		req.joinable = func(p *pool) bool { return p.joinable(id, groups, rprio) }
 	}
+	var poolWait time.Duration
+	ctx = context.WithValue(ctx, poolWaitKey{}, &poolWait)
+	hedgedFlag, _ := ctx.Value(hedgedKey{}).(*atomic.Bool)
 	err := f.each(ctx, id, "fetch-body", req, func(ctx context.Context, p *pool) error {
 		if core.IsBackgroundCheck(ctx) {
 			prio = core.PriorityPrefetch
@@ -575,30 +602,33 @@ func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, pri
 		}
 		start := time.Now()
 		var wire int64
+		poolWait = 0
 		part, wire, e = p.body(ctx, id, groups, prio, progress)
 		settle(wire)
 		if e == nil {
 			e = validateArticleSlot(ctx, part)
 		}
-		if e == nil {
-			debug := debuggate.Enabled(ctx, f.log)
-			var d time.Duration
-			if prio == core.PriorityLive || debug {
-				d = time.Since(start)
-			}
-			if prio == core.PriorityLive {
-				p.noteLiveFetch(d)
-			}
-			if debug {
-				if n := f.bodyLogSeq.Add(1); n%50 == 1 || d >= 500*time.Millisecond {
-					f.log.Debug("usenet: body fetched",
-						"prio", prio,
-						"wire_bytes", wire,
-						"decoded_bytes", len(part.Data),
-						"duration", d,
-						"sample_seq", n,
-					)
+		d := time.Since(start)
+		if e == nil && prio == core.PriorityLive {
+			p.noteLiveFetch(d)
+		}
+		if debug := debuggate.Enabled(ctx, f.log); debug {
+			if n := f.bodyLogSeq.Add(1); n%50 == 1 || d >= 500*time.Millisecond {
+				var decoded int
+				if part != nil {
+					decoded = len(part.Data)
 				}
+				f.log.Debug("usenet: body fetched",
+					"provider", providerLabel(p.cfg),
+					"prio", prio,
+					"wire_bytes", wire,
+					"decoded_bytes", decoded,
+					"duration", d,
+					"pool_wait", poolWait,
+					"hedged", hedgedFlag != nil && hedgedFlag.Load(),
+					"outcome", bodyOutcome(e),
+					"sample_seq", n,
+				)
 			}
 		}
 		return e
