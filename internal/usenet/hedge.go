@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/telemetry"
 	"github.com/braedonsaunders/ether/internal/yenc"
 )
 
@@ -261,6 +262,9 @@ func (f *Fetcher) bodyLive(ctx context.Context, id string, groups []string, prog
 		}
 		if ch, cancel := f.startHedge(ctx, id, groups, serving.Load(), race); ch != nil {
 			hedgedFlag.Store(true)
+			if telemetry.Enabled() {
+				noteHedgeStarted(ctx, race)
+			}
 			hedged, hcancel, timerC = ch, cancel, nil
 			return
 		}

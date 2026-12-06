@@ -4,7 +4,9 @@
 //
 // Hot-path registry. Each row names a path that is instrumented or planned:
 //
-//	| path          | spans                  | attributes             | metrics                | class                  |
-//	| ------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- |
-//	| playback/NNTP | planned                | planned                | planned                | planned                |
+//	| path          | spans       | attributes           | metrics        | class                                |
+//	| ------------- | ----------- | -------------------- | -------------- | ------------------------------------ |
+//	| playback/NNTP | usenet.body | usenet.* body fields | ether.usenet.* | Interactive, Background for prefetch |
+//
+// Rows not listed yet are playback paths still to be instrumented.
 package telemetry
