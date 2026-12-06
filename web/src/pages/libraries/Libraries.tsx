@@ -14,26 +14,32 @@ import {
   ArrowRight,
   Clapperboard,
   EyeOff,
+  Film,
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
+  Tv,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { useApp } from "../../app-context";
 import { ActionMenu } from "../../components/ActionMenu";
 import { Drawer } from "../../components/Drawer";
-import { ErrorPanel, LoadingRows } from "../../components/feedback";
-import { DomainPage } from "../../components/layout";
+import { ErrorPanel, LoadingRows, SectionHeading } from "../../components/feedback";
+import { DomainPage, type PageTab } from "../../components/layout";
 import { DragHandle, SortableList, arrayMove } from "../../components/Sortable";
 import { LevelBadge } from "../../components/status";
-import { t, tn, tx } from "../../i18n";
+import { localized, t, tn, tx } from "../../i18n";
 import { errorMessage } from "../../lib/api";
 import { formatNumber } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
 import { librariesApi, publishedTo, type Library, type LibrarySync } from "./api";
+import { AddToLibraryDrawer } from "./browser/AddToLibraryDrawer";
+import { libraryMonitorsApi } from "./libraryMonitorsApi";
 import { NewLibraryDrawer } from "./LibraryEditor";
+import { LibraryMonitorList } from "./LibraryMonitorList";
 import { LibraryPage } from "./LibraryPage";
 import { LibraryVisibilityWarning } from "./LibraryVisibilityWarning";
 import {
@@ -44,13 +50,48 @@ import {
 } from "./syncStatus";
 import "./libraries.css";
 
+const LIBRARY_ROOT_TABS: readonly PageTab[] = localized(() => [
+  { key: "overview", label: t("Overview") },
+  { key: "all", label: t("All") },
+  { key: "movies", label: t("Movies") },
+  { key: "shows", label: t("Shows") },
+]);
+
+function libraryRootTabHref(key: string): string {
+  return key === "overview" ? "/libraries" : `/libraries/${key}`;
+}
+
 export default function Libraries() {
   return (
     <Routes>
       <Route index element={<LibrariesList />} />
+      <Route path="all" element={<MonitoredLibraryPage />} />
+      <Route path="movies" element={<MonitoredLibraryPage mediaType="movie" />} />
+      <Route path="shows" element={<MonitoredLibraryPage mediaType="show" />} />
       <Route path=":id/:tab?" element={<LibraryPage />} />
       <Route path="*" element={<Navigate to="/libraries" replace />} />
     </Routes>
+  );
+}
+
+function MonitoredLibraryPage({ mediaType }: { mediaType?: "movie" | "show" }) {
+  return (
+    <DomainPage
+      title={t("Libraries")}
+      description={
+        mediaType === "show"
+          ? t("Monitored TV shows, season and episode health, and validated releases.")
+          : mediaType === "movie"
+            ? t("Monitored movies, release health, and validation status.")
+            : t("Monitored library titles")
+      }
+      base="/libraries"
+      tabs={LIBRARY_ROOT_TABS}
+      active={mediaType === "show" ? "shows" : mediaType === "movie" ? "movies" : "all"}
+      tabHref={libraryRootTabHref}
+    >
+      <LibraryMonitorList mediaType={mediaType} />
+    </DomainPage>
   );
 }
 
@@ -114,7 +155,34 @@ function LibrariesList() {
   const { health } = useApp();
   const list = useAsync((signal) => librariesApi.list(signal), []);
   const registry = useAsync((signal) => librariesApi.catalogueSources(signal), []);
+  const monitors = useAsync((signal) => libraryMonitorsApi.listSafe({}, signal), []);
+  const arrSync = useAsync((signal) => libraryMonitorsApi.arrSyncSafe(signal), []);
+  const monitorsByKey = useMemo(
+    () => new Map((monitors.data ?? []).map((m) => [String(m.catalog_key), m])),
+    [monitors.data],
+  ); // i18n: memo holds no copy
+  const monitoredCounts = useMemo(() => {
+    const items = monitors.data ?? [];
+    const tally = (mediaType: "movie" | "show") => {
+      let total = 0;
+      let ready = 0;
+      let missing = 0;
+      for (const m of items) {
+        if (m.media_type !== mediaType) continue;
+        total += 1;
+        if (m.status === "ready") ready += 1;
+        else if (m.status === "missing" || m.status === "decayed" || m.status === "failed") {
+          missing += 1;
+        }
+      }
+      return { total, ready, missing };
+    };
+    return { movie: tally("movie"), show: tally("show") };
+  }, [monitors.data]); // i18n: memo holds no copy
+  const arrSources = arrSync.data?.sources ?? [];
+  const arrStatus = arrSync.data?.status ?? {};
   const [creating, setCreating] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
   const [renaming, setRenaming] = useState<Library | null>(null);
   const [nameDraft, setNameDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -181,21 +249,29 @@ function LibrariesList() {
       title={t("Libraries")}
       description={t("Everything your viewers can open, in one place.")}
       base="/libraries"
+      tabs={LIBRARY_ROOT_TABS}
+      active="overview"
+      tabHref={libraryRootTabHref}
       actions={
-        <Button size="sm" onClick={() => setCreating(true)}>
-          <Plus size={14} /> {t("New library")}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => setDiscoverOpen(true)}>
+            <Search size={14} /> {t("Add to Library")}
+          </Button>
+          <Button size="sm" onClick={() => setCreating(true)}>
+            <Plus size={14} /> {t("New library")}
+          </Button>
+        </div>
       }
     >
       {list.error ? <ErrorPanel error={list.error} onRetry={() => void list.reload()} /> : null}
       {list.loading && !list.data ? <LoadingRows /> : null}
-      {!list.loading && libs.length === 0 && !list.error ? (
+      {!list.loading && libs.length === 0 && arrSources.length === 0 && !list.error ? (
         <EmptyState
           icon={<Clapperboard size={22} aria-hidden />}
           title={t("No libraries yet")}
           description={t("Your movies and TV shows appear here once the catalog is ready.")}
         />
-      ) : (
+      ) : libs.length > 0 ? (
         <SortableList
           items={libs}
           getId={(lib) => String(lib.id)}
@@ -371,7 +447,99 @@ function LibrariesList() {
             );
           }}
         />
-      )}
+      ) : null}
+      {arrSources.length > 0 ? (
+        <div className="mt-6">
+          <SectionHeading
+            title={t("Synced Radarr & Sonarr libraries")}
+            description={t("Monitored collections synced from Radarr and Sonarr.")}
+          />
+          <div className="libraries-grid mt-3">
+            {arrSources.map((src, idx) => {
+              const isSonarr = src.type.toLowerCase() === "sonarr";
+              const mediaType: "movie" | "show" = isSonarr ? "show" : "movie";
+              const targetPath = isSonarr ? "/libraries/shows" : "/libraries/movies";
+              const sourceKey = src.id || `${src.type.toLowerCase()}-${src.url}`;
+              const displayName = src.name?.trim() || (isSonarr ? "Sonarr" : "Radarr");
+              const st = arrStatus[sourceKey] ?? arrStatus[src.id ?? ""];
+              const counts = monitoredCounts[mediaType];
+              const itemCount = counts.total > 0 ? counts.total : (st?.last_imported ?? 0);
+              const mediaLabel = isSonarr ? t("TV shows") : t("Movies");
+              const sourceTypeLabel = isSonarr ? "Sonarr" : "Radarr";
+              return (
+                <section key={sourceKey || idx} className="library-card" aria-label={displayName}>
+                  <div className="library-card-head">
+                    <span className="library-card-icon">
+                      {isSonarr ? <Tv size={18} aria-hidden /> : <Film size={18} aria-hidden />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <Link to={targetPath} className="library-card-name">
+                        {displayName}
+                      </Link>
+                      <p className="library-card-meta">
+                        {`${sourceTypeLabel} · ${mediaLabel}`}
+                        {` · ${tn(itemCount, "{count} monitored", "{count} monitored", {
+                          count: formatNumber(itemCount, 0),
+                        })}`}
+                      </p>
+                    </div>
+                    {!src.enabled ? (
+                      <Badge variant="secondary">{t("Paused")}</Badge>
+                    ) : st?.last_error ? (
+                      <LevelBadge level="error" label={t("Sync failed")} />
+                    ) : st?.last_success_at ? (
+                      <LevelBadge level="ok" label={t("Synced")} />
+                    ) : (
+                      <Badge variant="secondary">{t("Pending")}</Badge>
+                    )}
+                  </div>
+                  <p className="library-card-apps">
+                    {counts.total > 0
+                      ? t("{ready} ready · {missing} missing", {
+                          ready: formatNumber(counts.ready, 0),
+                          missing: formatNumber(counts.missing, 0),
+                        })
+                      : src.qualityProfile
+                        ? t("Profile: {profile}", { profile: src.qualityProfile })
+                        : t("Waiting for first sync")}
+                  </p>
+                  {st?.last_error ? (
+                    <p className="library-card-error" role="alert">
+                      {st.last_error}
+                    </p>
+                  ) : null}
+                  <div className="library-card-actions">
+                    <Button size="sm" onClick={() => navigate(targetPath)}>
+                      {isSonarr ? t("View shows") : t("View movies")}
+                    </Button>
+                    {src.qualityProfile ? (
+                      <Badge variant="secondary">{src.qualityProfile}</Badge>
+                    ) : null}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+      <AddToLibraryDrawer
+        open={discoverOpen}
+        monitors={monitorsByKey}
+        onClose={() => setDiscoverOpen(false)}
+        onAdded={() => {
+          void monitors.reload();
+          void list.reload();
+        }}
+        onOpenDetail={(key, title) => {
+          setDiscoverOpen(false);
+          const wantedType = title?.type === "show" ? "show" : "movie";
+          const targetLib =
+            libs.find((l) => l.source === "builtin" && l.mediaType === wantedType) ??
+            libs.find((l) => l.mediaType === wantedType);
+          const targetId = targetLib?.id ?? (wantedType === "show" ? 2 : 1);
+          navigate(`/libraries/${targetId}?title=${encodeURIComponent(key)}`);
+        }}
+      />
       {creating ? (
         <NewLibraryDrawer
           onClose={() => setCreating(false)}

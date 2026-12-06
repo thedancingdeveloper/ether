@@ -31,6 +31,7 @@ type Recommender = core.Recommender
 type State = core.State
 type Transcoder = core.Transcoder
 type TrickplayProvider = core.TrickplayProvider
+type ValidatedProbeSource = core.ValidatedProbeSource
 type VariantResolver = core.VariantResolver
 
 // Viewer access policy ports.

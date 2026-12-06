@@ -35,6 +35,7 @@ var sectionScopes = map[string]Scope{
 	"pluginIndexers": Shared, // one search order for the cluster
 	"clientIdentity": Shared, // one wire identity for every node
 	"prowlarr":       Shared, // one connection, and the indexers it syncs, for the cluster
+	"arrSync":        Shared, // declarative Sonarr/Radarr ongoing library sync sources
 	"catalog":        Shared,
 	"resolver":       Shared,
 	"quality":        Shared,
@@ -111,6 +112,7 @@ var mixedSections = map[string]map[string]Scope{
 		"usePlexMetadata":            Shared,
 		"disableWebhooks":            Shared,
 		"delivery":                   Shared,
+		"exposeTmdbDiscover":         Shared,
 		// Each node is reached through its own port forward.
 		"useUpnp":    Local,
 		"publicPort": Local,

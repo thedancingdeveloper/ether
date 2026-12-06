@@ -1385,6 +1385,13 @@ func (m *Manager) probeGenerationFile(ctx context.Context, s *session, res *core
 		copy := facts.info
 		info = &copy
 	}
+	if info == nil {
+		if vf := m.validatedProbeForGeneration(ctx, s, res, src.Size()); vf != nil {
+			facts = vf
+			copy := facts.info
+			info = &copy
+		}
+	}
 	if info == nil && s.ident.discNavigation && s.isKind() {
 		if discInfo, ok := core.DiscProbe(ctx, src); ok && discInfo.Size == src.Size() {
 			if clean, valid := persistedProbeFacts(discInfo); valid {
@@ -1612,7 +1619,7 @@ func (m *Manager) probeGenerationFile(ctx context.Context, s *session, res *core
 	setPlaybackRate(src, mi, points)
 	g.mu.Lock()
 	g.needIndex = needIndex
-	g.needTrailer = prober == "native" || (facts != nil && facts.needsAugment)
+	g.needTrailer = prober == "native" || (facts != nil && facts.needsAugment && !facts.fromValidated)
 	g.mu.Unlock()
 	if holdRuntimeFallback {
 		if !rt.tryStashFallback(g, res, mi.Duration) {

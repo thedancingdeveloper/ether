@@ -7,6 +7,7 @@ import { InstalledPluginDrawer } from "../plugins/InstalledPluginDrawer";
 import { ArrIntegrations, useArrIntegrations } from "./ArrIntegrations";
 import { SubtitleCheck } from "./SubtitleCheck";
 import { IntegrationSetupFooter } from "../../components/IntegrationSetupFooter";
+import { ArrLibraryImportCards } from "../../components/ArrLibraryImport";
 import { Badge, Button, SettingsSection, Spinner, Switch, toast } from "@braedonsaunders/appkit-ui";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -34,6 +35,7 @@ import {
   type MetadataEndpoints,
 } from "../../lib/metadataSources";
 import { TmdbCatalogueSettings } from "./TmdbCatalogueSettings";
+import { PlexDiscoverSettings } from "./PlexDiscoverSettings";
 import { NewReleasesSettings } from "../libraries/browser/NewReleasesSettings";
 import type { AvailabilityConfig } from "../../lib/types";
 import { OwnerPosters } from "./OwnerPosters";
@@ -1197,6 +1199,7 @@ export function ConnectedServices({
               onChange={(catalog) => setDraft({ ...draft, catalog })}
               errors={errors}
             />
+            <PlexDiscoverSettings hidden={tab !== "tmdb"} />
             <div className="space-y-3">
               <h3 className="font-semibold">{t("Movies")}</h3>
               <NewReleasesSettings
@@ -1903,6 +1906,9 @@ function ServiceOverview({
           {...controls("llm")}
         />
       </IntegrationGroup>
+      <div className="pt-6">
+        <ArrLibraryImportCards />
+      </div>
     </>
   );
 }

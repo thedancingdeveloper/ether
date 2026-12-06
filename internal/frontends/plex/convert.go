@@ -814,6 +814,9 @@ type resumedVersionResult struct {
 
 func (s *Server) mediaInfoWithResumed(ctx context.Context, pr *Request, t *frontend.Title) (frontend.MediaInfo, *frontend.PlaySession, resumedVersionResult, bool) {
 	if s.playback() == nil || pr == nil {
+		if info, _, ok := s.validatedProbe(ctx, pr, t); ok {
+			return info, nil, resumedVersionResult{}, true
+		}
 		dur := time.Duration(0)
 		if t != nil {
 			dur = t.Runtime
@@ -835,6 +838,9 @@ func (s *Server) mediaInfoWithResumed(ctx context.Context, pr *Request, t *front
 			if info, warm := wp.WarmProbeInfo(pr.User, caps, t.Key); warm {
 				return info, nil, resumedVersionResult{}, true
 			}
+		}
+		if info, _, ok := s.validatedProbe(ctx, pr, t); ok {
+			return info, nil, resumedVersionResult{}, true
 		}
 	}
 	info, ps := frontend.Estimate(ctx, s.playback(), pr.User, pr.ClientID, t, func() frontend.ClientCaps {

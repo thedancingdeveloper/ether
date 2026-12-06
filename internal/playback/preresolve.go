@@ -193,6 +193,9 @@ type probeCache struct {
 	// probed from; release ID and file size alone do not prove the
 	// opened source is the same media. Empty for in-memory warm facts.
 	nzbHash string
+	// fromValidated marks facts loaded from validated_releases.probe_json,
+	// which already ran trailer/chapter probing during validation.
+	fromValidated bool
 }
 
 // Prewarm implements core.Prewarmer: it resolves, opens, probes (including

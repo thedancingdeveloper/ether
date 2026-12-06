@@ -52,6 +52,7 @@ import { appInstalled, appLabel, appPurpose, appRank } from "./apps/catalog";
 import { claimFailureMessage } from "./apps/plex-account";
 import { CachePresetCards, cachePresetKey, presetForFreeBytes } from "./cache/presets";
 import { ProwlarrImport } from "../components/ProwlarrImport";
+import { ArrLibraryImportCards } from "../components/ArrLibraryImport";
 import { kindInfo, kindLabel, kindOptions, useDebridKinds } from "./sources/debrid-kinds";
 import { ProviderImportDrawer } from "./sources/ProviderImport";
 import { addonUrlHasDebridKey, isStremio, normalizeAddonUrl } from "./sources/Indexers";
@@ -69,7 +70,7 @@ import { normalizeRules, type StreamRules } from "./viewers/shared";
 import { MIN_LOCAL_PASSWORD } from "./me/SignInMethods";
 
 export type WizardStepId =
-  "language" | "apps" | "account" | "sources" | "indexers" | "cache" | "catalog";
+  "language" | "apps" | "account" | "sources" | "indexers" | "library" | "cache" | "catalog";
 
 /** Survives a remount after the owner account is created so the visit does not start over. */
 export const SETUP_STEP_KEY = "ether.setup.step";
@@ -100,6 +101,8 @@ const STEP_COPY = localized(() => ({
   sourcesHeading: t("Where Ether streams from"),
   indexersTitle: t("Indexers"),
   indexersHeading: t("Indexers and addons"),
+  libraryTitle: t("Library"),
+  libraryHeading: t("Import or sync from Sonarr and Radarr"),
   cacheTitle: t("Cache"),
   cacheHeading: t("Cache folder and disk budget"),
   catalogTitle: t("Catalogue"),
@@ -134,6 +137,7 @@ export function wizardSteps(
       : { id: "account", title: STEP_COPY.accountTitle, heading: STEP_COPY.accountHeading },
     { id: "sources", title: STEP_COPY.sourcesTitle, heading: STEP_COPY.sourcesHeading },
     { id: "indexers", title: STEP_COPY.indexersTitle, heading: STEP_COPY.indexersHeading },
+    { id: "library", title: STEP_COPY.libraryTitle, heading: STEP_COPY.libraryHeading },
     { id: "cache", title: STEP_COPY.cacheTitle, heading: STEP_COPY.cacheHeading },
     { id: "catalog", title: STEP_COPY.catalogTitle, heading: STEP_COPY.catalogHeading },
   ];
@@ -1951,6 +1955,17 @@ export default function Setup() {
               />
             </div>
           </details>
+        </div>
+      ) : null}
+
+      {stepId === "library" ? (
+        <div className="space-y-4">
+          <p className="text-sm text-fg-muted">
+            {t(
+              "Optionally import your monitored movies and TV shows from Radarr or Sonarr, or enable ongoing scheduled sync. You can also configure this later in Settings.",
+            )}
+          </p>
+          <ArrLibraryImportCards />
         </div>
       ) : null}
 

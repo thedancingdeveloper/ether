@@ -160,6 +160,99 @@ func (c *Catalog) StoredTitle(ctx context.Context, key core.RatingKey) (*core.Ti
 	return t, nil
 }
 
+// StoredTitles batch-loads lightweight stored metadata (title, year, poster,
+// collection, release date, status) for the given keys from the local mirror
+// without performing any network TMDB lookups or full credit hydration.
+func (c *Catalog) StoredTitles(ctx context.Context, keys []core.RatingKey) map[core.RatingKey]*core.Title {
+	out := make(map[core.RatingKey]*core.Title, len(keys))
+	if len(keys) == 0 {
+		return out
+	}
+	seen := make(map[core.RatingKey]bool, len(keys))
+	gen, minute := c.writeGen.Load(), c.minuteBucket()
+	var missing []core.RatingKey
+
+	c.cacheMu.RLock()
+	for _, k := range keys {
+		if !k.Valid() || seen[k] {
+			continue
+		}
+		seen[k] = true
+		if ent, ok := c.titleCache[k]; ok && ent.gen == gen && ent.minute == minute {
+			if !ent.st.t.Adult {
+				cp := ent.st.t
+				out[k] = &cp
+			}
+			continue
+		}
+		missing = append(missing, k)
+	}
+	c.cacheMu.RUnlock()
+
+	const chunkSize = 400
+	for start := 0; start < len(missing); start += chunkSize {
+		end := start + chunkSize
+		if end > len(missing) {
+			end = len(missing)
+		}
+		chunk := missing[start:end]
+		args := make([]any, len(chunk))
+		ph := make([]string, len(chunk))
+		for i, k := range chunk {
+			args[i] = int64(k)
+			ph[i] = "?"
+		}
+		rows, err := c.db.QueryContext(ctx,
+			`SELECT key,type,title,year,released_ts,status,poster,still,collection_id,collection_name,adult,manual_artwork FROM catalog_titles WHERE key IN (`+strings.Join(ph, ",")+`)`,
+			args...,
+		)
+		if err != nil {
+			break
+		}
+		for rows.Next() {
+			var (
+				rawKey, releasedTS, collID int64
+				typ, title, status, poster, still, collName string
+				year, adult, manualArt int
+			)
+			if err := rows.Scan(&rawKey, &typ, &title, &year, &releasedTS, &status, &poster, &still, &collID, &collName, &adult, &manualArt); err != nil {
+				continue
+			}
+			if adult != 0 {
+				continue
+			}
+			t := &core.Title{
+				Key:            core.RatingKey(rawKey),
+				Type:           core.MediaType(typ),
+				Title:          title,
+				Year:           year,
+				Status:         status,
+				PosterPath:     poster,
+				StillPath:      still,
+				CollectionID:   collID,
+				CollectionName: collName,
+				ManualArtwork:  manualArt,
+			}
+			if releasedTS != 0 {
+				t.Released = time.Unix(releasedTS, 0).UTC()
+			}
+			out[t.Key] = t
+		}
+		rows.Close()
+	}
+
+	for _, k := range missing {
+		if _, ok := out[k]; ok {
+			continue
+		}
+		if summary, ok := c.summaryTitle(k); ok && !summary.Adult {
+			cp := summary
+			out[k] = &cp
+		}
+	}
+	return out
+}
+
 func (c *Catalog) storedTitle(ctx context.Context, key core.RatingKey) (*core.Title, error) {
 	key, err := c.canonicalSourceKey(ctx, key)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/braedonsaunders/ether/internal/admin"
 	"github.com/braedonsaunders/ether/internal/arrdownload"
+	"github.com/braedonsaunders/ether/internal/aiolib"
 	"github.com/braedonsaunders/ether/internal/artwork"
 	artworkservice "github.com/braedonsaunders/ether/internal/artwork/service"
 	"github.com/braedonsaunders/ether/internal/auth"
@@ -298,6 +299,15 @@ type App struct {
 	trickplay           *trickplay.Owner
 	load                *sysload.Sampler // machine load for the Overview
 	playback            *playback.Manager
+	aiolibStore         *aiolib.Store
+	aiolibNZBStore      *aiolib.FileNZBStore
+	aiolibProbeCacher   *aiolib.ProbeCacher
+	aiolibLibrary       *aiolib.Library
+	aiolibValidator     *aiolib.Validator
+	aiolibQueue         *aiolib.QueueWorker
+	aiolibRecheck       *aiolib.RecheckScheduler
+	aiolibRSS           *aiolib.RSSSyncer
+	aiolibArrSync       *aiolib.ArrSyncScheduler
 	uploadBudget        *uploadbudget.Manager
 	tracePlayback       bool // ETHER_TRACE_PLAYBACK, set in buildPlayback
 	prefetch            *prefetch.Prefetcher
@@ -800,13 +810,13 @@ func (a *App) build(ctx context.Context, cfg config.Config) error {
 			a.safety.SetCatalogPolicy(a.catalog.VisibleForViewer, a.catalog.DiscoveryVisibleForViewer)
 			return a.rebuildPolicyInputs(ctx)
 		}, a.buildIdentity, a.buildSessionEvents, a.buildPersonalization,
-		a.buildSources, a.buildPlayback, a.buildClusterPlayback, a.buildPrefetch, a.buildIntegrations,
+		a.buildSources, a.buildPlayback, a.buildAIOLib, a.buildClusterPlayback, a.buildPrefetch, a.buildIntegrations,
 	} {
 		phaseStart := time.Now()
 		if err := build(ctx, cfg); err != nil {
 			return err
 		}
-		a.log.Info("startup phase", "phase", []string{"catalogue", "policy", "identity", "session events", "personalization", "sources", "playback", "cluster playback", "prefetch", "integrations"}[phase], "duration", time.Since(phaseStart))
+		a.log.Info("startup phase", "phase", []string{"catalogue", "policy", "identity", "session events", "personalization", "sources", "playback", "aiolib", "cluster playback", "prefetch", "integrations"}[phase], "duration", time.Since(phaseStart))
 	}
 
 	return nil
@@ -1053,6 +1063,35 @@ func (a *App) Run(ctx context.Context) error {
 	background.start(func() { a.cache.RunAccounting(ctx) })
 	if a.cfg.OperatorPolicy().Allows(operatorpolicy.PersistentCache) {
 		background.start(func() { a.cachefill.Run(ctx) })
+	}
+	if a.aiolibQueue != nil {
+		background.start(func() {
+			a.cluster.RunAsLeader(ctx, "aio library validation queue", func(ctx context.Context) {
+				a.healAIOLibMissingNZBs(ctx)
+				_ = a.aiolibQueue.Run(ctx)
+			})
+		})
+	}
+	if a.aiolibRecheck != nil {
+		background.start(func() {
+			a.cluster.RunAsLeader(ctx, "aio library recheck scheduler", func(ctx context.Context) {
+				_ = a.aiolibRecheck.Run(ctx)
+			})
+		})
+	}
+	if a.aiolibRSS != nil {
+		background.start(func() {
+			a.cluster.RunAsLeader(ctx, "aio library rss sync", func(ctx context.Context) {
+				_ = a.aiolibRSS.Run(ctx)
+			})
+		})
+	}
+	if a.aiolibArrSync != nil {
+		background.start(func() {
+			a.cluster.RunAsLeader(ctx, "aio library arr sync", func(ctx context.Context) {
+				_ = a.aiolibArrSync.Run(ctx)
+			})
+		})
 	}
 
 	background.start(func() { a.housekeeping(ctx) })

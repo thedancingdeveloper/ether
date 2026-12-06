@@ -1197,6 +1197,14 @@ func (s *Server) prepare(ctx context.Context, pr *Request, p *playRequest) (*fro
 		if prepErr != nil {
 			return frontend.PlanAdmission{}, prepErr
 		}
+		if ps != nil && ps.Info.Estimated {
+			if info, relID, ok := s.validatedProbe(ctx, pr, t); ok &&
+				(relID == "" || ps.Resolution == nil || ps.Resolution.Release.ID == "" || ps.Resolution.Release.ID == relID) {
+				cp := *ps
+				cp.Info = info
+				ps = &cp
+			}
+		}
 		addon := ps.Resolution != nil && ps.Resolution.Release.IsAddonHTTPStream()
 		// A cold client can echo None from a Part that had no subtitle
 		// tracks. Defer to viewer rules until it has a real menu to choose from.

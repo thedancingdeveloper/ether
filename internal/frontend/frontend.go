@@ -526,9 +526,14 @@ type Host struct {
 	// SkipMarkers reads cached intro/credits ranges for playback plans; nil
 	// sends none.
 	SkipMarkers CachedMarkerRanges
-	Identity    SurfaceIdentity
-	IDs         ids.Codecs
-	Events      Subscriber
+	// ValidatedProbes optionally serves cached container probe metadata
+	// (validated_releases.probe_json) for titles backed by a ready AIO library
+	// release without hitting indexers or NNTP. When nil, frontends also check
+	// whether their Playback implementation satisfies ValidatedProbeSource.
+	ValidatedProbes ValidatedProbeSource
+	Identity        SurfaceIdentity
+	IDs             ids.Codecs
+	Events          Subscriber
 	// WatchRefresh subscribes a mounted frontend to committed watch-state changes.
 	WatchRefresh WatchRefreshSubscriber
 	// HomeInvalidation subscribes a mounted frontend to committed state changes
@@ -573,7 +578,15 @@ type Host struct {
 	Subtitles  SubtitleCatalog
 	Config     func() Settings
 	HostConfig func() HostConfig
-	Now        func() time.Time
+	// LibraryMonitorKeys returns the catalogue keys of the owner's monitored
+	// Library titles. Nil means no Library store is wired, so Plex's
+	// Library-only scope (plex.exposeTmdbDiscover=false) cannot be applied.
+	LibraryMonitorKeys func(context.Context) ([]RatingKey, error)
+	// ReadyEpisodesForShow returns the (season, episode) pairs for a show that
+	// currently have a ready validated release in AIO Library. Nil means no
+	// AIO Library store is wired, so show children are left unfiltered.
+	ReadyEpisodesForShow func(context.Context, RatingKey) (map[[2]int]bool, error)
+	Now                  func() time.Time
 	// TracePlayback logs HLS/transcode diagnostics when ETHER_TRACE_PLAYBACK=1.
 	TracePlayback bool
 	// ServerIdentity describes how this server presents its machine and build identity.

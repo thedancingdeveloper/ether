@@ -32,6 +32,48 @@ func (c *Catalog) TitleTags(ctx context.Context, key core.RatingKey) ([]string, 
 	return tags, rows.Err()
 }
 
+// TitleTagsBatch returns owner tags for all requested keys in batched queries.
+func (c *Catalog) TitleTagsBatch(ctx context.Context, keys []core.RatingKey) (map[core.RatingKey][]string, error) {
+	out := make(map[core.RatingKey][]string, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	const chunkSize = 5000
+	for start := 0; start < len(keys); start += chunkSize {
+		end := start + chunkSize
+		if end > len(keys) {
+			end = len(keys)
+		}
+		chunk := keys[start:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(chunk))
+		for i, k := range chunk {
+			args[i] = int64(k)
+		}
+		rows, err := c.db.QueryContext(ctx, `SELECT key, tag FROM catalog_owner_tags WHERE key IN (`+placeholders+`) ORDER BY key, tag`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var k int64
+			var tag string
+			if err := rows.Scan(&k, &tag); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			rk := core.RatingKey(k)
+			out[rk] = append(out[rk], tag)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return out, nil
+}
+
 // SetTitleTags writes bounded owner annotations without changing provider facts.
 func (c *Catalog) SetTitleTags(ctx context.Context, key core.RatingKey, tags []string) error {
 	if len(tags) > 16 {

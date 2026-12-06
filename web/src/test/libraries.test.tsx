@@ -532,4 +532,143 @@ describe("Libraries workspace", () => {
     await screen.findByText("Titles come from", {}, { timeout: 15000 });
     expect(screen.queryByTestId("library-releases")).not.toBeInTheDocument();
   });
+
+  it("displays synced Radarr and Sonarr libraries with counts, status, and navigation", async () => {
+    renderApp("/libraries", {}, (server) => {
+      const base = server.fetch;
+      server.fetch = async (input, init) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/ether/api/library/arr/sync") {
+          return new Response(
+            JSON.stringify({
+              sources: [
+                {
+                  id: "radarr-main",
+                  type: "radarr",
+                  name: "Radarr 4K",
+                  url: "http://radarr:7878",
+                  enabled: true,
+                  intervalMinutes: 60,
+                  qualityProfile: "4K",
+                },
+                {
+                  id: "sonarr-main",
+                  type: "sonarr",
+                  name: "Sonarr TV",
+                  url: "http://sonarr:8989",
+                  enabled: true,
+                  intervalMinutes: 60,
+                  qualityProfile: "1080p",
+                },
+              ],
+              status: {
+                "radarr-main": {
+                  id: "radarr-main",
+                  type: "radarr",
+                  last_success_at: "2026-12-01T08:00:00Z",
+                  last_imported: 2,
+                },
+                "sonarr-main": {
+                  id: "sonarr-main",
+                  type: "sonarr",
+                  last_error: "connection refused",
+                },
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.pathname === "/ether/api/library/monitors") {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  catalog_key: 101,
+                  media_type: "movie",
+                  tmdb_id: 603,
+                  tvdb_id: 0,
+                  monitor_mode: "all",
+                  monitor_specials: false,
+                  quality_profile: "4K",
+                  status: "ready",
+                  tags: [],
+                  episodes_monitored: 0,
+                  episodes_total: 0,
+                  releases_ready: 1,
+                  releases_decayed: 0,
+                  releases_failed: 0,
+                  queue_pending: 0,
+                  added_at: 1700000000,
+                  updated_at: 1700000000,
+                },
+                {
+                  catalog_key: 102,
+                  media_type: "movie",
+                  tmdb_id: 604,
+                  tvdb_id: 0,
+                  monitor_mode: "all",
+                  monitor_specials: false,
+                  quality_profile: "4K",
+                  status: "missing",
+                  tags: [],
+                  episodes_monitored: 0,
+                  episodes_total: 0,
+                  releases_ready: 0,
+                  releases_decayed: 0,
+                  releases_failed: 0,
+                  queue_pending: 0,
+                  added_at: 1700000000,
+                  updated_at: 1700000000,
+                },
+                {
+                  catalog_key: 201,
+                  media_type: "show",
+                  tmdb_id: 1396,
+                  tvdb_id: 81189,
+                  monitor_mode: "latest_season",
+                  monitor_specials: false,
+                  quality_profile: "1080p",
+                  status: "ready",
+                  tags: [],
+                  episodes_monitored: 10,
+                  episodes_total: 62,
+                  releases_ready: 10,
+                  releases_decayed: 0,
+                  releases_failed: 0,
+                  queue_pending: 0,
+                  added_at: 1700000000,
+                  updated_at: 1700000000,
+                },
+              ],
+              total: 3,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return base(input, init);
+      };
+    });
+
+    expect(
+      await screen.findByText("Synced Radarr & Sonarr libraries", {}, { timeout: 15000 }),
+    ).toBeInTheDocument();
+
+    const radarrCard = screen.getByRole("region", { name: "Radarr 4K" });
+    expect(within(radarrCard).getByText(/Radarr · Movies · 2 monitored/)).toBeInTheDocument();
+    expect(within(radarrCard).getByText("Synced")).toBeInTheDocument();
+    expect(within(radarrCard).getByText("1 ready · 1 missing")).toBeInTheDocument();
+    expect(within(radarrCard).getByRole("link", { name: "Radarr 4K" })).toHaveAttribute(
+      "href",
+      "/libraries/movies",
+    );
+
+    const sonarrCard = screen.getByRole("region", { name: "Sonarr TV" });
+    expect(within(sonarrCard).getByText(/Sonarr · TV shows · 1 monitored/)).toBeInTheDocument();
+    expect(within(sonarrCard).getByText("Sync failed")).toBeInTheDocument();
+    expect(within(sonarrCard).getByRole("alert")).toHaveTextContent("connection refused");
+    expect(within(sonarrCard).getByRole("link", { name: "Sonarr TV" })).toHaveAttribute(
+      "href",
+      "/libraries/shows",
+    );
+  });
 });

@@ -358,6 +358,7 @@ type Service struct {
 	videoUnavailable     func() bool
 	remoteMaxBitrateKbps int
 	probedMedia          func(core.Release) (core.MediaInfo, bool)
+	validated            ValidatedLibrary // AIO library fast-path; nil = off
 	localCacheHas        func(releaseID string) bool
 	scorer               *FormatScorer
 	indexerPriority      map[string]int  // indexer id → Priority (lower ranks first)
@@ -757,6 +758,7 @@ func (s *Service) MarkBad(ctx context.Context, releaseID string, reason string) 
 	s.bad[releaseID] = m
 	s.markBadContentLocked(contentKeys, m)
 	s.mu.Unlock()
+	s.decayValidated(ctx, releaseID)
 	s.forgetVerifiedWithContent(ctx, releaseID, contentKeys...)
 	if urlKey, nzbHash, contentID := s.usenetKeysForReleaseID(releaseID, contentKeys); urlKey != "" || nzbHash != "" || contentID != "" {
 		s.usenetVerdicts.RecordPlaybackFailure(s.now(), urlKey, nzbHash, contentID, reason, false)
@@ -1020,7 +1022,15 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 	req = s.withClientDeliveryBudget(req)
 	// Continuations, concrete offers and negotiated decisions are request-specific.
 	selection, _ := core.PlaybackSourceDecision(ctx)
-	if previous, final := core.ValidationPass(ctx); previous != nil || final || core.PlaybackAudioSearch(ctx) != nil || preparedAutoSource(ctx) != nil || core.PlaybackVersionOffer(ctx, req.Prefer).ID != "" || selection.Decide != nil {
+	previous, final := core.ValidationPass(ctx)
+	requestSpecific := previous != nil || final || core.PlaybackAudioSearch(ctx) != nil || preparedAutoSource(ctx) != nil || core.PlaybackVersionOffer(ctx, req.Prefer).ID != "" || selection.Decide != nil
+	// A ready pre-validated release plays with no search and no health check.
+	if !requestSpecific {
+		if res := s.resolveValidated(ctx, req, profile); res != nil {
+			return res, nil
+		}
+	}
+	if requestSpecific {
 		return s.resolve(context.WithValue(ctx, observationTitleKey{}, req.Title), req, profile, q, dec)
 	}
 	videoOff, _ := s.transcodeSettingsFor(req.Client)

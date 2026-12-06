@@ -120,6 +120,13 @@ type Deps struct {
 	// CachedMarkers optionally supplies cached marker spans for a title/media
 	// without performing network or blocking I/O.
 	CachedMarkers func(key core.RatingKey, info core.MediaInfo) []MarkerSpan
+	// ValidatedProbes optionally serves cached container probe metadata from
+	// validated_releases.probe_json for ready AIO library releases.
+	ValidatedProbes core.ValidatedProbeCache
+	// HeadTailCache optionally serves cached head/tail byte windows from
+	// internal/blobcache on playback startup when not already handled by the
+	// underlying stream engine.
+	HeadTailCache core.HeadTailCache
 }
 
 // Options tune the manager. Zero values take the defaults noted.
@@ -300,8 +307,10 @@ type Manager struct {
 	remoteDelivery       atomic.Pointer[func(RemoteDeliveryEvent)]
 	articlePrefix        atomic.Bool // config Usenet.ServeArticlePrefix
 
-	cfgMu sync.RWMutex
-	cfg   config.Config
+	cfgMu           sync.RWMutex
+	cfg             config.Config
+	validatedProbes core.ValidatedProbeCache
+	headTailCache   core.HeadTailCache
 
 	mu             sync.Mutex
 	draining       bool // SetDraining: refuse new sessions

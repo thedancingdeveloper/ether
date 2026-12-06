@@ -1,8 +1,9 @@
 import { SubtabNav } from "../../../components/layout";
-import { Button, EmptyState, toast } from "@braedonsaunders/appkit-ui";
+import { Badge, Button, EmptyState, toast } from "@braedonsaunders/appkit-ui";
 import {
   ArrowRight,
   Bookmark,
+  CheckCircle2,
   LayoutGrid,
   Plus,
   List,
@@ -20,7 +21,9 @@ import { ToolbarPicker } from "../../../components/ToolbarPicker";
 import { localized, t, tn, tx } from "../../../i18n";
 import { api, apiFetch } from "../../../lib/api";
 import { useAsync, useDebouncedValue } from "../../../lib/hooks";
-import type { CollectionSpec } from "../../../lib/contract";
+import type { CollectionSpec, TitleCard } from "../../../lib/contract";
+import { libraryMonitorsApi } from "../libraryMonitorsApi";
+import { AddToLibraryDrawer } from "./AddToLibraryDrawer";
 import { CreateTitleDrawer, type ManualTitleSeed } from "./CreateTitleDrawer";
 import { UnmatchedFiles } from "./UnmatchedFiles";
 import { TitleInspector } from "./TitleInspector";
@@ -116,6 +119,15 @@ export function CatalogBrowser({
   const canAdd =
     !!libraryScope?.id && (libraryScope.type === "movie" || libraryScope.type === "show");
   const [lookupOpen, setLookupOpen] = useState(false);
+  const [addDrawer, setAddDrawer] = useState<{ open: boolean; title: TitleCard | null }>({
+    open: false,
+    title: null,
+  });
+  const monitors = useAsync((signal) => libraryMonitorsApi.listSafe({}, signal), []);
+  const monitorsByKey = useMemo(
+    () => new Map((monitors.data ?? []).map((m) => [String(m.catalog_key), m])),
+    [monitors.data],
+  ); // i18n: memo holds no copy
   // Router transitions can update the URL before the previous controls commit.
   // Merge rapid interactions into the latest requested state, not a stale render.
   const latestParams = useRef(params);
@@ -555,6 +567,14 @@ export function CatalogBrowser({
         )}
         <div className="catalog-tools">
           {watchlistPicker()}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setAddDrawer({ open: true, title: null })}
+          >
+            <Plus size={14} />
+            {t("Add to Library")}
+          </Button>
           <Button size="sm" variant="ghost" onClick={() => setLookupOpen(true)}>
             <Search size={14} />
             {t("Find on TMDB")}
@@ -763,7 +783,58 @@ export function CatalogBrowser({
                   });
               }}
               onInspect={(key) => update("title", key)}
-              renderAction={watchButton}
+              renderBadge={(item) =>
+                monitorsByKey.has(item.key) ? (
+                  <button
+                    type="button"
+                    onClick={() => update("title", item.key)}
+                    aria-label={t("{title} — In Library", { title: item.title })}
+                    className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                  >
+                    <Badge variant="success" className="gap-1 shadow-sm">
+                      <CheckCircle2 size={11} aria-hidden />
+                      {t("In Library")}
+                    </Badge>
+                  </button>
+                ) : null
+              }
+              renderAction={(key, item) => {
+                const inLibrary = monitorsByKey.has(key);
+                const monitorable = item.type === "movie" || item.type === "show";
+                return (
+                  <>
+                    {monitorable ? (
+                      inLibrary ? (
+                        list ? (
+                          <button
+                            type="button"
+                            onClick={() => update("title", key)}
+                            aria-label={t("{title} — In Library", { title: item.title })}
+                            className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+                          >
+                            <Badge variant="success" className="gap-1">
+                              <CheckCircle2 size={11} aria-hidden />
+                              {t("In Library")}
+                            </Badge>
+                          </button>
+                        ) : null
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          aria-label={t("Add {title} to Library", { title: item.title })}
+                          title={t("Add to Library")}
+                          onClick={() => setAddDrawer({ open: true, title: item })}
+                        >
+                          <Plus size={13} aria-hidden />
+                          {list ? t("Add to Library") : null}
+                        </Button>
+                      )
+                    ) : null}
+                    {watchButton(key)}
+                  </>
+                );
+              }}
               onVisibleKeys={setVisibleKeys}
               onBulkWatchlist={targets.length ? addBulkWatchlist : undefined}
             />
@@ -805,6 +876,22 @@ export function CatalogBrowser({
           }}
         />
       </Drawer>
+      <AddToLibraryDrawer
+        open={addDrawer.open}
+        initialTitle={addDrawer.title}
+        mediaType={type === "movie" || type === "show" ? type : ""}
+        monitors={monitorsByKey}
+        onClose={() => setAddDrawer({ open: false, title: null })}
+        onAdded={() => {
+          void monitors.reload();
+          void browsed.reload();
+          void count.reload();
+        }}
+        onOpenDetail={(key) => {
+          setAddDrawer({ open: false, title: null });
+          update("title", key);
+        }}
+      />
       {selected ? (
         <TitleInspector
           key={selected}
@@ -813,6 +900,7 @@ export function CatalogBrowser({
           onMatch={(key) => update("title", key)}
           onClose={() => update("title", "")}
           onLibraryChange={() => {
+            void monitors.reload();
             void browsed.reload();
             void count.reload();
           }}

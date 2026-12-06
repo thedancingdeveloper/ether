@@ -2416,6 +2416,52 @@ export function createFakeServer(opts: FakeOptions = {}) {
 
   const viewerStreamRules = new Map<string, unknown>();
   const restoredHidden = new Set<string>();
+  const libraryMonitors = new Map<
+    number,
+    {
+      catalog_key: number;
+      media_type: "movie" | "show";
+      tmdb_id: number;
+      tvdb_id: number;
+      monitor_mode: string;
+      monitor_specials: boolean;
+      quality_profile: string;
+      status: string;
+      tags: string[];
+      episodes_monitored: number;
+      episodes_total: number;
+      releases_ready: number;
+      releases_decayed: number;
+      releases_failed: number;
+      queue_pending: number;
+      added_at: number;
+      updated_at: number;
+    }
+  >();
+  const libraryMonitorEpisodes = new Map<
+    number,
+    { catalog_key: number; season: number; episode: number; monitored: boolean; air_date: number }[]
+  >();
+  const libraryMonitorReleases = new Map<
+    number,
+    {
+      id: number;
+      catalog_key: number;
+      season: number;
+      episode: number;
+      release_id: string;
+      release_title: string;
+      indexer: string;
+      quality_profile: string;
+      size_bytes: number;
+      nzb_blob_key: string;
+      status: string;
+      par2_repairable: boolean;
+      checked_at: number;
+      next_check_at: number;
+      check_stage: number;
+    }[]
+  >();
   let nextMockPlexViewerId = 200;
   const mockPlexCandidateServers = [
     {
@@ -7467,6 +7513,87 @@ export function createFakeServer(opts: FakeOptions = {}) {
         );
       case "GET /insights/activity":
         return json({ days: activity() });
+      case "GET /library/activity": {
+        const stateFilter = q.get("state") ?? "";
+        const nowSec = Math.floor(Date.now() / 1000);
+        const allQueue = [
+          {
+            id: 1,
+            catalog_key: 101,
+            season: 0,
+            episode: 0,
+            reason: "initial",
+            state: "running",
+            attempts: 1,
+            not_before: 0,
+            created_at: nowSec - 120,
+            updated_at: nowSec - 15,
+          },
+          {
+            id: 2,
+            catalog_key: 204,
+            season: 2,
+            episode: 5,
+            reason: "aired",
+            state: "queued",
+            attempts: 0,
+            not_before: 0,
+            created_at: nowSec - 60,
+            updated_at: nowSec - 60,
+          },
+          {
+            id: 3,
+            catalog_key: 309,
+            season: 1,
+            episode: 3,
+            reason: "recheck",
+            state: "failed",
+            attempts: 3,
+            last_error: "all candidates missing required PAR2 blocks",
+            not_before: 0,
+            created_at: nowSec - 900,
+            updated_at: nowSec - 300,
+          },
+        ];
+        const filtered = stateFilter ? allQueue.filter((j) => j.state === stateFilter) : allQueue;
+        return json({
+          queue: filtered,
+          queue_counts: { queued: 1, running: 1, failed: 1, done: 4 },
+          budgets: [
+            {
+              indexer: "NZBgeek",
+              day_utc: new Date().toISOString().slice(0, 10),
+              daily_cap: 100,
+              background_limit: 75,
+              background_calls: 42,
+              interactive_calls: 6,
+              background_remaining: 33,
+              interactive_reserve: 0.25,
+            },
+          ],
+          decayed: [
+            {
+              id: 11,
+              catalog_key: 550,
+              season: 0,
+              episode: 0,
+              release_id: "rel-decayed-1",
+              release_title: "Example.Movie.2024.2160p.WEB-DL.DDP5.1.H.265-GRP",
+              indexer: "NZBgeek",
+              quality_profile: "4K",
+              size_bytes: 18_253_611_008,
+              nzb_blob_key: "nzb/rel-decayed-1",
+              status: "decayed",
+              par2_repairable: false,
+              checked_at: nowSec - 3600,
+              next_check_at: 0,
+              check_stage: 2,
+            },
+          ],
+          failed: [],
+          failed_jobs: allQueue.filter((j) => j.state === "failed"),
+        });
+      }
     }
 
     if (seg[0] === "collections" && seg[1] === "addon-imports" && seg[2]) {
@@ -8572,6 +8699,338 @@ export function createFakeServer(opts: FakeOptions = {}) {
         });
       restoredHidden.add(`${viewerHidden[1]}:${(body as { handle: string }).handle}`);
       return json({ restored: true });
+    }
+    if (p === "/library/monitors" && method === "GET") {
+      const mediaType = q.get("media_type") ?? "";
+      const status = q.get("status") ?? "";
+      const profile = q.get("quality_profile") ?? "";
+      const tag = (q.get("tag") ?? "").trim().toLowerCase();
+      const items = [...libraryMonitors.values()].filter(
+        (m) =>
+          (!mediaType || m.media_type === mediaType) &&
+          (!status || m.status === status) &&
+          (!profile || m.quality_profile === profile) &&
+          (!tag || m.tags.some((t) => t.toLowerCase() === tag)),
+      );
+      return json({ items, total: items.length });
+    }
+    if (p === "/library/monitors" && method === "POST") {
+      const input = (body ?? {}) as {
+        catalog_key?: number;
+        media_type?: "movie" | "show";
+        tmdb_id?: number;
+        tvdb_id?: number;
+        monitor_mode?: string;
+        monitor_specials?: boolean;
+        quality_profile?: string;
+        search_now?: boolean;
+      };
+      const nowSec = Math.floor(Date.now() / 1000);
+      const mediaType: "movie" | "show" = input.media_type === "show" ? "show" : "movie";
+      const catalogKey = Number(input.catalog_key ?? 0);
+      const mode = input.monitor_mode || (mediaType === "show" ? "latest_season" : "all");
+      const existing = libraryMonitors.get(catalogKey);
+      const monitor = {
+        catalog_key: catalogKey,
+        media_type: mediaType,
+        tmdb_id: Number(input.tmdb_id ?? 0),
+        tvdb_id: Number(input.tvdb_id ?? 0),
+        monitor_mode: mode,
+        monitor_specials: Boolean(input.monitor_specials),
+        quality_profile: input.quality_profile ?? "",
+        status: mode === "none" ? "unmonitored" : input.search_now ? "queued" : "missing",
+        tags: [],
+        episodes_monitored: 0,
+        episodes_total: 0,
+        releases_ready: 0,
+        releases_decayed: 0,
+        releases_failed: 0,
+        queue_pending: input.search_now ? 1 : 0,
+        added_at: existing?.added_at ?? nowSec,
+        updated_at: nowSec,
+      };
+      libraryMonitors.set(catalogKey, monitor);
+      return json(
+        {
+          monitor,
+          episodes: [],
+          queued: input.search_now
+            ? [
+                {
+                  id: 1,
+                  catalog_key: catalogKey,
+                  season: 0,
+                  episode: 0,
+                  reason: "initial",
+                  state: "queued",
+                  attempts: 0,
+                  not_before: 0,
+                  created_at: nowSec,
+                  updated_at: nowSec,
+                },
+              ]
+            : [],
+        },
+        201,
+      );
+    }
+    const libMonMatch = /^\/library\/monitors\/(\d+)$/.exec(p);
+    if (libMonMatch) {
+      const monKey = Number(libMonMatch[1]);
+      const monitor = libraryMonitors.get(monKey);
+      if (method === "GET") {
+        if (!monitor) return err(404, "not_found", "no such monitored title");
+        return json({
+          monitor,
+          episodes: libraryMonitorEpisodes.get(monKey) ?? [],
+          releases: libraryMonitorReleases.get(monKey) ?? [],
+          queue: [],
+        });
+      }
+      if (method === "PATCH") {
+        if (!monitor) return err(404, "not_found", "no such monitored title");
+        const patch = (body ?? {}) as {
+          monitor_mode?: string;
+          monitor_specials?: boolean;
+          quality_profile?: string;
+        };
+        if (patch.monitor_mode !== undefined) monitor.monitor_mode = patch.monitor_mode;
+        if (patch.monitor_specials !== undefined) monitor.monitor_specials = patch.monitor_specials;
+        if (patch.quality_profile !== undefined) monitor.quality_profile = patch.quality_profile;
+        monitor.updated_at = Math.floor(Date.now() / 1000);
+        return json({ monitor, episodes: libraryMonitorEpisodes.get(monKey) ?? [] });
+      }
+      if (method === "DELETE") {
+        if (!monitor) return err(404, "not_found", "no such monitored title");
+        libraryMonitors.delete(monKey);
+        libraryMonitorEpisodes.delete(monKey);
+        libraryMonitorReleases.delete(monKey);
+        return new Response(null, { status: 204 });
+      }
+    }
+    const libMonAction =
+      /^\/library\/monitors\/(\d+)\/(episodes|search|reverify|blocklist|candidates|grab)$/.exec(p);
+    if (libMonAction) {
+      const monKey = Number(libMonAction[1]);
+      const action = libMonAction[2]!;
+      const monitor = libraryMonitors.get(monKey);
+      if (!monitor) return err(404, "not_found", "no such monitored title");
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (action === "episodes" && method === "PATCH") {
+        const eps = [...(libraryMonitorEpisodes.get(monKey) ?? [])];
+        const patch = (body ?? {}) as {
+          season?: number;
+          episode?: number;
+          monitored?: boolean;
+          seasons?: { season: number; monitored: boolean }[];
+          episodes?: { season: number; episode: number; monitored: boolean }[];
+        };
+        const applyEp = (s: number, e: number, mon: boolean) => {
+          const found = eps.find((x) => x.season === s && x.episode === e);
+          if (found) found.monitored = mon;
+          else
+            eps.push({ catalog_key: monKey, season: s, episode: e, monitored: mon, air_date: 0 });
+        };
+        if (patch.season !== undefined && patch.monitored !== undefined) {
+          if (patch.episode !== undefined) {
+            applyEp(patch.season, patch.episode, patch.monitored);
+          } else {
+            for (const x of eps) {
+              if (x.season === patch.season) x.monitored = patch.monitored;
+            }
+          }
+        }
+        for (const s of patch.seasons ?? []) {
+          for (const x of eps) {
+            if (x.season === s.season) x.monitored = s.monitored;
+          }
+        }
+        for (const e of patch.episodes ?? []) {
+          applyEp(e.season, e.episode, e.monitored);
+        }
+        libraryMonitorEpisodes.set(monKey, eps);
+        monitor.episodes_total = eps.length;
+        monitor.episodes_monitored = eps.filter((x) => x.monitored).length;
+        return json({ episodes: eps, updated: eps.length });
+      }
+      if (action === "search" && method === "POST") {
+        monitor.queue_pending += 1;
+        monitor.status = "queued";
+        return json(
+          {
+            queued: [
+              {
+                id: 1,
+                catalog_key: monKey,
+                season: 0,
+                episode: 0,
+                reason: "manual",
+                state: "queued",
+                attempts: 0,
+                not_before: 0,
+                created_at: nowSec,
+                updated_at: nowSec,
+              },
+            ],
+            created: 1,
+          },
+          202,
+        );
+      }
+      if (action === "reverify" && method === "POST") {
+        const rels = libraryMonitorReleases.get(monKey) ?? [];
+        const rel = rels[0];
+        if (!rel) return err(404, "not_found", "no validated release found for this title");
+        rel.checked_at = nowSec;
+        return json({
+          playable: true,
+          release: rel,
+          verdict: {
+            status: "complete",
+            playable: true,
+            total_articles: 100,
+            checked_articles: 100,
+            missing_articles: 0,
+            missing_blocks: 0,
+            recovery_blocks: 10,
+            checked_ms: 42,
+          },
+        });
+      }
+      if (action === "blocklist" && method === "POST") {
+        const rels = libraryMonitorReleases.get(monKey) ?? [];
+        const rel = rels[0];
+        if (!rel) return err(404, "not_found", "no validated release found to blocklist");
+        rel.status = "decayed";
+        monitor.status = "decayed";
+        return json({
+          blocklisted_release_id: rel.release_id,
+          reason: "manual blocklist",
+          release: rel,
+          queued: {
+            id: 2,
+            catalog_key: monKey,
+            season: rel.season,
+            episode: rel.episode,
+            reason: "decay_replace",
+            state: "queued",
+            attempts: 0,
+            not_before: 0,
+            created_at: nowSec,
+            updated_at: nowSec,
+          },
+          created: true,
+        });
+      }
+      if (action === "candidates" && method === "GET") {
+        const season = Number(q.get("season") ?? "0") || 0;
+        const episode = Number(q.get("episode") ?? "0") || 0;
+        const profile = q.get("profile") || monitor.quality_profile;
+        const suffix =
+          monitor.media_type === "show" && season > 0
+            ? episode > 0
+              ? `.S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`
+              : `.S${String(season).padStart(2, "0")}`
+            : ".2024";
+        return json({
+          catalog_key: monKey,
+          season,
+          episode,
+          quality_profile: profile,
+          candidates: [
+            {
+              release_id: `cand-${monKey}-${season}-${episode}-1`,
+              title: `Sample.Release${suffix}.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-GRP`,
+              indexer: "NZBgeek",
+              size_bytes: 12 * 1024 * 1024 * 1024,
+              age_hours: 72,
+              pub_date: new Date((nowSec - 72 * 3600) * 1000).toISOString(),
+              score: 980,
+              grabs: 142,
+              bad: false,
+              info: {
+                height: 2160,
+                source: "webdl",
+                videoCodec: "hevc",
+                hdr10: true,
+                dolbyVision: true,
+                audioCodec: "eac3",
+                channels: "5.1",
+                atmos: true,
+              },
+            },
+            {
+              release_id: `cand-${monKey}-${season}-${episode}-2`,
+              title: `Sample.Release${suffix}.1080p.BluRay.x264-OLD`,
+              indexer: "DrunkenSlug",
+              size_bytes: 5 * 1024 * 1024 * 1024,
+              age_hours: 360,
+              pub_date: new Date((nowSec - 360 * 3600) * 1000).toISOString(),
+              score: 420,
+              grabs: 18,
+              bad: true,
+              info: {
+                height: 1080,
+                source: "bluray",
+                videoCodec: "h264",
+                audioCodec: "dts",
+                channels: "5.1",
+              },
+            },
+          ],
+        });
+      }
+      if (action === "grab" && method === "POST") {
+        const req = (body ?? {}) as {
+          release_id?: string;
+          season?: number;
+          episode?: number;
+          quality_profile?: string;
+        };
+        const releaseId = String(req.release_id ?? "").trim();
+        if (!releaseId) return err(422, "validation", "release_id is required");
+        const season = req.season ?? 0;
+        const episode = req.episode ?? 0;
+        const profile = req.quality_profile || monitor.quality_profile;
+        const stored = {
+          id: nowSec,
+          catalog_key: monKey,
+          season,
+          episode,
+          release_id: releaseId,
+          release_title: releaseId,
+          indexer: "NZBgeek",
+          quality_profile: profile,
+          size_bytes: 12 * 1024 * 1024 * 1024,
+          nzb_blob_key: `nzb/${releaseId}`,
+          status: "ready",
+          par2_repairable: false,
+          checked_at: nowSec,
+          next_check_at: nowSec + 86400,
+          check_stage: 0,
+        };
+        const existing = (libraryMonitorReleases.get(monKey) ?? []).filter(
+          (r) => !(r.season === season && r.episode === episode && r.quality_profile === profile),
+        );
+        existing.unshift(stored);
+        libraryMonitorReleases.set(monKey, existing);
+        monitor.releases_ready = existing.filter((r) => r.status === "ready").length;
+        monitor.status = "ready";
+        monitor.updated_at = nowSec;
+        return json({
+          release: stored,
+          verdict: {
+            status: "complete",
+            playable: true,
+            total_articles: 120,
+            checked_articles: 120,
+            missing_articles: 0,
+            missing_blocks: 0,
+            recovery_blocks: 12,
+            checked_ms: 84,
+          },
+        });
+      }
     }
     return err(404, "not_found", "no such API endpoint");
   }

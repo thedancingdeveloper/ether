@@ -105,6 +105,13 @@ func RedactConfig(cfg config.Config) config.Config {
 	}
 	out.Prowlarr.APIKey = redact(out.Prowlarr.APIKey)
 	out.ArrIntegrations = nil // The dedicated integrations API exposes masked connection details.
+	if cfg.ArrSync.Sources != nil {
+		out.ArrSync.Sources = make([]config.ArrSyncSource, len(cfg.ArrSync.Sources))
+		for i, s := range cfg.ArrSync.Sources {
+			s.APIKey = redact(s.APIKey)
+			out.ArrSync.Sources[i] = s
+		}
+	}
 	out.ClientIdentity.Rules = redactIdentityRules(cfg.ClientIdentity.Rules)
 	out.Database = out.Database.Redacted()
 	if cfg.Usenet.Providers != nil {
@@ -353,6 +360,22 @@ func UnredactConfig(next, prev config.Config) (config.Config, []FieldError) {
 		}
 	}
 	out.Prowlarr.APIKey = errs.restore("prowlarr.apiKey", next.Prowlarr.APIKey, prev.Prowlarr.APIKey, sameProwlarrURL(next.Prowlarr.URL, prev.Prowlarr.URL))
+	if next.ArrSync.Sources != nil {
+		out.ArrSync.Sources = make([]config.ArrSyncSource, len(next.ArrSync.Sources))
+		for i, s := range next.ArrSync.Sources {
+			var prevKey string
+			var sameTarget bool
+			for _, ps := range prev.ArrSync.Sources {
+				if (s.ID != "" && s.ID == ps.ID) || (s.ID == "" && strings.EqualFold(s.Type, ps.Type) && sameProwlarrURL(s.URL, ps.URL)) {
+					prevKey = ps.APIKey
+					sameTarget = sameProwlarrURL(s.URL, ps.URL)
+					break
+				}
+			}
+			s.APIKey = errs.restore(fmt.Sprintf("arrSync.sources[%d].apiKey", i), s.APIKey, prevKey, sameTarget)
+			out.ArrSync.Sources[i] = s
+		}
+	}
 	out.ClientIdentity.Rules = errs.unredactIdentityRules(next.ClientIdentity.Rules, prev.ClientIdentity.Rules)
 	if next.Usenet.Providers != nil {
 		out.Usenet.Providers = make([]config.UsenetProvider, len(next.Usenet.Providers))

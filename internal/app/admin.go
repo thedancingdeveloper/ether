@@ -362,6 +362,7 @@ func (a *App) buildAdmin() http.Handler {
 		SyncPlexFriends:       a.syncPlexFriends,
 		ListPlexUsers:         a.listPlexUsers,
 		Prerolls:              a.prerollAdmin(),
+		AIOLibrary:            a.aiolibAdminDeps(),
 	}
 	if a.stats != nil {
 		deps.ActivityStats = a.stats

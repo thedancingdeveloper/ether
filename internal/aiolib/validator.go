@@ -1,0 +1,829 @@
+package aiolib
+
+import (
+	"context"
+	"errors"
+	"math"
+	"path"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/nzb"
+	"github.com/braedonsaunders/ether/internal/par2"
+)
+
+const (
+	// DefaultStatBatchSize is the number of articles pipelined per STAT batch.
+	DefaultStatBatchSize = 64
+
+	// defaultMaxPar2IndexBytes caps bytes read for PAR2 index metadata.
+	defaultMaxPar2IndexBytes = 8 << 20
+
+	// defaultMaxPar2SliceSize caps the slice size accepted from a PAR2 Main packet.
+	defaultMaxPar2SliceSize = 16 << 20
+
+	// defaultMaxPar2ScanBytes caps total PAR2 volume bytes scanned for recovery
+	// packets during one validation.
+	defaultMaxPar2ScanBytes = 32 << 20
+
+	// yencHeaderOverhead approximates per-segment =ybegin/=ypart/=yend overhead
+	// when estimating decoded segment offsets from NZB-listed encoded sizes.
+	yencHeaderOverhead = 120
+)
+
+// ValidationStatus classifies the outcome of a full-NZB release validation.
+type ValidationStatus string
+
+const (
+	StatusComplete     ValidationStatus = "complete"
+	StatusRepairable   ValidationStatus = "repairable"
+	StatusUnrepairable ValidationStatus = "unrepairable"
+)
+
+// Verdict is the structured result of a full-NZB STAT and PAR2 check.
+type Verdict struct {
+	Status          ValidationStatus
+	TotalArticles   int           // total article slots across the NZB
+	CheckedArticles int           // unique articles checked via STAT
+	MissingArticles int           // missing non-PAR2 payload articles
+	MissingBlocks   int           // PAR2 input slices damaged by missing articles
+	RecoveryBlocks  int           // unique verified PAR2 recovery blocks available
+	CheckedDuration time.Duration // wall-clock duration of validation
+	Reason          string        // short diagnostic detail when unrepairable
+	Err             error         // non-nil on parse, transport/provider, or context error
+}
+
+// Playable reports whether the release passed validation (complete or
+// repairable via PAR2).
+func (v Verdict) Playable() bool {
+	return v.Err == nil && (v.Status == StatusComplete || v.Status == StatusRepairable)
+}
+
+// ArticleFetcher is the NNTP surface Validator uses. *usenet.Fetcher satisfies
+// both ArticleFetcher and BatchStatter directly.
+type ArticleFetcher interface {
+	Body(ctx context.Context, messageID string, groups []string, prio core.Priority) ([]byte, error)
+	Stat(ctx context.Context, messageID string) (bool, error)
+}
+
+// BatchStatter is the pipelined STAT extension implemented by *usenet.Fetcher.
+// When fetcher implements BatchStatter, Validator pipelines STAT in batches of
+// ValidatorOptions.BatchSize instead of issuing single-article Stat calls.
+type BatchStatter interface {
+	StatMany(ctx context.Context, messageIDs []string) (map[string]bool, error)
+}
+
+// ValidatorOptions configures a Validator. Zero fields take defaults.
+type ValidatorOptions struct {
+	// BatchSize is how many message-IDs are pipelined per STAT batch.
+	// Defaults to DefaultStatBatchSize (64).
+	BatchSize int
+	// MaxPar2IndexBytes caps bytes fetched for a PAR2 index file (default 8 MiB).
+	MaxPar2IndexBytes int64
+	// MaxPar2SliceSize caps the slice size accepted from a PAR2 Main packet (default 16 MiB).
+	MaxPar2SliceSize int64
+	// MaxPar2ScanBytes caps total PAR2 recovery volume bytes downloaded while
+	// counting verified recovery blocks (default 32 MiB).
+	MaxPar2ScanBytes int64
+	// Now overrides the clock used for CheckedDuration. Nil uses time.Now.
+	Now func() time.Time
+}
+
+// Validator performs full-NZB pipelined STAT and PAR2 repairability checks
+// completely off the playback path (background/prefetch priority).
+type Validator struct {
+	fetcher ArticleFetcher
+	opts    ValidatorOptions
+}
+
+// NewValidator returns a Validator backed by fetcher.
+func NewValidator(fetcher ArticleFetcher, opts ValidatorOptions) (*Validator, error) {
+	if fetcher == nil {
+		return nil, errors.New("aiolib: article fetcher required")
+	}
+	if opts.BatchSize <= 0 {
+		opts.BatchSize = DefaultStatBatchSize
+	}
+	if opts.MaxPar2IndexBytes <= 0 {
+		opts.MaxPar2IndexBytes = defaultMaxPar2IndexBytes
+	}
+	if opts.MaxPar2SliceSize <= 0 {
+		opts.MaxPar2SliceSize = defaultMaxPar2SliceSize
+	}
+	if opts.MaxPar2ScanBytes <= 0 {
+		opts.MaxPar2ScanBytes = defaultMaxPar2ScanBytes
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &Validator{fetcher: fetcher, opts: opts}, nil
+}
+
+// Validate parses nzbData via internal/nzb and runs full-article STAT plus
+// PAR2 repairability evaluation when articles are missing.
+func (v *Validator) Validate(ctx context.Context, nzbData []byte) (Verdict, error) {
+	started := v.opts.Now()
+	if err := ctx.Err(); err != nil {
+		return v.finish(started, Verdict{Err: err})
+	}
+	doc, err := nzb.Parse(nzbData)
+	if err != nil {
+		return v.finish(started, Verdict{Err: err})
+	}
+	return v.validateNZB(ctx, doc, started)
+}
+
+// ValidateNZB validates an already-parsed NZB document.
+func (v *Validator) ValidateNZB(ctx context.Context, doc *nzb.NZB) (Verdict, error) {
+	return v.validateNZB(ctx, doc, v.opts.Now())
+}
+
+func (v *Validator) finish(started time.Time, verdict Verdict) (Verdict, error) {
+	if d := v.opts.Now().Sub(started); d > 0 {
+		verdict.CheckedDuration = d
+	}
+	return verdict, verdict.Err
+}
+
+func (v *Validator) validateNZB(ctx context.Context, doc *nzb.NZB, started time.Time) (Verdict, error) {
+	if err := ctx.Err(); err != nil {
+		return v.finish(started, Verdict{Err: err})
+	}
+	if doc == nil || len(doc.Files) == 0 {
+		return v.finish(started, Verdict{Err: nzb.ErrInvalid})
+	}
+	// Demote all NNTP work to background/prefetch priority so validation never
+	// competes with live playback connections, and attach a per-validation
+	// ProviderMissHint if the caller did not supply one.
+	if !core.IsBackgroundCheck(ctx) {
+		ctx = core.WithBackgroundBudget(ctx, func(context.Context, string, string, int64) error { return nil })
+	}
+	if core.ProviderMissHintFrom(ctx) == nil {
+		ctx = core.WithProviderMissHint(ctx, &core.ProviderMissHint{})
+	}
+
+	var (
+		totalArticles int
+		payloadFiles  int
+		primaryIDs    []string
+		seenID        = make(map[string]struct{})
+	)
+	for _, f := range doc.Files {
+		totalArticles += f.SegmentCount()
+		if f.Info.Kind != nzb.KindPar2 {
+			payloadFiles++
+		}
+		for _, seg := range f.Segments {
+			if _, ok := seenID[seg.MessageID]; !ok {
+				seenID[seg.MessageID] = struct{}{}
+				primaryIDs = append(primaryIDs, seg.MessageID)
+			}
+		}
+	}
+	if payloadFiles == 0 {
+		return v.finish(started, Verdict{
+			Status:        StatusUnrepairable,
+			TotalArticles: totalArticles,
+			Reason:        "no payload files",
+		})
+	}
+
+	present, checked, err := v.statBatches(ctx, primaryIDs)
+	if err != nil {
+		return v.finish(started, Verdict{
+			TotalArticles:   totalArticles,
+			CheckedArticles: checked,
+			Err:             err,
+		})
+	}
+
+	// If any segment's primary article is missing, pipeline-STAT its repost
+	// alternates before declaring the segment missing.
+	var altIDs []string
+	for _, f := range doc.Files {
+		for _, seg := range f.Segments {
+			if present[seg.MessageID] || len(seg.Alternates) == 0 {
+				continue
+			}
+			for _, alt := range seg.Alternates {
+				if _, ok := seenID[alt]; !ok {
+					seenID[alt] = struct{}{}
+					altIDs = append(altIDs, alt)
+				}
+			}
+		}
+	}
+	if len(altIDs) > 0 {
+		altPresent, altChecked, altErr := v.statBatches(ctx, altIDs)
+		checked += altChecked
+		if altErr != nil {
+			return v.finish(started, Verdict{
+				TotalArticles:   totalArticles,
+				CheckedArticles: checked,
+				Err:             altErr,
+			})
+		}
+		for id, ok := range altPresent {
+			present[id] = ok
+		}
+	}
+
+	missingByFile := make(map[*nzb.File][]int)
+	missingArticles := 0
+	for _, f := range doc.Files {
+		if f.Info.Kind == nzb.KindPar2 {
+			continue
+		}
+		var missing []int
+		if xmlMiss := f.Missing(); len(xmlMiss) > 0 {
+			missing = append(missing, xmlMiss...)
+		}
+		for _, seg := range f.Segments {
+			if !segmentPresent(seg, present) {
+				missing = append(missing, seg.Number)
+			}
+		}
+		if len(missing) > 0 {
+			sort.Ints(missing)
+			missingByFile[f] = missing
+			missingArticles += len(missing)
+		}
+	}
+
+	if missingArticles == 0 {
+		return v.finish(started, Verdict{
+			Status:          StatusComplete,
+			TotalArticles:   totalArticles,
+			CheckedArticles: checked,
+		})
+	}
+
+	verdict := Verdict{
+		TotalArticles:   totalArticles,
+		CheckedArticles: checked,
+		MissingArticles: missingArticles,
+	}
+	v.evaluatePAR2(ctx, doc, present, missingByFile, &verdict)
+	return v.finish(started, verdict)
+}
+
+func (v *Validator) statBatches(ctx context.Context, ids []string) (map[string]bool, int, error) {
+	results := make(map[string]bool, len(ids))
+	checked := 0
+	if len(ids) == 0 {
+		return results, 0, nil
+	}
+	statter, hasBatch := v.fetcher.(BatchStatter)
+	for start := 0; start < len(ids); start += v.opts.BatchSize {
+		if err := ctx.Err(); err != nil {
+			return results, checked, err
+		}
+		end := min(start+v.opts.BatchSize, len(ids))
+		batch := ids[start:end]
+		if hasBatch {
+			res, err := statter.StatMany(ctx, batch)
+			if err != nil {
+				return results, checked, err
+			}
+			for _, id := range batch {
+				results[id] = res[id]
+				checked++
+			}
+			continue
+		}
+		for _, id := range batch {
+			if err := ctx.Err(); err != nil {
+				return results, checked, err
+			}
+			ok, err := v.fetcher.Stat(ctx, id)
+			if err != nil {
+				return results, checked, err
+			}
+			results[id] = ok
+			checked++
+		}
+	}
+	return results, checked, nil
+}
+
+func segmentPresent(seg nzb.Segment, present map[string]bool) bool {
+	if present[seg.MessageID] {
+		return true
+	}
+	for _, alt := range seg.Alternates {
+		if present[alt] {
+			return true
+		}
+	}
+	return false
+}
+
+func presentSegmentID(seg nzb.Segment, present map[string]bool) (string, bool) {
+	if present[seg.MessageID] {
+		return seg.MessageID, true
+	}
+	for _, alt := range seg.Alternates {
+		if present[alt] {
+			return alt, true
+		}
+	}
+	return "", false
+}
+
+func (v *Validator) evaluatePAR2(ctx context.Context, doc *nzb.NZB, present map[string]bool, missingByFile map[*nzb.File][]int, verdict *Verdict) {
+	var par2Files []*nzb.File
+	for _, f := range doc.Files {
+		if f.Info.Kind == nzb.KindPar2 {
+			par2Files = append(par2Files, f)
+		}
+	}
+	if len(par2Files) == 0 {
+		verdict.Status = StatusUnrepairable
+		verdict.Reason = "no par2 files"
+		return
+	}
+
+	set, err := v.loadPar2Set(ctx, doc, par2Files, present)
+	if err != nil {
+		verdict.Err = err
+		return
+	}
+	if set == nil {
+		verdict.Status = StatusUnrepairable
+		verdict.Reason = "par2 metadata unavailable"
+		return
+	}
+
+	layouts := make(map[par2.ID]*par2.Layout, len(set.Main))
+	fileBlockStart := make(map[par2.ID]map[par2.ID]int, len(set.Main))
+	for setID := range set.Main {
+		l, lerr := set.RecoveryLayout(setID, v.opts.MaxPar2SliceSize)
+		if lerr != nil {
+			continue
+		}
+		layouts[setID] = l
+		starts := make(map[par2.ID]int)
+		for idx, b := range l.Blocks {
+			if _, seen := starts[b.File.ID]; !seen {
+				starts[b.File.ID] = idx
+			}
+		}
+		fileBlockStart[setID] = starts
+	}
+	if len(layouts) == 0 {
+		verdict.Status = StatusUnrepairable
+		verdict.Reason = "invalid par2 recovery layout"
+		return
+	}
+
+	// Deterministic order over damaged files.
+	damagedFiles := make([]*nzb.File, 0, len(missingByFile))
+	for _, f := range doc.Files {
+		if len(missingByFile[f]) > 0 {
+			damagedFiles = append(damagedFiles, f)
+		}
+	}
+
+	damagedBySet := make(map[par2.ID]map[int]bool)
+	usedPar2Files := make(map[par2.ID]map[par2.ID]bool)
+	unprotected := false
+	for _, f := range damagedFiles {
+		pf, merr := v.matchPar2File(ctx, f, set, layouts, present, usedPar2Files)
+		if merr != nil {
+			verdict.Err = merr
+			return
+		}
+		if pf == nil {
+			unprotected = true
+			continue
+		}
+		if usedPar2Files[pf.SetID] == nil {
+			usedPar2Files[pf.SetID] = make(map[par2.ID]bool)
+		}
+		usedPar2Files[pf.SetID][pf.ID] = true
+
+		layout := layouts[pf.SetID]
+		baseIdx := fileBlockStart[pf.SetID][pf.ID]
+		slices := damagedSliceIndices(f, pf.Length, layout.SliceSize, missingByFile[f])
+		if damagedBySet[pf.SetID] == nil {
+			damagedBySet[pf.SetID] = make(map[int]bool)
+		}
+		for _, sIdx := range slices {
+			damagedBySet[pf.SetID][baseIdx+sIdx] = true
+		}
+	}
+
+	totalMissingBlocks := 0
+	for _, dm := range damagedBySet {
+		totalMissingBlocks += len(dm)
+	}
+	verdict.MissingBlocks = totalMissingBlocks
+
+	if unprotected {
+		verdict.Status = StatusUnrepairable
+		verdict.Reason = "unprotected file missing articles"
+		return
+	}
+	if totalMissingBlocks == 0 {
+		verdict.Status = StatusUnrepairable
+		verdict.Reason = "could not map missing articles to par2 blocks"
+		return
+	}
+
+	// Sort PAR2 files smallest first so small recovery volumes are scanned first.
+	sortedPar2 := append([]*nzb.File(nil), par2Files...)
+	sort.SliceStable(sortedPar2, func(i, j int) bool {
+		return sortedPar2[i].Bytes() < sortedPar2[j].Bytes()
+	})
+
+	// Count verified unique recovery blocks per damaged recovery set.
+	allRepairable := true
+	totalRecovery := 0
+	for setID, dm := range damagedBySet {
+		need := len(dm)
+		if need == 0 {
+			continue
+		}
+		layout := layouts[setID]
+		avail, serr := v.countRecoveryBlocks(ctx, layout, sortedPar2, present)
+		if serr != nil {
+			verdict.Err = serr
+			return
+		}
+		totalRecovery += avail
+		if avail < need {
+			allRepairable = false
+		}
+	}
+
+	verdict.RecoveryBlocks = totalRecovery
+	if allRepairable {
+		verdict.Status = StatusRepairable
+		return
+	}
+	verdict.Status = StatusUnrepairable
+	verdict.Reason = "insufficient par2 recovery blocks"
+}
+
+// loadPar2Set fetches and parses PAR2 index metadata. It prefers non-volume
+// index files, falling back to the smallest recovery volume if the index is
+// absent or damaged. A non-nil error indicates a transport/context failure;
+// (nil, nil) means no usable PAR2 metadata exists.
+func (v *Validator) loadPar2Set(ctx context.Context, doc *nzb.NZB, par2Files []*nzb.File, present map[string]bool) (*par2.Set, error) {
+	var indexFiles, volumeFiles []*nzb.File
+	primary := nzb.Par2Index(doc.Files)
+	if primary != nil {
+		indexFiles = append(indexFiles, primary)
+	}
+	for _, f := range par2Files {
+		if f == primary {
+			continue
+		}
+		if nzb.IsPar2Volume(f.Name) {
+			volumeFiles = append(volumeFiles, f)
+		} else {
+			indexFiles = append(indexFiles, f)
+		}
+	}
+	sort.SliceStable(volumeFiles, func(i, j int) bool { return volumeFiles[i].Bytes() < volumeFiles[j].Bytes() })
+
+	var data []byte
+	for _, f := range indexFiles {
+		if int64(len(data)) >= v.opts.MaxPar2IndexBytes {
+			break
+		}
+		b, err := v.fetchPresentSegments(ctx, f, present, v.opts.MaxPar2IndexBytes-int64(len(data)))
+		if err != nil {
+			return nil, err
+		}
+		data = append(data, b...)
+	}
+	if len(data) > 0 {
+		if set, err := par2.Parse(data); err == nil {
+			return set, nil
+		}
+	}
+
+	// Fallback: PAR2 recovery volumes repeat Main/FileDesc/IFSC packets.
+	for _, f := range volumeFiles {
+		b, err := v.fetchPresentSegments(ctx, f, present, v.opts.MaxPar2IndexBytes)
+		if err != nil {
+			return nil, err
+		}
+		if len(b) == 0 {
+			continue
+		}
+		if set, err := par2.Parse(b); err == nil {
+			return set, nil
+		}
+	}
+	return nil, nil
+}
+
+func (v *Validator) fetchPresentSegments(ctx context.Context, f *nzb.File, present map[string]bool, maxBytes int64) ([]byte, error) {
+	var out []byte
+	for _, seg := range f.Segments {
+		if maxBytes > 0 && int64(len(out)) >= maxBytes {
+			break
+		}
+		id, ok := presentSegmentID(seg, present)
+		if !ok {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		data, err := v.fetcher.Body(ctx, id, f.Groups, core.PriorityPrefetch)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if errors.Is(err, core.ErrArticleMissing) {
+				continue
+			}
+			return nil, err
+		}
+		if maxBytes > 0 && int64(len(out))+int64(len(data)) > maxBytes {
+			out = append(out, data[:maxBytes-int64(len(out))]...)
+			break
+		}
+		out = append(out, data...)
+	}
+	return out, nil
+}
+
+func (v *Validator) matchPar2File(ctx context.Context, f *nzb.File, set *par2.Set, layouts map[par2.ID]*par2.Layout, present map[string]bool, used map[par2.ID]map[par2.ID]bool) (*par2.File, error) {
+	inValidLayout := func(pf *par2.File) bool {
+		if pf == nil || layouts[pf.SetID] == nil {
+			return false
+		}
+		if used[pf.SetID][pf.ID] {
+			return false
+		}
+		for _, b := range layouts[pf.SetID].Blocks {
+			if b.File.ID == pf.ID {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. Match by filename (active name, stable name, original subject name).
+	names := []string{f.Name, f.StableName(), f.OriginalName()}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		base := path.Base(strings.ReplaceAll(name, `\`, "/"))
+		var matches []*par2.File
+		for _, c := range set.Named(base) {
+			if inValidLayout(c) {
+				matches = append(matches, c)
+			}
+		}
+		if len(matches) == 1 {
+			return matches[0], nil
+		}
+	}
+
+	// 2. Fallback for obfuscated filenames: identify by first-16k MD5 if segment 1 is present.
+	if len(f.Segments) > 0 && f.Segments[0].Number == 1 {
+		if id, ok := presentSegmentID(f.Segments[0], present); ok {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			head, err := v.fetcher.Body(ctx, id, f.Groups, core.PriorityPrefetch)
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if !errors.Is(err, core.ErrArticleMissing) {
+					return nil, err
+				}
+			} else if len(head) > 0 {
+				if cand, _ := set.Identify(head, 0); inValidLayout(cand) {
+					return cand, nil
+				}
+				// Files smaller than 16 KiB: compare Hash16k against each protected file.
+				var hits []*par2.File
+				for _, pf := range set.Files {
+					if !inValidLayout(pf) {
+						continue
+					}
+					if sum, ok := par2.Hash16k(head, pf.Length); ok && sum == pf.MD5_16k {
+						hits = append(hits, pf)
+					}
+				}
+				if len(hits) == 1 {
+					return hits[0], nil
+				}
+			}
+		}
+	}
+
+	return nil, nil
+}
+
+// countRecoveryBlocks scans available (STAT-present) PAR2 file segments via
+// par2.RecoveryScanner and returns the number of unique, MD5-verified recovery
+// blocks belonging to layout. Missing segments reset the scanner so packets
+// crossing a gap are discarded while intact packets on either side still count.
+func (v *Validator) countRecoveryBlocks(ctx context.Context, layout *par2.Layout, par2Files []*nzb.File, present map[string]bool) (int, error) {
+	seen := make(map[uint32]bool)
+	minPktSize := int64(par2.HeaderSize + 4 + layout.SliceSize)
+	scan := par2.RecoveryScanner{ID: layout.ID, SliceSize: layout.SliceSize}
+	var scannedBytes int64
+
+	for _, pf := range par2Files {
+		if scannedBytes >= v.opts.MaxPar2ScanBytes {
+			break
+		}
+		if pf.Bytes() > 0 && pf.Bytes() < minPktSize {
+			continue
+		}
+		scan.Reset()
+		prevNum := 0
+		for _, seg := range pf.Segments {
+			if scannedBytes >= v.opts.MaxPar2ScanBytes {
+				break
+			}
+			id, ok := presentSegmentID(seg, present)
+			if !ok {
+				scan.Reset()
+				prevNum = seg.Number
+				continue
+			}
+			if prevNum > 0 && seg.Number != prevNum+1 {
+				scan.Reset()
+			}
+			prevNum = seg.Number
+
+			if err := ctx.Err(); err != nil {
+				return len(seen), err
+			}
+			data, err := v.fetcher.Body(ctx, id, pf.Groups, core.PriorityPrefetch)
+			if err != nil {
+				if ctx.Err() != nil {
+					return len(seen), ctx.Err()
+				}
+				if errors.Is(err, core.ErrArticleMissing) {
+					scan.Reset()
+					continue
+				}
+				return len(seen), err
+			}
+			scannedBytes += int64(len(data))
+			for buf := data; ; buf = nil {
+				pkts := scan.Push(buf, 64)
+				if len(pkts) == 0 {
+					break
+				}
+				for _, pkt := range pkts {
+					seen[pkt.Exponent%65535] = true
+				}
+			}
+		}
+	}
+	return len(seen), nil
+}
+
+// damagedSliceIndices maps 1-based missing segment numbers of f onto 0-based
+// PAR2 slice indices for a file of fileLen bytes with sliceSize-byte slices.
+func damagedSliceIndices(f *nzb.File, fileLen, sliceSize int64, missingNums []int) []int {
+	if fileLen <= 0 || sliceSize <= 0 || len(missingNums) == 0 {
+		return nil
+	}
+	numSlices := int((fileLen + sliceSize - 1) / sliceSize)
+	segCount := f.SegmentCount()
+	if segCount <= 1 {
+		out := make([]int, numSlices)
+		for i := range out {
+			out[i] = i
+		}
+		return out
+	}
+
+	bounds := estimateSegmentBounds(f, fileLen, segCount)
+	damaged := make(map[int]bool)
+	for _, num := range missingNums {
+		if num < 1 || num > segCount {
+			continue
+		}
+		lo := max(int64(0), min(bounds[num-1][0], fileLen-1))
+		hi := max(lo+1, min(bounds[num-1][1], fileLen))
+		first := int(lo / sliceSize)
+		last := min(int((hi-1)/sliceSize), numSlices-1)
+		for s := first; s <= last; s++ {
+			damaged[s] = true
+		}
+	}
+	out := make([]int, 0, len(damaged))
+	for s := range damaged {
+		out = append(out, s)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// estimateSegmentBounds returns the estimated [lo, hi) decoded byte span for
+// every 1-based segment slot 1..segCount of f.
+func estimateSegmentBounds(f *nzb.File, fileLen int64, segCount int) [][2]int64 {
+	bounds := make([][2]int64, segCount)
+	listed := make(map[int]int64, len(f.Segments))
+	var nonLastAdj []int64
+	for _, seg := range f.Segments {
+		if seg.Bytes > 0 {
+			adj := seg.Bytes
+			if adj > yencHeaderOverhead+20 {
+				adj -= yencHeaderOverhead
+			}
+			listed[seg.Number] = adj
+			if seg.Number < segCount {
+				nonLastAdj = append(nonLastAdj, adj)
+			}
+		}
+	}
+
+	// No listed byte sizes at all: divide evenly.
+	if len(listed) == 0 {
+		for i := 0; i < segCount; i++ {
+			lo := (int64(i) * fileLen) / int64(segCount)
+			hi := (int64(i+1) * fileLen) / int64(segCount)
+			if i == segCount-1 {
+				hi = fileLen
+			}
+			bounds[i] = [2]int64{lo, max(hi, lo+1)}
+		}
+		return bounds
+	}
+
+	// Check whether non-last segments have a uniform part size (standard Usenet
+	// posting), avoiding per-segment yEnc escaping jitter across boundaries.
+	if len(nonLastAdj) > 0 {
+		sort.Slice(nonLastAdj, func(i, j int) bool { return nonLastAdj[i] < nonLastAdj[j] })
+		med := nonLastAdj[len(nonLastAdj)/2]
+		minV, maxV := nonLastAdj[0], nonLastAdj[len(nonLastAdj)-1]
+		if med > 0 && (maxV-minV)*10 <= med {
+			lastAdj := listed[segCount]
+			if lastAdj <= 0 {
+				lastAdj = med
+			}
+			var partSize int64
+			if fileLen%int64(segCount) == 0 && abs64(lastAdj-med)*10 <= med {
+				partSize = fileLen / int64(segCount)
+			} else {
+				totalAdj := float64(segCount-1)*float64(med) + float64(lastAdj)
+				partSize = int64(math.Round(float64(fileLen) * float64(med) / totalAdj))
+				minPart := (fileLen + int64(segCount) - 1) / int64(segCount)
+				maxPart := (fileLen - 1) / int64(segCount-1)
+				if maxPart < minPart {
+					maxPart = minPart
+				}
+				partSize = max(minPart, min(partSize, maxPart))
+			}
+			for i := 0; i < segCount-1; i++ {
+				bounds[i] = [2]int64{int64(i) * partSize, int64(i+1) * partSize}
+			}
+			bounds[segCount-1] = [2]int64{int64(segCount-1) * partSize, fileLen}
+			return bounds
+		}
+	}
+
+	// Non-uniform segments: scale proportionally by adjusted encoded size.
+	fallbackAdj := int64(1)
+	if len(nonLastAdj) > 0 {
+		fallbackAdj = nonLastAdj[len(nonLastAdj)/2]
+	} else if b := listed[segCount]; b > 0 {
+		fallbackAdj = b
+	}
+	var totalAdj int64
+	adjs := make([]int64, segCount)
+	for i := 0; i < segCount; i++ {
+		a := listed[i+1]
+		if a <= 0 {
+			a = fallbackAdj
+		}
+		adjs[i] = a
+		totalAdj += a
+	}
+	var cum int64
+	for i := 0; i < segCount; i++ {
+		lo := (cum * fileLen) / totalAdj
+		cum += adjs[i]
+		hi := (cum * fileLen) / totalAdj
+		if i == segCount-1 {
+			hi = fileLen
+		}
+		bounds[i] = [2]int64{lo, max(hi, lo+1)}
+	}
+	return bounds
+}
+
+func abs64(n int64) int64 {
+	if n < 0 {
+		return -n
+	}
+	return n
+}

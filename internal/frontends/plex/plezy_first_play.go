@@ -348,6 +348,9 @@ func (s *Server) plezyPartProbed(ctx context.Context, pr *Request, part *model.P
 			return true
 		}
 	}
+	if _, _, ok := s.validatedProbeByKey(ctx, pr, key); ok {
+		return true
+	}
 	return false
 }
 

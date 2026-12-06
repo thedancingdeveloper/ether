@@ -492,6 +492,7 @@ export interface EtherConfig {
     claimedFromEnvironment?: boolean;
     usePlexMetadata?: boolean | null;
     disableWebhooks?: boolean;
+    exposeTmdbDiscover?: boolean;
     remoteAccess: boolean;
     useUpnp: boolean;
     publicPort: number;
@@ -1679,4 +1680,71 @@ export interface ClusterConsole {
     interruptionMs?: number;
     clientStalls?: number;
   }[];
+}
+
+export type LibraryQueueState = "queued" | "running" | "failed" | "done";
+
+export interface LibraryQueueItem {
+  id: number;
+  catalog_key: number;
+  title?: string;
+  year?: number;
+  season: number;
+  episode: number;
+  reason: string;
+  state: LibraryQueueState | string;
+  attempts: number;
+  last_error?: string;
+  not_before: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface LibraryBudgetStatus {
+  indexer: string;
+  day_utc: string;
+  daily_cap: number;
+  background_limit: number;
+  background_calls: number;
+  interactive_calls: number;
+  background_remaining: number;
+  interactive_reserve: number;
+}
+
+export interface LibraryValidatedRelease {
+  id: number;
+  catalog_key: number;
+  title?: string;
+  year?: number;
+  season: number;
+  episode: number;
+  release_id: string;
+  release_title: string;
+  indexer: string;
+  quality_profile: string;
+  size_bytes: number;
+  nzb_blob_key: string;
+  status: string;
+  par2_repairable: boolean;
+  probe_json?: string;
+  head_blob_key?: string;
+  tail_blob_key?: string;
+  checked_at: number;
+  next_check_at: number;
+  check_stage: number;
+}
+
+export interface LibraryActivityResponse {
+  queue: LibraryQueueItem[];
+  queue_counts: Record<string, number>;
+  /** Rows matching the state filter across the whole queue, not just this page. */
+  queue_total?: number;
+  queue_limit?: number;
+  queue_offset?: number;
+  queue_has_more?: boolean;
+  release_counts?: Record<string, number>;
+  budgets: LibraryBudgetStatus[];
+  decayed: LibraryValidatedRelease[];
+  failed: LibraryValidatedRelease[];
+  failed_jobs: LibraryQueueItem[];
 }

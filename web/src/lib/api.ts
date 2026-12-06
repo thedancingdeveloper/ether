@@ -65,6 +65,9 @@ import type {
   IndexerTestResult,
   IndexerOrder,
   IndexerPreviewRequest,
+  LibraryActivityResponse,
+  LibraryQueueItem,
+  LibraryValidatedRelease,
   LLMModel,
   LLMProvider,
   LogEntry,
@@ -872,6 +875,47 @@ export const api = {
       (await apiFetch<{ days: ActivityDay[] | null }>(`/insights/activity?tz=${tz}`)).days ?? []
     );
   },
+
+  // ---- AIO Library activity & manual actions --------------------------------
+  libraryActivity: (state?: string, signal?: AbortSignal, offset?: number) =>
+    apiFetch<LibraryActivityResponse>(
+      `/library/activity${qs({ state, offset: offset || undefined })}`,
+      { signal },
+    ),
+  reverifyLibraryRelease: (
+    catalogKey: number,
+    body: {
+      season?: number;
+      episode?: number;
+      quality_profile?: string;
+      release_id?: string;
+      replace?: boolean;
+    } = {},
+    signal?: AbortSignal,
+  ) =>
+    post<{ playable: boolean; release: LibraryValidatedRelease; queued?: LibraryQueueItem }>(
+      `/library/monitors/${catalogKey}/reverify`,
+      body,
+      signal,
+    ),
+  blocklistLibraryRelease: (
+    catalogKey: number,
+    body: {
+      season?: number;
+      episode?: number;
+      quality_profile?: string;
+      release_id?: string;
+      reason?: string;
+    } = {},
+    signal?: AbortSignal,
+  ) =>
+    post<{
+      blocklisted_release_id: string;
+      reason: string;
+      release: LibraryValidatedRelease;
+      queued: LibraryQueueItem;
+      created: boolean;
+    }>(`/library/monitors/${catalogKey}/blocklist`, body, signal),
 };
 
 /**

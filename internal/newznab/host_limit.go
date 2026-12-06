@@ -28,7 +28,7 @@ type HostLimiter struct {
 type hostGate struct {
 	sem        chan struct{}
 	background chan struct{}
-	indexers   map[string]struct{}
+	indexers   map[string]int // background holders and waiters per indexer
 	refs       int
 }
 
@@ -41,9 +41,11 @@ func NewHostLimiter(limit int) *HostLimiter {
 	return &HostLimiter{limit: limit}
 }
 
-// Acquire claims one slot for rawURL's origin. Background requests for
-// distinct indexers queue at the origin ceiling until ctx ends. A second
-// background request for the same indexer is refused, including while queued.
+// Acquire claims one slot for rawURL's origin. Background requests queue at
+// the origin's background ceiling, max(1, limit-1), until ctx ends, so the
+// final slot stays free for interactive and playback searches. One indexer
+// may hold or queue up to that ceiling of background requests; a further
+// one is refused with core.ErrIndexerHostBusy rather than queued.
 // The returned release func is safe to call more than once.
 func (l *HostLimiter) Acquire(ctx context.Context, rawURL, indexerID string) (func(), error) {
 	if l == nil || l.limit < 0 {
@@ -67,16 +69,16 @@ func (l *HostLimiter) Acquire(ctx context.Context, rawURL, indexerID string) (fu
 			sem: make(chan struct{}, l.limit),
 			// Background work alone cannot fill the final Play slot.
 			background: make(chan struct{}, max(1, l.limit-1)),
-			indexers:   make(map[string]struct{}),
+			indexers:   make(map[string]int),
 		}
 		l.hosts[key] = g
 	}
 	if background {
-		if _, busy := g.indexers[indexerID]; busy {
+		if g.indexers[indexerID] >= cap(g.background) {
 			l.mu.Unlock()
 			return nil, core.ErrIndexerHostBusy
 		}
-		g.indexers[indexerID] = struct{}{}
+		g.indexers[indexerID]++
 	}
 	g.refs++
 	l.mu.Unlock()
@@ -84,7 +86,9 @@ func (l *HostLimiter) Acquire(ctx context.Context, rawURL, indexerID string) (fu
 	deref := func() {
 		l.mu.Lock()
 		if background {
-			delete(g.indexers, indexerID)
+			if g.indexers[indexerID]--; g.indexers[indexerID] <= 0 {
+				delete(g.indexers, indexerID)
+			}
 		}
 		g.refs--
 		if g.refs == 0 {

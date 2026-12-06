@@ -10,6 +10,7 @@ import { fetchLiveSessions, LIVE_SESSIONS_MS, useLiveSessionsRefresh } from "../
 import { clusterActivity } from "./cluster";
 import { PlayHistory, ViewingFilters } from "./History";
 import { Experience, ExperiencePeriod } from "./Experience";
+import { LibraryActivity, LibraryQueueFilter } from "./LibraryActivity";
 import { NowPlaying, ProtocolFilter, useNowView, ViewSwitch } from "./NowPlaying";
 import { Recommendations, RecommendationPeriod } from "./Recommendations";
 import { Delivery } from "./Delivery";
@@ -25,6 +26,7 @@ const TABS = localized(
       { key: "delivery", label: t("Delivery") },
       { key: "experience", label: t("Experience") },
       { key: "recommendations", label: t("Recommendations") },
+      { key: "library", label: t("Library") },
     ] as const,
 );
 
@@ -54,6 +56,7 @@ export default function Activity() {
   useInstallableDashboard();
   const [filter, setFilter] = useState<ViewingFilter>({ days: "30", user: "", year: "" });
   const [protocol, setProtocol] = useState("");
+  const [queueState, setQueueState] = useState("");
   const [nowView, setNowView] = useNowView();
   const query = viewingQuery(filter);
   const viewingTab = tab === "history" || tab === "viewing" || tab === "delivery";
@@ -117,6 +120,8 @@ export default function Activity() {
           <ExperiencePeriod />
         ) : tab === "recommendations" ? (
           <RecommendationPeriod viewers={viewers.data ?? []} />
+        ) : tab === "library" ? (
+          <LibraryQueueFilter value={queueState} onChange={setQueueState} />
         ) : (
           <ViewingFilters value={filter} onChange={setFilter} viewers={viewers.data ?? []} />
         )
@@ -152,6 +157,8 @@ export default function Activity() {
         <Experience />
       ) : tab === "recommendations" ? (
         <Recommendations viewers={viewers.data ?? []} />
+      ) : tab === "library" ? (
+        <LibraryActivity stateFilter={queueState} />
       ) : (
         <>
           {tab === "history" ? (

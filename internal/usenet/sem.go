@@ -349,6 +349,7 @@ func (s *prioSem) Close() {
 type semStats struct {
 	InUse, Prefetching, Size int
 	PrefetchMax              int // max concurrent PriorityPrefetch slots
+	IdlePrefetchMax          int // PriorityPrefetch ceiling with no live or readahead work
 	Live                     int // slots held at PriorityLive
 	Waiting                  [numPriorities]int
 }

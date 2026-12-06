@@ -1429,6 +1429,48 @@ func (p *pool) pipelinePays() bool {
 	return p.pipeOpen
 }
 
+// ValidationConnections reports how many PriorityPrefetch connections
+// background release validation can keep busy on this node. Unlike
+// PrefetchConnections it does not read the momentary pare-back while a
+// viewer streams (the semaphores already enforce that per request), so a
+// single playback does not collapse the validation pool: each top-tier
+// primary pool contributes its configured prefetch share, and lower primary
+// tiers contribute half their slots while no live viewer uses them (the
+// quiet spillover rule ReadAheadConnections follows). Backfill accounts and
+// unreachable or disabled pools contribute 0.
+func (f *Fetcher) ValidationConnections() int {
+	if f == nil {
+		return 0
+	}
+	f.mu.RLock()
+	tiers := f.tiers
+	f.mu.RUnlock()
+	headTier := -1
+	total := 0
+	for rank, tier := range tiers {
+		for _, p := range tier {
+			if p.cfg.Backfill || !p.serves() {
+				continue
+			}
+			ss := p.sem.stats()
+			if ss.Size <= 0 {
+				continue
+			}
+			if headTier < 0 {
+				headTier = rank
+			}
+			if rank == headTier {
+				total += ss.PrefetchMax
+				continue
+			}
+			if ss.Live == 0 && ss.Waiting[core.PriorityLive] == 0 {
+				total += ss.Size / 2
+			}
+		}
+	}
+	return total
+}
+
 // PipelineDepth is the normal read-ahead BODY depth ceiling per connection.
 // Background fetches use one; repair bursts may use the configured larger depth.
 // This is a policy diagnostic, not current socket occupancy.

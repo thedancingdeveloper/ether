@@ -361,7 +361,12 @@ func (s *Server) preloadPageStreams(ctx context.Context, pr *Request, ts []front
 					if _, warm := wp.WarmProbeInfo(pr.User, s.clientCapsForKey(pr, ts[i].Key), ts[i].Key); warm {
 						seen[ts[i].Key] = true
 						probedKeys = append(probedKeys, ts[i].Key)
+						continue
 					}
+				}
+				if _, _, ok := s.validatedProbe(ctx, pr, &ts[i]); ok {
+					seen[ts[i].Key] = true
+					probedKeys = append(probedKeys, ts[i].Key)
 				}
 			}
 		}

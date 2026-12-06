@@ -122,6 +122,7 @@ function resolveBuiltinSubparts(
           delivery: () => t("Delivery"),
           experience: () => t("Experience"),
           recommendations: () => t("Recommendations"),
+          library: () => t("Library"),
         },
         "now",
       );

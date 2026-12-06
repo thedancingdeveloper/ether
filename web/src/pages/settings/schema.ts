@@ -264,6 +264,24 @@ export const PLEX: FieldGroup[] = localized(() => [
   },
 ]);
 
+export const PLEX_DISCOVER: FieldGroup[] = localized(() => [
+  {
+    id: "discover",
+    title: t("Plex library visibility"),
+    description: t(
+      "By default, Plex Movies and TV sections show only titles added to your Library.",
+    ),
+    fields: [
+      {
+        key: "exposeTmdbDiscover",
+        label: t("Expose TMDB Discover in Plex"),
+        kind: "bool",
+        help: t("Also show the full TMDB Discover catalogue in Plex with play-time resolution."),
+      },
+    ],
+  },
+]);
+
 /** App addresses, certificates and playback networks (Apps › Overview › Away from home). */
 export const AWAY: FieldGroup[] = localized(() => [
   {

@@ -183,6 +183,12 @@ func (s *Server) slotMedia(ctx context.Context, pr *Request, t *frontend.Title, 
 					appliedSlotProbe = true
 				}
 			}
+			if !appliedSlotProbe {
+				if vp, _, ok := s.validatedProbe(ctx, pr, t); ok {
+					v.Info = vp
+					appliedSlotProbe = true
+				}
+			}
 		}
 		if !v.Info.Estimated && v.Info.Video() != nil {
 			if v.Info.Size > 0 && v.Release.Size <= 0 {

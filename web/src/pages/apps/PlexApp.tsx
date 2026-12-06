@@ -23,6 +23,7 @@ import { useAsync, useInterval } from "../../lib/hooks";
 import type { EtherConfig } from "../../lib/types";
 import { environmentLockNote, SchemaField, type FieldDef } from "../settings/SchemaForm";
 import * as schema from "../settings/schema";
+import { PlexDiscoverSettings } from "../settings/PlexDiscoverSettings";
 import { PlexStatus } from "../settings/sections";
 import { claimFailureMessage, plexAccountClaimed, translatePlexFieldError } from "./plex-account";
 import { PublicUrlEnvironmentNote, usePublicUrlEnvironment } from "./AwayFromHome";
@@ -444,10 +445,12 @@ export function PlexApp({
       hidden={hidden || active !== "downloads"}
     />
   );
+  const plexDiscover = <PlexDiscoverSettings hidden={hidden || active !== "account"} />;
   if (hidden)
     return (
       <>
         {saveBar}
+        {plexDiscover}
         {downloads}
       </>
     );
@@ -544,6 +547,7 @@ export function PlexApp({
           <PlexLANSignIn lock={boot?.environmentLocks?.["plex.lanViewerId"]} />
           <PlexMetadata claimed={plexAccountClaimed(plex)} />
           <PlexWebhooks plex={plex} onSaved={config.reload} />
+          {plexDiscover}
           <OptionGroup
             group={compatibility}
             value={draft.plex}
@@ -551,7 +555,9 @@ export function PlexApp({
             onChange={setPlex}
           />
         </>
-      ) : null}
+      ) : (
+        plexDiscover
+      )}
       {active === "remote" ? (
         <>
           <PlexStatus remote={dashboard?.sections?.remote} />

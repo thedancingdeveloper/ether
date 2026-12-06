@@ -100,6 +100,10 @@ type Options struct {
 	// head article of a live read before its CRC is checked (prefix.go;
 	// config Usenet.ServeArticlePrefix). Off by default.
 	ArticlePrefix bool
+	// HeadTailCache optionally serves cached leading/trailing byte windows for
+	// pre-validated releases (e.g. from internal/aiolib + internal/blobcache),
+	// falling back transparently to NNTP when absent or evicted.
+	HeadTailCache core.HeadTailCache
 }
 
 // Fetch parallelism defaults (Options.ReadAheadParallel, ReadParallel,
@@ -501,6 +505,11 @@ func (e *Engine) openRelease(ctx context.Context, releaseID, feedbackID string, 
 	}
 	src := newSource(e, rel, p, releaseID)
 	src.liveStart, src.missingStart = liveStart, missingStart
+	if e.opts.HeadTailCache != nil && releaseID != "" && p.size > 0 {
+		if ht, err := e.opts.HeadTailCache.OpenHeadTail(ctx, releaseID, p.size); err == nil && ht != nil {
+			src.headTail = ht
+		}
+	}
 	if !openStart.IsZero() {
 		e.log.Debug("stream: release opened",
 			"release_ref", logredact.Fingerprint(releaseID),

@@ -51,3 +51,34 @@ func TestOwnerTagsAndMetadataFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestTitleTagsBatch(t *testing.T) {
+	c := largeCatalogue(t, 4)
+	ctx := context.Background()
+	k1 := core.MovieKey(1)
+	k2 := core.MovieKey(2)
+	k3 := core.MovieKey(3)
+	if err := c.SetTitleTags(ctx, k1, []string{"zeta", "alpha"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetTitleTags(ctx, k3, []string{"beta"}); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := c.TitleTagsBatch(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty batch: %v %v", empty, err)
+	}
+	got, err := c.TitleTagsBatch(ctx, []core.RatingKey{k1, k2, k3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got[k1]) != 2 || got[k1][0] != "alpha" || got[k1][1] != "zeta" {
+		t.Fatalf("k1 tags = %v, want [alpha zeta]", got[k1])
+	}
+	if len(got[k2]) != 0 {
+		t.Fatalf("k2 tags = %v, want empty", got[k2])
+	}
+	if len(got[k3]) != 1 || got[k3][0] != "beta" {
+		t.Fatalf("k3 tags = %v, want [beta]", got[k3])
+	}
+}
