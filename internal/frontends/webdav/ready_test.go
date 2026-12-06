@@ -667,11 +667,117 @@ func TestReadyTreeCachedWithinTTL(t *testing.T) {
 	if strings.Contains(body, "Heat") || !strings.Contains(body, "Ronin") {
 		t.Fatalf("refreshed tree did not pick up changes: %s", body)
 	}
+	// Heat was served moments ago, so the grace window still covers it;
+	// once the window lapses a removed file is a plain 404.
+	clock.advance(readyGraceWindow)
 	if code, _, _ := do(http.MethodHead, heatFile, nil); code != http.StatusNotFound {
 		t.Fatalf("removed file HEAD = %d", code)
 	}
-	if n := ready.entriesCalls(); n != 2 {
-		t.Fatalf("ReadyEntries calls after expiry = %d, want 2", n)
+	// The lapsed window also expires the tree, so this HEAD rebuilds it.
+	if n := ready.entriesCalls(); n != 3 {
+		t.Fatalf("ReadyEntries calls after expiry = %d, want 3", n)
+	}
+}
+
+// graceServer mounts the /ready tree with a playback recorder, so ranges
+// outside the probe window reach the stream path. It returns a helper that
+// issues one authenticated request and reports its status.
+func graceServer(t *testing.T, ready *fakeReady, clock *fakeClock) (*deviceRecorder, func(method, path, rng string) int) {
+	t.Helper()
+	rec := &deviceRecorder{ids: map[frontend.RatingKey][]string{}}
+	identity := frontendtest.Identity{ResolveFunc: func(_ context.Context, token string) (*frontend.Viewer, error) {
+		if token != "grant" {
+			return nil, errors.New("bad grant")
+		}
+		return &frontend.Viewer{ID: 7, IsOwner: true}, nil
+	}}
+	host := frontend.Host{
+		Identity: identity, Experience: frontendtest.Experience{}, Sessions: frontendtest.Sessions{}, LazyStreams: rec, Capabilities: frontendtest.Capabilities{},
+		ClientIP: func(*http.Request) (netip.Addr, bool) { return netip.MustParseAddr("192.0.2.1"), true },
+	}
+	inst, err := (Frontend{Ready: ready, Now: clock.now}).Mount(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(inst.Handler())
+	t.Cleanup(srv.Close)
+	return rec, func(method, path, rng string) int {
+		req, err := http.NewRequest(method, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.SetBasicAuth("7", "grant")
+		if rng != "" {
+			req.Header.Set("Range", rng)
+		}
+		res, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		_ = res.Body.Close()
+		return res.StatusCode
+	}
+}
+
+func TestReadyGraceKeepsRecentlyServedFileAfterTreeDropsIt(t *testing.T) {
+	ready := newFakeReady()
+	clock := &fakeClock{t: time.Date(2026, 12, 6, 7, 0, 0, 0, time.UTC)}
+	rec, get := graceServer(t, ready, clock)
+
+	if code := get(http.MethodGet, heatFile, "bytes=100-149"); code != http.StatusPartialContent {
+		t.Fatalf("first GET = %d", code)
+	}
+	// The release is decayed mid-play: the library no longer lists Heat and
+	// the cached tree expires.
+	ready.mu.Lock()
+	ready.entries = ready.entries[1:]
+	ready.mu.Unlock()
+	clock.advance(DefaultReadyCacheTTL)
+
+	if code := get(http.MethodGet, heatFile, "bytes=150-199"); code != http.StatusPartialContent {
+		t.Fatalf("range GET after decay = %d, want 206 via grace", code)
+	}
+	if code := get(http.MethodHead, heatFile, ""); code != http.StatusOK {
+		t.Fatalf("HEAD after decay = %d, want 200 via grace", code)
+	}
+	if got := rec.pins[101]; len(got) != 2 || got[0] != "rel-heat" || got[1] != "rel-heat" {
+		t.Fatalf("grace stream pins = %q, want two streams of rel-heat", got)
+	}
+}
+
+func TestReadyGraceExpiresAfterWindow(t *testing.T) {
+	ready := newFakeReady()
+	clock := &fakeClock{t: time.Date(2026, 12, 6, 7, 0, 0, 0, time.UTC)}
+	rec, get := graceServer(t, ready, clock)
+
+	if code := get(http.MethodGet, heatFile, "bytes=100-149"); code != http.StatusPartialContent {
+		t.Fatalf("first GET = %d", code)
+	}
+	ready.mu.Lock()
+	ready.entries = ready.entries[1:]
+	ready.mu.Unlock()
+	clock.advance(readyGraceWindow)
+
+	if code := get(http.MethodGet, heatFile, "bytes=150-199"); code != http.StatusNotFound {
+		t.Fatalf("range GET after window = %d, want 404", code)
+	}
+	if n := len(rec.pins[101]); n != 1 {
+		t.Fatalf("streams after window = %d, want only the first", n)
+	}
+}
+
+func TestReadyGraceIgnoresFilesNeverServed(t *testing.T) {
+	ready := newFakeReady()
+	ready.entries = ready.entries[1:] // Heat was never listed for this viewer
+	clock := &fakeClock{t: time.Date(2026, 12, 6, 7, 0, 0, 0, time.UTC)}
+	rec, get := graceServer(t, ready, clock)
+
+	if code := get(http.MethodGet, heatFile, "bytes=100-149"); code != http.StatusNotFound {
+		t.Fatalf("never-served GET = %d, want 404", code)
+	}
+	if n := len(rec.pins[101]); n != 0 {
+		t.Fatalf("never-served file reached the stream path %d times", n)
 	}
 }
 
