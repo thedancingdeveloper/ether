@@ -379,18 +379,49 @@ func streamingResponse(contentType string, r *http.Request) bool {
 	return false
 }
 
+// routeShapeMounts are the shared-listener path prefixes frontends mount
+// under. The observer sees the path before the frontend strips its prefix,
+// so routeShape shapes the remainder and puts the prefix back.
+var routeShapeMounts = map[string]bool{
+	"xtream": true, "m3u": true, "dlna": true, "webdav": true, "stremio": true,
+	"silo": true, "vela": true, "emby": true, "jellyfin": true,
+}
+
 // routeShape reduces a request path to a bounded, credential-free shape
 // for span attributes, metric labels and log lines. The query string is
 // never part of the shape. Surfaces whose paths carry credentials or free
 // text collapse to fixed shapes: Xtream stream URLs put the viewer's
-// username and password in the path, and WebDAV paths carry titles and
-// file names. Other paths keep at most routeShapeMaxSegments segments,
+// username and password in the path, image and theme URLs carry a signed
+// secret, Stremio URLs carry the addon token, and WebDAV paths carry titles
+// and file names. Other paths keep at most routeShapeMaxSegments segments,
 // with identifiers and opaque tokens replaced by :id.
 func routeShape(path string) string {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) == 1 && parts[0] == "" {
 		return "/"
 	}
+	mount := ""
+	if routeShapeMounts[parts[0]] {
+		mount = "/" + parts[0]
+		switch parts[0] {
+		case "webdav":
+			if len(parts) > 2 {
+				return "/webdav/" + shapeSegment(parts[1]) + "/:path"
+			}
+		case "stremio":
+			if len(parts) > 2 && parts[1] != "image" {
+				return strings.TrimSuffix("/stremio/:token/"+shapeTail(parts[2:]), "/")
+			}
+		}
+		parts = parts[1:]
+		if len(parts) == 0 {
+			return mount
+		}
+	}
+	return mount + shapeParts(parts)
+}
+
+func shapeParts(parts []string) string {
 	switch parts[0] {
 	case "live", "movie", "series":
 		if len(parts) >= 3 {
@@ -400,26 +431,37 @@ func routeShape(path string) string {
 		if len(parts) >= 3 {
 			return "/timeshift/:user/:secret/:rest"
 		}
-	case "image":
-		return "/image/:secret"
-	case "webdav":
-		if len(parts) > 2 {
-			return "/webdav/" + shapeSegment(parts[1]) + "/:path"
+	case "image", "images":
+		return "/" + parts[0] + "/:secret"
+	case "themes":
+		if len(parts) >= 2 {
+			return strings.TrimSuffix("/themes/:secret/"+shapeTail(parts[2:]), "/")
+		}
+	case "Auth", "auth":
+		if len(parts) >= 3 && strings.EqualFold(parts[1], "Keys") {
+			return strings.TrimSuffix("/"+parts[0]+"/"+parts[1]+"/:key/"+shapeTail(parts[3:]), "/")
 		}
 	}
+	return "/" + shapeTail(parts)
+}
+
+// shapeTail shapes path segments with no leading slash, keeping at most
+// routeShapeMaxSegments of them.
+func shapeTail(parts []string) string {
 	rest := false
 	if len(parts) > routeShapeMaxSegments {
 		parts = parts[:routeShapeMaxSegments]
 		rest = true
 	}
+	out := make([]string, len(parts))
 	for i, part := range parts {
-		parts[i] = shapeSegment(part)
+		out[i] = shapeSegment(part)
 	}
-	shape := "/" + strings.Join(parts, "/")
+	shape := strings.Join(out, "/")
 	if rest {
 		shape += "/:rest"
 	}
-	return shape
+	return strings.TrimSuffix(shape, "/")
 }
 
 // routeShapeMaxSegments bounds how much of an unrecognised path is kept.
