@@ -25,6 +25,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/store"
 	"github.com/braedonsaunders/ether/internal/stream"
 	"github.com/braedonsaunders/ether/internal/transcode"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 type deferGenerationFillsKey struct{}
@@ -57,7 +58,11 @@ func (m *Manager) preparedResolution(ctx context.Context, s *session, profile co
 	var res *core.Resolution
 	var cached *probeCache
 	fromResume := false
-	if warm := m.takeWarmResolution(ctx, s.ident, profile, s.caps, prefer, original); warm != nil {
+	takeCtx, takeSpan := startPlaybackSpan(ctx, "preresolve.take_warm")
+	warm := m.takeWarmResolution(takeCtx, s.ident, profile, s.caps, prefer, original)
+	takeSpan.SetAttributes(attribute.Bool("warm.hit", warm != nil))
+	takeSpan.End()
+	if warm != nil {
 		res, cached = warm.res, warm.probe
 		if m.titleReleaseRejected(ctx, s.ident.key, res.Release) {
 			res, cached = nil, nil
@@ -1005,7 +1010,9 @@ const (
 // nextResolutionTracking returns the next release to try and appends any
 // alternates whose FetchNZB fails into *tried so subsequent Resolve calls
 // exclude them instead of retrying dead links.
-func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried *[]string, audioRejected []core.Release, alternates []core.Release, mode alternateSearch) (*core.Resolution, error) {
+func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried *[]string, audioRejected []core.Release, alternates []core.Release, mode alternateSearch) (res *core.Resolution, err error) {
+	ctx, span := startPlaybackSpan(ctx, "playback.resolve")
+	defer func() { endPlaybackSpan(span, err) }()
 	knownOnly := mode == searchKnownAlternates
 	ctx = core.WithPlaybackVersionOffer(ctx, s.prefer, s.offer)
 	ctx = releasehealth.WithLookupBudget(core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback))
@@ -1171,7 +1178,7 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 			}
 		}
 	}
-	res, err := resolveWithSearchEvidence(ctx, func(ctx context.Context) (*core.Resolution, error) {
+	res, err = resolveWithSearchEvidence(ctx, func(ctx context.Context) (*core.Resolution, error) {
 		return m.deps.Resolver.Resolve(ctx, req)
 	})
 	if err != nil {
@@ -1210,7 +1217,9 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 // loopback server and probes it. A release whose articles are missing is
 // marked bad. When the probe fails for another reason, fallback supplies the
 // media info.
-func (m *Manager) openGeneration(ctx context.Context, s *session, res *core.Resolution, fallback func(size int64) core.MediaInfo, cached ...*probeCache) (*generation, error) {
+func (m *Manager) openGeneration(ctx context.Context, s *session, res *core.Resolution, fallback func(size int64) core.MediaInfo, cached ...*probeCache) (opened *generation, err error) {
+	ctx, span := startPlaybackSpan(ctx, "playback.open_release")
+	defer func() { endPlaybackSpan(span, err) }()
 	if !m.ownerPinAllows(s, res.Release.ID) {
 		return nil, fmt.Errorf("%w: owner pinned a different release", core.ErrNotAvailable)
 	}
@@ -1665,7 +1674,9 @@ func (m *Manager) startGenerationFills(g *generation) {
 // native prober can vouch for them, and otherwise runs ffprobe through the
 // loopback URL. A native probe costs no process and, for a validated Usenet
 // source, usually no network read: the first article is already cached.
-func (m *Manager) probeMedia(ctx context.Context, g *generation, src core.MediaSource) (*core.MediaInfo, string, error) {
+func (m *Manager) probeMedia(ctx context.Context, g *generation, src core.MediaSource) (info *core.MediaInfo, label string, err error) {
+	ctx, span := startPlaybackSpan(ctx, "playback.probe")
+	defer func() { endPlaybackSpan(span, err) }()
 	ctx = core.WithPlaybackProbe(ctx)
 	authoredDuration := time.Duration(0)
 	if authored, ok := src.(interface{ AuthoredDuration() time.Duration }); ok {
@@ -1708,7 +1719,7 @@ func (m *Manager) probeMedia(ctx context.Context, g *generation, src core.MediaS
 		}
 		m.log.Debug("native probe deferred to ffprobe", "release", g.releaseID(), "took", time.Since(started), "err", err)
 	}
-	info, err := m.deps.Transcoder.Probe(ctx, m.urlFor(g)+"?probe=1")
+	info, err = m.deps.Transcoder.Probe(ctx, m.urlFor(g)+"?probe=1")
 	return applyAuthoredDuration(info), "ffprobe", err
 }
 

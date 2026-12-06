@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 var _ core.KindPlayback = (*Manager)(nil)
@@ -95,6 +97,8 @@ func (m *Manager) prepareKind(ctx context.Context, user *core.User, in core.Kind
 		kindCopy.Exact = exact
 		kindCopy.DeferSupersession = deferSupersession
 		f = &flight{sources: newSourceLifetime(user.ID, string(caps.Protocol), caps.ClientID), done: make(chan struct{}), cancel: cancel, kind: &kindCopy}
+		wctx, f.span = startFlightSpan(wctx, trace.SpanContextFromContext(ctx), attribute.Bool("playback.kind", true))
+		f.traceSpan = f.span.SpanContext()
 		m.flights[fk] = f
 		u := *user
 		go m.runFlight(wctx, f, fk, &u, caps)
