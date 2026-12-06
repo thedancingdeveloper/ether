@@ -3,6 +3,7 @@ package aiolib
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -217,6 +218,56 @@ func TestReadyEntriesGatesOnNZBNotProbeBlobs(t *testing.T) {
 	got, err = lib.ReadyEntries(ctx)
 	if ids := readyIDs(got); err != nil || ids != "intact,no-head,no-tail" {
 		t.Fatalf("entries = %+v %v, want intact,no-head,no-tail", got, err)
+	}
+}
+
+func TestReadyEntriesRetainsOlderProbeFactsVersion(t *testing.T) {
+	ctx := context.Background()
+	st, _ := newTestStore(t)
+	for _, m := range []Monitor{
+		{CatalogKey: 1, MediaType: MediaShow, TMDBID: 1, Title: "3 Body Problem"},
+		{CatalogKey: 2, MediaType: MediaMovie, TMDBID: 2, Title: "Unversioned"},
+	} {
+		if _, err := st.UpsertMonitor(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	marshalProbe := func(version int, size int64) string {
+		t.Helper()
+		b, err := json.Marshal(CachedProbe{
+			FactsVersion: version,
+			Info: core.MediaInfo{
+				Container: "mkv", Duration: time.Hour, Size: size, FileSize: size,
+				Streams: []core.StreamInfo{{Index: 0, Type: "video", Codec: "hevc", Width: 3840, Height: 2160}},
+			},
+			FileSize: size,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+
+	olderVersion := core.ProbeFactsVersion - 1
+	if olderVersion <= 0 {
+		t.Fatalf("ProbeFactsVersion = %d, expected > 1", core.ProbeFactsVersion)
+	}
+	for _, v := range []ValidatedRelease{
+		{CatalogKey: 1, Season: 1, Episode: 1, ReleaseID: "older-v", Indexer: "g", NZBBlobKey: "file:abc", ReleaseTitle: "3BP.S01E01", Status: ReleaseReady, ProbeJSON: marshalProbe(olderVersion, 5597176944)},
+		{CatalogKey: 2, ReleaseID: "zero-v", Indexer: "g", NZBBlobKey: "file:def", ReleaseTitle: "ZeroV", Status: ReleaseReady, ProbeJSON: marshalProbe(0, 1234)},
+	} {
+		if _, err := st.UpsertValidatedRelease(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := (&Library{Store: st}).ReadyEntries(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ReleaseID != "older-v" || got[0].Size != 5597176944 {
+		t.Fatalf("got = %+v, want single entry older-v with size 5597176944", got)
 	}
 }
 

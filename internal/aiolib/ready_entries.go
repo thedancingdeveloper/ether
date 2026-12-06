@@ -2,6 +2,7 @@ package aiolib
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -81,9 +82,12 @@ ORDER BY v.catalog_key, v.season, v.episode, CASE WHEN v.quality_profile = '' TH
 			last, seen = cur, true
 		}
 		// The first decodable row of a slot wins; a row whose probe is
-		// stale or undecodable falls through to the next candidate.
-		cached, derr := DecodeProbeJSON(probeJSON)
-		if derr != nil || cached == nil || cached.Info.Size <= 0 {
+		// missing or undecodable falls through to the next candidate.
+		// Older ProbeFactsVersion generations still carry the exact file
+		// size and playable video confirmation, so upgrades that bump
+		// ProbeFactsVersion do not evict existing releases from /webdav/ready.
+		size, ok := decodeReadyProbeSize(probeJSON)
+		if !ok {
 			continue
 		}
 		if l.NZBs != nil && !l.NZBs.HasNZB(nzbKey) {
@@ -93,10 +97,32 @@ ORDER BY v.catalog_key, v.season, v.episode, CASE WHEN v.quality_profile = '' TH
 			last.consumed = true
 			continue
 		}
-		e.Size = cached.Info.Size
+		e.Size = size
 		e.CheckedAt = time.Unix(checkedAt, 0).UTC()
 		out = append(out, e)
 		last.consumed = true
 	}
 	return out, rows.Err()
+}
+
+// decodeReadyProbeSize extracts the exact probed file size from a persisted
+// validated_releases.probe_json payload. Unlike DecodeProbeJSON, it accepts
+// older positive FactsVersion generations because exact container file size
+// does not change when newer metadata facts are added to ProbeFactsVersion.
+func decodeReadyProbeSize(raw string) (int64, bool) {
+	if raw == "" || len(raw) > maxPersistedProbeBytes {
+		return 0, false
+	}
+	var p CachedProbe
+	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+		return 0, false
+	}
+	if p.FactsVersion <= 0 {
+		return 0, false
+	}
+	sanitized, ok := sanitizeProbeInfo(p.Info, p.FileSize)
+	if !ok || sanitized.Size <= 0 {
+		return 0, false
+	}
+	return sanitized.Size, true
 }
