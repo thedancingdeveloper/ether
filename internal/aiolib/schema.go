@@ -14,6 +14,7 @@ func init() {
 	store.Register("aio_library", 4, schemaV4)
 	store.Register("aio_library", 5, schemaV5)
 	store.Register("aio_library", 6, schemaV6)
+	store.Register("aio_library", 7, schemaV7)
 }
 
 // schemaV1 is standard SQLite DDL; internal/store translates it for PostgreSQL.
@@ -121,6 +122,22 @@ ALTER TABLE library_episode_monitors ADD COLUMN has_file INTEGER NOT NULL DEFAUL
 const schemaV6 = `
 CREATE INDEX IF NOT EXISTS validation_queue_state_recent ON validation_queue(state, updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS validated_releases_status_recent ON validated_releases(status, checked_at DESC, id DESC);
+`
+
+// schemaV7 keeps the ranked candidate list of the last indexer search per
+// slot, so retries and decay replacements can try the runner-ups before
+// searching the indexers again.
+const schemaV7 = `
+CREATE TABLE search_candidate_history (
+	catalog_key INTEGER NOT NULL,
+	season INTEGER NOT NULL DEFAULT 0,
+	episode INTEGER NOT NULL DEFAULT 0,
+	quality_profile TEXT NOT NULL DEFAULT '',
+	candidates_json TEXT NOT NULL,
+	searched_at INTEGER NOT NULL,
+	PRIMARY KEY (catalog_key, season, episode, quality_profile)
+);
+CREATE INDEX search_candidate_history_searched ON search_candidate_history(searched_at);
 `
 
 // Media types.

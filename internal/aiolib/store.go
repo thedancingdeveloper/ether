@@ -186,7 +186,7 @@ func (s *Store) DeleteMonitor(ctx context.Context, catalogKey int64) (bool, erro
 		return false, err
 	}
 	defer tx.Rollback()
-	for _, t := range []string{"library_episode_monitors", "validated_releases", "validation_queue", "library_monitor_tags"} {
+	for _, t := range []string{"library_episode_monitors", "validated_releases", "validation_queue", "library_monitor_tags", "search_candidate_history"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE catalog_key=?`, catalogKey); err != nil {
 			return false, err
 		}
