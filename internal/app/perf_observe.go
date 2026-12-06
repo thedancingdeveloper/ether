@@ -379,20 +379,57 @@ func streamingResponse(contentType string, r *http.Request) bool {
 	return false
 }
 
-// routeShape replaces identifiers and opaque tokens in a path with
-// placeholders, so a log line never carries a credential and repeated
-// requests for different items share one shape.
+// routeShape reduces a request path to a bounded, credential-free shape
+// for span attributes, metric labels and log lines. The query string is
+// never part of the shape. Surfaces whose paths carry credentials or free
+// text collapse to fixed shapes: Xtream stream URLs put the viewer's
+// username and password in the path, and WebDAV paths carry titles and
+// file names. Other paths keep at most routeShapeMaxSegments segments,
+// with identifiers and opaque tokens replaced by :id.
 func routeShape(path string) string {
-	parts := strings.Split(path, "/")
-	for i, part := range parts {
-		if part == "" {
-			continue
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 1 && parts[0] == "" {
+		return "/"
+	}
+	switch parts[0] {
+	case "live", "movie", "series":
+		if len(parts) >= 3 {
+			return "/" + parts[0] + "/:user/:secret/:id"
 		}
-		if opaqueSegment(part) {
-			parts[i] = ":id"
+	case "timeshift":
+		if len(parts) >= 3 {
+			return "/timeshift/:user/:secret/:rest"
+		}
+	case "image":
+		return "/image/:secret"
+	case "webdav":
+		if len(parts) > 2 {
+			return "/webdav/" + shapeSegment(parts[1]) + "/:path"
 		}
 	}
-	return strings.Join(parts, "/")
+	rest := false
+	if len(parts) > routeShapeMaxSegments {
+		parts = parts[:routeShapeMaxSegments]
+		rest = true
+	}
+	for i, part := range parts {
+		parts[i] = shapeSegment(part)
+	}
+	shape := "/" + strings.Join(parts, "/")
+	if rest {
+		shape += "/:rest"
+	}
+	return shape
+}
+
+// routeShapeMaxSegments bounds how much of an unrecognised path is kept.
+const routeShapeMaxSegments = 4
+
+func shapeSegment(s string) string {
+	if s != "" && opaqueSegment(s) {
+		return ":id"
+	}
+	return s
 }
 
 func opaqueSegment(s string) bool {
