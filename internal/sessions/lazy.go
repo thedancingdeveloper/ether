@@ -411,9 +411,32 @@ func sameLazyDecision(a, b frontend.PlanRequest) bool {
 // than an issued capability URL.
 type staticReadKey struct{}
 
+// webdavPrepareWait bounds how long a WebDAV read waits on the shared prepare
+// flight. rclone's default HTTP response-header timeout is 10 s and cancels the
+// request, so a cold read is answered 503 (Retry-After 2) at 7 s instead, which
+// leaves headroom for the ~50 ms of pre-plan work and the response. The flight
+// keeps running detached, and the client's retry joins it or reuses its result.
+var webdavPrepareWait = 7 * time.Second
+
+type prepareWaitKey struct{}
+
+// withPrepareWait bounds the shared prepare wait for the broker calls made under
+// ctx. Only the WebDAV surface sets it (ServeAuthenticated).
+func withPrepareWait(ctx context.Context, wait time.Duration) context.Context {
+	return context.WithValue(ctx, prepareWaitKey{}, wait)
+}
+
+func prepareWaitFrom(ctx context.Context) time.Duration {
+	wait, _ := ctx.Value(prepareWaitKey{}).(time.Duration)
+	return wait
+}
+
 func (s *lazyStreams) ServeAuthenticated(w http.ResponseWriter, r *http.Request, credential string, req frontend.PlanRequest) {
 	ctx, span := startLazySpan(r.Context(), "lazy.serve_authenticated", attribute.String("lazy.protocol", string(s.protocol)), attribute.String("http.request.method", r.Method))
 	defer span.End()
+	if s.protocol == "webdav" {
+		ctx = withPrepareWait(ctx, webdavPrepareWait)
+	}
 	r = r.WithContext(ctx)
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.NotFound(w, r)

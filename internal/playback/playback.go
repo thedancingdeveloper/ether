@@ -977,10 +977,19 @@ func (m *Manager) Prepare(ctx context.Context, user *core.User, key core.RatingK
 
 // PrepareSurface keeps a prepared source until its owning session opens or expires.
 func (m *Manager) PrepareSurface(ctx context.Context, user *core.User, key core.RatingKey, caps core.ClientCaps, releaseID string, exact bool) (*core.PlaySession, error) {
+	return m.PrepareSurfaceWithin(ctx, 0, user, key, caps, releaseID, exact)
+}
+
+// PrepareSurfaceWithin is PrepareSurface with the caller's wait bound. When the
+// shared preparation is still running after a positive wait, it returns
+// ErrPrepareSlow and the flight keeps running detached, so a retry joins it or
+// reuses its result. A non-positive wait joins until completion or cancellation.
+func (m *Manager) PrepareSurfaceWithin(ctx context.Context, wait time.Duration, user *core.User, key core.RatingKey, caps core.ClientCaps, releaseID string, exact bool) (*core.PlaySession, error) {
 	if exact && releaseID == "" {
 		return nil, core.ErrNotAvailable
 	}
-	return m.prepareEntry(ctx, user, key, caps, releaseID, exact, true)
+	ps, _, err := m.prepareOwnedWithin(ctx, wait, user, key, caps, releaseID, exact, true, false, "")
+	return ps, err
 }
 
 // prepareEntry is Prepare plus an optional picked release (prefer != "").

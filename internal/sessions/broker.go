@@ -567,6 +567,18 @@ func publicMedia(info core.MediaInfo) core.MediaInfo {
 	return info
 }
 
+// prepareSurface prepares the surface source. A WebDAV read carries a bounded
+// wait (see ServeAuthenticated), so it answers ErrPrepareSlow while the flight
+// keeps warming; every other surface waits as before.
+func (b *Broker) prepareSurface(ctx context.Context, playback core.SurfaceScopedPlayback, v *core.User, key core.RatingKey, caps core.ClientCaps, release string, exact bool) (*core.PlaySession, error) {
+	if wait := prepareWaitFrom(ctx); wait > 0 {
+		if bounded, ok := playback.(core.SurfacePrepareWithin); ok {
+			return bounded.PrepareSurfaceWithin(ctx, wait, v, key, caps, release, exact)
+		}
+	}
+	return playback.PrepareSurface(ctx, v, key, caps, release, exact)
+}
+
 // Plan plans a frontend's request. Its source preparation is a viewer's
 // explicit Play only when the frontend set PlayIntent.ViewerPlay and the
 // plan is not a queued next item.
@@ -985,15 +997,17 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 		ps, err = kind.PrepareKind(ctx, v, discSelection, req.Caps)
 	} else if useCachedDetail {
 		if liveness, ok := b.deps.Playback.(interface{ SessionActive(string) bool }); ok && !liveness.SessionActive(previous.ID) {
-			ps, err = playback.PrepareSurface(ctx, v, req.Item, req.Caps, release, prepareExact)
+			ps, err = b.prepareSurface(ctx, playback, v, req.Item, req.Caps, release, prepareExact)
 		} else {
 			ps = previous
 		}
 	} else {
-		ps, err = playback.PrepareSurface(ctx, v, req.Item, req.Caps, release, prepareExact)
-		// Only automatic choices can reopen on a different release.
-		if err != nil && !discStart && detail == nil && req.ExpectedSourceETag == "" && (rememberedFallback || autoRelease) {
-			if fallbackPS, fallbackErr := playback.PrepareSurface(ctx, v, req.Item, req.Caps, "", false); fallbackErr == nil && fallbackPS != nil {
+		ps, err = b.prepareSurface(ctx, playback, v, req.Item, req.Caps, release, prepareExact)
+		// Only automatic choices can reopen on a different release. A source
+		// still preparing (ErrPrepareSlow) is not a failed choice: its flight
+		// keeps running for the retry, so no other release is started here.
+		if err != nil && !errors.Is(err, core.ErrPrepareSlow) && !discStart && detail == nil && req.ExpectedSourceETag == "" && (rememberedFallback || autoRelease) {
+			if fallbackPS, fallbackErr := b.prepareSurface(ctx, playback, v, req.Item, req.Caps, "", false); fallbackErr == nil && fallbackPS != nil {
 				ps, err = fallbackPS, nil
 				prepareExact, rememberedFallback = false, false
 				req.Intent.ExactVersion = false
