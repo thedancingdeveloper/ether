@@ -32,3 +32,28 @@ func TestEpisodeTitleIdentity(t *testing.T) {
 		t.Fatalf("episode title became series year: %d", got)
 	}
 }
+
+// Real scene and streaming names whose episode subtitle was rejected: a
+// streaming source tag not in the tail list, a repeated show title ahead of
+// the subtitle, and a catalogue subtitle that differs by one word.
+func TestEpisodeTitleRealReleaseTails(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		ok         bool
+		evidence   bool
+	}{
+		{"Grand.Designs.S28E02.ALL4.1080p.WEB-DL.AAC.2.0.H264-WoKE", "Kentish Town 2026", true, false},
+		{"Georgie.and.Mandys.First.Marriage.S02E13.Georgie..Mandys.First.Marriage.A.Big.Birthday.and.Tequila.Shots.2160p.AMZN.WEB-DL.DD+5.1.H.265-playWEB", "A Big Birthday and Tequila Shots", true, true},
+		{"Georgie.and.Mandys.First.Marriage.S02E05.A.Pregnancy.Test.and.an.Old.Mans.Gallbladder.2160p.REPACK.AMZN.WEB-DL.DDP5.1.H.265-NTb", "A Pregnancy Test and an Old Man’s Prostate", true, false},
+		{"Show.S01E02.The.Wrong.Episode.1080p.WEB-DL", "Kentish Town 2026", false, false},
+		{"Show.S01E02.Big.Birthday.Dinner.1080p.WEB-DL", "Big Birthday Party", false, false},
+		{"Show.S01E02.Kentish.Town.2026.ITVX.1080p.WEB-DL", "Kentish Town 2026", true, true},
+	} {
+		if got := EpisodeTitleMatches(tc.name, tc.want); got != tc.ok {
+			t.Errorf("EpisodeTitleMatches(%q, %q) = %v, want %v", tc.name, tc.want, got, tc.ok)
+		}
+		if got := EpisodeTitleEvidence(tc.name, tc.want); got != tc.evidence {
+			t.Errorf("EpisodeTitleEvidence(%q, %q) = %v, want %v", tc.name, tc.want, got, tc.evidence)
+		}
+	}
+}
