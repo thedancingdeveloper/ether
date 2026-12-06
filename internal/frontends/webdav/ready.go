@@ -20,6 +20,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/libpath"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // ReadyPrefix is the scoped root, below /webdav, that lists only
@@ -348,13 +349,20 @@ func (i *instance) lookupReady(ctx context.Context, rel string) (*readyNode, err
 }
 
 func (i *instance) serveReady(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string) {
+	ctx, span := startWebDAVSpan(r.Context(), "webdav.ready.route", attribute.String("http.request.method", r.Method))
+	defer span.End()
+	r = r.WithContext(ctx)
+	branch := func(name string) { span.SetAttributes(attribute.String("webdav.ready.branch", name)) }
 	rel := strings.TrimPrefix(r.URL.Path, ReadyPrefix)
-	node, err := i.lookupReady(r.Context(), rel)
+	node, err := i.lookupReady(ctx, rel)
 	if errors.Is(err, errNotFound) {
+		branch("not_found")
 		http.NotFound(w, r)
 		return
 	}
 	if err != nil {
+		branch("tree_unavailable")
+		markWebDAVErr(span, err)
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -363,17 +371,21 @@ func (i *instance) serveReady(w http.ResponseWriter, r *http.Request, viewer *fr
 	}
 	switch r.Method {
 	case "PROPFIND":
+		branch("propfind")
 		i.readyPropfind(w, r, node)
 		return
 	case http.MethodGet, http.MethodHead:
 	default:
+		branch("method_not_allowed")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	if node.dir {
+		branch("dir")
 		http.Error(w, "Not a file", http.StatusMethodNotAllowed)
 		return
 	}
+	branch("file")
 	i.readyFile(w, r, viewer, device, credential, node.entry)
 }
 
@@ -555,6 +567,7 @@ func (i *instance) readyFile(w http.ResponseWriter, r *http.Request, viewer *fro
 
 	if ranged && rng.end-rng.start+1 <= maxCachedRange {
 		if buf, ok := i.readyCached(r.Context(), e, rng); ok {
+			trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("webdav.ready.file", "probe_cache"))
 			validators()
 			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", rng.start, rng.end, e.Size))
 			w.Header().Set("Content-Length", strconv.Itoa(len(buf)))
@@ -563,6 +576,7 @@ func (i *instance) readyFile(w http.ResponseWriter, r *http.Request, viewer *fro
 			return
 		}
 	}
+	trace.SpanFromContext(r.Context()).SetAttributes(attribute.String("webdav.ready.file", "stream"))
 	i.readyStream(w, r, viewer, device, credential, e)
 }
 
