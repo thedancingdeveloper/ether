@@ -14,6 +14,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -45,6 +47,27 @@ const (
 )
 
 func noop(context.Context) error { return nil }
+
+var (
+	enabledOnce sync.Once
+	enabledOn   atomic.Bool
+)
+
+// Enabled reports whether ETHER_OTEL=1 was set when the process started. It
+// reads the variable once, so callers on hot paths pay one check. Guard any
+// attribute or metric work with it so nothing is computed when telemetry is off.
+func Enabled() bool {
+	enabledOnce.Do(func() { enabledOn.Store(os.Getenv(envEnable) == "1") })
+	return enabledOn.Load()
+}
+
+// SetEnabledForTest overrides Enabled until the returned func runs. Tests in
+// other packages need it because the environment is read only once.
+func SetEnabledForTest(on bool) (restore func()) {
+	enabledOnce.Do(func() { enabledOn.Store(os.Getenv(envEnable) == "1") })
+	prev := enabledOn.Swap(on)
+	return func() { enabledOn.Store(prev) }
+}
 
 // Init turns telemetry on when ETHER_OTEL=1 and returns the shutdown func to
 // call at exit. With telemetry off it returns a no-op shutdown and no error.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/events"
+	"github.com/braedonsaunders/ether/internal/telemetry"
 )
 
 const usenetSaturatedCooldown = 30 * time.Second
@@ -21,6 +22,9 @@ func (p *pool) wireEvents() {
 		errText := ""
 		if err != nil {
 			errText = err.Error()
+		}
+		if telemetry.Enabled() {
+			recordBreakerTransition(provName, curState)
 		}
 		connectFailures := p.brk.connectFailCount()
 		if curState == StateOK {

@@ -4,7 +4,9 @@
 //
 // Hot-path registry. Each row names a path that is instrumented or planned:
 //
-//	| path          | spans                  | attributes             | metrics                | class                  |
-//	| ------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- |
-//	| playback/NNTP | planned (WI-5183/5184) | planned (WI-5183/5184) | planned (WI-5183/5184) | planned (WI-5183/5184) |
+//	| path          | spans                  | attributes                                    | metrics                | class                      |
+//	| ------------- | ---------------------- | --------------------------------------------- | ---------------------- | -------------------------- |
+//	| playback/NNTP | usenet.body (WI-5183)  | usenet.* body fields (WI-5183)                | ether.usenet.* (WI-5183) | Interactive, Background for prefetch |
+//
+// Rows not listed yet are the playback paths still planned under WI-5184.
 package telemetry
