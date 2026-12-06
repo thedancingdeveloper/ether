@@ -603,12 +603,14 @@ func (f *Fetcher) bodyChain(ctx context.Context, id string, groups []string, pri
 		start := time.Now()
 		var wire int64
 		poolWait = 0
-		part, wire, e = p.body(ctx, id, groups, prio, progress)
+		bctx, bspan := beginBodySpan(ctx, p, prio)
+		part, wire, e = p.body(bctx, id, groups, prio, progress)
 		settle(wire)
 		if e == nil {
 			e = validateArticleSlot(ctx, part)
 		}
 		d := time.Since(start)
+		bspan.end(p, prio, part, wire, poolWait, d, hedgedFlag, e)
 		if e == nil && prio == core.PriorityLive {
 			p.noteLiveFetch(d)
 		}
