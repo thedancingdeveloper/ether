@@ -840,6 +840,7 @@ export function IndexerList({
                       {isFileSource(ix.id) ? (
                         <Badge variant="outline">{t("From the sources file")}</Badge>
                       ) : null}
+                      {ix.optional ? <Badge variant="secondary">{t("Optional")}</Badge> : null}
                       {!ix.enabled ? <Badge variant="secondary">{t("Disabled")}</Badge> : null}
                       <LiveStatusBadge
                         s={s}
@@ -1204,6 +1205,19 @@ export function IndexerList({
                   />
                 )}
               </SettingsSection>
+              {builtin || stremio || isTorrent(draft) ? null : (
+                <SettingsSection title={t("Library indexing")}>
+                  <BoolRow
+                    label={t("Optional indexer")}
+                    help={t(
+                      "When this indexer is over its daily limit or rate limited, library indexing carries on with your other indexers instead of waiting until tomorrow. Leave it off if every release must be searched here.",
+                    )}
+                    value={Boolean(draft.optional)}
+                    disabled={fileLocked}
+                    onChange={(v) => set({ optional: v || undefined })}
+                  />
+                </SettingsSection>
+              )}
               {builtin || stremio ? null : (
                 <SettingsSection title={t("Timeouts")}>
                   <SettingsRow
