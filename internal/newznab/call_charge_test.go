@@ -113,3 +113,53 @@ func TestCallChargeIsNotABackgroundCheck(t *testing.T) {
 		t.Fatalf("speculativeRoom: %v", err)
 	}
 }
+
+// reserveChargeCase exercises reserve directly against a mem (nil store) or
+// database-backed client.
+func reserveChargeCase(t *testing.T, db bool) {
+	t.Helper()
+	cfg := config.Indexer{ID: "idx1", Name: "Fake", URL: "http://127.0.0.1", Enabled: true, DailyLimit: 2}
+	var c *Client
+	if db {
+		c = New(cfg, store.OpenTest(t), Options{})
+	} else {
+		c = New(cfg, nil, Options{})
+	}
+	var charged atomic.Int32
+	count := func(context.Context, string, string) error { charged.Add(1); return nil }
+	ctx := core.WithCallCharge(t.Context(), count)
+
+	for i := 0; i < 2; i++ {
+		if err := c.reserve(ctx, "hit"); err != nil {
+			t.Fatalf("reserve %d: %v", i, err)
+		}
+	}
+	if charged.Load() != 2 {
+		t.Fatalf("admitted calls charged %d, want 2", charged.Load())
+	}
+	// The daily limit refuses locally: no charge.
+	if err := c.reserve(ctx, "hit"); !errors.Is(err, core.ErrBudgetExhausted) {
+		t.Fatalf("over-limit reserve err=%v", err)
+	}
+	if charged.Load() != 2 {
+		t.Fatalf("refused call charged: %d", charged.Load())
+	}
+
+	// A refusing charge leaves newznab's own counter untouched.
+	cfg.DailyLimit = 10
+	c.UpdateConfig(cfg)
+	hitsBefore, _, err := c.counts(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse := core.WithCallCharge(t.Context(), func(context.Context, string, string) error { return core.ErrBudgetExhausted })
+	if err := c.reserve(refuse, "hit"); !errors.Is(err, core.ErrBudgetExhausted) {
+		t.Fatalf("refused charge err=%v", err)
+	}
+	if hits, _, err := c.counts(t.Context()); err != nil || hits != hitsBefore {
+		t.Fatalf("hits after refused charge = %d (err %v), want %d", hits, err, hitsBefore)
+	}
+}
+
+func TestReserveChargesOnlyAdmittedCallsMem(t *testing.T) { reserveChargeCase(t, false) }
+func TestReserveChargesOnlyAdmittedCallsDB(t *testing.T)  { reserveChargeCase(t, true) }
