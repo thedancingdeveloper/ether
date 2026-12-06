@@ -20,7 +20,7 @@ import (
 func TestRouteShapeHidesIdentifiersAndTokens(t *testing.T) {
 	for path, want := range map[string]string{
 		"/library/metadata/1000000000000603/children":       "/library/metadata/:id/children",
-		"/stremio/eg1_c29tZWxvbmdzZWNyZXQ123/manifest.json": "/stremio/:id/manifest.json",
+		"/stremio/eg1_c29tZWxvbmdzZWNyZXQ123/manifest.json": "/stremio/:token/manifest.json",
 		"/Items/4e0f0a56014b4883889b7e9465f03462":           "/Items/:id",
 		"/hubs/search":                "/hubs/search",
 		"/":                           "/",
@@ -31,8 +31,22 @@ func TestRouteShapeHidesIdentifiersAndTokens(t *testing.T) {
 		"/image/abc":      "/image/:secret",
 		"/player_api.php": "/player_api.php",
 		"/webdav/movies/Some Title (2020)/Some Title.mkv": "/webdav/movies/:path",
-		"/webdav/movies": "/webdav/movies",
-		"/a/b/c/d/e/f":   "/a/b/c/d/:rest",
+		"/webdav/movies":                                           "/webdav/movies",
+		"/a/b/c/d/e/f":                                             "/a/b/c/d/:rest",
+		"/xtream/live/alice/hunter2/1.ts":                          "/xtream/live/:user/:secret/:id",
+		"/xtream/movie/alice/hunter2/1.mkv":                        "/xtream/movie/:user/:secret/:id",
+		"/xtream/series/alice/hunter2/1.mp4":                       "/xtream/series/:user/:secret/:id",
+		"/xtream/timeshift/alice/hunter2/60/2026-01-01:10-00/1.ts": "/xtream/timeshift/:user/:secret/:rest",
+		"/xtream/image/abc":                                        "/xtream/image/:secret",
+		"/xtream/player_api.php":                                   "/xtream/player_api.php",
+		"/xtream":                                                  "/xtream",
+		"/m3u/image/abc":                                           "/m3u/image/:secret",
+		"/stremio/image/abc":                                       "/stremio/image/:secret",
+		"/stremio/abc/manifest.json":                               "/stremio/:token/manifest.json",
+		"/vela/themes/abc/theme.mp3":                               "/vela/themes/:secret/theme.mp3",
+		"/vela/images/abc":                                         "/vela/images/:secret",
+		"/emby/Auth/Keys/abc/Delete":                               "/emby/Auth/Keys/:key/Delete",
+		"/jellyfin/Auth/Keys/abc":                                  "/jellyfin/Auth/Keys/:key",
 	} {
 		if got := routeShape(path); got != want {
 			t.Errorf("routeShape(%q) = %q, want %q", path, got, want)
