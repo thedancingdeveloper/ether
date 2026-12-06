@@ -1043,6 +1043,42 @@ WHERE id = ? AND manifest = ?`, p.Manifest.Version, string(p.manifestRaw), strin
 	return p, true, nil
 }
 
+// UpdateFromPackage updates an already-installed plugin in place from an
+// uploaded .etherpkg archive, verifying the manifest ID matches id and
+// preserving existing grants, settings, secrets, KV, enabled, shadow, and
+// auto-update state.
+func (m *Manager) UpdateFromPackage(ctx context.Context, id string, pkg []byte, opts InstallOptions) (Record, error) {
+	cur, err := m.store.record(ctx, id)
+	if err != nil {
+		return Record{}, err
+	}
+	p, err := m.PreviewInstall(ctx, Source{Kind: "pkg", Pkg: pkg})
+	if err != nil {
+		return Record{}, err
+	}
+	if p.Manifest.ID != id {
+		return Record{}, &ValidationError{
+			Fields: []FieldError{{
+				Field:   "package",
+				Message: fmt.Sprintf("This package is for %q, not %q.", p.Manifest.ID, id),
+			}},
+		}
+	}
+	// Preserve existing operational state and grants when updating in place.
+	opts.Grants = Grants{}
+	opts.Settings = nil
+	opts.AutoUpdate = cur.AutoUpdate
+	opts.Shadow = cur.Shadow
+	rec, err := m.Install(ctx, p, opts)
+	if err != nil {
+		return Record{}, err
+	}
+	// Clear any stale pending update banner after a manual file update.
+	_, _ = m.store.db.ExecContext(ctx, `UPDATE plugins SET update_version='', update_manifest='', update_url='', update_sha256='', update_files_json='' WHERE id=?`, id)
+	rec.UpdateVersion = ""
+	return rec, nil
+}
+
 // ApplyUpdate installs a pending update previously stored by CheckUpdate.
 func (m *Manager) ApplyUpdate(ctx context.Context, id string, acceptAdded bool) (Record, error) {
 	return m.applyUpdate(ctx, id, InstallOptions{AcceptAddedPermissions: acceptAdded})

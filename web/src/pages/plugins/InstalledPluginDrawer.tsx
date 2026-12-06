@@ -23,8 +23,9 @@ import {
   RotateCcw,
   Trash2,
   Undo2,
+  Upload,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Drawer } from "../../components/Drawer";
 import { IntegrationPanel } from "../../components/IntegrationPanel";
@@ -101,6 +102,7 @@ export function InstalledPluginDrawer({
   const [removeOpen, setRemoveOpen] = useState(false);
   const [undoFirst, setUndoFirst] = useState(true);
   const [liveFeeds, setLiveFeeds] = useState<PluginFeedOverview[] | undefined>(undefined);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const { calls, reload: reloadCalls } = usePluginCalls(pluginId, logRevision);
 
   useEffect(
@@ -302,6 +304,66 @@ export function InstalledPluginDrawer({
     });
   };
 
+  const updateFromFile = (file: File) => {
+    if (!detail) return;
+    void run("update-file", async () => {
+      const send = (acceptAddedPermissions: boolean, rebuildConfirmation?: string) => {
+        const form = new FormData();
+        form.append("package", file);
+        form.append(
+          "options",
+          JSON.stringify({
+            acceptAddedPermissions,
+            replaceLibraries: rebuildConfirmation ? true : undefined,
+            rebuildConfirmation,
+          }),
+        );
+        return apiFetch<PluginSummary>(`/plugins/${encodeURIComponent(detail.id)}/update`, {
+          method: "POST",
+          body: form,
+        });
+      };
+
+      let acceptAdded = false;
+      let rebuildConfirmation: string | undefined;
+      for (;;) {
+        try {
+          await send(acceptAdded, rebuildConfirmation);
+          break;
+        } catch (e) {
+          if (
+            !acceptAdded &&
+            e instanceof ApiError &&
+            e.code === "permission_increase" &&
+            e.fields?.length
+          ) {
+            const ok = await confirmDialog({
+              title: t("Update {name}?", { name: detail.name }),
+              message: t("This package asks for new access: {access}", {
+                access: e.fields.map((f) => translatePermissionLine(f.message)).join(", "),
+              }),
+              confirmLabel: t("Allow and update"),
+            });
+            if (!ok) return;
+            acceptAdded = true;
+            continue;
+          }
+          if (!rebuildConfirmation) {
+            const confirmation = await confirmLibraryRebuild(e);
+            if (confirmation) {
+              rebuildConfirmation = confirmation;
+              continue;
+            }
+          }
+          throw e;
+        }
+      }
+      setPendingPerms([]);
+      await reload();
+      toast.success(t("Updated {name}", { name: detail.name }));
+    });
+  };
+
   const rollBack = () =>
     run("rollback", async () => {
       await apiFetch<PluginSummary>(`/plugins/${encodeURIComponent(detail!.id)}/rollback`, {
@@ -370,6 +432,17 @@ export function InstalledPluginDrawer({
       headerActions={
         detail ? (
           <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".etherpkg,.zip,application/zip,application/octet-stream"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = "";
+                if (file) updateFromFile(file);
+              }}
+            />
             {enableControl ?? (
               <>
                 <label
@@ -430,6 +503,17 @@ export function InstalledPluginDrawer({
                     onClick={() => {
                       setMenu(false);
                       void checkForUpdates();
+                    }}
+                  />
+                ) : null}
+                {!detail.stremioOnly ? (
+                  <MenuItem
+                    icon={<Upload size={14} />}
+                    label={busy === "update-file" ? t("Updating…") : t("Update from file…")}
+                    disabled={busy === "update-file"}
+                    onClick={() => {
+                      setMenu(false);
+                      fileInputRef.current?.click();
                     }}
                   />
                 ) : null}

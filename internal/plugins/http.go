@@ -1069,8 +1069,62 @@ func (m *Manager) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		ReplaceLibraries       bool   `json:"replaceLibraries"`
 		RebuildConfirmation    string `json:"rebuildConfirmation"`
 	}
-	_ = decode(r, &body)
-	rec, err := m.applyUpdate(r.Context(), r.PathValue("id"), InstallOptions{AcceptAddedPermissions: body.AcceptAddedPermissions, ReplaceLibraries: body.ReplaceLibraries, requireRebuildConfirmation: true, rebuildConfirmation: body.RebuildConfirmation})
+	ct := r.Header.Get("Content-Type")
+	var pkgBytes []byte
+	isFileUpload := false
+	if strings.HasPrefix(ct, "multipart/form-data") {
+		isFileUpload = true
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<20)
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid", "The package could not be read.", nil)
+			return
+		}
+		defer r.MultipartForm.RemoveAll()
+		file, _, err := r.FormFile("package")
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid", "The package is missing.", nil)
+			return
+		}
+		defer file.Close()
+		b, err := io.ReadAll(file)
+		if err != nil {
+			m.fail(w, err)
+			return
+		}
+		pkgBytes = b
+		if rawOpts := strings.TrimSpace(r.FormValue("options")); rawOpts != "" {
+			if err := json.Unmarshal([]byte(rawOpts), &body); err != nil {
+				writeErr(w, http.StatusBadRequest, "invalid", "The request was not understood.", nil)
+				return
+			}
+		}
+	} else if strings.HasPrefix(ct, "application/octet-stream") || strings.HasPrefix(ct, "application/zip") {
+		isFileUpload = true
+		b, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+		if err != nil {
+			m.fail(w, err)
+			return
+		}
+		pkgBytes = b
+	} else {
+		_ = decode(r, &body)
+	}
+
+	opts := InstallOptions{
+		AcceptAddedPermissions:     body.AcceptAddedPermissions,
+		ReplaceLibraries:           body.ReplaceLibraries,
+		requireRebuildConfirmation: true,
+		rebuildConfirmation:        body.RebuildConfirmation,
+	}
+	var (
+		rec Record
+		err error
+	)
+	if isFileUpload {
+		rec, err = m.UpdateFromPackage(r.Context(), r.PathValue("id"), pkgBytes, opts)
+	} else {
+		rec, err = m.applyUpdate(r.Context(), r.PathValue("id"), opts)
+	}
 	if err != nil {
 		m.fail(w, err)
 		return
