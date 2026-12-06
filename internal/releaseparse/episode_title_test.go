@@ -57,3 +57,31 @@ func TestEpisodeTitleRealReleaseTails(t *testing.T) {
 		}
 	}
 }
+
+// Scene tags that follow SxxEyy without being a title (a Nordic subtitle
+// tag, a French subtitle tag), and a numeric version or timestamp pair ahead
+// of the resolution, must not be read as the episode subtitle.
+func TestEpisodeTitleTagsAndNumericTails(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		ok         bool
+	}{
+		{"Deadliest.Catch.S22E05.NORDiC.REPACK.1080p.WEB.H265-EGEN", "Pacific Pressure", true},
+		{"Deadliest.Catch.S22E05.NORDIC.1080p.WEB.H265-EGEN", "Pacific Pressure", true},
+		{"Deadliest.Catch.S22E05.VOSTFR.1080p.WEB.H265-EGEN", "Pacific Pressure", true},
+		{"Deadliest.Catch.S22E05.DOCU.1080p.WEB.H265-EGEN", "Pacific Pressure", true},
+		{"Cyberpunk.Edgerunners.S02E03.0.21.2160p.NF.WEB-DL.DDP5.1.DV.HDR.HEVC-NTb", "Night City", true},
+		{"Cyberpunk.Edgerunners.S02E03.1.0.1080p.WEB-DL", "Night City", true},
+		{"Cyberpunk.Edgerunners.S02E03.0.21.2160p.NF.WEB-DL", "1984", false},
+		{"Show.S01E02.0.21.1080p.WEB-DL", "1984", false},
+		{"Show.S01E02.The.Wrong.Episode.1080p.WEB-DL", "Kentish Town 2026", false},
+		{"Show.S01E02.Pacific.Pressure.1080p.WEB-DL", "Night City", false},
+	} {
+		if got := EpisodeTitleMatches(tc.name, tc.want); got != tc.ok {
+			t.Errorf("EpisodeTitleMatches(%q, %q) = %v, want %v", tc.name, tc.want, got, tc.ok)
+		}
+	}
+	if EpisodeTitleEvidence("Cyberpunk.Edgerunners.S02E03.0.21.2160p.NF.WEB-DL", "Night City") {
+		t.Error("numeric version pair is positive episode-title evidence")
+	}
+}
