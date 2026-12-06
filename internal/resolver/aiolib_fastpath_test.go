@@ -138,3 +138,69 @@ func TestMarkBadWithoutLibraryIsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// autoDecision is the broker's negotiation for an ordinary (Auto) playback.
+func autoDecision() core.SourceDecision {
+	return core.SourceDecision{
+		Options: core.DecideOptions{DirectPlay: true, DirectStream: true},
+		Decide: func(core.MediaInfo, *core.Resolution) core.Decision {
+			return core.Decision{Kind: core.DecisionDirectPlay}
+		},
+	}
+}
+
+// An auto play under a broker decision still ranks and admits through the full
+// resolve, but a candidate aiolib already validated skips the live sample.
+func TestAutoValidatedReleaseSkipsLiveHealth(t *testing.T) {
+	idx := &fakeIndexer{releases: []core.Release{rel("stored", "The.Signal.1999.1080p.WEB-DL.DDP5.1.H.264-GRP", 8000)}}
+	var checks atomic.Int64
+	// The live check would reject the stored release (its NZB contains "stored").
+	svc := New(idx, fakeHealth{checks: &checks, unhealthy: map[string]bool{"stored": true}}, nil, testCfg(), Options{})
+	lib := &fakeValidated{rows: map[string]aiolib.ValidatedRelease{"1080p": readyRow()}, nzb: []byte("stored-nzb")}
+	svc.SetValidatedLibrary(lib)
+	ctx := core.WithSourceDecision(context.Background(), autoDecision())
+	for i := range 2 {
+		res, err := svc.Resolve(ctx, core.ResolveRequest{Title: matrixTitle(), Client: webCaps()})
+		if err != nil || res.Release.ID != "stored" || !res.HealthVerified {
+			t.Fatalf("play %d: res=%+v err=%v", i, res, err)
+		}
+	}
+	if n := checks.Load(); n != 0 {
+		t.Fatalf("live health checks = %d, want 0", n)
+	}
+}
+
+// A candidate the library does not hold as ready still gets the live sample.
+func TestAutoNonValidatedCandidateKeepsLiveHealth(t *testing.T) {
+	idx := &fakeIndexer{releases: []core.Release{movieReleases()[1]}}
+	var checks atomic.Int64
+	svc := New(idx, fakeHealth{checks: &checks}, nil, testCfg(), Options{})
+	lib := &fakeValidated{rows: map[string]aiolib.ValidatedRelease{"1080p": readyRow()}, nzb: []byte("stored-nzb")}
+	svc.SetValidatedLibrary(lib)
+	ctx := core.WithSourceDecision(context.Background(), autoDecision())
+	res, err := svc.Resolve(ctx, core.ResolveRequest{Title: matrixTitle(), Client: webCaps()})
+	if err != nil || res.Release.ID != "hd" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if n := checks.Load(); n == 0 {
+		t.Fatal("non-validated candidate skipped the live health check")
+	}
+}
+
+// A validated release whose stored NZB cannot be read is not trusted: it takes
+// the normal live check, which here rejects it.
+func TestAutoValidatedReleaseUnreadableNZBKeepsLiveHealth(t *testing.T) {
+	idx := &fakeIndexer{releases: []core.Release{rel("stored", "The.Signal.1999.1080p.WEB-DL.DDP5.1.H.264-GRP", 8000)}}
+	var checks atomic.Int64
+	svc := New(idx, fakeHealth{checks: &checks, unhealthy: map[string]bool{"stored": true}}, nil, testCfg(), Options{})
+	lib := &fakeValidated{rows: map[string]aiolib.ValidatedRelease{"1080p": readyRow()}, nzb: []byte("x"), loadErr: errors.New("gone")}
+	svc.SetValidatedLibrary(lib)
+	ctx := core.WithSourceDecision(context.Background(), autoDecision())
+	res, _ := svc.Resolve(ctx, core.ResolveRequest{Title: matrixTitle(), Client: webCaps()})
+	if res != nil && res.Release.ID == "stored" {
+		t.Fatalf("served an unhealthy release with an unreadable stored NZB: %+v", res)
+	}
+	if n := checks.Load(); n == 0 {
+		t.Fatal("unreadable stored NZB skipped the live health check")
+	}
+}
