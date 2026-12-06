@@ -436,12 +436,15 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	// Unwrap any outer redaction handler on base so we scrub once before teeing.
 	a.log = newLogStack(base, a.logs, a.playLogs)
 	a.baseLog = base
+	if telemetry.Enabled() {
+		// Outermost, so records logged under a span carry trace_id and span_id.
+		a.log = slog.New(telemetry.WrapHandler(a.log.Handler()))
+	}
 	slog.SetDefault(a.log)
 	// Telemetry is off unless ETHER_OTEL=1. Closers run in reverse order of
 	// registration (see Close), so the one appended here is the first
 	// registered and runs LAST, after the components that may still emit
 	// spans have closed. It is appended before anything else in a.closers.
-	// TODO: wrap the log handler with telemetry.WrapHandler
 	if shutdown, err := telemetry.Init(ctx, a.log, opts.Version); err != nil {
 		a.log.Warn("telemetry disabled: init failed", "error", err)
 	} else {
