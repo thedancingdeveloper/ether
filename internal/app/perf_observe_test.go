@@ -22,11 +22,29 @@ func TestRouteShapeHidesIdentifiersAndTokens(t *testing.T) {
 		"/library/metadata/1000000000000603/children":       "/library/metadata/:id/children",
 		"/stremio/eg1_c29tZWxvbmdzZWNyZXQ123/manifest.json": "/stremio/:id/manifest.json",
 		"/Items/4e0f0a56014b4883889b7e9465f03462":           "/Items/:id",
-		"/hubs/search": "/hubs/search",
+		"/hubs/search":                "/hubs/search",
+		"/":                           "/",
+		"/live/alice/hunter2/123.ts":  "/live/:user/:secret/:id",
+		"/movie/alice/hunter2/42.mkv": "/movie/:user/:secret/:id",
+		"/series/alice/hunter2/7.mp4": "/series/:user/:secret/:id",
+		"/timeshift/alice/hunter2/60/2026-01-01:10-00/5.ts": "/timeshift/:user/:secret/:rest",
+		"/image/abc":      "/image/:secret",
+		"/player_api.php": "/player_api.php",
+		"/webdav/movies/Some Title (2020)/Some Title.mkv": "/webdav/movies/:path",
+		"/webdav/movies": "/webdav/movies",
+		"/a/b/c/d/e/f":   "/a/b/c/d/:rest",
 	} {
 		if got := routeShape(path); got != want {
 			t.Errorf("routeShape(%q) = %q, want %q", path, got, want)
 		}
+	}
+}
+
+func TestRouteShapeNeverExportsQueryCredentials(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/player_api.php?username=alice&password=hunter2", nil)
+	got := routeShape(r.URL.Path)
+	if got != "/player_api.php" || strings.Contains(got, "hunter2") || strings.Contains(got, "alice") {
+		t.Fatalf("routeShape = %q", got)
 	}
 }
 
