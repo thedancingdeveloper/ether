@@ -72,7 +72,7 @@ func prepareFlightTransfer(ctx context.Context, db *sql.DB, source, target capab
 		}
 	}
 	if err = capability.AdmitHeadersInTx(ctx, db, tx, []capability.Header{target}, capability.Limits{PerScope: 256, PerShard: 4096}); err != nil {
-		return transferSides{}, err
+		return transferSides{}, tagCapacityDomain(err, "transfer")
 	}
 	claimed, err = capability.ClaimHeaderInTx(ctx, db, tx, target, capability.RetirementOwnerClaim, nowMillis)
 	if err != nil {
@@ -182,7 +182,7 @@ func (b *Broker) admitSessionBarrier(ctx context.Context, viewer int64, protocol
 		return nil, err
 	}
 	if err = capability.AdmitHeadersInTx(ctx, b.deps.DB, tx, []capability.Header{h}, capability.Limits{PerScope: transferViewerCap, PerShard: 4096}); err != nil {
-		return nil, err
+		return nil, tagCapacityDomain(err, "transfer")
 	}
 	claimed, err := capability.ClaimHeaderInTx(ctx, b.deps.DB, tx, h, capability.RetirementOwnerClaim, now.UnixMilli())
 	if err != nil {
@@ -306,7 +306,7 @@ func (b *Broker) evictIdleTransferTickets(ctx context.Context, tx *sql.Tx, viewe
 		return nil
 	}
 	if len(idle) < excess {
-		return &capability.CapacityError{Scope: "viewer"}
+		return &capability.CapacityError{Scope: "viewer", Domain: "transfer"}
 	}
 	byDevice := make(map[string][]string)
 	for _, row := range idle[:excess] {
