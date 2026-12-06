@@ -5,7 +5,8 @@
 #   estate/deploy.sh <git-sha>
 #
 # What it does:
-#   1. fetches origin and refuses a SHA that is not reachable from origin/deploy/0.3.30;
+#   1. fetches origin and refuses a SHA that is not reachable from origin/deploy/0.3.30
+#      or origin/ether-0.3.30-integration (deploy/0.3.30 is maintained by hand until WI-5199);
 #   2. checks that exact SHA out in a clean temporary worktree;
 #   3. docker builds it with the version and OCI labels
 #        org.opencontainers.image.revision=<full sha>
@@ -28,19 +29,29 @@ set -euo pipefail
 version=${ETHER_VERSION:-0.3.30}
 registry=${ETHER_REGISTRY:-repo.indexarr.net/indexarr/ether}
 source_url=https://github.com/thedancingdeveloper/ether
-deploy_ref=origin/deploy/0.3.30
+# deploy/0.3.30 is maintained by hand until WI-5199 (graft mirror export) is fixed,
+# so the fork's integration branch is accepted too.
+allowed_refs="origin/deploy/0.3.30 origin/ether-0.3.30-integration"
 export DOCKER_CONFIG=${DOCKER_CONFIG:-/home/sprooty/.docker}
 
 usage() { sed -n '2,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 case ${1:-} in -h|--help|'') usage; [ -n "${1:-}" ] && exit 0; exit 2;; esac
 
-git fetch -q origin deploy/0.3.30
+git fetch -q origin deploy/0.3.30 ether-0.3.30-integration || true
 sha=$(git rev-parse --verify -q "$1^{commit}") \
   || { echo "deploy.sh: unknown commit: $1" >&2; exit 2; }
-if ! git merge-base --is-ancestor "$sha" "$deploy_ref"; then
-  echo "deploy.sh: refusing $sha: not reachable from $deploy_ref" >&2
+ok=
+for ref in $allowed_refs; do
+  if git rev-parse --verify -q "$ref^{commit}" >/dev/null && git merge-base --is-ancestor "$sha" "$ref"; then
+    ok=$ref
+    break
+  fi
+done
+if [ -z "$ok" ]; then
+  echo "deploy.sh: refusing $sha: not reachable from any of: $allowed_refs" >&2
   exit 1
 fi
+echo "$sha is reachable from $ok"
 
 short=${sha:0:12}
 tag=$version-$short
