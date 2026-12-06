@@ -412,12 +412,12 @@ type IndexerBudgetStatus struct {
 
 // QueueWorkerDeps groups the dependencies of QueueWorker.
 type QueueWorkerDeps struct {
-	Store     *Store
-	Indexers  IndexerProvider
-	Validator ReleaseValidator
-	NZBStore  NZBStore
-	Prober    ReleaseProber    // optional; fetches head/tail & container probe before marking ready
-	Blocklist ReleaseBlocklist // optional; recommended in production (*resolver.Service)
+	Store       *Store
+	Indexers    IndexerProvider
+	Validator   ReleaseValidator
+	NZBStore    NZBStore
+	Prober      ReleaseProber    // optional; fetches head/tail & container probe before marking ready
+	Blocklist   ReleaseBlocklist // optional; recommended in production (*resolver.Service)
 	Ranker      CandidateRanker  // optional; defaults to DefaultRankCandidates
 	Targets     TargetResolver   // optional; defaults to Monitor-based target resolution
 	OnValidated func(ctx context.Context, rel ValidatedRelease)
@@ -462,18 +462,18 @@ type QueueWorkerOptions struct {
 // QueueWorker processes validation_queue jobs in priority order while
 // enforcing per-indexer daily API budgets and interactive quota reservation.
 type QueueWorker struct {
-	store     *Store
-	indexers  IndexerProvider
-	validator ReleaseValidator
-	nzbStore  NZBStore
-	prober    ReleaseProber
-	blocklist ReleaseBlocklist
+	store       *Store
+	indexers    IndexerProvider
+	validator   ReleaseValidator
+	nzbStore    NZBStore
+	prober      ReleaseProber
+	blocklist   ReleaseBlocklist
 	ranker      CandidateRanker
 	targets     TargetResolver
 	onValidated func(ctx context.Context, rel ValidatedRelease)
 	opts        QueueWorkerOptions
-	log       *slog.Logger
-	wakeCh    chan struct{}
+	log         *slog.Logger
+	wakeCh      chan struct{}
 }
 
 // NewQueueWorker validates dependencies and constructs a QueueWorker.
@@ -533,18 +533,18 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 		ranker = CandidateRankerFunc(DefaultRankCandidates)
 	}
 	return &QueueWorker{
-		store:     deps.Store,
-		indexers:  deps.Indexers,
-		validator: deps.Validator,
-		nzbStore:  deps.NZBStore,
-		prober:    deps.Prober,
-		blocklist: deps.Blocklist,
+		store:       deps.Store,
+		indexers:    deps.Indexers,
+		validator:   deps.Validator,
+		nzbStore:    deps.NZBStore,
+		prober:      deps.Prober,
+		blocklist:   deps.Blocklist,
 		ranker:      ranker,
 		targets:     deps.Targets,
 		onValidated: deps.OnValidated,
 		opts:        opts,
-		log:       log,
-		wakeCh:    make(chan struct{}, 1),
+		log:         log,
+		wakeCh:      make(chan struct{}, 1),
 	}, nil
 }
 

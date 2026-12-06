@@ -876,22 +876,3 @@ func (s *Store) PruneBudgets(ctx context.Context, beforeDay string) (int64, erro
 	}
 	return res.RowsAffected()
 }
-
-// ListQueueByKey returns validation_queue rows for a single catalog_key,
-// using the validation_queue_target index instead of scanning the full table.
-func (s *Store) ListQueueByKey(ctx context.Context, catalogKey int64) ([]QueueItem, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+queueCols+` FROM validation_queue WHERE catalog_key=? ORDER BY id`, catalogKey)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []QueueItem
-	for rows.Next() {
-		q, err := scanQueue(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, q)
-	}
-	return out, rows.Err()
-}
