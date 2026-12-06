@@ -31,6 +31,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/events"
 	"github.com/braedonsaunders/ether/internal/store"
 	"github.com/braedonsaunders/ether/internal/vault"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Deps are the components playback orchestrates. Resolver, Engine,
@@ -1255,9 +1256,22 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		defer timer.Stop()
 		timeout = timer.C
 	}
+	// The flight itself is bounded by PrepareTimeout; a caller with no wait
+	// of its own joins it until done or canceled.
+	flightBudget := wait
+	if flightBudget <= 0 {
+		flightBudget = m.opts.PrepareTimeout
+	}
+	_, flightSpan := startWaitSpan(ctx, "wait.prepare_flight", flightBudget, attribute.Bool("wait.caller_bounded", wait > 0))
+	flightOutcome := "canceled"
+	defer func() {
+		flightSpan.SetAttributes(attribute.String("wait.outcome", flightOutcome))
+		flightSpan.End()
+	}()
 
 	select {
 	case <-f.done:
+		flightOutcome = "satisfied"
 		if f.err != nil {
 			if prior != nil && canReuseAfterPrepareFailure(f.err) &&
 				m.claimAbandonedPrepare(ctx, prior, id, user, caps, prefer, exact, deferSupersession, arrived) {
@@ -1283,6 +1297,7 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		}
 		return m.snapshotForAdmission(ctx, f.sess, caps, prepareStarted, wait)
 	case <-ctx.Done():
+		flightOutcome = "canceled"
 		m.mu.Lock()
 		f.waiters--
 		if f.waiters == 0 {
@@ -1299,6 +1314,7 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		m.mu.Unlock()
 		return nil, f.sources, ctx.Err()
 	case <-timeout:
+		flightOutcome = "timeout"
 		m.mu.Lock()
 		f.waiters--
 		f.detached = true

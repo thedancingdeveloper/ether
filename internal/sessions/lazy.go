@@ -22,6 +22,8 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/mediasafety"
 	"github.com/braedonsaunders/ether/internal/handles/capability"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // LazyGrants authenticates an issuing surface credential and rechecks the
@@ -143,7 +145,10 @@ func (s *lazyStreams) IssueLineup(ctx context.Context, credential string, req fr
 	return s.issueOutput(ctx, credential, req, true, nil, true, false)
 }
 
-func (s *lazyStreams) issueOutput(ctx context.Context, credential string, req frontend.PlanRequest, stable bool, output *frontend.StreamRequest, lineup, activeReuse bool) (string, error) {
+func (s *lazyStreams) issueOutput(ctx context.Context, credential string, req frontend.PlanRequest, stable bool, output *frontend.StreamRequest, lineup, activeReuse bool) (issued string, err error) {
+	ctx, span := startLazySpan(ctx, "lazy.issue_output", attribute.String("lazy.protocol", string(s.protocol)), attribute.Bool("lazy.stable", stable), attribute.Bool("lazy.lineup", lineup), attribute.Bool("lazy.active_reuse", activeReuse))
+	defer span.End()
+	defer func() { markSpanErr(span, err) }()
 	// A lazy stream opens when a player fetches it (a HEAD probe or a file
 	// copy fetches it too), never as a viewer's Play.
 	req.Intent.ViewerPlay = false
@@ -200,14 +205,18 @@ func (s *lazyStreams) issueOutput(ctx context.Context, credential string, req fr
 		if s.broker.deps.MediaLookup == nil {
 			return "", core.ErrUnauthorized
 		}
-		if viewer, err = s.broker.confirm(ctx, viewer, req.Caps); err != nil {
+		if viewer, err = lazyTraced(ctx, "lazy.confirm", func(c context.Context, _ trace.Span) (*core.Viewer, error) {
+			return s.broker.confirm(c, viewer, req.Caps)
+		}); err != nil {
 			return "", core.ErrUnauthorized
 		}
 		lookup := s.broker.deps.MediaLookup
 		if activeReuse && s.broker.deps.CurrentMediaLookup != nil && s.broker.activeLazyBinding(lazyHash(token), viewer.ID, s.protocol, req.Device.ID) {
 			lookup = s.broker.deps.CurrentMediaLookup
 		}
-		title, err := lookup(core.WithLiveApp(ctx, string(req.Protocol)), viewer, req.Device, req.Item)
+		title, err := lazyTraced(ctx, "lazy.media_lookup", func(c context.Context, _ trace.Span) (*core.Title, error) {
+			return lookup(core.WithLiveApp(c, string(req.Protocol)), viewer, req.Device, req.Item)
+		})
 		if err != nil || title == nil || title.Key != req.Item || (!title.Released.IsZero() && title.Released.After(s.broker.deps.Now())) {
 			if errors.Is(err, core.ErrUnauthorized) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return "", err
@@ -265,7 +274,10 @@ func (s *lazyStreams) issueOutput(ctx context.Context, credential string, req fr
 }
 
 // persistLazy reserves capability capacity on issuance or first redemption.
-func (s *lazyStreams) persistLazy(ctx context.Context, token, ref string, viewerID int64, req frontend.PlanRequest, data string, now, expires time.Time, stable, activeReuse, redeem bool) error {
+func (s *lazyStreams) persistLazy(ctx context.Context, token, ref string, viewerID int64, req frontend.PlanRequest, data string, now, expires time.Time, stable, activeReuse, redeem bool) (err error) {
+	ctx, span := startLazySpan(ctx, "lazy.persist", attribute.String("lazy.protocol", string(s.protocol)), attribute.Bool("lazy.redeem", redeem), attribute.Bool("lazy.stable", stable))
+	defer span.End()
+	defer func() { markSpanErr(span, err) }()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -400,12 +412,16 @@ func sameLazyDecision(a, b frontend.PlanRequest) bool {
 type staticReadKey struct{}
 
 func (s *lazyStreams) ServeAuthenticated(w http.ResponseWriter, r *http.Request, credential string, req frontend.PlanRequest) {
+	ctx, span := startLazySpan(r.Context(), "lazy.serve_authenticated", attribute.String("lazy.protocol", string(s.protocol)), attribute.String("http.request.method", r.Method))
+	defer span.End()
+	r = r.WithContext(ctx)
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.NotFound(w, r)
 		return
 	}
-	path, err := s.issueOutput(r.Context(), credential, req, true, nil, false, true)
+	path, err := s.issueOutput(ctx, credential, req, true, nil, false, true)
 	if err != nil {
+		markSpanErr(span, err)
 		if errors.Is(err, core.ErrUnauthorized) {
 			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 			return
@@ -574,7 +590,9 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return s.broker.confirmPreview(ctx, u, caps, false)
 		}
 	}
-	fresh, err := confirm(ctx, viewer, req.Caps)
+	fresh, err := lazyTraced(ctx, "lazy.confirm", func(c context.Context, _ trace.Span) (*core.Viewer, error) {
+		return confirm(c, viewer, req.Caps)
+	})
 	if err != nil || (req.Item == 0) == (req.Channel == "") {
 		http.NotFound(w, r)
 		return
@@ -603,7 +621,9 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				lookup = s.broker.deps.CurrentMediaLookup
 			}
 		}
-		title, err := lookup(core.WithLiveApp(ctx, string(req.Protocol)), viewer, req.Device, req.Item)
+		title, err := lazyTraced(ctx, "lazy.media_lookup", func(c context.Context, _ trace.Span) (*core.Title, error) {
+			return lookup(core.WithLiveApp(c, string(req.Protocol)), viewer, req.Device, req.Item)
+		})
 		if err != nil || title == nil || title.Key != req.Item || (!title.Released.IsZero() && title.Released.After(s.broker.deps.Now())) {
 			http.NotFound(w, r)
 			return
@@ -697,7 +717,11 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ctx = streamCtx
 		r = r.WithContext(ctx)
 	}
-	unlock, err := s.broker.gates.Acquire(ctx, "lazy/"+hash)
+	unlock, err := lazyTraced(ctx, "lazy.gate_wait", func(c context.Context, span trace.Span) (func(), error) {
+		u, gerr := s.broker.gates.Acquire(c, "lazy/"+hash)
+		span.SetAttributes(attribute.String("wait.outcome", waitOutcome(gerr == nil, c.Err())))
+		return u, gerr
+	})
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -783,7 +807,9 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			planCtx = core.WithPlaybackDelivery(ctx)
 		}
-		plan, err := s.broker.Plan(planCtx, req)
+		plan, err := lazyTraced(planCtx, "lazy.plan", func(c context.Context, _ trace.Span) (frontend.PlayPlan, error) {
+			return s.broker.Plan(c, req)
+		})
 		if err != nil {
 			s.writePlaybackError(w, r, err)
 			return
@@ -830,7 +856,9 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if stored.HLS != nil {
 			stream = *stored.HLS
 		}
-		path, err = s.broker.StartStream(ctx, access, id, stream)
+		path, err = lazyTraced(ctx, "lazy.start_stream", func(c context.Context, _ trace.Span) (string, error) {
+			return s.broker.StartStream(c, access, id, stream)
+		})
 	}
 	if err != nil {
 		if opened {

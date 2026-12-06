@@ -17,6 +17,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend/kit/caps"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/libpath"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 var errNotFound = errors.New("webdav: path not found")
@@ -349,6 +350,9 @@ func (i *instance) handleFile(w http.ResponseWriter, r *http.Request, viewer *fr
 // pinned, when set, is the exact pre-validated release to open (the /ready
 // tree); empty keeps normal release selection.
 func (i *instance) streamItem(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string, key frontend.RatingKey, pinned string) {
+	spanCtx, span := startWebDAVSpan(r.Context(), "webdav.stream_item", attribute.Bool("webdav.pinned", pinned != ""))
+	defer span.End()
+	r = r.WithContext(spanCtx)
 	lazy, ok := i.host.LazyStreams.(frontend.AuthenticatedLazyStreams)
 	if !ok || i.host.Capabilities == nil || i.host.ClientIP == nil {
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
