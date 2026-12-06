@@ -1075,6 +1075,8 @@ func TestQueueWorker_TargetConcurrencyScaling(t *testing.T) {
 	idx := &fakeIndexer{name: "nzbgeek", dailyCap: 0}
 	nzbStore, _ := newTestBlobNZBStore(t)
 
+	// An explicit MaxConcurrency lifts the default validation cap.
+	const explicitMax = 128
 	capProvider := &fakeConnCapacity{}
 	var playbackActive atomic.Bool
 
@@ -1090,7 +1092,7 @@ func TestQueueWorker_TargetConcurrencyScaling(t *testing.T) {
 		NZBStore:       nzbStore,
 		Connections:    capProvider,
 		PlaybackActive: playbackActive.Load,
-	}, QueueWorkerOptions{Now: c.now})
+	}, QueueWorkerOptions{Now: c.now, MaxConcurrency: explicitMax})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1105,14 +1107,14 @@ func TestQueueWorker_TargetConcurrencyScaling(t *testing.T) {
 		{20, 5},
 		{200, 50},
 		{400, 100},
-		{1000, DefaultMaxQueueConcurrency},
+		{1000, explicitMax},
 	}
 	for _, tc := range cases {
 		capProvider.conns.Store(tc.conns)
 		if got := w.ValidationConcurrency(); got != tc.want {
 			t.Fatalf("conns=%d: ValidationConcurrency() = %d, want %d", tc.conns, got, tc.want)
 		}
-		wantSearch := min(tc.want*SearchStageFactor, DefaultMaxQueueConcurrency)
+		wantSearch := min(tc.want*SearchStageFactor, explicitMax)
 		if got := w.TargetConcurrency(); got != wantSearch {
 			t.Fatalf("conns=%d: TargetConcurrency() = %d, want %d", tc.conns, got, wantSearch)
 		}
@@ -1146,7 +1148,7 @@ func TestQueueWorker_TargetConcurrencyScaling(t *testing.T) {
 		Indexers:  StaticIndexers(idx),
 		Validator: val,
 		NZBStore:  nzbStore,
-	}, QueueWorkerOptions{Now: c.now})
+	}, QueueWorkerOptions{Now: c.now, MaxConcurrency: explicitMax})
 	if err != nil {
 		t.Fatal(err)
 	}
