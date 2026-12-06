@@ -272,6 +272,8 @@ func mergeProwlarrIndexer(old, fresh config.Indexer) config.Indexer {
 		fresh.Enabled = old.Enabled
 	}
 	fresh.TimeoutSeconds = old.TimeoutSeconds
+	// Prowlarr has no notion of optional: it is always the owner's setting.
+	fresh.Optional = old.Optional
 	return fresh
 }
 

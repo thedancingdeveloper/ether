@@ -467,6 +467,11 @@ type Indexer struct {
 	DailyGrabs          int  `json:"dailyGrabs"` // optional personal NZB cap per UTC day; 0 = automatic service limits
 	Priority            int  `json:"priority"`
 	Enabled             bool `json:"enabled"`
+	// Optional marks an indexer library indexing can do without: when it is
+	// over budget or rate limited, validation jobs finish with the mandatory
+	// indexers instead of waiting for the next UTC day. Default false =
+	// mandatory. It is the owner's setting and survives Prowlarr syncs.
+	Optional bool `json:"optional,omitempty"`
 	// Categories override; empty uses Newznab defaults (2000 movies, 5000 TV).
 	MovieCategories []int            `json:"movieCategories"`
 	TVCategories    []int            `json:"tvCategories"`

@@ -46,6 +46,28 @@ func SpendBackground(ctx context.Context, resource, source string, amount int64)
 	return nil
 }
 
+// CallCharge is called by an indexer client at the moment it admits one real
+// (uncached) network call, after its own local checks have passed. A non-nil
+// error refuses the call; wrap ErrBudgetExhausted to report an exhausted
+// budget. Unlike BackgroundBudget it does not mark the work as a background
+// check, so it changes no search policy.
+type CallCharge func(ctx context.Context, kind, source string) error
+
+type callChargeKey struct{}
+
+// WithCallCharge installs a CallCharge on ctx.
+func WithCallCharge(ctx context.Context, charge CallCharge) context.Context {
+	return context.WithValue(ctx, callChargeKey{}, charge)
+}
+
+// ChargeCall reports one admitted network call to ctx's CallCharge, if any.
+func ChargeCall(ctx context.Context, kind, source string) error {
+	if c, ok := ctx.Value(callChargeKey{}).(CallCharge); ok && c != nil {
+		return c(ctx, kind, source)
+	}
+	return nil
+}
+
 // SettleBackground settles a reservation SpendBackground admitted for
 // amounts only known afterwards (NNTP BODY bytes, reserved at the
 // provider's maximum article size): the part of reserved that used did not
