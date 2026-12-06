@@ -14,7 +14,7 @@ import (
 type ValidatedLibrary interface {
 	ReadyRelease(ctx context.Context, catalogKey int64, season, episode int, profile string) (aiolib.ValidatedRelease, error)
 	LoadNZB(ctx context.Context, blobKey string) ([]byte, error)
-	DecayRelease(ctx context.Context, releaseID string) (bool, error)
+	DecayRelease(ctx context.Context, releaseID, caller, reason string) (bool, error)
 }
 
 // SetValidatedLibrary wires the pre-validated release fast-path. nil disables it.
@@ -178,12 +178,12 @@ func (s *Service) validatedAutoSkip(ctx context.Context, releaseID string) bool 
 
 // decayValidated reports a playback miss on a stored release so it stops being
 // served and a replacement is queued.
-func (s *Service) decayValidated(ctx context.Context, releaseID string) {
+func (s *Service) decayValidated(ctx context.Context, releaseID, reason string) {
 	lib := s.validatedLibrary()
 	if lib == nil {
 		return
 	}
-	if _, err := lib.DecayRelease(ctx, releaseID); err != nil {
+	if _, err := lib.DecayRelease(ctx, releaseID, "markbad", reason); err != nil {
 		s.log.Warn("decay validated release failed", "release", releaseID, "err", err)
 	}
 }

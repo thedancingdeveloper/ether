@@ -37,7 +37,7 @@ func (f Frontend) Mount(_ context.Context, host frontend.Host) (frontend.Instanc
 	if host.Identity == nil || host.Experience == nil || host.Sessions == nil {
 		return nil, errors.New("webdav requires identity, experience and sessions")
 	}
-	i := &instance{host: host, ready: f.Ready, readyTree: newReadyCache(f.ReadyCacheTTL, f.Now)}
+	i := &instance{host: host, ready: f.Ready, readyTree: newReadyCache(f.ReadyCacheTTL, f.Now), readyGrace: newReadyGrace(f.Now)}
 	if err := i.registerRoutes(); err != nil {
 		return nil, err
 	}
@@ -64,10 +64,11 @@ func (i *instance) registerRoutes() error {
 }
 
 type instance struct {
-	host      frontend.Host
-	ready     ReadyLibrary
-	readyTree *readyCache
-	router    *route.Router
+	host       frontend.Host
+	ready      ReadyLibrary
+	readyTree  *readyCache
+	readyGrace *readyGrace
+	router     *route.Router
 }
 
 func (i *instance) Handler() http.Handler {

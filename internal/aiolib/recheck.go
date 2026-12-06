@@ -897,7 +897,7 @@ func (s *RecheckScheduler) recheckOne(ctx context.Context, rel ValidatedRelease,
 		if errors.Is(err, ErrNotFound) || errors.Is(err, blobcache.ErrNotFound) {
 			// Local .nzb blob is missing (e.g. evicted): mark decayed and queue
 			// replacement without blocklisting the upstream release_id.
-			return s.applyDecay(ctx, rel, res, "stored nzb missing", false, enqueueReplacement)
+			return s.applyDecay(ctx, rel, res, "stored nzb missing", false, enqueueReplacement, "recheck_missing_nzb")
 		}
 		res.Outcome = RecheckOutcomeError
 		res.Reason = fmt.Sprintf("load nzb: %v", err)
@@ -919,7 +919,7 @@ func (s *RecheckScheduler) recheckOne(ctx context.Context, rel ValidatedRelease,
 	}
 	if verr != nil {
 		if errors.Is(verr, nzb.ErrInvalid) {
-			return s.applyDecay(ctx, rel, res, fmt.Sprintf("decayed: invalid nzb: %v", verr), true, enqueueReplacement)
+			return s.applyDecay(ctx, rel, res, fmt.Sprintf("decayed: invalid nzb: %v", verr), true, enqueueReplacement, "recheck_invalid_nzb")
 		}
 		// Transient NNTP/provider error: keep release ready so it retries later.
 		res.Outcome = RecheckOutcomeError
@@ -960,10 +960,10 @@ func (s *RecheckScheduler) recheckOne(ctx context.Context, rel ValidatedRelease,
 	if reason == "" {
 		reason = "unrepairable"
 	}
-	return s.applyDecay(ctx, rel, res, "decayed: "+reason, true, enqueueReplacement)
+	return s.applyDecay(ctx, rel, res, "decayed: "+reason, true, enqueueReplacement, "recheck_verdict")
 }
 
-func (s *RecheckScheduler) applyDecay(ctx context.Context, rel ValidatedRelease, res RecheckResult, reason string, blocklist, enqueueReplacement bool) (RecheckResult, error) {
+func (s *RecheckScheduler) applyDecay(ctx context.Context, rel ValidatedRelease, res RecheckResult, reason string, blocklist, enqueueReplacement bool, caller string) (RecheckResult, error) {
 	nowUnix := s.opts.Now().Unix()
 	if err := s.store.recordRecheckChecked(ctx, rel.ID, rel.ReleaseID, ReleaseDecayed, false, rel.CheckStage, nowUnix, 0); err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -975,6 +975,8 @@ func (s *RecheckScheduler) applyDecay(ctx context.Context, rel ValidatedRelease,
 		res.Err = err
 		return res, err
 	}
+
+	logDecayed(s.log, rel.ReleaseID, rel.CatalogKey, reason, caller)
 
 	res.Outcome = RecheckOutcomeDecayed
 	res.CheckedAt = nowUnix

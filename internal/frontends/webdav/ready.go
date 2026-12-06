@@ -19,6 +19,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/libpath"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // ReadyPrefix is the scoped root, below /webdav, that lists only
@@ -318,12 +319,115 @@ func readyETag(e *ReadyEntry) string {
 	return `"` + id + "-" + strconv.FormatInt(e.Size, 10) + `"`
 }
 
-func (i *instance) serveReady(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string) {
-	rel := strings.TrimPrefix(r.URL.Path, ReadyPrefix)
-	node, err := i.readyTree.get(r.Context(), i.ready)
-	if err != nil {
-		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+// readyGraceWindow is how long a file that was just served from /ready keeps
+// resolving after the tree stops listing it. The tree drops a release as soon
+// as it is decayed (validation or playback-miss feedback), even while a
+// viewer is mid-play; the open range requests would then 404 and the stream
+// would die. The window matches the lazy session lifetime, and every
+// successful serve renews it.
+const readyGraceWindow = 2 * time.Minute
+
+// readyGraceMax bounds the number of remembered files.
+const readyGraceMax = 256
+
+// readyGraceKey identifies one viewer's use of one /ready path. The credential
+// is digested so the map never holds an app password.
+type readyGraceKey struct {
+	viewer     int64
+	credential [sha256.Size]byte
+	path       string
+}
+
+type readyGraceEntry struct {
+	entry      ReadyEntry
+	lastServed time.Time
+}
+
+// readyGrace remembers the last tree entry served for each viewer/credential
+// and path, so a recently served file still resolves once the tree drops it.
+// It is in-memory only and bounded by readyGraceMax; expired entries are
+// pruned on insert.
+type readyGrace struct {
+	now func() time.Time
+
+	mu    sync.Mutex
+	files map[readyGraceKey]readyGraceEntry
+}
+
+func newReadyGrace(now func() time.Time) *readyGrace {
+	if now == nil {
+		now = time.Now
+	}
+	return &readyGrace{now: now, files: map[readyGraceKey]readyGraceEntry{}}
+}
+
+func graceKeyFor(viewer *frontend.Viewer, credential, rel string) readyGraceKey {
+	var id int64
+	if viewer != nil {
+		id = viewer.ID
+	}
+	return readyGraceKey{viewer: id, credential: sha256.Sum256([]byte(credential)), path: strings.Trim(rel, "/")}
+}
+
+// remember records e as served now under k.
+func (g *readyGrace) remember(k readyGraceKey, e *ReadyEntry) {
+	if g == nil {
 		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	now := g.now()
+	if _, ok := g.files[k]; !ok && len(g.files) >= readyGraceMax {
+		g.prune(now)
+		if len(g.files) >= readyGraceMax {
+			var oldest readyGraceKey
+			first := true
+			for key, v := range g.files {
+				if first || v.lastServed.Before(g.files[oldest].lastServed) {
+					oldest, first = key, false
+				}
+			}
+			delete(g.files, oldest)
+		}
+	}
+	g.files[k] = readyGraceEntry{entry: *e, lastServed: now}
+}
+
+// recall returns the entry served under k within readyGraceWindow.
+func (g *readyGrace) recall(k readyGraceKey) (*ReadyEntry, bool) {
+	if g == nil {
+		return nil, false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	v, ok := g.files[k]
+	if !ok {
+		return nil, false
+	}
+	if g.now().Sub(v.lastServed) >= readyGraceWindow {
+		delete(g.files, k)
+		return nil, false
+	}
+	e := v.entry
+	return &e, true
+}
+
+// prune drops every expired entry. Callers hold g.mu.
+func (g *readyGrace) prune(now time.Time) {
+	for k, v := range g.files {
+		if now.Sub(v.lastServed) >= readyGraceWindow {
+			delete(g.files, k)
+		}
+	}
+}
+
+// lookupReady resolves a /ready path, below the scoped prefix, to its tree
+// node. A path outside the tree is errNotFound; a failed tree build is
+// returned unchanged.
+func (i *instance) lookupReady(ctx context.Context, rel string) (*readyNode, error) {
+	node, err := i.readyTree.get(ctx, i.ready)
+	if err != nil {
+		return nil, err
 	}
 	parts := strings.Split(strings.Trim(rel, "/"), "/")
 	if len(parts) == 1 && parts[0] == "" {
@@ -331,15 +435,39 @@ func (i *instance) serveReady(w http.ResponseWriter, r *http.Request, viewer *fr
 	}
 	for _, part := range parts {
 		if part == "" || part == "." || part == ".." || !node.dir {
-			http.NotFound(w, r)
-			return
+			return nil, errNotFound
 		}
 		next := node.child(part)
 		if next == nil {
-			http.NotFound(w, r)
-			return
+			return nil, errNotFound
 		}
 		node = next
+	}
+	return node, nil
+}
+
+func (i *instance) serveReady(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string) {
+	rel := strings.TrimPrefix(r.URL.Path, ReadyPrefix)
+	key := graceKeyFor(viewer, credential, rel)
+	node, err := i.lookupReady(r.Context(), rel)
+	if errors.Is(err, errNotFound) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		if e, ok := i.readyGrace.recall(key); ok {
+			// The tree dropped a file this viewer was served moments ago
+			// (decayed mid-play). Keep serving the remembered release.
+			if i.host.Log != nil {
+				i.host.Log.Debug("WebDAV served a recently listed /ready file after the tree dropped it", "release_ref", logredact.Fingerprint(e.ReleaseID))
+			}
+			i.readyFile(w, r, viewer, device, credential, key, e)
+			return
+		}
+	}
+	if errors.Is(err, errNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+		return
 	}
 	if node.dir && node.name == "" {
 		node = &readyNode{name: "ready", dir: true, children: node.children}
@@ -357,7 +485,7 @@ func (i *instance) serveReady(w http.ResponseWriter, r *http.Request, viewer *fr
 		http.Error(w, "Not a file", http.StatusMethodNotAllowed)
 		return
 	}
-	i.readyFile(w, r, viewer, device, credential, node.entry)
+	i.readyFile(w, r, viewer, device, credential, key, node.entry)
 }
 
 func readyProp(href string, n *readyNode) davResponse {
@@ -466,7 +594,7 @@ func parseRange(header string, size int64) (byteRange, bool, error) {
 	return byteRange{start: start, end: end}, true, nil
 }
 
-func (i *instance) readyFile(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string, e *ReadyEntry) {
+func (i *instance) readyFile(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string, key readyGraceKey, e *ReadyEntry) {
 	etag := readyETag(e)
 	modified := e.CheckedAt.UTC().Truncate(time.Second)
 	lastModified := modified.Format(http.TimeFormat)
@@ -523,6 +651,9 @@ func (i *instance) readyFile(w http.ResponseWriter, r *http.Request, viewer *fro
 		return
 	}
 
+	// The file is being served: remember it for the grace window.
+	i.readyGrace.remember(key, e)
+
 	if r.Method == http.MethodHead {
 		validators()
 		if ranged {
@@ -572,7 +703,7 @@ func (i *instance) readyCached(ctx context.Context, e *ReadyEntry, rng byteRange
 func (i *instance) readyStream(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string, e *ReadyEntry) {
 	key := e.Key
 	if e.Show {
-		k, err := i.episodeKey(r, viewer, device, e)
+		k, err := i.episodeKey(r.Context(), viewer, device, e)
 		if err != nil {
 			http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 			return
@@ -598,14 +729,16 @@ func readyDevice(device frontend.Device, e *ReadyEntry) frontend.Device {
 	return device
 }
 
-func (i *instance) episodeKey(r *http.Request, viewer *frontend.Viewer, device frontend.Device, e *ReadyEntry) (frontend.RatingKey, error) {
+// episodeKey maps a ready episode to its catalogue key by walking the show's
+// seasons with Experience.Children.
+func (i *instance) episodeKey(ctx context.Context, viewer *frontend.Viewer, device frontend.Device, e *ReadyEntry) (frontend.RatingKey, error) {
 	if i.host.Experience == nil {
 		return 0, errNotFound
 	}
 	list := func(key frontend.RatingKey) ([]frontend.Title, error) {
 		var out []frontend.Title
 		for offset := 0; offset < 100000; {
-			page, err := i.host.Experience.Children(r.Context(), viewer, device, key, frontend.ItemQuery{Offset: offset, Limit: 500})
+			page, err := i.host.Experience.Children(ctx, viewer, device, key, frontend.ItemQuery{Offset: offset, Limit: 500})
 			if err != nil {
 				return nil, err
 			}
