@@ -32,6 +32,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/store"
 	"github.com/braedonsaunders/ether/internal/vault"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Deps are the components playback orchestrates. Resolver, Engine,
@@ -455,6 +456,10 @@ type flight struct {
 	// play marks the flight's work as a viewer's explicit Play
 	// (core.ExplicitPlay) once a Play starts or joins it.
 	play func()
+	// span is the flight's playback.prepare span, a child of the request
+	// that created the flight. traceSpan is its context, read by joiners.
+	span      trace.Span
+	traceSpan trace.SpanContext
 }
 
 // releaseLabel prefers the release name and falls back to the indexer.
@@ -1221,7 +1226,9 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 			}
 		}
 	}
+	created := false
 	if f == nil {
+		created = true
 		parent := context.WithoutCancel(ctx)
 		if detail || core.IsBackgroundAnalysis(ctx) || caps.BroadcastBitrateKbps > 0 {
 			parent = ctx
@@ -1229,6 +1236,10 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		wctx, cancel := context.WithTimeout(parent, m.opts.PrepareTimeout)
 		wctx, play := core.WithExplicitPlayLatch(wctx)
 		f = &flight{addonPlay: &core.OnDemandPlay{}, sources: newSourceLifetime(user.ID, string(caps.Protocol), caps.ClientID), done: make(chan struct{}), cancel: cancel, play: play}
+		// The creator's span context parents the flight span; the flight's
+		// own context keeps the flight's cancellation.
+		wctx, f.span = startFlightSpan(wctx, trace.SpanContextFromContext(ctx), attribute.Bool("playback.detail", detail))
+		f.traceSpan = f.span.SpanContext()
 		m.flights[fk] = f
 		u := *user
 		go m.runFlight(wctx, f, fk, &u, caps)
@@ -1249,6 +1260,7 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		f.playAt = arrived
 	}
 	f.noteAttempt(ctx, caps, play || core.ExplicitPlay(ctx) || core.IsPlaybackDelivery(ctx), arrived)
+	joinedFlight := f.traceSpan
 	m.mu.Unlock()
 	var timeout <-chan time.Time
 	if wait > 0 {
@@ -1263,6 +1275,9 @@ func (m *Manager) prepareOwnedWithin(ctx context.Context, wait time.Duration, us
 		flightBudget = m.opts.PrepareTimeout
 	}
 	_, flightSpan := startWaitSpan(ctx, "wait.prepare_flight", flightBudget, attribute.Bool("wait.caller_bounded", wait > 0))
+	if joinedFlight.IsValid() && !created {
+		flightSpan.AddEvent("playback.join_flight", trace.WithAttributes(attribute.String("flight.span_id", joinedFlight.SpanID().String())))
+	}
 	flightOutcome := "canceled"
 	defer func() {
 		flightSpan.SetAttributes(attribute.String("wait.outcome", flightOutcome))
@@ -1397,6 +1412,7 @@ func (m *Manager) runFlight(ctx context.Context, f *flight, fk flightKey, user *
 			f.err = fmt.Errorf("playback: prepare panic: %v", r)
 			f.sources.seal()
 		}
+		endPlaybackSpan(f.span, f.err)
 		f.cancel()
 		close(f.done)
 	}()
@@ -1520,11 +1536,13 @@ func (m *Manager) prepare(ctx context.Context, id identity, user *core.User, cap
 	openStart := time.Now()
 	var g *generation
 	var err error
+	openCtx, openSpan := startPlaybackSpan(ctx, "failover.open_initial", attribute.Bool("playback.kind", kind != nil))
 	if kind != nil {
-		g, err = m.openKindInitial(ctx, s)
+		g, err = m.openKindInitial(openCtx, s)
 	} else {
-		g, err = m.openInitial(ctx, s, profile)
+		g, err = m.openInitial(openCtx, s, profile)
 	}
+	endPlaybackSpan(openSpan, err)
 	if os.Getenv("ETHER_TRACE_PLAYBACK") != "" {
 		var relID string
 		var dur time.Duration

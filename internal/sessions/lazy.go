@@ -743,7 +743,12 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var existingLive, existingHLS *brokerSession
 	progressive := (s.protocol == "stremio" || s.protocol == "xtream") && req.Intent.Options.Protocol == core.ProtocolHTTP
 	var decision core.DecisionKind
+	// existingSpan covers the reuse of a live session, through the start of
+	// its stream (where a failed original reports version_unavailable).
+	existingSpan := trace.SpanFromContext(context.Background())
+	defer func() { existingSpan.End() }()
 	if id != "" {
+		ctx, existingSpan = startLazySpan(ctx, "lazy.serve_existing")
 		if existing, _, err := s.broker.access(ctx, access, id); err != nil {
 			id = ""
 		} else if req.Caps.Remote != existing.caps.Remote {
@@ -859,6 +864,11 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		path, err = lazyTraced(ctx, "lazy.start_stream", func(c context.Context, _ trace.Span) (string, error) {
 			return s.broker.StartStream(c, access, id, stream)
 		})
+	}
+	if id != "" {
+		existingSpan.SetAttributes(attribute.String("lazy.existing_branch", existingBranch(existingLive, existingHLS)))
+		markSpanErr(existingSpan, err)
+		existingSpan.End()
 	}
 	if err != nil {
 		if opened {
@@ -1275,4 +1285,17 @@ func (s *lazyStreams) renewHeader(ctx context.Context, tx *sql.Tx, hash string, 
 // or the continuous MPEG-TS stream for IPTV apps that request ".ts".
 func liveEntryTail(tail string) bool {
 	return tail == "live/index.m3u8" || tail == "live/stream.ts"
+}
+
+// existingBranch names which reuse path a live session took, for the
+// lazy.serve_existing span.
+func existingBranch(live, hls *brokerSession) string {
+	switch {
+	case live != nil:
+		return "live"
+	case hls != nil:
+		return "hls"
+	default:
+		return "direct"
+	}
 }
