@@ -140,7 +140,7 @@ Plugin-vs-core note: Ether's plugin system (`docs/plugin-kinds.md`, `internal/pl
 
 Live images used to be built from a graft tree and tagged with graft changeset IDs, which no git ref contains. From now on every image comes from a git SHA.
 
-1. **Land.** Workers keep landing on graft `backlog-2`. The graft mirror exports `backlog-2` to the git branch `deploy/0.3.30` on `github.com/thedancingdeveloper/ether`. Oversight configures that export once the mirror credential is sealed. Until then `deploy/0.3.30` does not exist and `estate/deploy.sh` refuses every SHA.
+1. **Land.** Workers keep landing on graft `backlog-2`. The graft mirror exports `backlog-2` to the git branch `deploy/0.3.30` on `github.com/thedancingdeveloper/ether`. That is the intended flow, but the graft mirror service never runs export lines, and the first backlog-2 batch exported 729 old commits (WI-5199). **Until WI-5199 is fixed, `deploy/0.3.30` is maintained by hand**, and `estate/deploy.sh` accepts any SHA reachable from `origin/deploy/0.3.30` or `origin/ether-0.3.30-integration`.
 2. **Build.** On Node B (winrarhost) run `estate/deploy.sh <git-sha>`. It refuses a SHA not reachable from `origin/deploy/0.3.30`, builds in a clean temporary worktree, tags `repo.indexarr.net/indexarr/ether:0.3.30-<gitsha12>`, labels it `org.opencontainers.image.revision=<full sha>` and `org.opencontainers.image.source=https://github.com/thedancingdeveloper/ether`, pushes it, and prints the `@sha256` digest.
 3. **Roll out.** A PR to `indexarr/ops` `apps/ether/deployment.yaml` with the printed `tag@digest`; Argo syncs.
 4. **Record.** Batch PRs `deploy/0.3.30` to `ether-0.3.30-integration` are review records, not the deploy source.
