@@ -43,6 +43,7 @@ How to edit:
 | PR #7 | d20224e729a7, 4916afbd12cd | aiolib: charge indexer budget only for uncached calls and support optional indexers | - | not proposed yet | slice and propose upstream, or drop |
 | PR #7 | 3e657c26558a, d7c715b8fae4, 16e59649ea63 | web: add Optional indexer toggle, badge, snapshot, and locale translations | - | not proposed yet | slice and propose upstream, or drop |
 | PR #9 | 97b3221becca | aiolib: allow speculative NZB grabs, recover stuck jobs on startup, and bound validation timeout | - | not proposed yet | slice and propose upstream, or drop |
+| PR #10 | 0fd6e50cedaa | aiolib: cap default queue concurrency, defer host-busy without burning attempts, and humanize queue errors | - | not proposed yet | slice and propose upstream, or drop |
 
 ## Earlier carried upstream PRs
 
