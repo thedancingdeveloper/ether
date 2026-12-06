@@ -35,6 +35,11 @@ export interface Indexer {
   apiKey: string;
   dailyLimit: number;
   unlimitedDailyLimit?: boolean;
+  /**
+   * Library indexing can finish without this indexer when it is over budget or
+   * rate limited. Absent or false = mandatory. Kept across Prowlarr syncs.
+   */
+  optional?: boolean;
   dailyGrabs: number;
   /** Per-request HTTP timeout in seconds; 0 or omitted uses the automatic default (30s, or 60s for Prowlarr). */
   timeoutSeconds?: number;
