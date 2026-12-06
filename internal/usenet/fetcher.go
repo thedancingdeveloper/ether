@@ -728,6 +728,11 @@ func (f *Fetcher) Stat(ctx context.Context, messageID string) (bool, error) {
 	return false, err
 }
 
+// liveStatFanout is the most connections one live or readahead STAT check
+// spreads over. Each worker pipelines at most liveStatPipelineLimit deep, so
+// 63 IDs finish in about one shallow round trip on a serial provider.
+const liveStatFanout = 16
+
 // StatStream checks a set of articles with pipelined STAT, reporting each
 // article to fn as soon as its fate is decided: present=true the moment any
 // STAT-trusted provider answers 223 (or an untrusted provider's 223 passes BODY
@@ -818,7 +823,7 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 		}
 		var workers int
 		if commandPriority(ctx) == core.PriorityPrefetch {
-			pipeLimit := max(1, int(p.statPipeLimit.Load()))
+			pipeLimit := statDepth(core.PriorityPrefetch, int(p.statPipeLimit.Load()))
 			connBudget := p.target()
 			if pm := p.sem.stats().PrefetchMax; pm > 0 {
 				connBudget = min(connBudget, pm)
@@ -826,8 +831,12 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 			maxUseful := max(1, (len(ids)+pipeLimit-1)/pipeLimit)
 			workers = max(1, min(connBudget, maxUseful, len(ids)))
 		} else {
-			// Preserve existing 4-way start-up fan-out for live checks.
-			workers = max(1, min(4, p.target(), len(ids)))
+			// Live and readahead checks fan out over the connections that
+			// prefetch is not holding, each at a shallow depth (statDepth),
+			// so a serial provider answers a whole chunk in a few round trips.
+			// One connection stays free for body reads of streams in flight.
+			free := p.target() - p.sem.stats().Prefetching - 1
+			workers = max(1, min(liveStatFanout, free, len(ids)))
 		}
 		chunks := make([][]string, workers)
 		for i, id := range ids {
