@@ -1497,6 +1497,7 @@ func (p *pool) failed(err error, reused bool, ctx context.Context) error {
 		// A 430 is a completed command: the connect path works. It must
 		// not clear a cooldown earned by failed BODY commands.
 		p.misses.Add(1)
+		p.brk.commandCompleted()
 		p.brk.connectOK(0)
 	case errors.Is(err, ErrInvalidMessageID), errors.Is(err, core.ErrBudgetExhausted):
 	default:
@@ -1518,7 +1519,16 @@ func (p *pool) failed(err error, reused bool, ctx context.Context) error {
 		if isNetworkError(err) || errors.Is(err, ErrServiceUnavailable) {
 			// The socket was already up. This is not a dial failure, so
 			// idle siblings are paused with it.
-			p.brk.commandFailure(err)
+			if isTimeoutError(err) && !errors.Is(err, ErrServiceUnavailable) {
+				// A read timeout trips only after readTimeoutTripCount in a
+				// row (see breaker.readTimeout).
+				if n, tripped := p.brk.readTimeout(err); !tripped && debuggate.Enabled(context.Background(), p.log) {
+					p.log.Debug("usenet: read timeout counted; breaker not tripped yet",
+						"provider", providerLabel(p.cfg), "count", n, "trip_count", readTimeoutTripCount)
+				}
+			} else {
+				p.brk.commandFailure(err)
+			}
 		} else {
 			p.brk.noteError(err)
 		}

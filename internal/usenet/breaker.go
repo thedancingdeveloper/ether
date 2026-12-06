@@ -41,6 +41,19 @@ const (
 	tripCommand
 )
 
+// Read timeouts (i/o timeouts on an established socket, idle or mid-command)
+// trip the command ladder only after readTimeoutTripCount in a row within
+// readTimeoutTripWindow, with no successful command in between. Evidence from
+// live: the breaker logged 107 transitions in 30 min, 54 to backoff, every one
+// "read tcp ... i/o timeout" with connect_failures=0. The main provider
+// (Frugal, serving each STAT/BODY serially at ~0.7 s) was pulled out of
+// rotation for live streams and came back within 0-3 s. Connect, auth and
+// other command errors are not affected.
+const (
+	readTimeoutTripCount  = 3
+	readTimeoutTripWindow = 30 * time.Second
+)
+
 type breaker struct {
 	mu            sync.Mutex
 	now           func() time.Time
@@ -58,11 +71,13 @@ type breaker struct {
 	probeSeq     uint64 // last probe ID handed out; IDs are never reused
 	cause        tripCause
 
-	connectFailures int
-	connectUntil    time.Time
-	connectIPLocked bool // only a fresh recovery probe can clear an IP refusal
-	commandFailures int
-	commandUntil    time.Time
+	connectFailures  int
+	connectUntil     time.Time
+	connectIPLocked  bool // only a fresh recovery probe can clear an IP refusal
+	commandFailures  int
+	commandUntil     time.Time
+	readTimeouts     int       // consecutive read timeouts since readTimeoutStart; reset by a successful command
+	readTimeoutStart time.Time // time of the first read timeout in the current streak
 
 	authErr   error
 	authFails int       // consecutive failed logins (initial failure + probes)
@@ -262,6 +277,7 @@ func (b *breaker) bodyOK(probeID uint64) {
 	prevState, prevErr = b.reportedLocked()
 	b.commandFailures = 0
 	b.commandUntil = time.Time{}
+	b.readTimeouts = 0
 	if (probeID == 0 && !b.connectIPLocked) || (probeID != 0 && b.networkProbe == probeID) {
 		b.connectFailures = 0
 		b.connectUntil = time.Time{}
@@ -315,6 +331,40 @@ func (b *breaker) connLimitFailure(probeID uint64, err error) time.Duration {
 // already up: BODY 502, a reset, or a timeout.
 func (b *breaker) commandFailure(err error) time.Duration {
 	return b.open(&b.commandFailures, &b.commandUntil, tripCommand, err, false, 0)
+}
+
+// readTimeout records a read timeout on an established socket. Until
+// readTimeoutTripCount timeouts land within readTimeoutTripWindow of the first
+// one in the streak, it only updates the last error and leaves the command
+// ladder alone. It returns the streak count and whether this timeout tripped
+// (or re-tripped) the command ladder.
+func (b *breaker) readTimeout(err error) (int, bool) {
+	b.mu.Lock()
+	now := b.now()
+	if b.readTimeouts == 0 || now.Sub(b.readTimeoutStart) > readTimeoutTripWindow {
+		b.readTimeouts = 0
+		b.readTimeoutStart = now
+	}
+	b.readTimeouts++
+	n := b.readTimeouts
+	if n < readTimeoutTripCount {
+		b.lastErr, b.lastAt = err, now
+		b.mu.Unlock()
+		return n, false
+	}
+	// Trip the ladder outright: the streak, not FailThreshold, is what
+	// counts read timeouts here.
+	b.mu.Unlock()
+	b.open(&b.commandFailures, &b.commandUntil, tripCommand, err, true, 0)
+	return n, true
+}
+
+// commandCompleted ends a read-timeout streak after a successful command that
+// did not go through bodyOK (a 430 reply proves the command path works).
+func (b *breaker) commandCompleted() {
+	b.mu.Lock()
+	b.readTimeouts = 0
+	b.mu.Unlock()
 }
 
 func (b *breaker) open(failures *int, until *time.Time, cause tripCause, err error, immediate bool, probeID uint64) time.Duration {
