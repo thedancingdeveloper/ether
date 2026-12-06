@@ -291,6 +291,10 @@ func (s *Service) fetchPlaybackCandidate(ctx context.Context, rel core.Release) 
 		}
 		return s.indexer.FetchNZB(ctx, r)
 	}
+	if s.validatedAutoSkip(ctx, rel.ID) {
+		// The stored release skips the live STAT samples that FetchPlaybackNZB runs.
+		return fetch(ctx, rel)
+	}
 	return s.FetchPlaybackNZB(ctx, rel, fetch)
 }
 
@@ -373,6 +377,12 @@ func (s *Service) validateOne(ctx context.Context, rel core.Release) validation 
 						reusedVerdict = true
 					}
 				}
+			}
+			if !reusedVerdict && s.validatedAutoSkip(ctx, rel.ID) {
+				// aiolib validated this stored release: no live sample, but it
+				// is recorded verified so repeat plays are served from cache.
+				v.healthy, v.healthCached, reusedVerdict = true, true, true
+				s.markVerifiedKeys(ctx, verifyKeys)
 			}
 			if !reusedVerdict {
 				healthCtx, cancelHealth := withForegroundHealthDeadline(ctx)

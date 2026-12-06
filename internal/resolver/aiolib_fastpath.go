@@ -138,6 +138,44 @@ func (s *Service) resolvePinnedValidated(ctx context.Context, lib ValidatedLibra
 	}
 }
 
+// validatedAutoKey scopes an auto (non-pinned) playback that carries a broker
+// source decision. Its full resolve keeps ranking and admission, but a candidate
+// that is the aiolib-validated ready release of this slot skips the live
+// Usenet health sample.
+type validatedAutoKey struct{}
+
+type validatedAutoScope struct {
+	title   *core.Title
+	profile string
+}
+
+// withValidatedAuto marks ctx for an auto playback whose candidates may be
+// validated releases. Pinned, explicit and failover requests are not marked.
+func withValidatedAuto(ctx context.Context, req core.ResolveRequest, profile core.QualityProfile) context.Context {
+	return context.WithValue(ctx, validatedAutoKey{}, validatedAutoScope{title: req.Title, profile: profile.Name})
+}
+
+// validatedAutoSkip reports whether releaseID is the ready, decodable stored
+// release for the marked auto playback's slot. A decayed, blocklisted or
+// unreadable row is not trusted and takes the live check.
+func (s *Service) validatedAutoSkip(ctx context.Context, releaseID string) bool {
+	scope, ok := ctx.Value(validatedAutoKey{}).(validatedAutoScope)
+	if !ok || scope.title == nil || releaseID == "" {
+		return false
+	}
+	lib := s.validatedLibrary()
+	if lib == nil || s.isBad(releaseID) {
+		return false
+	}
+	t := scope.title
+	v, err := lib.ReadyRelease(ctx, int64(t.Key), t.Season, t.Episode, scope.profile)
+	if err != nil || v.ReleaseID != releaseID {
+		return false
+	}
+	nzb, err := lib.LoadNZB(ctx, v.NZBBlobKey)
+	return err == nil && len(nzb) > 0
+}
+
 // decayValidated reports a playback miss on a stored release so it stops being
 // served and a replacement is queued.
 func (s *Service) decayValidated(ctx context.Context, releaseID string) {
