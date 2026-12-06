@@ -822,6 +822,7 @@ func (m *Manager) prewarm(requestCtx context.Context, user *core.User, key core.
 		if err != nil || title == nil || title.IsFutureRelease(m.now()) || title.Type == core.TypeShow || title.Type == core.TypeSeason {
 			return
 		}
+		title = m.withSeasonEpisodeTitles(ctx, title)
 		if reason == core.PrewarmDetail && !opts.DuringPlayback {
 			defer m.scheduleVersionProbes(&u, key, caps)
 		}

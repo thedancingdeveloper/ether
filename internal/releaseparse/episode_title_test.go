@@ -85,3 +85,66 @@ func TestEpisodeTitleTagsAndNumericTails(t *testing.T) {
 		t.Error("numeric version pair is positive episode-title evidence")
 	}
 }
+
+// Release tags that follow SxxEyy (a black-and-white edition, a FiNAL cut, a
+// REPACK<n>), a show year before a source tag, and wording or spelling
+// variants of the catalogue title are the same episode title: each must
+// count as positive evidence for the requested episode.
+func TestEpisodeTitleTagsYearsAndWordingVariants(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+	}{
+		{"Star.Wars.Visions.Presents.The.Ninth.Jedi.S01E08.FiNAL.The.Ninth.Jedi.MULTi.AD.2160p.DSNP.WEB.DV.HDR.H265-BYOR", "The Ninth Jedi"},
+		{"The.Walking.Dead.S01E04.Vatos.2010.BluRay.1080p.AVC.TrueHD.5.1.REMUX-FraMeSToR", "Vatos"},
+		{"The.Walking.Dead.S01E05.Wildfire.2010.BluRay.1080p.AVC.TrueHD.5.1.REMUX-FraMeSToR", "Wildfire"},
+		{"The.Walking.Dead.S01E06.TS-19.2010.BluRay.1080p.AVC.TrueHD.5.1.REMUX-FraMeSToR", "TS-19"},
+		{"Silo.S02E02.Order.REPACK2.2160p.ATVP.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-Kitsune", "Order"},
+		{"Silo.S02E03.Order.REPACK3.2160p.ATVP.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-Kitsune", "Order"},
+		{"Slow.Horses.S06E06.Judgment.Day.2160p.ATVP.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-Kitsune", "Judgement Day"},
+		{"Taskmaster.Australia.S05E04.Jesus.would.have.nailed.this.1080p.WEB.H264-GRP", "Jesus Would've Nailed This"},
+		{"The.Chelsea.Detective.S01E02.Mrs.and.Mrs.Romano.1080p.WEB.H264-GRP", "Mrs Romano"},
+		{"The.Middle.S09E13.Mamapalooza.1080p.WEB.H264-GRP", "Mommapalooza"},
+		{"The.First.48.S29E02.Betrayed.1080p.WEB.H264-GRP", "Betrayal"},
+		{"Avatar.Seven.Havens.S01E13.The.Root.of.Chakra.1080p.WEB.H264-GRP", "The Root Chakra"},
+	} {
+		if !EpisodeTitleMatches(tc.name, tc.want) {
+			t.Errorf("EpisodeTitleMatches(%q, %q) = false", tc.name, tc.want)
+		}
+		if !EpisodeTitleEvidence(tc.name, tc.want) {
+			t.Errorf("EpisodeTitleEvidence(%q, %q) = false", tc.name, tc.want)
+		}
+	}
+}
+
+// A release that carries only a black-and-white tag and no subtitle is not
+// rejected for its missing title (lenient match), but it is no positive
+// evidence for the catalogue title either.
+func TestEpisodeTitleTagOnlyNameIsNotEvidence(t *testing.T) {
+	name := "Spider-Noir.S01E01.BW.2160p.AMZN.WEB-DL.DUAL.DDP5.1.Atmos.DoVi.HDR.H.265-TURG"
+	if !EpisodeTitleMatches(name, "Step into My Office") {
+		t.Error("tag-only name rejected by the lenient match")
+	}
+	if EpisodeTitleEvidence(name, "Step into My Office") {
+		t.Error("tag-only name is positive evidence for the episode title")
+	}
+}
+
+// The other-episode test is exact: a title that differs only by one word
+// spelling is not the same episode, and "/" separates alternative titles.
+func TestEpisodeTitleIsTitleIsExact(t *testing.T) {
+	for _, tc := range []struct {
+		name, title string
+		ok          bool
+	}{
+		{"The.Middle.S09E13.Mamapalooza.1080p.WEB.H264-GRP", "Mommapalooza", false},
+		{"Slow.Horses.S06E06.Judgment.Day.2160p.ATVP.WEB-DL", "Judgement Day", true},
+		{"The.Chelsea.Detective.S04E03.The.13th.Earl.1080p.AMZN.WEB-DL", "The 13th Earl (1)", true},
+		{"The.Chelsea.Detective.S04E02.The.13th.Earl.1080p.AMZN.WEB-DL", "Death on the Aether (2)", false},
+		{"Coven.Academy.S01E10.Time.Warp.MULTI.1080p.DSNP.US.WEB-DL.DDP5.1.x264-AndreMor", "Time Warp / The Night It Happened", true},
+		{"Coven.Academy.S01E10.Time.Warp.MULTI.1080p.DSNP.US.WEB-DL.DDP5.1.x264-AndreMor", "Bloodlines / After the Ashes", false},
+	} {
+		if got := EpisodeTitleIsTitle(tc.name, tc.title); got != tc.ok {
+			t.Errorf("EpisodeTitleIsTitle(%q, %q) = %v, want %v", tc.name, tc.title, got, tc.ok)
+		}
+	}
+}

@@ -117,9 +117,11 @@ func TestReleaseMatchReasonCodes(t *testing.T) {
 			want:  "series_year",
 		},
 		{
-			name:  "year_episode_title",
-			rel:   core.Release{Name: "Show.S01E02.Other.Story.1080p.WEB", Info: core.ReleaseInfo{Episodes: []int{2}}},
-			title: episode(1, 2),
+			name: "year_episode_title",
+			rel:  core.Release{Name: "Show.S01E02.Other.Story.1080p.WEB", Info: core.ReleaseInfo{Episodes: []int{2}}},
+			// A subtitle is rejected only when it names another episode of the
+			// season (the new rule); the season's episode 3 carries that title.
+			title: &core.Title{Type: core.TypeEpisode, Season: 1, Episode: 2, ShowTitle: "Show", Title: "Stone and Sky", SeasonEpisodeTitles: map[int]string{3: "Other Story"}},
 			want:  "year_episode_title",
 		},
 		{

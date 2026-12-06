@@ -144,6 +144,7 @@ func (m *Manager) ParityProbeNow(ctx context.Context, user *core.User, key core.
 	if err != nil || title == nil || title.Type == core.TypeShow || title.Type == core.TypeSeason {
 		return nil
 	}
+	title = m.withSeasonEpisodeTitles(ctx, title)
 	if title.IsFutureRelease(m.now()) {
 		return nil
 	}
