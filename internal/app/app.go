@@ -89,6 +89,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/stremio"
 	"github.com/braedonsaunders/ether/internal/subtitles"
 	"github.com/braedonsaunders/ether/internal/sysload"
+	"github.com/braedonsaunders/ether/internal/telemetry"
 	"github.com/braedonsaunders/ether/internal/tmdb"
 	"github.com/braedonsaunders/ether/internal/trackprefs"
 	"github.com/braedonsaunders/ether/internal/trakt"
@@ -446,6 +447,22 @@ func New(ctx context.Context, opts Options) (_ *App, err error) {
 	a.log = newLogStack(base, a.logs, a.playLogs)
 	a.baseLog = base
 	slog.SetDefault(a.log)
+	// Telemetry is off unless ETHER_OTEL=1. Closers run in reverse order of
+	// registration (see Close), so the one appended here is the first
+	// registered and runs LAST, after the components that may still emit
+	// spans have closed. It is appended before anything else in a.closers.
+	// TODO(WI-5182): wrap the log handler with telemetry.WrapHandler
+	if shutdown, err := telemetry.Init(ctx, a.log, opts.Version); err != nil {
+		a.log.Warn("telemetry disabled: init failed", "error", err)
+	} else {
+		a.closers = append(a.closers, func() {
+			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := shutdown(sctx); err != nil {
+				a.log.Warn("telemetry shutdown", "error", err)
+			}
+		})
+	}
 	// The log buffer always enables Debug, so the default logger can't tell
 	// the store whether anyone wants debug output; the configured sink can.
 	debuggate.Set(func(ctx context.Context) bool { return base.Handler().Enabled(ctx, slog.LevelDebug) })
