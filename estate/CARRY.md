@@ -40,12 +40,12 @@ How to edit:
 
 | Changeset | Git SHA | Subject | Upstream PR | Status | Drop-when |
 | --- | --- | --- | --- | --- | --- |
-| PR #7 | d20224e729a7, 4916afbd12cd | aiolib: charge indexer budget only for uncached calls and support optional indexers | - | not proposed yet | slice and propose upstream, or drop |
-| PR #7 | 3e657c26558a, d7c715b8fae4, 16e59649ea63 | web: add Optional indexer toggle, badge, snapshot, and locale translations | - | not proposed yet | slice and propose upstream, or drop |
-| PR #9 | 97b3221becca | aiolib: allow speculative NZB grabs, recover stuck jobs on startup, and bound validation timeout | - | not proposed yet | slice and propose upstream, or drop |
-| PR #10 | 0fd6e50cedaa | aiolib: cap default queue concurrency, defer host-busy without burning attempts, and humanize queue errors | - | not proposed yet | slice and propose upstream, or drop |
-| PR #11 | fa0fd2bcc231 | web: hotlink validation queue items on /ether/activity/library to their library monitor | - | not proposed yet | slice and propose upstream, or drop |
-| PR #12 | c888d5509e84 | aiolib: persist ranked search candidates so retries and decay_replace reuse runner-ups before re-searching indexers | - | not proposed yet | slice and propose upstream, or drop |
+| PR #7 | d20224e729a7, 4916afbd12cd | aiolib: charge indexer budget only for uncached calls and support optional indexers | #1209 (pr/47) | open upstream | merged in a release |
+| PR #7 | 3e657c26558a, d7c715b8fae4, 16e59649ea63 | web: add Optional indexer toggle, badge, snapshot, and locale translations | #1209 (pr/47) | open upstream | merged in a release |
+| PR #9 | 97b3221becca | aiolib: allow speculative NZB grabs, recover stuck jobs on startup, and bound validation timeout | #1211 (pr/48) | open upstream | merged in a release |
+| PR #10 | 0fd6e50cedaa | aiolib: cap default queue concurrency, defer host-busy without burning attempts, and humanize queue errors | #1211 (pr/48) | open upstream | merged in a release (note: 16/8 caps need concurrent-worker PR) |
+| PR #11 | fa0fd2bcc231 | web: hotlink validation queue items on /ether/activity/library to their library monitor | #1210 (pr/49) | open upstream | merged in a release |
+| PR #12 | c888d5509e84 | aiolib: persist ranked search candidates so retries and decay_replace reuse runner-ups before re-searching indexers | #1211 (pr/48) | open upstream | merged in a release |
 
 ## Earlier carried upstream PRs
 
