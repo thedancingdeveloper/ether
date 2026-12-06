@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "Laat kijkers dit tabblad filteren door te typen.",
   "m_0040e631ea1713": "Mag tijdens afspelen draaien",
   "m_0042d36e3a4d31": "De eerste bron met een overeenkomend bereik levert de overslaanknop.",
+  "m_0043ba1b817053": "Optionele indexer",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "Alle van",
   "m_0045187b61cac9": "Video of audio omgezet",
@@ -9007,6 +9008,7 @@
   "m_18425a1a04d7ff": "Afspeelbronnen: {kind}",
   "m_1842938476577b": "Voorbeeld van wekelijkse nieuwsbrief",
   "m_1842bc939bfcba": "Aantal",
+  "m_184330bd89adaa": "Wanneer deze indexer zijn daglimiet heeft overschreden of wordt afgeremd, gaat het indexeren van de bibliotheek door met je andere indexers in plaats van tot morgen te wachten. Laat dit uit als elke release hier gezocht moet worden.",
   "m_1843953103996f": "Doorzoekt je indexers op bronnen",
   "m_184412952a7847": "Toevoegen…",
   "m_1845d47e574338": {
@@ -10454,6 +10456,7 @@
   "m_1c31baf7af7d87": "overal",
   "m_1c322a3b72b81f": "Tabbladlabel",
   "m_1c323c81556ead": "Het verzoek kon niet worden voltooid.",
+  "m_1c32776744d248": "Bibliotheek indexeren",
   "m_1c34609f53db43": "Netwerk",
   "m_1c346a442a83ca": "0 = automatisch. Telt bestanden, niet filmgegevens.",
   "m_1c34b0595b5c2f": "Per dag",

@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "Zuschauern erlauben, diesen Tab durch Tippen zu filtern.",
   "m_0040e631ea1713": "Darf während der Wiedergabe laufen",
   "m_0042d36e3a4d31": "Die erste Quelle mit einem passenden Bereich liefert die Überspringen-Schaltfläche.",
+  "m_0043ba1b817053": "Optionaler Indexer",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "Alle von",
   "m_0045187b61cac9": "Video oder Audio umgewandelt",
@@ -9007,6 +9008,7 @@
   "m_18425a1a04d7ff": "Wiedergabequellen: {kind}",
   "m_1842938476577b": "Vorschau des Wochen-Newsletters",
   "m_1842bc939bfcba": "Anzahl",
+  "m_184330bd89adaa": "Wenn dieser Indexer sein Tageslimit überschritten hat oder gedrosselt wird, macht die Bibliotheksindizierung mit deinen anderen Indexern weiter, statt bis morgen zu warten. Lass die Option aus, wenn jedes Release hier gesucht werden muss.",
   "m_1843953103996f": "Durchsucht deine Indexer nach Quellen",
   "m_184412952a7847": "Wird hinzugefügt…",
   "m_1845d47e574338": {
@@ -10454,6 +10456,7 @@
   "m_1c31baf7af7d87": "überall",
   "m_1c322a3b72b81f": "Tab-Bezeichnung",
   "m_1c323c81556ead": "Die Anfrage konnte nicht abgeschlossen werden.",
+  "m_1c32776744d248": "Bibliotheksindizierung",
   "m_1c34609f53db43": "Netzwerk",
   "m_1c346a442a83ca": "0 = automatisch. Zählt Dateien, nicht Filmdaten.",
   "m_1c34b0595b5c2f": "Pro Tag",

@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "Anna katsojien suodattaa tätä välilehteä kirjoittamalla.",
   "m_0040e631ea1713": "Voi toimia toiston aikana",
   "m_0042d36e3a4d31": "Ensimmäinen lähde, jolla on vastaava jakso, antaa ohituspainikkeen.",
+  "m_0043ba1b817053": "Valinnainen indeksoija",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "Kaikki näistä",
   "m_0045187b61cac9": "Video tai ääni muunnettu",
@@ -9007,6 +9008,7 @@
   "m_18425a1a04d7ff": "Toistolähteet: {kind}",
   "m_1842938476577b": "Viikoittaisen uutiskirjeen esikatselu",
   "m_1842bc939bfcba": "Määrä",
+  "m_184330bd89adaa": "Kun tämä indeksoija ylittää päivärajansa tai sen nopeutta rajoitetaan, kirjaston indeksointi jatkuu muilla indeksoijillasi sen sijaan, että odottaisi huomiseen. Jätä pois päältä, jos kaikki julkaisut on haettava täältä.",
   "m_1843953103996f": "Hakee lähteitä indeksoijistasi",
   "m_184412952a7847": "Lisätään…",
   "m_1845d47e574338": {
@@ -10454,6 +10456,7 @@
   "m_1c31baf7af7d87": "missä tahansa",
   "m_1c322a3b72b81f": "Välilehden nimi",
   "m_1c323c81556ead": "Pyyntöä ei voitu suorittaa loppuun.",
+  "m_1c32776744d248": "Kirjaston indeksointi",
   "m_1c34609f53db43": "Verkko",
   "m_1c346a442a83ca": "0 = automaattinen. Laskee tiedostot, ei elokuvadataa.",
   "m_1c34b0595b5c2f": "Päivässä",

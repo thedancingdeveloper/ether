@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "İzleyicilerin yazarak bu sekmeyi filtrelemesine izin verin.",
   "m_0040e631ea1713": "Oynatma sırasında çalışabilir",
   "m_0042d36e3a4d31": "Eşleşen aralığa sahip ilk kaynak, atlama düğmesini sağlar.",
+  "m_0043ba1b817053": "İsteğe bağlı dizinleyici",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "Hepsi",
   "m_0045187b61cac9": "Video veya ses dönüştürüldü",
@@ -8995,6 +8996,7 @@
   "m_18425a1a04d7ff": "Oynatma kaynakları: {kind}",
   "m_1842938476577b": "Haftalık bülten önizlemesi",
   "m_1842bc939bfcba": "Sayı",
+  "m_184330bd89adaa": "Bu dizinleyici günlük sınırını aştığında veya hız sınırına takıldığında, kütüphane dizinleme yarına kadar beklemek yerine diğer dizinleyicilerinizle devam eder. Her sürümün burada aranması gerekiyorsa kapalı bırakın.",
   "m_1843953103996f": "Dizinleyicilerinizde kaynak arar",
   "m_184412952a7847": "Ekleniyor…",
   "m_1845d47e574338": {
@@ -10442,6 +10444,7 @@
   "m_1c31baf7af7d87": "her yerde",
   "m_1c322a3b72b81f": "Sekme etiketi",
   "m_1c323c81556ead": "İstek tamamlanamadı.",
+  "m_1c32776744d248": "Kütüphane dizinleme",
   "m_1c34609f53db43": "Ağ",
   "m_1c346a442a83ca": "0 = otomatik. Film verisini değil, dosyaları sayar.",
   "m_1c34b0595b5c2f": "Günlük",

@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "Låt tittare filtrera den här fliken genom att skriva.",
   "m_0040e631ea1713": "Kan köras under uppspelning",
   "m_0042d36e3a4d31": "Den första källan med ett matchande intervall ger hoppa över-knappen.",
+  "m_0043ba1b817053": "Valfri indexerare",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "Alla av",
   "m_0045187b61cac9": "Video eller ljud konverterat",
@@ -9007,6 +9008,7 @@
   "m_18425a1a04d7ff": "Uppspelningskällor: {kind}",
   "m_1842938476577b": "Förhandsvisning av veckonyhetsbrev",
   "m_1842bc939bfcba": "Antal",
+  "m_184330bd89adaa": "När den här indexeraren har passerat sin dagliga gräns eller är hastighetsbegränsad fortsätter biblioteksindexeringen med dina andra indexerare i stället för att vänta till i morgon. Låt den vara avstängd om varje utgåva måste sökas här.",
   "m_1843953103996f": "Söker efter källor i dina indexerare",
   "m_184412952a7847": "Lägger till…",
   "m_1845d47e574338": {
@@ -10454,6 +10456,7 @@
   "m_1c31baf7af7d87": "överallt",
   "m_1c322a3b72b81f": "Fliketikett",
   "m_1c323c81556ead": "Begäran kunde inte slutföras.",
+  "m_1c32776744d248": "Biblioteksindexering",
   "m_1c34609f53db43": "Nätverk",
   "m_1c346a442a83ca": "0 = automatiskt. Räknar filer, inte filmdata.",
   "m_1c34b0595b5c2f": "Per dag",

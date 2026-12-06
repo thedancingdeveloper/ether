@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "Permettre aux spectateurs de filtrer cet onglet par saisie.",
   "m_0040e631ea1713": "Peut s’exécuter pendant la lecture",
   "m_0042d36e3a4d31": "La première source qui contient une plage correspondante fournit le bouton de saut.",
+  "m_0043ba1b817053": "Indexeur facultatif",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "Tous parmi",
   "m_0045187b61cac9": "Vidéo ou audio converti",
@@ -9226,6 +9227,7 @@
   "m_18425a1a04d7ff": "Sources de lecture : {kind}",
   "m_1842938476577b": "Aperçu de la lettre d’information hebdomadaire",
   "m_1842bc939bfcba": "Nombre",
+  "m_184330bd89adaa": "Lorsque cet indexeur dépasse sa limite quotidienne ou est limité en débit, l'indexation de la bibliothèque continue avec vos autres indexeurs au lieu d'attendre demain. Laissez désactivé si chaque release doit être recherchée ici.",
   "m_1843953103996f": "Recherche des sources dans vos indexeurs",
   "m_184412952a7847": "Ajout…",
   "m_1845d47e574338": {
@@ -10699,6 +10701,7 @@
   "m_1c31baf7af7d87": "partout",
   "m_1c322a3b72b81f": "Libellé de l’onglet",
   "m_1c323c81556ead": "La demande n'a pas pu être complétée.",
+  "m_1c32776744d248": "Indexation de la bibliothèque",
   "m_1c34609f53db43": "Réseau",
   "m_1c346a442a83ca": "0 = automatique. Compte les fichiers, pas les données des films.",
   "m_1c34b0595b5c2f": "Par jour",

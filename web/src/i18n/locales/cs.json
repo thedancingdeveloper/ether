@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "Umožnit divákům filtrovat tuto kartu psaním.",
   "m_0040e631ea1713": "Smí běžet během přehrávání",
   "m_0042d36e3a4d31": "Tlačítko přeskočení poskytne první zdroj s odpovídajícím úsekem.",
+  "m_0043ba1b817053": "Volitelný indexer",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "Vše z",
   "m_0045187b61cac9": "Převedeno video nebo zvuk",
@@ -9447,6 +9448,7 @@
   "m_18425a1a04d7ff": "Zdroje přehrávání: {kind}",
   "m_1842938476577b": "Náhled týdenního newsletteru",
   "m_1842bc939bfcba": "Počet",
+  "m_184330bd89adaa": "Pokud je tento indexer nad denním limitem nebo omezen rychlostí, indexování knihovny pokračuje s ostatními indexery místo čekání do zítřka. Nechte vypnuto, pokud se musí všechna vydání hledat zde.",
   "m_1843953103996f": "Prohledává vaše indexery pro zdroje",
   "m_184412952a7847": "Přidává se…",
   "m_1845d47e574338": {
@@ -10955,6 +10957,7 @@
   "m_1c31baf7af7d87": "kdekoli",
   "m_1c322a3b72b81f": "Popisek karty",
   "m_1c323c81556ead": "Požadavek nebylo možné dokončit.",
+  "m_1c32776744d248": "Indexování knihovny",
   "m_1c34609f53db43": "Síť",
   "m_1c346a442a83ca": "0 = automaticky. Počítají se soubory, nikoli data filmů.",
   "m_1c34b0595b5c2f": "Za den",

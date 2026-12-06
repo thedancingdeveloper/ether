@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "La seere filtrere denne fanen ved å skrive.",
   "m_0040e631ea1713": "Kan kjøre under avspilling",
   "m_0042d36e3a4d31": "Den første kilden med et samsvarende intervall gir hopp over-knappen.",
+  "m_0043ba1b817053": "Valgfri indekserer",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "Alle av",
   "m_0045187b61cac9": "Video eller lyd konvertert",
@@ -9007,6 +9008,7 @@
   "m_18425a1a04d7ff": "Avspillingskilder: {kind}",
   "m_1842938476577b": "Forhåndsvisning av ukentlig nyhetsbrev",
   "m_1842bc939bfcba": "Antall",
+  "m_184330bd89adaa": "Når denne indekseren har passert den daglige grensen eller er hastighetsbegrenset, fortsetter bibliotekindekseringen med de andre indekserne dine i stedet for å vente til i morgen. La den stå av hvis alle utgivelser må søkes her.",
   "m_1843953103996f": "Søker etter kilder i indeksererne dine",
   "m_184412952a7847": "Legger til…",
   "m_1845d47e574338": {
@@ -10454,6 +10456,7 @@
   "m_1c31baf7af7d87": "overalt",
   "m_1c322a3b72b81f": "Faneetikett",
   "m_1c323c81556ead": "Forespørselen kunne ikke fullføres.",
+  "m_1c32776744d248": "Bibliotekindeksering",
   "m_1c34609f53db43": "Nettverk",
   "m_1c346a442a83ca": "0 = automatisk. Teller filer, ikke fildata for filmer.",
   "m_1c34b0595b5c2f": "Per dag",
