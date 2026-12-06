@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "Permitir que os espectadores filtrem esta aba digitando.",
   "m_0040e631ea1713": "Pode ser executado durante a reprodução",
   "m_0042d36e3a4d31": "A primeira fonte com um intervalo correspondente fornece o botão de pular.",
+  "m_0043ba1b817053": "Indexador opcional",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "Todos de",
   "m_0045187b61cac9": "Vídeo ou áudio convertido",
@@ -9226,6 +9227,7 @@
   "m_18425a1a04d7ff": "Fontes de reprodução: {kind}",
   "m_1842938476577b": "Pré-visualização do boletim semanal",
   "m_1842bc939bfcba": "Quantidade",
+  "m_184330bd89adaa": "Quando este indexador ultrapassa o limite diário ou está com taxa limitada, a indexação da biblioteca continua com seus outros indexadores em vez de esperar até amanhã. Deixe desativado se todos os lançamentos precisarem ser pesquisados aqui.",
   "m_1843953103996f": "Pesquisa fontes nos seus indexadores",
   "m_184412952a7847": "Adicionando…",
   "m_1845d47e574338": {
@@ -10703,6 +10705,7 @@
   "m_1c31baf7af7d87": "em qualquer lugar",
   "m_1c322a3b72b81f": "Rótulo da aba",
   "m_1c323c81556ead": "A solicitação não pôde ser concluída.",
+  "m_1c32776744d248": "Indexação da biblioteca",
   "m_1c34609f53db43": "Rede",
   "m_1c346a442a83ca": "0 = automático. Conta arquivos, não dados de filmes.",
   "m_1c34b0595b5c2f": "Por dia",

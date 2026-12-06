@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "Pozwól widzom filtrować tę kartę przez wpisywanie tekstu.",
   "m_0040e631ea1713": "Może działać podczas odtwarzania",
   "m_0042d36e3a4d31": "Przycisk pomijania zapewnia pierwsze źródło z pasującym zakresem.",
+  "m_0043ba1b817053": "Opcjonalny indeksator",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "Wszystkie z",
   "m_0045187b61cac9": "Przekonwertowane wideo lub audio",
@@ -9447,6 +9448,7 @@
   "m_18425a1a04d7ff": "Źródła odtwarzania: {kind}",
   "m_1842938476577b": "Podgląd tygodniowego biuletynu",
   "m_1842bc939bfcba": "Liczba",
+  "m_184330bd89adaa": "Gdy ten indeksator przekroczy dzienny limit lub zostanie ograniczony, indeksowanie biblioteki będzie kontynuowane z innymi indeksatorami zamiast czekać do jutra. Pozostaw wyłączone, jeśli każde wydanie musi być wyszukiwane tutaj.",
   "m_1843953103996f": "Przeszukuje Twoje indeksatory w poszukiwaniu źródeł",
   "m_184412952a7847": "Dodawanie…",
   "m_1845d47e574338": {
@@ -10955,6 +10957,7 @@
   "m_1c31baf7af7d87": "wszędzie",
   "m_1c322a3b72b81f": "Etykieta karty",
   "m_1c323c81556ead": "Nie można zrealizować żądania.",
+  "m_1c32776744d248": "Indeksowanie biblioteki",
   "m_1c34609f53db43": "Sieć",
   "m_1c346a442a83ca": "0 = automatycznie. Liczy pliki, a nie dane filmu.",
   "m_1c34b0595b5c2f": "Dziennie",
