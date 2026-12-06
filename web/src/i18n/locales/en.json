@@ -79,6 +79,7 @@
   "m_00400ff53b27ae": "Let viewers filter this tab by typing.",
   "m_0040e631ea1713": "May run during playback",
   "m_0042d36e3a4d31": "The first source with a matching range supplies the skip button.",
+  "m_0043ba1b817053": "Optional indexer",
   "m_00446ecc28fada": "MDBList",
   "m_00450ce8ea2671": "All of",
   "m_0045187b61cac9": "Video or audio converted",
@@ -9024,6 +9025,7 @@
   "m_18425a1a04d7ff": "Playback sources: {kind}",
   "m_1842938476577b": "Weekly newsletter preview",
   "m_1842bc939bfcba": "Count",
+  "m_184330bd89adaa": "When this indexer is over its daily limit or rate limited, library indexing carries on with your other indexers instead of waiting until tomorrow. Leave it off if every release must be searched here.",
   "m_1843953103996f": "Searches your indexers for sources",
   "m_184412952a7847": "Adding…",
   "m_1845d47e574338": {
@@ -10476,6 +10478,7 @@
   "m_1c31baf7af7d87": "anywhere",
   "m_1c322a3b72b81f": "Tab label",
   "m_1c323c81556ead": "The request could not be completed.",
+  "m_1c32776744d248": "Library indexing",
   "m_1c34609f53db43": "Network",
   "m_1c346a442a83ca": "0 = automatic. Counts files, not movie data.",
   "m_1c34b0595b5c2f": "Per day",

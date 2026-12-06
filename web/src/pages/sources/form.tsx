@@ -142,11 +142,13 @@ export function BoolRow({
   value,
   onChange,
   help,
+  disabled,
 }: {
   label: string;
   value: boolean;
   onChange: (v: boolean) => void;
   help?: ReactNode;
+  disabled?: boolean;
 }) {
   return (
     <SettingsRow
@@ -155,6 +157,7 @@ export function BoolRow({
       control={
         <Switch
           checked={value}
+          disabled={disabled}
           onChange={(e) => onChange(e.currentTarget.checked)}
           aria-label={label}
         />
