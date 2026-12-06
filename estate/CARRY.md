@@ -45,6 +45,7 @@ How to edit:
 | PR #9 | 97b3221becca | aiolib: allow speculative NZB grabs, recover stuck jobs on startup, and bound validation timeout | - | not proposed yet | slice and propose upstream, or drop |
 | PR #10 | 0fd6e50cedaa | aiolib: cap default queue concurrency, defer host-busy without burning attempts, and humanize queue errors | - | not proposed yet | slice and propose upstream, or drop |
 | PR #11 | fa0fd2bcc231 | web: hotlink validation queue items on /ether/activity/library to their library monitor | - | not proposed yet | slice and propose upstream, or drop |
+| PR #12 | c888d5509e84 | aiolib: persist ranked search candidates so retries and decay_replace reuse runner-ups before re-searching indexers | - | not proposed yet | slice and propose upstream, or drop |
 
 ## Earlier carried upstream PRs
 
