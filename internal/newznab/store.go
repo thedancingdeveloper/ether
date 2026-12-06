@@ -181,15 +181,24 @@ func (c *Client) reserve(ctx context.Context, kind string) error {
 			return fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, core.ErrBudgetExhausted)
 		}
 	}
-	if err := core.ChargeCall(ctx, kind, c.indexerID()); err != nil {
-		if errors.Is(err, core.ErrBudgetExhausted) {
-			return fmt.Errorf("indexer %q %s budget: %w: %w", c.Name(), kind, errLocalBudget, err)
-		}
-		return err
-	}
 	if err := core.SpendBackground(ctx, kind, c.indexerID(), 1); err != nil {
 		if errors.Is(err, core.ErrBudgetExhausted) {
 			return fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, err)
+		}
+		return err
+	}
+	// charge reports the admitted call to the caller's CallCharge. It runs only
+	// after every local check passed and the counter was incremented; when the
+	// charge refuses, undo restores the counter so a refused call leaves
+	// newznab's own budget untouched.
+	charge := func(undo func()) error {
+		err := core.ChargeCall(ctx, kind, c.indexerID())
+		if err == nil {
+			return nil
+		}
+		undo()
+		if errors.Is(err, core.ErrBudgetExhausted) {
+			return fmt.Errorf("indexer %q %s budget: %w: %w", c.Name(), kind, errLocalBudget, err)
 		}
 		return err
 	}
@@ -230,6 +239,23 @@ func (c *Client) reserve(ctx context.Context, kind string) error {
 		}
 		total := c.mem.hits + c.mem.grabs
 		c.budgetMu.Unlock()
+		if err := charge(func() {
+			c.budgetMu.Lock()
+			defer c.budgetMu.Unlock()
+			if c.mem.day != day {
+				return
+			}
+			if kind == "hit" {
+				c.mem.hits--
+			} else {
+				c.mem.grabs--
+			}
+			if feed {
+				c.mem.feedHits--
+			}
+		}); err != nil {
+			return err
+		}
 		c.recordUsage(ctx, kind)
 		if !background {
 			c.emitBudgetWarning(day, kind, used, limit)
@@ -279,6 +305,19 @@ func (c *Client) reserve(ctx context.Context, kind string) error {
 			c.emitBudgetExhausted(day, kind, lowerLimit(limit, totalLimit), lowerLimit(limit, totalLimit))
 		}
 		return budgetError()
+	}
+	if err := charge(func() {
+		undo := `UPDATE newznab_budget SET ` + col + `=` + col + `-1`
+		if feed {
+			undo += `, feed_hits=feed_hits-1`
+		}
+		undo += ` WHERE indexer_id=? AND day=? AND ` + col + `>0`
+		if feed {
+			undo += ` AND feed_hits>0`
+		}
+		_, _ = c.db.ExecContext(context.WithoutCancel(ctx), undo, c.indexerID(), day)
+	}); err != nil {
+		return err
 	}
 	c.recordUsage(ctx, kind)
 	if !background && (limit > 0 || totalLimit > 0) && c.events != nil {

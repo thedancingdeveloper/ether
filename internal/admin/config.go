@@ -295,9 +295,10 @@ func (h *Handler) persistConfig(edit func(*config.Config) error) error {
 	return nil
 }
 
-// indexerBudgetSettingsChanged reports whether an indexer was added or had a
+// indexerBudgetSettingsChanged reports whether an existing indexer had a
 // setting that decides whether it can defer library jobs changed: optional,
-// unlimited daily limit or daily limit.
+// unlimited daily limit or daily limit. Newly added indexers are ignored, as
+// they hold no deferred jobs yet.
 func indexerBudgetSettingsChanged(prev, next []config.Indexer) bool {
 	old := make(map[string]config.Indexer, len(prev))
 	for _, ix := range prev {
