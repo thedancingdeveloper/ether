@@ -13,6 +13,9 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/releaseparse"
+	"github.com/braedonsaunders/ether/internal/telemetry"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const debridPayloadPrefix = "ETHER-DEBRID/1\n"
@@ -20,8 +23,15 @@ const debridPayloadPrefix = "ETHER-DEBRID/1\n"
 // payloadMatchesTitle verifies that a cached or resumed debrid payload's
 // chosen file path matches the requested episode.
 func payloadMatchesTitle(nzb []byte, title *core.Title) bool {
+	ok, _ := payloadMatchReason(nzb, title)
+	return ok
+}
+
+// payloadMatchReason is payloadMatchesTitle with the stable code of the clause
+// that rejected the payload ("" when it matches). The clauses keep their order.
+func payloadMatchReason(nzb []byte, title *core.Title) (bool, string) {
 	if title == nil || title.Type != core.TypeEpisode || !bytes.HasPrefix(nzb, []byte(debridPayloadPrefix)) {
-		return true
+		return true, ""
 	}
 	var p struct {
 		OnDemand bool                `json:"onDemand"`
@@ -29,42 +39,45 @@ func payloadMatchesTitle(nzb []byte, title *core.Title) bool {
 		Target   *core.ReleaseTarget `json:"target"`
 	}
 	if err := json.Unmarshal(nzb[len(debridPayloadPrefix):], &p); err != nil || p.Path == "" {
-		return true
+		return true, ""
 	}
 	if p.Target != nil && p.Target.SeasonSplit && title.EpisodeOrder.Source == core.MetadataTVDB {
-		return false
+		return false, "payload_season_split"
 	}
 	season, episode := title.Season, title.Episode
 	if episode <= 0 {
-		return true
+		return true, ""
 	}
 	origSeason, origEpisode := season, episode
 	absolute := playbackAbsoluteEpisode(title, season, episode)
-	var valid bool
-	season, episode, valid = targetEpisodeNumbers(p.Target, season, episode)
-	if !valid {
-		return false
+	var targetReason string
+	season, episode, targetReason = targetEpisodeNumbersReason(p.Target, season, episode)
+	if targetReason != "" {
+		return false, "payload_" + targetReason
 	}
 	if season == 0 {
 		if p.Target == nil || p.Target.Season != 0 || p.Target.Episode != episode {
-			return false
+			return false, "payload_special_target"
 		}
 		if !releaseparse.SpecialMatches(p.Path, title.Title, p.Target.SpecialTitles, p.Target.ShowTitles) {
-			return false
+			return false, "payload_special_title"
 		}
 		actual := episode
 		if p.Target.AddonSpecialEpisode > 0 {
 			actual = p.Target.AddonSpecialEpisode
 		}
 		info := releaseparse.Parse(path.Base(strings.ReplaceAll(p.Path, "\\", "/")))
-		return releaseparse.EpisodeMatches(info, 0, actual) || (len(info.Seasons) == 0 && len(info.Episodes) == 0 && len(info.AbsoluteEpisodes) == 0 && releaseparse.SpecialTitleEvidence(path.Base(strings.ReplaceAll(p.Path, "\\", "/")), title.Title, p.Target.ShowTitles...))
+		if releaseparse.EpisodeMatches(info, 0, actual) || (len(info.Seasons) == 0 && len(info.Episodes) == 0 && len(info.AbsoluteEpisodes) == 0 && releaseparse.SpecialTitleEvidence(path.Base(strings.ReplaceAll(p.Path, "\\", "/")), title.Title, p.Target.ShowTitles...)) {
+			return true, ""
+		}
+		return false, "payload_special_episode"
 	}
 	normPath := strings.ReplaceAll(p.Path, "\\", "/")
 	baseInfo := releaseparse.Parse(path.Base(normPath))
 	fullInfo := releaseparse.Parse(strings.ReplaceAll(normPath, "/", " "))
 	if p.OnDemand && !title.IsAnime() && len(baseInfo.Seasons) > 0 && len(baseInfo.Episodes) > 0 &&
 		addonEpisodeSeriesConflict(baseInfo.Title, title) {
-		return false
+		return false, "payload_addon_series_conflict"
 	}
 	// The file's own season, else the one its nearest season folder
 	// names: in a range pack "Show.S01-S05/S02/..." the whole path reads
@@ -74,55 +87,68 @@ func payloadMatchesTitle(nzb []byte, title *core.Title) bool {
 		baseInfo.Seasons = folderSeasons
 		fullInfo.Seasons = folderSeasons
 	}
-	matchesEpisode := func(info core.ReleaseInfo) bool {
+	// episodeReason returns "" when info matches the wanted episode.
+	episodeReason := func(info core.ReleaseInfo) string {
 		if releaseparse.AbsoluteConflict(info, absolute) {
-			return false
+			return "payload_absolute_conflict"
 		}
 		anime := p.Target != nil && p.Target.Anime
 		if releaseparse.EpisodeMatchesReleaseNumbering(info, season, episode, absolute, anime) {
-			return true
+			return ""
 		}
 		if p.Target != nil && p.Target.CanonicalSeason == origSeason && p.Target.CanonicalEpisode == origEpisode {
 			if releaseparse.EpisodeMatches(info, origSeason, origEpisode) {
-				return true
+				return ""
 			}
 			for _, n := range p.Target.Aliases {
 				if releaseparse.EpisodeMatches(info, n.Season, n.Episode) {
-					return true
+					return ""
 				}
 			}
 		}
 		if season > 0 && !info.FullSeason && releaseparse.EpisodeMatchesAirDate(info, cmp.Or(title.EpisodeAirDate, title.Released)) {
 			if len(info.Episodes) == 0 && len(info.AbsoluteEpisodes) == 0 {
-				return true
+				return ""
 			}
 			if season > 1 && absolute <= 0 && len(info.Seasons) == 0 && len(info.AbsoluteEpisodes) == 0 && len(info.Episodes) == 1 && info.Episodes[0] > episode {
-				return true
+				return ""
 			}
 		}
-		return false
+		return "payload_episode_numbers"
 	}
 	if len(baseInfo.Episodes) > 0 || len(baseInfo.AbsoluteEpisodes) > 0 || baseInfo.AirDate != "" {
-		return matchesEpisode(baseInfo)
+		reason := episodeReason(baseInfo)
+		return reason == "", reason
 	}
 	if len(fullInfo.Episodes) > 0 || len(fullInfo.AbsoluteEpisodes) > 0 || fullInfo.AirDate != "" {
-		return matchesEpisode(fullInfo)
+		reason := episodeReason(fullInfo)
+		return reason == "", reason
 	}
 	// A classic "Season 1/05 - Title.mkv" carries no episode Parse reads,
 	// but its season folder still has to be the wanted season.
 	if len(baseInfo.Seasons) > 0 {
-		return slices.Contains(baseInfo.Seasons, season) || slices.Contains(baseInfo.Seasons, origSeason) ||
-			p.Target != nil && slices.ContainsFunc(p.Target.Aliases, func(n core.EpisodeNumber) bool { return slices.Contains(baseInfo.Seasons, n.Season) })
+		if slices.Contains(baseInfo.Seasons, season) || slices.Contains(baseInfo.Seasons, origSeason) ||
+			p.Target != nil && slices.ContainsFunc(p.Target.Aliases, func(n core.EpisodeNumber) bool { return slices.Contains(baseInfo.Seasons, n.Season) }) {
+			return true, ""
+		}
+		return false, "payload_season_folder"
 	}
-	return true
+	return true, ""
 }
 
 // releaseMatchesTitle applies the same episode identity constraints to fresh,
 // warmed, remembered and failover choices. Unknown filename metadata is not
 // proof of identity; it only permits the resolver/file selector to continue.
 func releaseMatchesTitle(rel core.Release, title *core.Title) bool {
+	ok, _ := releaseMatchReason(rel, title)
+	return ok
+}
+
+// releaseMatchReason is releaseMatchesTitle with the stable code of the clause
+// that rejected the release ("" when it matches). The clauses keep their order.
+func releaseMatchReason(rel core.Release, title *core.Title) (bool, string) {
 	if title == nil {
-		return true
+		return true, ""
 	}
 	expected := title.IDs
 	if title.Type == core.TypeEpisode {
@@ -130,21 +156,21 @@ func releaseMatchesTitle(rel core.Release, title *core.Title) bool {
 	}
 	idMatch, idConflict := releaseparse.CompareTitleIDs(rel.ReportedTitleIDs(), expected)
 	if idConflict {
-		return false
+		return false, "id_conflict"
 	}
 	if title.Type != core.TypeEpisode {
-		return true
+		return true, ""
 	}
 	if rel.Target != nil && rel.Target.SeasonSplit && title.EpisodeOrder.Source == core.MetadataTVDB {
-		return false
+		return false, "season_split"
 	}
 	season, episode := title.Season, title.Episode
 	origSeason, origEpisode := season, episode
 	absolute := playbackAbsoluteEpisode(title, season, episode)
-	var valid bool
-	season, episode, valid = targetEpisodeNumbers(rel.Target, season, episode)
-	if !valid {
-		return false
+	var targetReason string
+	season, episode, targetReason = targetEpisodeNumbersReason(rel.Target, season, episode)
+	if targetReason != "" {
+		return false, targetReason
 	}
 	// Zero season denotes a special only when an episode number is known.
 	// Partially hydrated titles still carry usable series/year identity.
@@ -155,13 +181,10 @@ func releaseMatchesTitle(rel core.Release, title *core.Title) bool {
 			siblings = rel.Target.SpecialTitles
 		}
 		if !releaseparse.SpecialMatches(rel.Name, title.Title, siblings, shows) {
-			return false
+			return false, "special_title"
 		}
 	}
-	info := rel.Info
-	if len(info.Episodes) == 0 && !info.FullSeason && info.AirDate == "" {
-		info = releaseparse.Parse(rel.Name)
-	}
+	info := effectiveReleaseInfo(rel)
 	if episode > 0 && (len(info.Episodes) > 0 || len(info.AbsoluteEpisodes) > 0 || info.FullSeason || info.AirDate != "") {
 		if info.FullSeason {
 			if len(info.Seasons) > 0 {
@@ -177,7 +200,7 @@ func releaseMatchesTitle(rel core.Release, title *core.Title) bool {
 					}
 				}
 				if !found {
-					return false
+					return false, "season_pack_season"
 				}
 			}
 		} else {
@@ -198,21 +221,24 @@ func releaseMatchesTitle(rel core.Release, title *core.Title) bool {
 				}
 			}
 			if !matched {
-				return false
+				if releaseparse.AbsoluteConflict(info, absolute) {
+					return false, "absolute_conflict"
+				}
+				return false, "episode_numbers"
 			}
 		}
 	}
 	if rel.Target != nil && episode > 0 &&
 		(rel.Target.Episode != episode || rel.Target.Season != season) {
-		return false
+		return false, "target_mismatch"
 	}
 	addonEpisode, lookupConflict := releaseparse.CompareTitleIDs(core.IDs{IMDB: rel.StremioEpisodeIMDb}, title.ShowIDs)
 	if lookupConflict {
-		return false
+		return false, "lookup_id_conflict"
 	}
 	addonEpisode = addonEpisode && season > 0
 	if (rel.OpensOnDemand() || addonEpisode) && season > 0 && !title.IsAnime() && addonEpisodeSeriesConflict(info.Title, title) {
-		return false
+		return false, "addon_series_conflict"
 	}
 	year := releaseparse.EpisodeSeriesYear(rel.Name, rel.Info.Year)
 	// A dated TVDB release can identify itself with a series name and
@@ -222,14 +248,74 @@ func releaseMatchesTitle(rel core.Release, title *core.Title) bool {
 	dailyMatch := daily && releaseparse.EpisodeMatchesAirDate(info, cmp.Or(title.EpisodeAirDate, title.Released)) &&
 		(releaseparse.TitleMatchesAny(info, title.ShowTitle, title.ShowAlternativeTitles) ||
 			releaseparse.TitleMatchesAny(info, title.ShowOriginalTitle, []string{title.ShowEnglishTitle}))
-	if (daily && !idMatch && !dailyMatch) || !releaseparse.SeriesYearMatches(year, title.ShowYear) ||
-		((season != 0 || episode <= 0) && year == 0 && !idMatch && !dailyMatch && !addonEpisode && !releaseparse.EpisodeTitleMatches(rel.Name, title.Title)) {
-		return false
+	if daily && !idMatch && !dailyMatch {
+		return false, "daily_unmatched"
+	}
+	if !releaseparse.SeriesYearMatches(year, title.ShowYear) {
+		return false, "series_year"
+	}
+	if (season != 0 || episode <= 0) && year == 0 && !idMatch && !dailyMatch && !addonEpisode && !releaseparse.EpisodeTitleMatches(rel.Name, title.Title) {
+		return false, "year_episode_title"
 	}
 	// A torrent descriptor embeds the expected identity for file selection.
 	// Older cached descriptors must be resolved again to acquire that target.
-	return rel.Protocol != core.ProtocolTorrent || title.ShowYear <= 0 ||
-		(rel.Target != nil && rel.Target.ShowYear == title.ShowYear && rel.Target.EpisodeTitle == title.Title)
+	if rel.Protocol != core.ProtocolTorrent || title.ShowYear <= 0 {
+		return true, ""
+	}
+	if rel.Target != nil && rel.Target.ShowYear == title.ShowYear && rel.Target.EpisodeTitle == title.Title {
+		return true, ""
+	}
+	return false, "torrent_only"
+}
+
+// effectiveReleaseInfo is the parse the identity clauses read: the resolver's
+// own fields, or a fresh parse of the release name when those carry no episode.
+func effectiveReleaseInfo(rel core.Release) core.ReleaseInfo {
+	info := rel.Info
+	if len(info.Episodes) == 0 && !info.FullSeason && info.AirDate == "" {
+		info = releaseparse.Parse(rel.Name)
+	}
+	return info
+}
+
+// noteReleaseIdentityRejected explains a rejection openGeneration already
+// made: one WARN line with the clause's reason and, when telemetry is on, the
+// reason on the open span. It changes no verdict.
+func (m *Manager) noteReleaseIdentityRejected(span trace.Span, s *session, rel core.Release, nzb []byte, reason string) {
+	title := s.title
+	info := effectiveReleaseInfo(rel)
+	pinned := false
+	if pins, ok := m.deps.Resolver.(interface {
+		PinnedReleaseID(core.ResolveRequest) string
+	}); ok {
+		pinned = pins.PinnedReleaseID(core.ResolveRequest{Title: title, Client: s.caps, User: &s.user, Prefer: s.prefer}) != ""
+	}
+	m.log.Warn("playback: release identity rejected",
+		"reason", reason,
+		"release", rel.Name,
+		"pinned", pinned,
+		"payload", bytes.HasPrefix(nzb, []byte(debridPayloadPrefix)),
+		"kind", title.Type,
+		"season", title.Season,
+		"episode", title.Episode,
+		"show_year", title.ShowYear,
+		"episode_title", clipIdentityLog(title.Title, 60),
+		"rel_seasons", info.Seasons,
+		"rel_episodes", info.Episodes,
+		"rel_year", releaseparse.EpisodeSeriesYear(rel.Name, rel.Info.Year),
+		"rel_full_season", info.FullSeason,
+	)
+	if telemetry.Enabled() {
+		span.SetAttributes(attribute.String("playback.release_identity_reason", reason))
+	}
+}
+
+func clipIdentityLog(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }
 
 func addonEpisodeSeriesConflict(name string, title *core.Title) bool {
@@ -411,16 +497,18 @@ func (m *Manager) ownerChoiceCovers(s *session, releaseID string) bool {
 
 // Alternate file numbers are valid only for the canonical episode the resolver
 // explicitly attached them to. Plain targets retain the existing checks.
-func targetEpisodeNumbers(target *core.ReleaseTarget, season, episode int) (int, int, bool) {
+// targetEpisodeNumbersReason maps the requested numbers through the release
+// target. The reason is "" when they are usable, else a stable code.
+func targetEpisodeNumbersReason(target *core.ReleaseTarget, season, episode int) (int, int, string) {
 	if target != nil && target.SeasonSplit &&
 		(target.CanonicalSeason != 1 || target.CanonicalEpisode <= 1 || target.Season <= 1) {
-		return season, episode, false
+		return season, episode, "season_split_numbering"
 	}
 	if target == nil || target.CanonicalEpisode <= 0 {
-		return season, episode, true
+		return season, episode, ""
 	}
 	if target.CanonicalSeason != season || target.CanonicalEpisode != episode || target.Episode <= 0 {
-		return season, episode, false
+		return season, episode, "canonical_mismatch"
 	}
-	return target.Season, target.Episode, true
+	return target.Season, target.Episode, ""
 }
