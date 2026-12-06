@@ -223,7 +223,7 @@ func (s *sourceOffers) IssueBatch(ctx context.Context, scope frontend.VersionSco
 				return nil, err
 			}
 			if count >= s.maxTotal {
-				return nil, &capability.CapacityError{Scope: "source-offers"}
+				return nil, &capability.CapacityError{Domain: "source-offer", Scope: "source-offers"}
 			}
 			token, tokenErr := randomUUID()
 			if tokenErr != nil {

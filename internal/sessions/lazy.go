@@ -295,12 +295,22 @@ func (s *lazyStreams) persistLazy(ctx context.Context, token, ref string, viewer
 		if s.protocol == "webdav" {
 			// The domain quota counts all surfaces together. Check it before
 			// inserting, since a PostgreSQL trigger error aborts the transaction.
-			var used int
-			if err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT used FROM sessions_lazy_viewer_capacity WHERE viewer_id=?),0)`, viewerID).Scan(&used); err != nil {
+			used, err := viewerLazyUsedInTx(ctx, tx, viewerID)
+			if err != nil {
 				return err
 			}
+			if used >= maxLazyViewerCapabilities {
+				// Expired rows keep their slots until their headers are pruned.
+				// Drain this viewer's expired rows before refusing or evicting live work.
+				if err = pruneExpiredViewerLazyInTx(ctx, tx, viewerID, now.UnixMilli()); err != nil {
+					return err
+				}
+				if used, err = viewerLazyUsedInTx(ctx, tx, viewerID); err != nil {
+					return err
+				}
+			}
 			if used > maxLazyViewerCapabilities {
-				return &capability.CapacityError{Scope: "viewer"}
+				return &capability.CapacityError{Scope: "viewer", Domain: "lazy-stream"}
 			}
 			if used == maxLazyViewerCapabilities {
 				unlock, err := s.evictIdleWebDAVInTx(ctx, tx, header.HeaderScope)
@@ -308,7 +318,7 @@ func (s *lazyStreams) persistLazy(ctx context.Context, token, ref string, viewer
 					return err
 				}
 				if unlock == nil {
-					return &capability.CapacityError{Scope: "viewer"}
+					return &capability.CapacityError{Scope: "viewer", Domain: "lazy-stream"}
 				}
 				// Release only after commit or rollback, so local requests
 				// cannot begin using the selected row during eviction.
@@ -317,7 +327,7 @@ func (s *lazyStreams) persistLazy(ctx context.Context, token, ref string, viewer
 			}
 		}
 		if err = capability.AdmitHeadersInTx(ctx, s.db, tx, []capability.Header{header}, capability.Limits{PerScope: maxLazyViewerCapabilities, PerShard: maxLazyCapabilities}); err != nil {
-			return err
+			return tagCapacityDomain(err, "lazy-stream")
 		}
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO sessions_lazy_streams(hash,protocol,viewer_id,grant_reference,request,expires) VALUES(?,?,?,?,?,?) ON CONFLICT(hash) DO NOTHING`, lazyHash(token), string(s.protocol), viewerID, ref, data, expires.UnixMilli())
@@ -349,7 +359,7 @@ func (s *lazyStreams) persistLazy(ctx context.Context, token, ref string, viewer
 			return err
 		}
 		if (viewerCount > maxLazyViewerCapabilities || totalCount > maxLazyCapabilities) && !(activeReuse && s.broker.activeLazyBinding(lazyHash(token), viewerID, s.protocol, req.Device.ID)) {
-			return &capability.CapacityError{Scope: "viewer"}
+			return &capability.CapacityError{Scope: "viewer", Domain: "lazy-stream"}
 		}
 		if err = s.renewHeader(ctx, tx, lazyHash(token), viewerID, expires.UnixMilli(), now.UnixMilli()); err != nil {
 			return err
@@ -654,7 +664,12 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		now := s.broker.deps.Now()
-		if now.UnixMilli() >= expires || s.persistLazy(ctx, token, reference, viewerID, req, raw, now, time.UnixMilli(expires), false, false, true) != nil {
+		if now.UnixMilli() >= expires {
+			http.Error(w, "playback unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if err := s.persistLazy(ctx, token, reference, viewerID, req, raw, now, time.UnixMilli(expires), false, false, true); err != nil {
+			markViewerCapacity(w, err)
 			http.Error(w, "playback unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -958,6 +973,10 @@ func (s *lazyStreams) writePlaybackError(w http.ResponseWriter, r *http.Request,
 		http.Error(w, core.JobsBusyMessage(err), http.StatusServiceUnavailable)
 		return
 	}
+	if markViewerCapacity(w, err) {
+		http.Error(w, "playback unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	var reqLang *core.RequiredAudioLanguageError
 	if errors.As(err, &reqLang) {
 		http.Error(w, reqLang.Error(), http.StatusUnprocessableEntity)
@@ -996,6 +1015,20 @@ func (s *lazyStreams) writePlaybackError(w http.ResponseWriter, r *http.Request,
 	}
 	http.Error(w, "playback unavailable", http.StatusServiceUnavailable)
 }
+
+// markViewerCapacity marks a full viewer or transfer quota as retryable. It
+// sets the headers only; the caller writes the 503. The 409 conflicts for
+// replaced or unavailable sources stay separate.
+func markViewerCapacity(w http.ResponseWriter, err error) bool {
+	var capacity *capability.CapacityError
+	if !errors.As(err, &capacity) {
+		return false
+	}
+	w.Header().Set("Retry-After", "5")
+	w.Header().Set("X-Ether-Media-Error", "viewer_capacity")
+	return true
+}
+
 func serveSourceGone(policy core.SessionPolicy, w http.ResponseWriter, r *http.Request) {
 	if policy.PlainSourceGone {
 		w.Header().Set("Content-Type", "text/plain")
