@@ -16,6 +16,13 @@ type PlaybackPrepareWithin interface {
 	PrepareWithin(context.Context, time.Duration, *User, RatingKey, ClientCaps, string, bool) (*PlaySession, error)
 }
 
+// SurfacePrepareWithin is PlaybackPrepareWithin for a surface-scoped source
+// (PrepareSurface). The same ErrPrepareSlow contract applies: the shared
+// preparation keeps running after a positive wait expires.
+type SurfacePrepareWithin interface {
+	PrepareSurfaceWithin(context.Context, time.Duration, *User, RatingKey, ClientCaps, string, bool) (*PlaySession, error)
+}
+
 // Reasons for PrewarmOptions.Reason.
 const (
 	PrewarmDetail      = "detail"      // a detail page was opened
