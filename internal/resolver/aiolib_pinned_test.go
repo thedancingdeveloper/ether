@@ -2,6 +2,8 @@ package resolver
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/braedonsaunders/ether/internal/aiolib"
@@ -103,5 +105,57 @@ func TestExactPreferWithoutPinSkipsValidatedLibrary(t *testing.T) {
 	}
 	if lib.idLookups != 0 || lib.lookups != 0 {
 		t.Fatalf("library consulted: id=%d slot=%d", lib.idLookups, lib.lookups)
+	}
+}
+
+// A playback request always carries its output negotiation (a source decision
+// from the broker). A pinned ready release must still be served from its
+// stored NZB, with no live health check, under that negotiation.
+func TestPinnedReadyReleaseSkipsHealthUnderSourceDecision(t *testing.T) {
+	idx := &fakeIndexer{releases: movieReleases()}
+	var checks atomic.Int64
+	// The live check would reject the stored payload (its NZB contains "stored").
+	svc := New(idx, fakeHealth{checks: &checks, unhealthy: map[string]bool{"stored": true}}, nil, testCfg(), Options{})
+	lib := &fakeValidatedByID{
+		fakeValidated: fakeValidated{nzb: []byte("stored-nzb")},
+		byID:          map[string]aiolib.ValidatedRelease{"stored": readyRow()},
+	}
+	svc.SetValidatedLibrary(lib)
+	ctx := core.WithSourceDecision(context.Background(), core.SourceDecision{
+		Options: core.DecideOptions{DirectPlay: true, DirectStream: true},
+		Decide: func(core.MediaInfo, *core.Resolution) core.Decision {
+			return core.Decision{Kind: core.DecisionDirectPlay}
+		},
+	})
+	res, err := svc.Resolve(ctx, pinnedReq("stored"))
+	if err != nil || res.Release.ID != "stored" || string(res.NZB) != "stored-nzb" || !res.HealthVerified {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if n := checks.Load(); n != 0 {
+		t.Fatalf("health checks = %d, want 0", n)
+	}
+	if n := idx.searches.Load(); n != 0 {
+		t.Fatalf("indexer searches = %d, want 0", n)
+	}
+}
+
+// An unreadable stored NZB still falls back instead of serving the pin.
+func TestPinnedReadyReleaseFallsBackWhenNZBUnreadableUnderSourceDecision(t *testing.T) {
+	idx := &fakeIndexer{releases: movieReleases()}
+	svc := New(idx, fakeHealth{}, nil, testCfg(), Options{})
+	lib := &fakeValidatedByID{
+		fakeValidated: fakeValidated{nzb: []byte("x"), loadErr: errors.New("gone")},
+		byID:          map[string]aiolib.ValidatedRelease{"stored": readyRow()},
+	}
+	svc.SetValidatedLibrary(lib)
+	ctx := core.WithSourceDecision(context.Background(), core.SourceDecision{
+		Options: core.DecideOptions{DirectPlay: true},
+		Decide: func(core.MediaInfo, *core.Resolution) core.Decision {
+			return core.Decision{Kind: core.DecisionDirectPlay}
+		},
+	})
+	res, _ := svc.Resolve(ctx, pinnedReq("stored"))
+	if res != nil && string(res.NZB) == "x" {
+		t.Fatalf("served an unreadable pinned NZB: %+v", res)
 	}
 }

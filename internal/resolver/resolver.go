@@ -1023,7 +1023,10 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 	// Continuations, concrete offers and negotiated decisions are request-specific.
 	selection, _ := core.PlaybackSourceDecision(ctx)
 	previous, final := core.ValidationPass(ctx)
-	requestSpecific := previous != nil || final || core.PlaybackAudioSearch(ctx) != nil || preparedAutoSource(ctx) != nil || core.PlaybackVersionOffer(ctx, req.Prefer).ID != "" || selection.Decide != nil
+	// A pinned ready release is one exact stored payload, not a candidate to
+	// rank, so the broker's delivery negotiation (Decide) does not make it
+	// request-specific: that gate sent every /ready play to the live health check.
+	requestSpecific := previous != nil || final || core.PlaybackAudioSearch(ctx) != nil || preparedAutoSource(ctx) != nil || core.PlaybackVersionOffer(ctx, req.Prefer).ID != "" || (selection.Decide != nil && !pinnedValidatedRequest(req))
 	// A ready pre-validated release plays with no search and no health check.
 	if !requestSpecific {
 		if res := s.resolveValidated(ctx, req, profile); res != nil {
