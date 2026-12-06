@@ -617,6 +617,10 @@ type QueueWorkerOptions struct {
 	// Probe) so a stalled connection cannot hold a validation slot forever.
 	// Defaults to DefaultCandidateTimeout (5m).
 	CandidateTimeout time.Duration
+	// CandidateHistoryTTL is how long the ranked candidates of an indexer
+	// search stay usable for retries and replacements of the same slot.
+	// Defaults to DefaultCandidateHistoryTTL (14 days).
+	CandidateHistoryTTL time.Duration
 	// Now overrides the clock. Nil inherits deps.Store's clock (or time.Now).
 	Now func() time.Time
 	// Logger overrides the logger. Nil uses slog.Default().
@@ -704,6 +708,9 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 	}
 	if opts.CandidateTimeout <= 0 {
 		opts.CandidateTimeout = DefaultCandidateTimeout
+	}
+	if opts.CandidateHistoryTTL <= 0 {
+		opts.CandidateHistoryTTL = DefaultCandidateHistoryTTL
 	}
 	if opts.Now == nil {
 		if deps.Store.now != nil {
@@ -936,6 +943,10 @@ func (w *QueueWorker) BudgetStatus(ctx context.Context) ([]IndexerBudgetStatus, 
 // requeues jobs that failed with core.ErrForegroundOnly, and releases
 // budget-deferred jobs when an enabled indexer can take them now.
 func (w *QueueWorker) recoverBacklogOnStartup(ctx context.Context) {
+	// History older than the TTL is never read again.
+	if _, err := w.store.PruneCandidateHistory(ctx, w.opts.Now().Add(-w.opts.CandidateHistoryTTL).Unix()); err != nil {
+		w.log.Warn("aiolib: prune candidate history failed", "err", err)
+	}
 	if n, err := w.store.RequeueForegroundOnlyFailed(ctx); err != nil {
 		w.log.Warn("aiolib: requeue foreground-only failures failed", "err", err)
 	} else if n > 0 {
@@ -1219,6 +1230,17 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 	for _, idx := range indexers {
 		idxByName[idx.Name()] = idx
 	}
+
+	// Runner-ups from the last search come first: a retry or a decay
+	// replacement often needs only the next candidate, not another search.
+	// Manual jobs always search fresh.
+	if job.Reason != ReasonManual {
+		hres, handled, herr := w.tryCandidateHistory(ctx, job, target, idxByName, res)
+		if handled {
+			return hres, herr
+		}
+	}
+
 	var (
 		rawReleases       []core.Release
 		budgetExhaustions []budgetExhaustion
@@ -1303,6 +1325,7 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 		return w.failTransient(ctx, res, fmt.Sprintf("blocklist lookup: %v", err))
 	}
 	res.CandidatesSkippedBlocked = skippedBlocked
+	w.rememberCandidates(ctx, job, target, candidates)
 	w.log.Debug("aiolib: validation candidates prepared",
 		"job_id", job.ID,
 		"raw", len(rawReleases),
@@ -1319,6 +1342,39 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 	}
 
 	// Try ranked candidates in order up to MaxCandidates.
+	st := candidateRun{exhaustions: budgetExhaustions}
+	res, err = w.tryCandidates(ctx, job, target, candidates, idxByName, res, &st)
+	if err != nil || !st.ranOut {
+		return res, err
+	}
+	return w.finishCandidates(ctx, res, st)
+}
+
+// candidateRun carries what tryCandidates learned when no candidate passed.
+type candidateRun struct {
+	// ranOut is set when every candidate was tried or skipped without a pass;
+	// otherwise tryCandidates returned a final result.
+	ranOut           bool
+	tried            int
+	budgetDeferred   bool
+	optionalSkipped  bool // a candidate's only copies sit on over-budget optional indexers
+	lastBadReason    string
+	lastTransientErr error
+	exhaustions      []budgetExhaustion
+}
+
+// retryable reports whether the run stopped for a reason a fresh indexer
+// search cannot fix: a transient error or an exhausted budget.
+func (st candidateRun) retryable() bool {
+	mandatory, _ := splitExhaustions(st.exhaustions)
+	return st.budgetDeferred || st.optionalSkipped || st.lastTransientErr != nil || len(mandatory) > 0
+}
+
+// tryCandidates fetches and validates candidates in rank order, up to
+// MaxCandidates. It returns a final result when a candidate passes or the job
+// must stop; otherwise it sets st.ranOut and the caller decides what is next.
+func (w *QueueWorker) tryCandidates(ctx context.Context, job QueueItem, target SearchTarget, candidates []core.Release, idxByName map[string]BudgetedIndexer, res JobResult, st *candidateRun) (JobResult, error) {
+	budgetExhaustions := st.exhaustions
 	var (
 		tried            int
 		budgetDeferred   bool
@@ -1452,7 +1508,81 @@ func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult,
 		res.CandidatesTried = tried
 		return res, nil
 	}
+	st.ranOut = true
+	st.tried = tried
+	st.budgetDeferred = budgetDeferred
+	st.optionalSkipped = optionalSkipped
+	st.lastBadReason = lastBadReason
+	st.lastTransientErr = lastTransientErr
+	st.exhaustions = budgetExhaustions
+	res.CandidatesTried = tried
+	return res, nil
+}
 
+// rememberCandidates stores the ranked, unblocked candidates of a fresh search
+// so later attempts for the slot can reuse the runner-ups. A write failure only
+// costs a future search, so it is logged and otherwise ignored.
+func (w *QueueWorker) rememberCandidates(ctx context.Context, job QueueItem, target SearchTarget, candidates []core.Release) {
+	if len(candidates) > MaxStoredCandidates {
+		candidates = candidates[:MaxStoredCandidates]
+	}
+	stored := make([]core.Release, len(candidates))
+	for i, c := range candidates {
+		c.ID = releaseIDFor(c)
+		stored[i] = c
+	}
+	if err := w.store.PutCandidateHistory(ctx, job.CatalogKey, job.Season, job.Episode, target.QualityProfile, stored); err != nil && ctx.Err() == nil {
+		w.log.Warn("aiolib: failed to store candidate history", "job_id", job.ID, "err", err)
+	}
+}
+
+// tryCandidateHistory tries the stored runner-ups for the job's slot without
+// searching any indexer. It reports handled when the job reached a final
+// result: a candidate passed, or a transient error or budget limit means a
+// search would not help. When the history is absent, expired, blocklisted or
+// exhausted it reports not handled and the caller searches the indexers.
+func (w *QueueWorker) tryCandidateHistory(ctx context.Context, job QueueItem, target SearchTarget, idxByName map[string]BudgetedIndexer, res JobResult) (JobResult, bool, error) {
+	stored, searchedAt, err := w.store.GetCandidateHistory(ctx, job.CatalogKey, job.Season, job.Episode, target.QualityProfile)
+	if err != nil {
+		if !errors.Is(err, ErrNotFound) && ctx.Err() == nil {
+			w.log.Warn("aiolib: candidate history lookup failed", "job_id", job.ID, "err", err)
+		}
+		return res, false, nil
+	}
+	if age := w.opts.Now().Sub(time.Unix(searchedAt, 0)); age > w.opts.CandidateHistoryTTL {
+		return res, false, nil
+	}
+	candidates, skipped, err := w.filterBlocked(ctx, stored)
+	if err != nil {
+		// The live path reports blocklist failures; don't fail the job here.
+		return res, false, nil
+	}
+	if len(candidates) == 0 {
+		return res, false, nil
+	}
+	res.CandidatesSkippedBlocked = skipped
+	w.log.Debug("aiolib: trying stored candidates before searching",
+		"job_id", job.ID,
+		"stored", len(stored),
+		"eligible", len(candidates),
+	)
+	st := candidateRun{}
+	out, err := w.tryCandidates(ctx, job, target, candidates, idxByName, res, &st)
+	if err != nil || !st.ranOut {
+		return out, true, err
+	}
+	if st.retryable() {
+		out, err = w.finishCandidates(ctx, out, st)
+		return out, true, err
+	}
+	return res, false, nil
+}
+
+// finishCandidates turns a candidate run that found nothing into the job's
+// final deferral or failure.
+func (w *QueueWorker) finishCandidates(ctx context.Context, res JobResult, st candidateRun) (JobResult, error) {
+	tried, budgetDeferred, optionalSkipped := st.tried, st.budgetDeferred, st.optionalSkipped
+	lastBadReason, lastTransientErr, budgetExhaustions := st.lastBadReason, st.lastTransientErr, st.exhaustions
 	res.CandidatesTried = tried
 	mandatoryExhausted, _ := splitExhaustions(budgetExhaustions)
 	if budgetDeferred || (len(mandatoryExhausted) > 0 && tried == 0) {
