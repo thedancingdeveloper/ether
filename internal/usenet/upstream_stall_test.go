@@ -183,10 +183,11 @@ func TestPersistentMidBodyStallIsBoundedTransientAndRecovers(t *testing.T) {
 			t.Fatalf("stall misclassified as missing: %v", lastErr)
 		}
 	}
-	// Two timed-out attempts trip the breaker; the third fetch is
-	// refused locally instead of issuing another doomed BODY.
-	if n := s.BodyRequests("a@x"); n != 2 {
-		t.Fatalf("BODY requests = %d, want 2 (fail threshold)", n)
+	// readTimeoutTripCount consecutive timed-out attempts trip the breaker
+	// (read timeouts need a streak, not FailThreshold); the loop above
+	// makes exactly that many BODY requests.
+	if n := s.BodyRequests("a@x"); n != readTimeoutTripCount {
+		t.Fatalf("BODY requests = %d, want %d (read-timeout trip count)", n, readTimeoutTripCount)
 	}
 	if st := statsFor(f, "p"); st.LiveConnections != 0 {
 		t.Fatalf("stalled connections leaked into the pool: %+v", st)
