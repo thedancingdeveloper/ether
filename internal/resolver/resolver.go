@@ -758,7 +758,7 @@ func (s *Service) MarkBad(ctx context.Context, releaseID string, reason string) 
 	s.bad[releaseID] = m
 	s.markBadContentLocked(contentKeys, m)
 	s.mu.Unlock()
-	s.decayValidated(ctx, releaseID)
+	s.decayValidated(ctx, releaseID, reason)
 	s.forgetVerifiedWithContent(ctx, releaseID, contentKeys...)
 	if urlKey, nzbHash, contentID := s.usenetKeysForReleaseID(releaseID, contentKeys); urlKey != "" || nzbHash != "" || contentID != "" {
 		s.usenetVerdicts.RecordPlaybackFailure(s.now(), urlKey, nzbHash, contentID, reason, false)
