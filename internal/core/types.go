@@ -166,6 +166,10 @@ type Title struct {
 	// AbsoluteEpisode counts an episode from the series start across its
 	// regular seasons; 0 when an earlier season's size is unknown (additive).
 	AbsoluteEpisode int `json:"absoluteEpisode,omitempty"`
+	// SeasonEpisodeTitles holds the other episodes' titles of this season by
+	// number (the requested episode excluded), read from the local catalogue
+	// for release identity only; nil when not loaded. Never serialized.
+	SeasonEpisodeTitles map[int]string `json:"-"`
 
 	Title         string `json:"title"`
 	OriginalTitle string `json:"originalTitle,omitempty"`

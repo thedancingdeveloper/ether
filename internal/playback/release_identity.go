@@ -9,6 +9,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
@@ -254,7 +256,7 @@ func releaseMatchReason(rel core.Release, title *core.Title) (bool, string) {
 	if !releaseparse.SeriesYearMatches(year, title.ShowYear) {
 		return false, "series_year"
 	}
-	if (season != 0 || episode <= 0) && year == 0 && !idMatch && !dailyMatch && !addonEpisode && !releaseparse.EpisodeTitleMatches(rel.Name, title.Title) {
+	if (season != 0 || episode <= 0) && year == 0 && !idMatch && !dailyMatch && !addonEpisode && namesOtherEpisode(rel.Name, info, title) {
 		return false, "year_episode_title"
 	}
 	// A torrent descriptor embeds the expected identity for file selection.
@@ -266,6 +268,110 @@ func releaseMatchReason(rel core.Release, title *core.Title) (bool, string) {
 		return true, ""
 	}
 	return false, "torrent_only"
+}
+
+// namesOtherEpisode reports whether the release's episode subtitle positively
+// matches the title of a different episode of the same season. Only that is
+// grounds to reject: a subtitle that is the requested episode's own title
+// (after normalisation, with its part marker ignored) names no other episode,
+// and so does one the release itself covers. A subtitle that merely differs
+// from the requested title, or that is unknown, is not a rejection.
+func namesOtherEpisode(name string, info core.ReleaseInfo, title *core.Title) bool {
+	if releaseparse.EpisodeTitleIsTitle(name, title.Title) {
+		return false
+	}
+	for n, other := range title.SeasonEpisodeTitles {
+		if n == title.Episode || other == "" || slices.Contains(info.Episodes, n) || slices.Contains(info.AbsoluteEpisodes, n) {
+			continue
+		}
+		if releaseparse.EpisodeTitleIsTitle(name, other) {
+			return true
+		}
+	}
+	return false
+}
+
+// episodeIdentityCatalog is implemented by the catalogue: the local mirror's
+// identity read for one show, season and episode. A nil names list asks for
+// the season's titles only, with no namesake lookup.
+type episodeIdentityCatalog interface {
+	EpisodeIdentity(context.Context, core.RatingKey, int, int, []string) (core.EpisodeIdentity, error)
+}
+
+// withSeasonEpisodeTitles returns t carrying the other episode titles of its
+// season for release identity. It is t itself when t is not a catalogue
+// episode, when they are loaded already, or when the catalogue has no read.
+func (m *Manager) withSeasonEpisodeTitles(ctx context.Context, t *core.Title) *core.Title {
+	if t == nil || t.Type != core.TypeEpisode || t.ShowKey == 0 || t.Season <= 0 || t.Episode <= 0 || t.SeasonEpisodeTitles != nil {
+		return t
+	}
+	cat, ok := m.deps.Catalog.(episodeIdentityCatalog)
+	if !ok {
+		return t
+	}
+	id, err := cat.EpisodeIdentity(ctx, t.ShowKey, t.Season, t.Episode, nil)
+	if err != nil {
+		m.log.Debug("season episode titles unavailable", "key", t.Key, "err", err)
+		return t
+	}
+	cp := *t
+	cp.SeasonEpisodeTitles = id.Episodes
+	if cp.SeasonEpisodeTitles == nil {
+		cp.SeasonEpisodeTitles = map[int]string{}
+	}
+	return &cp
+}
+
+// identityRejectLog keeps the release-identity WARN from repeating: the same
+// rejected release, reason and episode logs once per window, and the next line
+// logged for it counts the repeats it suppressed. It holds at most
+// identityRejectMax keys; expired ones go first, then everything if still full.
+type identityRejectLog struct {
+	mu   sync.Mutex
+	seen map[identityRejectKey]identityRejectEntry
+}
+
+type identityRejectKey struct {
+	release, reason string
+	season, episode int
+}
+
+type identityRejectEntry struct {
+	at         time.Time
+	suppressed int
+}
+
+const (
+	identityRejectWindow = 10 * time.Minute
+	identityRejectMax    = 1024
+)
+
+// allow reports whether the line for k is logged now, and how many repeats
+// were suppressed since the last logged line for k.
+func (l *identityRejectLog) allow(k identityRejectKey, now time.Time) (bool, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.seen == nil {
+		l.seen = map[identityRejectKey]identityRejectEntry{}
+	}
+	e, ok := l.seen[k]
+	if ok && now.Sub(e.at) < identityRejectWindow {
+		e.suppressed++
+		l.seen[k] = e
+		return false, 0
+	}
+	if !ok && len(l.seen) >= identityRejectMax {
+		for key, old := range l.seen {
+			if now.Sub(old.at) >= identityRejectWindow {
+				delete(l.seen, key)
+			}
+		}
+		if len(l.seen) >= identityRejectMax {
+			clear(l.seen)
+		}
+	}
+	l.seen[k] = identityRejectEntry{at: now}
+	return true, e.suppressed
 }
 
 // effectiveReleaseInfo is the parse the identity clauses read: the resolver's
@@ -282,7 +388,14 @@ func effectiveReleaseInfo(rel core.Release) core.ReleaseInfo {
 // made: one WARN line with the clause's reason and, when telemetry is on, the
 // reason on the open span. It changes no verdict.
 func (m *Manager) noteReleaseIdentityRejected(span trace.Span, s *session, rel core.Release, nzb []byte, reason string) {
+	if telemetry.Enabled() {
+		span.SetAttributes(attribute.String("playback.release_identity_reason", reason))
+	}
 	title := s.title
+	logged, suppressed := m.identityRejects.allow(identityRejectKey{release: rel.Name, reason: reason, season: title.Season, episode: title.Episode}, m.now())
+	if !logged {
+		return
+	}
 	info := effectiveReleaseInfo(rel)
 	pinned := false
 	if pins, ok := m.deps.Resolver.(interface {
@@ -290,7 +403,7 @@ func (m *Manager) noteReleaseIdentityRejected(span trace.Span, s *session, rel c
 	}); ok {
 		pinned = pins.PinnedReleaseID(core.ResolveRequest{Title: title, Client: s.caps, User: &s.user, Prefer: s.prefer}) != ""
 	}
-	m.log.Warn("playback: release identity rejected",
+	args := []any{
 		"reason", reason,
 		"release", rel.Name,
 		"pinned", pinned,
@@ -304,10 +417,11 @@ func (m *Manager) noteReleaseIdentityRejected(span trace.Span, s *session, rel c
 		"rel_episodes", info.Episodes,
 		"rel_year", releaseparse.EpisodeSeriesYear(rel.Name, rel.Info.Year),
 		"rel_full_season", info.FullSeason,
-	)
-	if telemetry.Enabled() {
-		span.SetAttributes(attribute.String("playback.release_identity_reason", reason))
 	}
+	if suppressed > 0 {
+		args = append(args, "suppressed", suppressed)
+	}
+	m.log.Warn("playback: release identity rejected", args...)
 }
 
 func clipIdentityLog(s string, n int) string {

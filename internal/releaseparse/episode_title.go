@@ -61,16 +61,19 @@ func isGenericEpisodeLabel(word string) bool {
 // SxxExx and the technical metadata. Unnamed scene releases remain eligible.
 // A title is only extracted when a recognized metadata boundary follows it.
 func EpisodeTitleMatches(name, want string) bool {
-	return episodeTitleMatches(name, want, false)
+	return episodeTitleMatches(name, want, false, false)
 }
 
 // EpisodeTitleEvidence reports a positively matching episode subtitle. Unlike
 // EpisodeTitleMatches, missing or generic subtitles carry no evidence.
 func EpisodeTitleEvidence(name, want string) bool {
-	return episodeTitleMatches(name, want, true)
+	return episodeTitleMatches(name, want, true, false)
 }
 
-func episodeTitleMatches(name, want string, requireEvidence bool) bool {
+// episodeTitleMatches is the matcher behind both entry points. requireEvidence
+// asks for a positive match; exact also refuses the one-word spelling
+// tolerance, so only a normalised equal title counts.
+func episodeTitleMatches(name, want string, requireEvidence, exact bool) bool {
 	if strings.TrimSpace(want) == "" {
 		return !requireEvidence
 	}
@@ -114,8 +117,15 @@ func episodeTitleMatches(name, want string, requireEvidence bool) bool {
 	if loc == nil {
 		return !requireEvidence
 	}
-	words, _, boundary := splitEpisodeTail(strings.Fields(strings.Trim(spaced[loc[1]:], " -")))
+	tail := dropFinalTag(strings.Fields(strings.Trim(spaced[loc[1]:], " -")), want)
+	words, _, boundary := splitEpisodeTail(tail)
 	words = stripSeriesRepeat(words, spaced[:loc[0]])
+	// A show year right after the subtitle, before a source tag ("Vatos.2010.
+	// BluRay"), is release metadata unless the catalogue title ends in it.
+	if boundary && len(words) > 1 && reYear.MatchString(words[len(words)-1]) &&
+		!strings.HasSuffix(" "+normalizeEpisodeTitle(want)+" ", " "+words[len(words)-1]+" ") {
+		words = words[:len(words)-1]
+	}
 	if len(words) == 0 {
 		return !requireEvidence
 	}
@@ -166,6 +176,9 @@ func episodeTitleMatches(name, want string, requireEvidence bool) bool {
 		}
 	}
 	if got == expected || (expectedJoined != "" && got == expectedJoined) || (!requireEvidence && strings.HasPrefix(expected, got+" ")) {
+		return true
+	}
+	if !exact && wordsOneEditApart(got, expected) {
 		return true
 	}
 	if !requireEvidence && episodeTitleNear(got, expected) {
@@ -330,7 +343,12 @@ func splitEpisodeTail(tailWords []string) (words, rest []string, boundary bool) 
 			// ("Show.S22E05.NORDiC.REPACK"). The language names among them,
 			// and MULTI, INTERNAL, PROPER and SUBBED, are already read by
 			// languages or boundaryKeywords.
-			"NORDIC", "VOSTFR", "DOCU":
+			"NORDIC", "VOSTFR", "DOCU",
+			// Black-and-white edition tag ("Spider-Noir.S01E01.BW.2160p").
+			"BW":
+			technical = true
+		}
+		if reRepackRelease.MatchString(u) {
 			technical = true
 		}
 		if technical {
@@ -376,7 +394,7 @@ func multiEpisodeName(spaced string) bool {
 // Normalize the suffix without dropping its number, so different parts
 // remain different episodes. Ordinary uses of the word "part" are kept.
 func normalizeEpisodeTitle(title string) string {
-	words := collapseEpisodeContractions(canonicalTokens(NormalizeTitle(title)))
+	words := normalizeEpisodeWords(collapseEpisodeContractions(canonicalTokens(NormalizeTitle(title))))
 	if len(words) == 0 {
 		return ""
 	}
@@ -484,4 +502,134 @@ func joinEpisodePossessives(title string) string {
 		}
 	}
 	return strings.Join(out, " ")
+}
+
+// reRepackRelease matches a numbered repack tag ("REPACK2"), a release tag
+// that follows SxxEyy rather than an episode title.
+var reRepackRelease = regexp.MustCompile(`^REPACK[0-9]$`)
+
+// rePartSuffix matches a catalogue part marker at the end of a title:
+// "(2)", "Part 2", "Pt 2".
+var rePartSuffix = regexp.MustCompile(`(?i)\s*(\(\s*\d+\s*\)|\s+(part|pt)\.?\s*\d+)\s*$`)
+
+// EpisodeTitleIsTitle reports whether a release's episode subtitle is exactly
+// the catalogue episode title: equal after normalisation, with no edit-distance
+// or near match. A "/" separates alternative titles, and a trailing "(n)" or
+// "Part n" on the catalogue title is a part marker that is not compared. It is
+// the strict test for "the subtitle names this other episode".
+func EpisodeTitleIsTitle(name, title string) bool {
+	for _, alt := range strings.Split(title, "/") {
+		base := strings.TrimSpace(rePartSuffix.ReplaceAllString(strings.TrimSpace(alt), ""))
+		if base != "" && episodeTitleMatches(name, base, true, true) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropFinalTag drops a leading "FiNAL" release tag when the episode title
+// follows it ("S01E08.FiNAL.The.Ninth.Jedi"): the tag is not the subtitle. A
+// "FINAL" that is the title itself, with nothing else before it, is kept.
+func dropFinalTag(tail []string, want string) []string {
+	if len(tail) < 2 || !strings.EqualFold(tail[0], "final") {
+		return tail
+	}
+	rest, _, _ := splitEpisodeTail(tail[1:])
+	joined := normalizeEpisodeTitle(strings.Join(rest, " "))
+	if joined != "" && joined == normalizeEpisodeTitle(want) {
+		return tail[1:]
+	}
+	return tail
+}
+
+// episodeSpellings maps a British spelling to its US form, so "Judgement" and
+// "Judgment" compare equal.
+var episodeSpellings = map[string]string{
+	"judgement": "judgment", "colour": "color", "favourite": "favorite",
+	"honour": "honor", "grey": "gray", "centre": "center", "theatre": "theater",
+}
+
+// episodeModals are the modal verbs that take a contracted "'ve" ("would've").
+var episodeModals = map[string]bool{"would": true, "could": true, "should": true, "might": true, "must": true}
+
+// normalizeEpisodeWords applies wording variants that count as the same
+// title on both sides of a comparison: a repeated word joined by "and" ("Mrs
+// and Mrs Romano" is "Mrs Romano"), a modal with "have" or "'ve" ("would have"
+// is "would've"), a US spelling, and the stop-words "of", "the" and "and".
+func normalizeEpisodeWords(words []string) []string {
+	out := make([]string, 0, len(words))
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		if i+2 < len(words) && words[i+1] == "and" && words[i+2] == w {
+			out = append(out, w)
+			i += 2
+			continue
+		}
+		if i+1 < len(words) && episodeModals[w] && (words[i+1] == "have" || words[i+1] == "ve") {
+			out = append(out, w+"ve")
+			i++
+			continue
+		}
+		if s, ok := episodeSpellings[w]; ok {
+			w = s
+		}
+		switch w {
+		case "of", "the", "and":
+			continue
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// wordsOneEditApart reports whether two normalised titles have the same words
+// except one, and that word differs by one edit, or by two in a word of eight
+// or more letters ("Mamapalooza"/"Mommapalooza", "Betrayed"/"Betrayal").
+func wordsOneEditApart(got, want string) bool {
+	g, w := strings.Fields(got), strings.Fields(want)
+	if len(g) != len(w) {
+		return false
+	}
+	diff := -1
+	for i := range g {
+		if g[i] == w[i] {
+			continue
+		}
+		if diff >= 0 {
+			return false
+		}
+		diff = i
+	}
+	if diff < 0 {
+		return false
+	}
+	a, b := g[diff], w[diff]
+	longest := max(len(a), len(b))
+	if longest < 6 {
+		return false
+	}
+	d := levenshtein(a, b)
+	return d <= 1 || (longest >= 8 && d <= 2)
+}
+
+// levenshtein is the edit distance between two words, in runes.
+func levenshtein(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
 }

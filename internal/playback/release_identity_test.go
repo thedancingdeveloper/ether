@@ -26,7 +26,10 @@ func TestFallbackCannotOpenConflictingEpisodeIdentity(t *testing.T) {
 
 func TestAlternatesSkipConflictingEpisodeBeforeFetching(t *testing.T) {
 	h := newHarness(t, nil, nil)
-	s := &session{title: &core.Title{Type: core.TypeEpisode, ShowYear: 2005, Title: "Stone and Sky"}}
+	// The other-episode release is rejected because its subtitle names episode
+	// 3 of the season (SeasonEpisodeTitles), not because the subtitle differs.
+	s := &session{title: &core.Title{Type: core.TypeEpisode, ShowYear: 2005, Season: 2, Episode: 2, Title: "Stone and Sky",
+		SeasonEpisodeTitles: map[int]string{3: "Other Story"}}}
 	var fetched []string
 	h.m.deps.FetchNZB = func(_ context.Context, rel core.Release) ([]byte, error) {
 		fetched = append(fetched, rel.ID)
@@ -243,7 +246,10 @@ func TestOpenTimeAnimeBareEpisodeUsesAbsoluteNumber(t *testing.T) {
 // A streaming-source release whose subtitle is the catalogue episode title
 // is not rejected as year_episode_title.
 func TestReleaseMatchesEpisodeTitleStreamingSource(t *testing.T) {
-	title := &core.Title{Key: core.EpisodeKey(2001, 28, 2), Type: core.TypeEpisode, ShowTitle: "Grand Designs", Season: 28, Episode: 2, Title: "Kentish Town 2026"}
+	// The season's episode 3 carries the wrong subtitle, so that subtitle names
+	// another episode and is still rejected under the positive-match rule.
+	title := &core.Title{Key: core.EpisodeKey(2001, 28, 2), Type: core.TypeEpisode, ShowTitle: "Grand Designs", Season: 28, Episode: 2, Title: "Kentish Town 2026",
+		SeasonEpisodeTitles: map[int]string{3: "The Wrong Episode"}}
 	for _, name := range []string{
 		"Grand.Designs.S28E02.ALL4.1080p.WEB-DL.AAC.2.0.H264-WoKE",
 		"Grand.Designs.S28E02.Kentish.Town.2026.ITVX.1080p.WEB-DL",

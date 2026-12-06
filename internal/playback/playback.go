@@ -346,6 +346,7 @@ type Manager struct {
 	audioFallbacks      map[audioFallbackKey]time.Time     // releases accepted as audio fallback after exhausting candidates (audioFallbackTTL)
 	namesake            map[core.RatingKey]bool            // cached namesake lookups (namesake.go)
 	probedRuntimes      map[core.RatingKey]time.Duration   // consensus probed runtimes overriding stale metadata (namesake.go)
+	identityRejects     identityRejectLog                  // dedupes the release-identity WARN (release_identity.go)
 
 	pinMu        sync.Mutex
 	livePins     map[string]int
@@ -1499,6 +1500,7 @@ func (m *Manager) prepare(ctx context.Context, id identity, user *core.User, cap
 		if err != nil {
 			return nil, fmt.Errorf("playback: title %s: %w", id.key, err)
 		}
+		title = m.withSeasonEpisodeTitles(ctx, title)
 	}
 	if title == nil || title.IsFutureRelease(m.now()) {
 		return nil, fmt.Errorf("playback: title is not released: %w", core.ErrUnreleased)
