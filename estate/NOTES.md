@@ -5,7 +5,7 @@ Long-lived notes for our Ether deployment: what we run, what broke, and what we 
 ## Deployment
 
 - k3s, namespace `ether`, Argo app from ops `apps/ether/`: ops PRs #1025 (deploy) and #1029 (fork image).
-- Image: `repo.indexarr.net/indexarr/ether:0.3.27-pms-292491341@sha256:86bd2a217a2748aaf3560fccaa3316e6f8739bb4dc46f982bcd3e91fa58fbc28` (ops commit `f6a33b95e7`, built on Node B Docker from branch `wi-5166-webdav-ready-direct-release`). Previously `0.3.27-uplift-1738fb7b4` and `0.3.27-coexist-064cd00e8`. Pulls with the `forgejo-pull` secret; `ETHER_TRUSTED_PROXIES="10.42.0.0/16"` is set for Traefik pods.
+- Image: see "Deploying Ether" below and the live block under "Current live Ether deployment". History: `0.3.27-coexist-064cd00e8`, `0.3.27-uplift-1738fb7b4`, `0.3.27-pms-*`, then `0.3.30-otel-c7ae9848a` (a graft changeset tag, the last image not tied to a git SHA). Pulls with the `forgejo-pull` secret; `ETHER_TRUSTED_PROXIES="10.42.0.0/16"` is set for Traefik pods.
 - Storage: local-path PVCs `ether-config` (2Gi, `/config`) and `ether-cache` (50Gi, `/cache`). They're node-bound to winrarhosttrig, which has no GPU.
 - Access: `https://ether.int.sprooty.com/ether/`, an internal ingress on traefik-private (VIP 192.168.1.250) with a LAN and tailnet allowlist. Use the `/ether/` path; the site root returns 401.
 - Owner: the operator's Plex account (claimed in setup). Ether's admin API accepts the owner's Plex token as a Bearer token. Mutating calls need `X-Ether-Request: 1` and a JSON content type.
@@ -128,10 +128,29 @@ Plugin-vs-core note: Ether's plugin system (`docs/plugin-kinds.md`, `internal/pl
 
 ### Current live Ether deployment & upstream PRs
 
-- **Deployed image (`indexarr/ops` `45f6a177b8`):** `repo.indexarr.net/indexarr/ether:0.3.27-pms-b9b3a5afc@sha256:88bf1395eb18bfc4262776dce8b8b384bff1340b79bc516e2a981adc122b4d26` (pod `ether-54d87855cc-ztgrc`).
+- **Deployed image (read from k3s 2026-12-06):** `repo.indexarr.net/indexarr/ether:0.3.30-otel-c7ae9848a@sha256:3040fa5efaec6f317acd7db73f9855dc8c28e7e903502e72a5dd6e03b189b4c3`. It was built from a graft tree and tagged with a graft changeset, so no git ref contains it. The earlier `0.3.27-pms-b9b3a5afc` image is superseded. Run `estate/ether-align` for the current state.
 - **`rclone-ether.service` retry cap:** added `--low-level-retries 1 --retries 1 --timeout 10s --contimeout 5s` so transient FUSE read errors fail fast instead of stalling Plex's SQLite write lock.
 - **Upstream PRs opened on `braedonsaunders/ether`:**
   - [#1135](https://github.com/braedonsaunders/ether/pull/1135) (`fix/webdav-per-item-device`)
   - [#1136](https://github.com/braedonsaunders/ether/pull/1136) (`fix/webdav-clientip-log`)
   - [#1137](https://github.com/braedonsaunders/ether/pull/1137) (`fix/webdav-head-accept-ranges-etag`)
   - [#1141](https://github.com/braedonsaunders/ether/pull/1141) (`pr/28-aiolib-durable-nzb-store`, stacked on #1061)
+
+## Deploying Ether (from git SHAs, WI-5198, 2026-12-06)
+
+Live images used to be built from a graft tree and tagged with graft changeset IDs, which no git ref contains. From now on every image comes from a git SHA.
+
+1. **Land.** Workers keep landing on graft `backlog-2`. The graft mirror exports `backlog-2` to the git branch `deploy/0.3.30` on `github.com/thedancingdeveloper/ether`. Oversight configures that export once the mirror credential is sealed. Until then `deploy/0.3.30` does not exist and `estate/deploy.sh` refuses every SHA.
+2. **Build.** On Node B (winrarhost) run `estate/deploy.sh <git-sha>`. It refuses a SHA not reachable from `origin/deploy/0.3.30`, builds in a clean temporary worktree, tags `repo.indexarr.net/indexarr/ether:0.3.30-<gitsha12>`, labels it `org.opencontainers.image.revision=<full sha>` and `org.opencontainers.image.source=https://github.com/thedancingdeveloper/ether`, pushes it, and prints the `@sha256` digest.
+3. **Roll out.** A PR to `indexarr/ops` `apps/ether/deployment.yaml` with the printed `tag@digest`; Argo syncs.
+4. **Record.** Batch PRs `deploy/0.3.30` to `ether-0.3.30-integration` are review records, not the deploy source.
+5. **Ledger.** `estate/CARRY.md` lists every fork commit carried over upstream, with its upstream PR, status and drop-when. Add a row when a commit lands that upstream doesn't have.
+6. **Check.** `estate/ether-align` (read-only) prints the deployed image and revision, its ahead/behind counts against `origin/deploy/0.3.30`, `origin/ether-0.3.30-integration` and `upstream/main`, each ledger row with its live upstream PR state, and deployed commits missing from the ledger. It exits non-zero if the deployed SHA isn't on `deploy/0.3.30` or anything deployed is unledgered. It needs `origin` (the fork) and `upstream` (`braedonsaunders/ether`) remotes and `ssh winrarhost1 sudo -n k3s kubectl` access; `ETHER_IMAGE` overrides the image.
+
+### Rebase procedure when upstream releases
+
+1. `git fetch upstream --tags` and pick the release tag `vX.Y.Z`.
+2. Run `estate/ether-align` and read the CARRY rows. A row whose upstream PR is MERGED, or whose drop-when has happened, is dropped. The rest are still carried.
+3. Cut a new integration branch from the tag: `git switch -c ether-X.Y.Z-integration vX.Y.Z`. Re-apply only the rows still open (cherry-pick their commits; held branches pr/42 to pr/46 only if still wanted).
+4. Oversight points the graft mirror export at a new `deploy/X.Y.Z` branch. Update `deploy_ref` and `ETHER_VERSION` in the scripts, and move the surviving CARRY rows to the new SHAs.
+5. Build with `estate/deploy.sh`, ship via an ops PR, and confirm with `estate/ether-align`. If #994 and the TMDB key changes have shipped upstream, go back to the official image.

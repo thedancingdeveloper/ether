@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# ether-align: read-only check that what k3s runs matches the fork and upstream.
+#
+# Prints:
+#   1. the deployed image and its git revision (OCI label, else the 0.3.30-<gitsha12> tag)
+#   2. that revision's ahead/behind against origin/deploy/0.3.30,
+#      origin/ether-0.3.30-integration and upstream/main
+#   3. each ledger row in estate/CARRY.md with its upstream PR's live state
+#   4. deployed commits (upstream/main..<sha>) that the ledger does not list
+#
+# Exit status: 0 aligned; 1 deployed revision not on deploy/0.3.30, or unledgered
+# commits; 2 could not determine the deployed revision / setup error.
+#
+# Run from any checkout of github.com/thedancingdeveloper/ether that has the
+# remotes `origin` (the fork) and `upstream` (braedonsaunders/ether).
+#
+# Environment:
+#   ETHER_IMAGE        override the deployed image (skips kubectl)
+#   ETHER_KUBECTL      kubectl command (default: ssh winrarhost1 sudo -n k3s kubectl)
+#   ETHER_NAMESPACE    default: ether
+#   ETHER_CARRY        ledger path (default: CARRY.md next to this script)
+#   ETHER_NO_FETCH=1   do not fetch the remotes first
+#   ETHER_NO_GH=1      skip live upstream PR lookups
+set -u
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+carry=${ETHER_CARRY:-$here/CARRY.md}
+ns=${ETHER_NAMESPACE:-ether}
+upstream_repo=braedonsaunders/ether
+deploy_ref=origin/deploy/0.3.30
+integ_ref=origin/ether-0.3.30-integration
+up_ref=upstream/main
+rc=0
+
+[ -f "$carry" ] || { echo "ether-align: ledger not found: $carry" >&2; exit 2; }
+
+if [ -z "${ETHER_NO_FETCH:-}" ]; then
+  git fetch -q origin deploy/0.3.30 ether-0.3.30-integration 2>/dev/null \
+    || echo "note: could not fetch origin (using local refs)"
+  git fetch -q upstream main 2>/dev/null || echo "note: could not fetch upstream (using local refs)"
+fi
+
+# 1. Deployed image
+if [ -n "${ETHER_IMAGE:-}" ]; then
+  image=$ETHER_IMAGE
+else
+  if [ -n "${ETHER_KUBECTL:-}" ]; then
+    # shellcheck disable=SC2086
+    image=$($ETHER_KUBECTL -n "$ns" get deploy -o jsonpath='{.items[*].spec.template.spec.containers[*].image}' 2>/dev/null)
+  else
+    image=$(ssh -o BatchMode=yes -o ConnectTimeout=10 winrarhost1 \
+      sudo -n k3s kubectl -n "$ns" get deploy -o jsonpath='{.items[*].spec.template.spec.containers[*].image}' 2>/dev/null)
+  fi
+fi
+image=${image%% *}
+if [ -z "$image" ]; then
+  echo "ether-align: could not read the deployed image (set ETHER_IMAGE to override)" >&2
+  exit 2
+fi
+echo "== Deployed image"
+echo "image:    $image"
+
+tag=${image#*:}; tag=${tag%%@*}
+digest=
+case $image in *@sha256:*) digest=${image##*@};; esac
+
+rev=
+revsrc=
+# OCI label, best effort, only if skopeo is available
+if command -v skopeo >/dev/null 2>&1; then
+  ref=${image%%@*}; [ -n "$digest" ] && ref=${ref%%:*}@$digest
+  label=$(skopeo inspect --no-creds "docker://$ref" 2>/dev/null \
+    | sed -n 's/.*"org.opencontainers.image.revision": *"\([0-9a-f]\{40\}\)".*/\1/p' | head -1)
+  [ -n "$label" ] && { rev=$label; revsrc="OCI label org.opencontainers.image.revision"; }
+fi
+# tag form 0.3.30-<gitsha12>
+if [ -z "$rev" ]; then
+  suffix=${tag#*-}
+  if [[ $tag == *-* && $suffix =~ ^[0-9a-f]{12}$ ]]; then
+    rev=$suffix; revsrc="image tag (12-char git SHA)"
+  fi
+fi
+if [ -z "$rev" ]; then
+  echo "revision: none (tag '$tag' is not 0.3.30-<gitsha12>; probably a graft-built image)"
+  echo "RESULT: FAIL - deployed image has no git revision; rebuild with estate/deploy.sh"
+  exit 1
+fi
+full=$(git rev-parse --verify -q "$rev^{commit}") || full=
+echo "revision: $rev ($revsrc)"
+if [ -z "$full" ]; then
+  echo "RESULT: FAIL - revision $rev is not in this clone (fetch origin, or it was never exported)"
+  exit 1
+fi
+
+# 2. Position
+echo
+echo "== Position of ${full:0:12}"
+counts() { # ref -> "ahead behind" of rev relative to ref
+  local ref=$1
+  if git rev-parse --verify -q "$ref^{commit}" >/dev/null; then
+    git rev-list --left-right --count "$ref...$full" | awk '{printf "%s behind, %s ahead of it", $1, $2}'
+  else
+    printf 'ref %s not found' "$ref"
+  fi
+}
+printf '%-36s %s\n' "$deploy_ref" "$(counts $deploy_ref)"
+printf '%-36s %s\n' "$integ_ref" "$(counts $integ_ref)"
+printf '%-36s %s\n' "$up_ref" "$(counts $up_ref)"
+if git rev-parse --verify -q "$deploy_ref^{commit}" >/dev/null \
+   && git merge-base --is-ancestor "$full" "$deploy_ref"; then
+  echo "on deploy/0.3.30: yes"
+else
+  echo "on deploy/0.3.30: NO"
+  rc=1
+fi
+
+# 3. Ledger rows with live PR state
+echo
+echo "== Carried commits (estate/CARRY.md)"
+declare -A prstate=()
+while IFS= read -r line; do
+  case $line in '| '*) ;; *) continue;; esac
+  IFS='|' read -r _ c1 c2 c3 c4 c5 _ <<<"$line"
+  c1=$(echo $c1); c2=$(echo $c2); c3=$(echo $c3); c4=$(echo $c4); c5=$(echo $c5)
+  case $c1 in 'Fork commit'*|---*) continue;; esac
+  state=
+  pr=$(grep -o '#[0-9]\+' <<<"$c3" | head -1); pr=${pr#\#}
+  if [ -n "$pr" ] && [ -z "${ETHER_NO_GH:-}" ]; then
+    if [ -z "${prstate[$pr]:-}" ]; then
+      prstate[$pr]=$(gh pr view "$pr" -R "$upstream_repo" --json state --jq .state 2>/dev/null || echo unknown)
+    fi
+    state=${prstate[$pr]}
+  fi
+  printf '%-22s %-9s %s\n' "${c1:0:22}" "${pr:+#$pr }${state:--}" "${c2:0:80}"
+  [ "$state" = MERGED ] && printf '%-22s %-9s %s\n' "" "" "-> merged upstream: drop-when '$c5' may apply"
+done < "$carry"
+
+# 4. Unledgered deployed commits
+echo
+echo "== Deployed commits missing from the ledger (upstream/main..${full:0:12}, non-merge)"
+missing=0
+if git rev-parse --verify -q "$up_ref^{commit}" >/dev/null; then
+  ledger=$(cat "$carry")
+  while IFS=$'\t' read -r sha subj; do
+    short=${sha:0:9}
+    if grep -qiF -- "$short" <<<"$ledger" || grep -qF -- "$subj" <<<"$ledger"; then continue; fi
+    printf '%s %s\n' "$short" "$subj"
+    missing=$((missing + 1))
+  done < <(git log --no-merges --format='%H%x09%s' "$up_ref..$full")
+fi
+[ "$missing" -eq 0 ] && echo "(none)"
+
+echo
+if [ "$missing" -gt 0 ]; then rc=1; fi
+if [ "$rc" -eq 0 ]; then echo "RESULT: OK"; else
+  echo "RESULT: FAIL ($missing unledgered commit(s); see above)"; fi
+exit "$rc"
