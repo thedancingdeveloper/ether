@@ -58,6 +58,11 @@ tag=$version-$short
 work=$(mktemp -d)
 trap 'git worktree remove --force "$work/src" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 git worktree add -q --detach "$work/src" "$sha"
+if [ -d dist/ffmpeg ]; then
+  mkdir -p "$work/src/dist"
+  cp -a dist/ffmpeg "$work/src/dist/ffmpeg"
+fi
+"$work/src/scripts/fetch-ffmpeg.sh"
 
 echo "building $registry:$tag from $sha"
 docker build \
