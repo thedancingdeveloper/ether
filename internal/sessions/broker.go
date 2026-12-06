@@ -27,6 +27,8 @@ import (
 	"github.com/braedonsaunders/ether/internal/lru"
 	"github.com/braedonsaunders/ether/internal/state"
 	"github.com/braedonsaunders/ether/internal/trickplay"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // BrokerDeps are the explicit dependencies shared by all protocol surfaces.
@@ -880,7 +882,11 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 		return frontend.PlayPlan{}, core.ErrStreamLimit
 	}
 	defer b.releasePlanReservation(v.ID)
-	unlock, err := b.gates.Acquire(ctx, fmt.Sprintf("broker/owner/%d/%s", v.ID, req.Caps.ClientID))
+	unlock, err := lazyTraced(ctx, "wait.owner_gate", func(c context.Context, span trace.Span) (func(), error) {
+		u, gerr := b.gates.Acquire(c, fmt.Sprintf("broker/owner/%d/%s", v.ID, req.Caps.ClientID))
+		span.SetAttributes(attribute.String("wait.outcome", waitOutcome(gerr == nil, c.Err())))
+		return u, gerr
+	})
 	if err != nil {
 		return frontend.PlayPlan{}, err
 	}

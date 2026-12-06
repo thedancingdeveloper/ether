@@ -19,6 +19,7 @@ import (
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/libpath"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // ReadyPrefix is the scoped root, below /webdav, that lists only
@@ -318,12 +319,16 @@ func readyETag(e *ReadyEntry) string {
 	return `"` + id + "-" + strconv.FormatInt(e.Size, 10) + `"`
 }
 
-func (i *instance) serveReady(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string) {
-	rel := strings.TrimPrefix(r.URL.Path, ReadyPrefix)
-	node, err := i.readyTree.get(r.Context(), i.ready)
+// lookupReady resolves a /ready path, below the scoped prefix, to its tree
+// node. A path outside the tree is errNotFound; a failed tree build is
+// returned unchanged.
+func (i *instance) lookupReady(ctx context.Context, rel string) (*readyNode, error) {
+	ctx, span := startWebDAVSpan(ctx, "webdav.ready.lookup", attribute.String("webdav.lookup", "tree"))
+	defer span.End()
+	node, err := i.readyTree.get(ctx, i.ready)
 	if err != nil {
-		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
-		return
+		markWebDAVErr(span, err)
+		return nil, err
 	}
 	parts := strings.Split(strings.Trim(rel, "/"), "/")
 	if len(parts) == 1 && parts[0] == "" {
@@ -331,15 +336,27 @@ func (i *instance) serveReady(w http.ResponseWriter, r *http.Request, viewer *fr
 	}
 	for _, part := range parts {
 		if part == "" || part == "." || part == ".." || !node.dir {
-			http.NotFound(w, r)
-			return
+			return nil, errNotFound
 		}
 		next := node.child(part)
 		if next == nil {
-			http.NotFound(w, r)
-			return
+			return nil, errNotFound
 		}
 		node = next
+	}
+	return node, nil
+}
+
+func (i *instance) serveReady(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string) {
+	rel := strings.TrimPrefix(r.URL.Path, ReadyPrefix)
+	node, err := i.lookupReady(r.Context(), rel)
+	if errors.Is(err, errNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
+		return
 	}
 	if node.dir && node.name == "" {
 		node = &readyNode{name: "ready", dir: true, children: node.children}
@@ -570,10 +587,14 @@ func (i *instance) readyCached(ctx context.Context, e *ReadyEntry, rng byteRange
 // size and ETag the tree advertised: no fresh search, and never a release of
 // another size (which would make the client's ranges unsatisfiable).
 func (i *instance) readyStream(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string, e *ReadyEntry) {
+	ctx, span := startWebDAVSpan(r.Context(), "webdav.ready.stream", attribute.Bool("webdav.show", e.Show))
+	defer span.End()
+	r = r.WithContext(ctx)
 	key := e.Key
 	if e.Show {
-		k, err := i.episodeKey(r, viewer, device, e)
+		k, err := i.episodeKey(ctx, viewer, device, e)
 		if err != nil {
+			markWebDAVErr(span, err)
 			http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -598,14 +619,24 @@ func readyDevice(device frontend.Device, e *ReadyEntry) frontend.Device {
 	return device
 }
 
-func (i *instance) episodeKey(r *http.Request, viewer *frontend.Viewer, device frontend.Device, e *ReadyEntry) (frontend.RatingKey, error) {
+// episodeKey maps a ready episode to its catalogue key by walking the show's
+// seasons with Experience.Children. It is the episode lookup's span.
+func (i *instance) episodeKey(ctx context.Context, viewer *frontend.Viewer, device frontend.Device, e *ReadyEntry) (frontend.RatingKey, error) {
+	ctx, span := startWebDAVSpan(ctx, "webdav.ready.lookup", attribute.String("webdav.lookup", "episode"))
+	defer span.End()
+	key, err := i.findEpisodeKey(ctx, viewer, device, e)
+	markWebDAVErr(span, err)
+	return key, err
+}
+
+func (i *instance) findEpisodeKey(ctx context.Context, viewer *frontend.Viewer, device frontend.Device, e *ReadyEntry) (frontend.RatingKey, error) {
 	if i.host.Experience == nil {
 		return 0, errNotFound
 	}
 	list := func(key frontend.RatingKey) ([]frontend.Title, error) {
 		var out []frontend.Title
 		for offset := 0; offset < 100000; {
-			page, err := i.host.Experience.Children(r.Context(), viewer, device, key, frontend.ItemQuery{Offset: offset, Limit: 500})
+			page, err := i.host.Experience.Children(ctx, viewer, device, key, frontend.ItemQuery{Offset: offset, Limit: 500})
 			if err != nil {
 				return nil, err
 			}
