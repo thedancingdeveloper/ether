@@ -48,20 +48,21 @@ How to edit:
 | Changeset | Git SHA | Subject | Upstream PR | Status | Drop-when |
 | --- | --- | --- | --- | --- | --- |
 | #1054 | | aiolib: add AIO library schema, store, and pipelined STAT/PAR2 release validator | #1054 | open upstream | merged in a release |
-| #1055 | | aiolib: add budget-aware background search and validation queue worker | #1055 | open upstream | merged in a release |
+| #1055 | 01273900d | aiolib: add budget-aware background search and validation queue worker | #1055 | open upstream | merged in a release |
 | #1056 | | aiolib: add resolver fast-path, periodic re-check scheduler, and Newznab RSS upgrades | #1056 | open upstream | merged in a release |
 | #1057 | | aiolib: add head/tail probe caching and serve cached probe metadata to Plex and playback | #1057 | open upstream | merged in a release |
 | #1058 | | aiolib: wire AIO Library admin HTTP API, startup services, and Plex Library-only default | #1058 | open upstream | merged in a release |
 | #1059 | | web: add AIO Library Add-to-Library drawer, Library status/monitor views, and All tab | #1059 | open upstream | merged in a release |
 | #1060 | | web: add AIO Library interactive search drawer, Activity validation queue, budgets, and Plex Discover toggle | #1060 | open upstream | merged in a release |
-| #1061 | | arr: add Sonarr and Radarr v3 library import, ongoing sync, Services cards, and Libraries view | #1061 | open upstream | merged in a release |
+| #1061 | 95421693e, 9812e3b8f, 21415fd08, 245afddbf | arr: add Sonarr and Radarr v3 library import, ongoing sync, Services cards, and Libraries view | #1061 | open upstream | merged in a release |
 | #1141 | | Store indexed NZB files durably under the data dir and heal evicted ready releases | #1141 | open upstream | merged in a release |
 | #1154 | | Bound and paginate the AIO library activity queue | #1154 | open upstream | merged in a release |
 | #1157 | | webdav: add hardened /webdav/ready tree of pre-validated AIO library releases | #1157 | open upstream | merged in a release |
 | #1158 | | aiolib: keep managed Arr titles monitored and honour ownership tags | #1158 | open upstream | merged in a release |
 | #1159 | | arrreconcile: add opt-in Arr disk retirement reconciler, runbook, and E2E pipeline test | #1159 | open upstream | merged in a release |
 | #1160 | | plugins: add permission-gated aiolib/libraries host RPCs and read-only plugin libraries UI | #1160 | open upstream | merged in a release |
-| #1161 | | plugins: add self-contained feed-library-sync example plugin | #1161 | open upstream | merged in a release |
+| #1161 | 12c87aedc | plugins: add self-contained feed-library-sync example plugin | #1161 | open upstream | merged in a release |
 | #1167 | | aiolib: resolve title and year names in validation queue activity API and UI | #1167 | open upstream | merged in a release |
 | #1169 | | Allow updating installed plugins in place from a .etherpkg file | #1169 | open upstream | merged in a release |
-| #1170 | | aiolib: search indexers concurrently, tag queue work as background, and expose idle validation capacity | #1170 | open upstream | merged in a release |
+| #1170 | 27295111e, 4e295371e, 21553b1bb | aiolib: search indexers concurrently, tag queue work as background, and expose idle validation capacity | #1170 | open upstream | merged in a release |
+| - | ba5fe31d8, f118a9cf3 | fork integration glue: port of the concurrent QueueWorker onto the merged PR stack, and drop of a duplicate ListQueueByKey | - | fork-only | the PR stack merges upstream |
