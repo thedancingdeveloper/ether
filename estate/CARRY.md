@@ -4,7 +4,7 @@ Every fork commit we run that upstream (`braedonsaunders/ether`) does not have y
 
 How to edit:
 - Changeset: the graft backlog-2 changeset ID (oldest first), or a PR number for the earlier carried PRs.
-- Git SHA: blank until WI-5200 replays the changesets as git commits on the deploy branch; then fill it in.
+- Git SHA: the commit on ether-0.3.30-integration (filled by WI-5200 from `git log 56b3512e7..a3a4bb5640c5`, matched by subject).
 - Upstream PR: `#NNNN`, `prNN` for a held fork branch not yet proposed, or `-`.
 - Status is a hint only; the live PR state is authoritative.
 - Drop-when: the condition after which the row goes away on the next rebase onto an upstream release.
@@ -13,26 +13,28 @@ How to edit:
 
 | Changeset | Git SHA | Subject | Upstream PR | Status | Drop-when |
 | --- | --- | --- | --- | --- | --- |
-| c4a77bd9b11d9 | | usenet body-fetch log fields | #1189 (pr/37) | open upstream | merged in a release |
-| cdd92e442e922 | | telemetry package | #1193 (pr/41) | open upstream | merged in a release |
-| c921f3e25f7ee | | usenet tracing + per-provider metrics | pr/43 | held, not proposed | proposed upstream and merged, or abandoned |
-| c505eb7ba379f | | HTTP spans + trace-id logs | pr/42 | held, not proposed | proposed upstream and merged, or abandoned |
-| c3efe8a9a2bff | | viewer capacity 503 + prune expired | #1191 (pr/39) | open upstream | merged in a release |
-| cf7b0418af62d | | ready/lazy path tracing | - | not sliced yet | slice and propose, or abandon |
-| cf840d74b3524 | | prepare-flight tracing | - | not sliced yet | slice and propose, or abandon |
-| c7b10146cf3e8 | | STAT pipelines cap 16 + shallow live fan-out | #1190 (pr/38) | open upstream | merged in a release |
-| cefd5481941c6 | | pinned ready releases from validated store | pr/45 | held, not proposed | proposed upstream and merged, or abandoned |
-| ce679a91da1e0 | | WebDAV prepare bound 503 | #1192 (pr/40) | open upstream | merged in a release |
-| cb3d4e2cc0c28 | | breaker trips after 3 read timeouts | #1190 (pr/38) | open upstream | merged in a release |
-| c5bcb19b66bbf | | skip live health sample for validated auto plays | pr/45 | held, not proposed | proposed upstream and merged, or abandoned |
-| c067793f0803b | | log identity-rejection clause | #1187 | upstream implementing via #1187 | drop on next upstream release |
-| c0fbd28e3a55f | | expired delivery grants + capacity domain names | #1191 (pr/39) | open upstream | merged in a release |
-| c8e0dc7e6e31a | | WebDAV delivery grants 2 min | #1191 (pr/39) | open upstream | merged in a release |
-| c030f7fe5fae4 | | episode-title matcher fixes | #1187 | upstream implementing via #1187 | drop on next upstream release |
-| c6fa1454444da | | NORDIC/VOSTFR/DOCU + numeric tails | #1187 | upstream implementing via #1187 | drop on next upstream release |
-| c9e06796e1924 | | ready-file grace + decay logging | pr/46 | held, needs #1157 | #1157 merged, then propose; or abandoned |
-| c9a29309835a0 | | OTLP/HTTP metric export | pr/44 | held, not proposed | proposed upstream and merged, or abandoned |
-| c7ae9848a3f17 | | episode-title rule port of upstream #1187 | #1187 | upstream implementing via #1187 | drop on next upstream release |
+| c4a77bd9b11d9 | bfb005952 | usenet body-fetch log fields | #1189 (pr/37) | open upstream | merged in a release |
+| cdd92e442e922 | 74d66194b | telemetry package | #1193 (pr/41) | open upstream | merged in a release |
+| c921f3e25f7ee | ef590ddaf | usenet tracing + per-provider metrics | pr/43 | held, not proposed | proposed upstream and merged, or abandoned |
+| c505eb7ba379f | 73728e5e4 | HTTP spans + trace-id logs | pr/42 | held, not proposed | proposed upstream and merged, or abandoned |
+| c3efe8a9a2bff | 7df3cee5f | viewer capacity 503 + prune expired | #1191 (pr/39) | open upstream | merged in a release |
+| cf7b0418af62d | 999d0a3ae | ready/lazy path tracing | - | not sliced yet | slice and propose, or abandon |
+| cf840d74b3524 | 5c6df6a61 | prepare-flight tracing | - | not sliced yet | slice and propose, or abandon |
+| c7b10146cf3e8 | 34e40150a | STAT pipelines cap 16 + shallow live fan-out | #1190 (pr/38) | open upstream | merged in a release |
+| cefd5481941c6 | fe1f1cdf8 | pinned ready releases from validated store | pr/45 | held, not proposed | proposed upstream and merged, or abandoned |
+| ce679a91da1e0 | 9fb9bcb88 | WebDAV prepare bound 503 | #1192 (pr/40) | open upstream | merged in a release |
+| cb3d4e2cc0c28 | d5549e2f2 | breaker trips after 3 read timeouts | #1190 (pr/38) | open upstream | merged in a release |
+| c5bcb19b66bbf | 4f2eedfc8 | skip live health sample for validated auto plays | pr/45 | held, not proposed | proposed upstream and merged, or abandoned |
+| c067793f0803b | 64143f19a | log identity-rejection clause | #1187 | upstream implementing via #1187 | drop on next upstream release |
+| c0fbd28e3a55f | 84cfbb561 | expired delivery grants + capacity domain names | #1191 (pr/39) | open upstream | merged in a release |
+| c8e0dc7e6e31a | daec80bec | WebDAV delivery grants 2 min | #1191 (pr/39) | open upstream | merged in a release |
+| c030f7fe5fae4 | ba78f9d83 | episode-title matcher fixes | #1187 | upstream implementing via #1187 | drop on next upstream release |
+| c6fa1454444da | c042465dc | NORDIC/VOSTFR/DOCU + numeric tails | #1187 | upstream implementing via #1187 | drop on next upstream release |
+| c9e06796e1924 | 7dee089b0 | ready-file grace + decay logging | pr/46 | held, needs #1157 | #1157 merged, then propose; or abandoned |
+| c9a29309835a0 | 979923ac2 | OTLP/HTTP metric export | pr/44 | held, not proposed | proposed upstream and merged, or abandoned |
+| c7ae9848a3f17 | ec6ff5f9f | episode-title rule port of upstream #1187 | #1187 | upstream implementing via #1187 | drop on next upstream release |
+| - | acecfe1a4, a3a4bb564 | route shape keeps credentials and free text out of telemetry labels | - | not sliced yet | slice and propose with pr/42, or abandon |
+| - | eddb0c426 | fork AGENTS.md (branch, deploy, upstream process) | - | fork-only | never proposed |
 
 ## Fork PRs on ether-0.3.30-integration
 
