@@ -1135,7 +1135,30 @@ func (p *pool) stat(ctx context.Context, id string) (bool, error) {
 const (
 	defaultStatPipelineLimit = 64
 	statSequentialBatchSize  = 8
+
+	// prefetchStatPipelineLimit caps a background STAT batch. Live evidence
+	// (Frugal, 2026-12-06) shows a provider that serves pipelined STATs one
+	// after another at ~0.6-0.7s each, so a 64-deep batch holds its
+	// connection ~45s. At 16 deep a prefetch holder releases it within ~10s.
+	prefetchStatPipelineLimit = 16
+	// liveStatPipelineLimit keeps viewer-facing STAT batches shallow, so a
+	// serial provider answers each one in a few round trips and live checks
+	// spread over more connections (see liveStatFanout in fetcher.go).
+	liveStatPipelineLimit = 4
 )
+
+// statDepth is the pipeline depth for one STAT batch at prio, given the
+// pool's learned limit (defaultStatPipelineLimit, lowered by mid-batch
+// stalls). A learned limit of 1 stays 1: the sequential path.
+func statDepth(prio core.Priority, learned int) int {
+	switch prio {
+	case core.PriorityPrefetch:
+		return max(1, min(learned, prefetchStatPipelineLimit))
+	case core.PriorityLive, core.PriorityReadahead:
+		return max(1, min(learned, liveStatPipelineLimit))
+	}
+	return max(1, learned)
+}
 
 // A transport drop before the first reply needs a sequential check before
 // it can be attributed to a provider outage or to pipelining.
@@ -1220,7 +1243,8 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		limit := max(1, int(p.statPipeLimit.Load()))
+		learned := max(1, int(p.statPipeLimit.Load()))
+		limit := statDepth(prio, learned)
 		if limit == 1 {
 
 			n := min(statSequentialBatchSize, len(remaining))
@@ -1289,10 +1313,10 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			}
 			remaining = append(unchecked, rest...)
 			stalled = true
-			nextLimit := stepDownStatPipelineLimit(limit)
-			if p.statPipeLimit.CompareAndSwap(int32(limit), int32(nextLimit)) {
+			nextLimit := stepDownStatPipelineLimit(learned)
+			if p.statPipeLimit.CompareAndSwap(int32(learned), int32(nextLimit)) {
 				p.log.Info("usenet: STAT pipeline stalled mid-batch; stepping down STAT pipeline limit",
-					"from", limit,
+					"from", learned,
 					"to", nextLimit,
 					"received", len(partial),
 					"batch_size", len(sub),
