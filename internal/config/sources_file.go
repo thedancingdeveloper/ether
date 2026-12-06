@@ -60,6 +60,7 @@ type sourcesFile struct {
 		DailyGrabs          int              `json:"dailyGrabs"`
 		Priority            int              `json:"priority"`
 		Enabled             *bool            `json:"enabled"`
+		Optional            bool             `json:"optional,omitempty"`
 		MovieCategories     []int            `json:"movieCategories"`
 		TVCategories        []int            `json:"tvCategories"`
 		KindCategories      map[string][]int `json:"kindCategories"`
@@ -207,7 +208,7 @@ func readSourcesFile(path string) (Config, error) {
 		cfg.Indexers = append(cfg.Indexers, Indexer{
 			ID: p.ID, Name: p.Name, URL: p.URL, APIKey: key, Kind: p.Kind, Protocol: p.Protocol,
 			Priority: p.Priority, Enabled: sourceEnabled(p.Enabled), MovieCategories: p.MovieCategories,
-			TVCategories: p.TVCategories, KindCategories: p.KindCategories, DailyLimit: p.DailyLimit, UnlimitedDailyLimit: p.UnlimitedDailyLimit, DailyGrabs: p.DailyGrabs, Language: p.Language,
+			TVCategories: p.TVCategories, KindCategories: p.KindCategories, DailyLimit: p.DailyLimit, UnlimitedDailyLimit: p.UnlimitedDailyLimit, DailyGrabs: p.DailyGrabs, Optional: p.Optional, Language: p.Language,
 			TimeoutSeconds: p.TimeoutSeconds,
 		})
 	}
