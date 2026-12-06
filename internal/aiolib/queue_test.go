@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,15 +16,18 @@ import (
 	"github.com/braedonsaunders/ether/internal/blobcache"
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/newznab"
 	"github.com/braedonsaunders/ether/internal/usenet"
 	"github.com/braedonsaunders/ether/internal/usenet/nntptest"
 )
 
 // Compile-time checks for QueueWorker's interfaces and adapters.
 var (
-	_ ReleaseValidator = (*Validator)(nil)
-	_ NZBStore         = (*BlobCacheNZBStore)(nil)
-	_ NZBStore         = (*DurableNZBStore)(nil)
+	_ ReleaseValidator           = (*Validator)(nil)
+	_ ConnectionCapacityProvider = (*Validator)(nil)
+	_ ConnectionCapacityProvider = (*usenet.Fetcher)(nil)
+	_ NZBStore                   = (*BlobCacheNZBStore)(nil)
+	_ NZBStore                   = (*DurableNZBStore)(nil)
 )
 
 // fakeIndexer is an in-memory BudgetedIndexer for queue worker tests.
@@ -634,7 +639,8 @@ func TestQueueWorkerBudgetExhaustionDeferralAndInteractiveReserve(t *testing.T) 
 	}
 
 	// Verify deferred job state: queued, not_before set, attempts unchanged (0).
-	j5, err := s.GetQueueItem(ctx, jobs[4].ID)
+	deferredID := res.Job.ID
+	j5, err := s.GetQueueItem(ctx, deferredID)
 	if err != nil || j5.State != QueueQueued || j5.NotBefore != wantMidnight || j5.Attempts != 0 {
 		t.Fatalf("unexpected deferred queue row: %+v %v", j5, err)
 	}
@@ -668,7 +674,7 @@ func TestQueueWorkerBudgetExhaustionDeferralAndInteractiveReserve(t *testing.T) 
 	// Advance clock to next UTC midnight: budget resets and job 5 runs and succeeds!
 	c.t = nextUTCMidnight(c.t)
 	res, worked, err = worker.RunOnce(ctx)
-	if err != nil || !worked || res.Outcome != OutcomeValidated || res.Job.ID != jobs[4].ID {
+	if err != nil || !worked || res.Outcome != OutcomeValidated || res.Job.ID != deferredID {
 		t.Fatalf("after midnight reset: res=%+v worked=%v err=%v", res, worked, err)
 	}
 	u, _ = s.BudgetFor(ctx, "nzbgeek")
@@ -984,4 +990,1041 @@ func TestQueueWorkerBudgetStatusAndConstructorValidation(t *testing.T) {
 		st.BackgroundCalls != 1 || st.InteractiveCalls != 1 || st.BackgroundRemaining != 39 {
 		t.Fatalf("unexpected budget status: %+v", st)
 	}
+
+	// An indexer with DailyCap() == 0 defaults to unlimited (0 / uncapped) and
+	// allows background reservations without refusing.
+	autoIdx := &fakeIndexer{name: "auto-idx", dailyCap: 0}
+	if ok, err := s.TryReserveBackgroundCapped(ctx, "auto-idx", 0, DefaultInteractiveReserve); err != nil || !ok {
+		t.Fatalf("TryReserveBackgroundCapped(uncapped) = %v, %v; want true, nil", ok, err)
+	}
+	workerAuto, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idx, autoIdx),
+		Validator: val,
+		NZBStore:  nzbStore,
+	}, QueueWorkerOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses, err = workerAuto.BudgetStatus(ctx)
+	if err != nil || len(statuses) != 2 {
+		t.Fatalf("BudgetStatus(auto): %+v %v", statuses, err)
+	}
+	if statuses[1].Indexer != "auto-idx" || statuses[1].DailyCap != 0 || statuses[1].BackgroundLimit != 0 || statuses[1].BackgroundCalls != 1 || statuses[1].BackgroundRemaining != 0 {
+		t.Fatalf("unexpected uncapped budget status: %+v", statuses[1])
+	}
+}
+
+type fakeConnCapacity struct {
+	conns atomic.Int32
+}
+
+func (f *fakeConnCapacity) MaxConnections() int {
+	return int(f.conns.Load())
+}
+
+type fakeCapacityValidator struct {
+	validate func(ctx context.Context, nzbData []byte) (Verdict, error)
+	conns    atomic.Int32
+}
+
+func (f *fakeCapacityValidator) Validate(ctx context.Context, nzbData []byte) (Verdict, error) {
+	return f.validate(ctx, nzbData)
+}
+
+func (f *fakeCapacityValidator) MaxConnections() int {
+	return int(f.conns.Load())
+}
+
+type fakePrefetchCapacity struct {
+	maxConns      atomic.Int32
+	prefetchConns atomic.Int32
+}
+
+func (f *fakePrefetchCapacity) MaxConnections() int {
+	return int(f.maxConns.Load())
+}
+
+func (f *fakePrefetchCapacity) PrefetchConnections() int {
+	return int(f.prefetchConns.Load())
+}
+
+type fakePrefetchFetcher struct {
+	maxConns      atomic.Int32
+	prefetchConns atomic.Int32
+}
+
+func (f *fakePrefetchFetcher) Stat(context.Context, string) (bool, error) {
+	return true, nil
+}
+
+func (f *fakePrefetchFetcher) Body(context.Context, string, []string, core.Priority) ([]byte, error) {
+	return nil, nil
+}
+
+func (f *fakePrefetchFetcher) MaxConnections() int {
+	return int(f.maxConns.Load())
+}
+
+func (f *fakePrefetchFetcher) PrefetchConnections() int {
+	return int(f.prefetchConns.Load())
+}
+
+func TestQueueWorker_TargetConcurrencyScaling(t *testing.T) {
+	s, c := newTestStore(t)
+	idx := &fakeIndexer{name: "nzbgeek", dailyCap: 0}
+	nzbStore, _ := newTestBlobNZBStore(t)
+
+	capProvider := &fakeConnCapacity{}
+	var playbackActive atomic.Bool
+
+	val := &fakeCapacityValidator{
+		validate: func(context.Context, []byte) (Verdict, error) {
+			return Verdict{Status: StatusComplete}, nil
+		},
+	}
+	w, err := NewQueueWorker(QueueWorkerDeps{
+		Store:          s,
+		Indexers:       StaticIndexers(idx),
+		Validator:      val,
+		NZBStore:       nzbStore,
+		Connections:    capProvider,
+		PlaybackActive: playbackActive.Load,
+	}, QueueWorkerOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		conns int32
+		want  int
+	}{
+		{0, 1},
+		{2, 1},
+		{4, 1},
+		{20, 5},
+		{200, 50},
+		{400, 100},
+		{1000, DefaultMaxQueueConcurrency},
+	}
+	for _, tc := range cases {
+		capProvider.conns.Store(tc.conns)
+		if got := w.ValidationConcurrency(); got != tc.want {
+			t.Fatalf("conns=%d: ValidationConcurrency() = %d, want %d", tc.conns, got, tc.want)
+		}
+		wantSearch := min(tc.want*SearchStageFactor, DefaultMaxQueueConcurrency)
+		if got := w.TargetConcurrency(); got != wantSearch {
+			t.Fatalf("conns=%d: TargetConcurrency() = %d, want %d", tc.conns, got, wantSearch)
+		}
+	}
+
+	// Active playback scales each stage to a quarter instead of dropping to 1;
+	// the Usenet semaphores protect the viewer per request.
+	capProvider.conns.Store(400)
+	playbackActive.Store(true)
+	if got := w.ValidationConcurrency(); got != 25 {
+		t.Fatalf("playback active: ValidationConcurrency() = %d, want 25", got)
+	}
+	// Search stage: min(100*2, 128) = 128, a quarter during playback.
+	if got := w.TargetConcurrency(); got != 32 {
+		t.Fatalf("playback active: TargetConcurrency() = %d, want 32", got)
+	}
+	capProvider.conns.Store(8)
+	if got := w.ValidationConcurrency(); got != 1 {
+		t.Fatalf("playback active, small pool: ValidationConcurrency() = %d, want 1", got)
+	}
+	capProvider.conns.Store(400)
+	playbackActive.Store(false)
+	if got := w.ValidationConcurrency(); got != 100 {
+		t.Fatalf("playback inactive: ValidationConcurrency() = %d, want 100", got)
+	}
+
+	// Auto-discovery from Validator when deps.Connections is omitted.
+	val.conns.Store(400)
+	wAuto, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idx),
+		Validator: val,
+		NZBStore:  nzbStore,
+	}, QueueWorkerOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wAuto.ValidationConcurrency(); got != 100 {
+		t.Fatalf("auto-discovered validator capacity: ValidationConcurrency() = %d, want 100", got)
+	}
+
+	// Explicit Concurrency option overrides dynamic calculation.
+	wExplicit, err := NewQueueWorker(QueueWorkerDeps{
+		Store:       s,
+		Indexers:    StaticIndexers(idx),
+		Validator:   val,
+		NZBStore:    nzbStore,
+		Connections: capProvider,
+	}, QueueWorkerOptions{Now: c.now, Concurrency: 12})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wExplicit.TargetConcurrency(); got != 12 {
+		t.Fatalf("explicit concurrency: TargetConcurrency() = %d, want 12", got)
+	}
+}
+
+func TestQueueWorker_TargetConcurrencyPrefersPrefetchCapacity(t *testing.T) {
+	s, c := newTestStore(t)
+	idx := &fakeIndexer{name: "nzbgeek", dailyCap: 0}
+	nzbStore, _ := newTestBlobNZBStore(t)
+
+	// Simulate multi-provider pool: 150 total MaxConnections across all tiers,
+	// but only 12 PrefetchConnections on the primary tier (e.g. 50 * 0.25).
+	capProvider := &fakePrefetchCapacity{}
+	capProvider.maxConns.Store(150)
+	capProvider.prefetchConns.Store(12)
+
+	val := &fakeCapacityValidator{
+		validate: func(context.Context, []byte) (Verdict, error) {
+			return Verdict{Status: StatusComplete}, nil
+		},
+	}
+	w, err := NewQueueWorker(QueueWorkerDeps{
+		Store:       s,
+		Indexers:    StaticIndexers(idx),
+		Validator:   val,
+		NZBStore:    nzbStore,
+		Connections: capProvider,
+	}, QueueWorkerOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.ValidationConcurrency(); got != 3 {
+		t.Fatalf("ValidationConcurrency() = %d, want 3 (12/4, not 150/4=37)", got)
+	}
+
+	// If primary tier has 0 usable prefetch connections, clamp safely to 1
+	// rather than falling back to total MaxConnections().
+	capProvider.prefetchConns.Store(0)
+	if got := w.ValidationConcurrency(); got != 1 {
+		t.Fatalf("prefetchConns=0: ValidationConcurrency() = %d, want 1", got)
+	}
+
+	// Auto-discovery through real *Validator wrapping a PrefetchCapacityProvider fetcher.
+	pf := &fakePrefetchFetcher{}
+	pf.maxConns.Store(150)
+	pf.prefetchConns.Store(16)
+	realVal, err := NewValidator(pf, ValidatorOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wAuto, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idx),
+		Validator: realVal,
+		NZBStore:  nzbStore,
+	}, QueueWorkerOptions{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := wAuto.ValidationConcurrency(); got != 4 {
+		t.Fatalf("auto-discovered Validator ValidationConcurrency() = %d, want 4", got)
+	}
+}
+
+func TestQueueWorker_ParallelRunThroughputAndBackpressure(t *testing.T) {
+	ctx := context.Background()
+	s, c := newTestStore(t)
+
+	const totalJobs = 24
+	const targetWorkers = 8
+	const connCount = targetWorkers * DefaultConnectionsPerWorker // 32 -> 8 workers
+
+	idx := &fakeIndexer{
+		name:     "nzbgeek",
+		dailyCap: 0,
+		searchHook: func(_ context.Context, req core.SearchRequest) ([]core.Release, error) {
+			id := fmt.Sprintf("rel-%d", req.IDs.TMDB)
+			return []core.Release{{
+				ID:       id,
+				Name:     fmt.Sprintf("Movie.%d.1080p", req.IDs.TMDB),
+				Protocol: core.ProtocolUsenet,
+				Size:     1 << 30,
+				Score:    100,
+			}}, nil
+		},
+		nzbs: map[string][]byte{},
+	}
+	jobIDs := make([]int64, 0, totalJobs)
+	for i := 1; i <= totalJobs; i++ {
+		mon, err := s.UpsertMonitor(ctx, Monitor{
+			CatalogKey:     int64(1000 + i),
+			MediaType:      MediaMovie,
+			TMDBID:         int64(1000 + i),
+			QualityProfile: "1080p",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx.nzbs[fmt.Sprintf("rel-%d", mon.TMDBID)] = []byte("<nzb/>")
+		job, _, err := s.Enqueue(ctx, mon.CatalogKey, 0, 0, ReasonInitial, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobIDs = append(jobIDs, job.ID)
+	}
+
+	var (
+		inFlight atomic.Int32
+		peak     atomic.Int32
+		done     atomic.Int32
+	)
+	allDone := make(chan struct{})
+	val := &fakeCapacityValidator{
+		validate: func(vctx context.Context, _ []byte) (Verdict, error) {
+			cur := inFlight.Add(1)
+			for {
+				prev := peak.Load()
+				if cur <= prev || peak.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+
+			select {
+			case <-vctx.Done():
+				return Verdict{Err: vctx.Err()}, vctx.Err()
+			case <-time.After(25 * time.Millisecond):
+			}
+			if done.Add(1) == totalJobs {
+				close(allDone)
+			}
+			return Verdict{Status: StatusComplete, TotalArticles: 10, CheckedArticles: 10}, nil
+		},
+	}
+	val.conns.Store(connCount)
+
+	nzbStore, _ := newTestBlobNZBStore(t)
+	worker, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idx),
+		Validator: val,
+		NZBStore:  nzbStore,
+	}, QueueWorkerOptions{
+		Now:          c.now,
+		PollInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	runErr := make(chan error, 1)
+	go func() {
+		runErr <- worker.Run(runCtx)
+	}()
+
+	select {
+	case <-allDone:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("timed out waiting for %d parallel jobs (completed %d)", totalJobs, done.Load())
+	}
+
+	// Wait briefly for Ack/UpsertValidatedRelease of all jobs, then stop.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		allAcked := true
+		for _, jid := range jobIDs {
+			j, err := s.GetQueueItem(ctx, jid)
+			if err != nil || j.State != QueueDone {
+				allAcked = false
+				break
+			}
+		}
+		if allAcked {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-runErr; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() error = %v, want context.Canceled", err)
+	}
+
+	gotPeak := int(peak.Load())
+	if gotPeak < 4 {
+		t.Fatalf("expected parallel execution (peak >= 4), got peak=%d", gotPeak)
+	}
+	if gotPeak > targetWorkers {
+		t.Fatalf("backpressure violated: peak=%d exceeded targetWorkers=%d", gotPeak, targetWorkers)
+	}
+	for _, jid := range jobIDs {
+		j, err := s.GetQueueItem(ctx, jid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.State != QueueDone {
+			t.Fatalf("job %d state = %s, want %s", jid, j.State, QueueDone)
+		}
+	}
+}
+
+func TestQueueWorker_PlaybackThrottlesParallelRun(t *testing.T) {
+	ctx := context.Background()
+	s, c := newTestStore(t)
+
+	const totalJobs = 6
+	idx := &fakeIndexer{
+		name:     "nzbgeek",
+		dailyCap: 0,
+		searchHook: func(_ context.Context, req core.SearchRequest) ([]core.Release, error) {
+			return []core.Release{{
+				ID:       fmt.Sprintf("rel-%d", req.IDs.TMDB),
+				Name:     fmt.Sprintf("Movie.%d.1080p", req.IDs.TMDB),
+				Protocol: core.ProtocolUsenet,
+				Size:     1 << 30,
+				Score:    100,
+			}}, nil
+		},
+		nzbs: map[string][]byte{},
+	}
+	for i := 1; i <= totalJobs; i++ {
+		mon, err := s.UpsertMonitor(ctx, Monitor{
+			CatalogKey:     int64(2000 + i),
+			MediaType:      MediaMovie,
+			TMDBID:         int64(2000 + i),
+			QualityProfile: "1080p",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		idx.nzbs[fmt.Sprintf("rel-%d", mon.TMDBID)] = []byte("<nzb/>")
+		if _, _, err := s.Enqueue(ctx, mon.CatalogKey, 0, 0, ReasonInitial, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var (
+		inFlight atomic.Int32
+		peak     atomic.Int32
+		done     atomic.Int32
+	)
+	allDone := make(chan struct{})
+	val := &fakeCapacityValidator{
+		validate: func(vctx context.Context, _ []byte) (Verdict, error) {
+			cur := inFlight.Add(1)
+			for {
+				prev := peak.Load()
+				if cur <= prev || peak.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+			time.Sleep(15 * time.Millisecond)
+			if done.Add(1) == totalJobs {
+				close(allDone)
+			}
+			return Verdict{Status: StatusComplete}, nil
+		},
+	}
+	// 16 conns -> 4 validation slots; playback scales them to max(1, 4/4) = 1.
+	val.conns.Store(16)
+
+	nzbStore, _ := newTestBlobNZBStore(t)
+	worker, err := NewQueueWorker(QueueWorkerDeps{
+		Store:          s,
+		Indexers:       StaticIndexers(idx),
+		Validator:      val,
+		NZBStore:       nzbStore,
+		PlaybackActive: func() bool { return true },
+	}, QueueWorkerOptions{
+		Now:          c.now,
+		PollInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	runErr := make(chan error, 1)
+	go func() {
+		runErr <- worker.Run(runCtx)
+	}()
+
+	select {
+	case <-allDone:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("timed out waiting for playback-throttled jobs")
+	}
+	cancel()
+	<-runErr
+
+	if gotPeak := int(peak.Load()); gotPeak != 1 {
+		t.Fatalf("expected playback-throttled peak=1, got %d", gotPeak)
+	}
+}
+
+func TestQueueNewestFirstOrderingMoviesAndEpisodes(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t)
+
+	// 1. Movies with explicit sort_date (e.g. 2015, 2026, 2021, pre-1970, unknown).
+	m2015, _, err := s.EnqueueWithSortDate(ctx, 101, 0, 0, ReasonInitial, 0, time.Date(2015, 5, 1, 0, 0, 0, 0, time.UTC).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mUnknown, _, err := s.EnqueueWithSortDate(ctx, 102, 0, 0, ReasonInitial, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2026, _, err := s.EnqueueWithSortDate(ctx, 103, 0, 0, ReasonInitial, 0, time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m1968, _, err := s.EnqueueWithSortDate(ctx, 104, 0, 0, ReasonInitial, 0, time.Date(1968, 4, 2, 0, 0, 0, 0, time.UTC).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2021, _, err := s.EnqueueWithSortDate(ctx, 105, 0, 0, ReasonInitial, 0, time.Date(2021, 10, 22, 0, 0, 0, 0, time.UTC).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Manual job on an older movie must still beat initial backfill.
+	mManualOld, _, err := s.EnqueueWithSortDate(ctx, 106, 0, 0, ReasonManual, 0, time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantMovieOrder := []int64{mManualOld.ID, m2026.ID, m2021.ID, m2015.ID, m1968.ID, mUnknown.ID}
+	for i, wantID := range wantMovieOrder {
+		got, err := s.ClaimNextPrioritized(ctx)
+		if err != nil {
+			t.Fatalf("movie claim %d: %v", i, err)
+		}
+		if got.ID != wantID {
+			t.Fatalf("movie claim %d: got id=%d (key=%d sort=%d), want id=%d", i, got.ID, got.CatalogKey, got.SortDate, wantID)
+		}
+		if err := s.Ack(ctx, got.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 2. Episodes with air_date in library_episode_monitors and fallback season/episode/id DESC.
+	if err := s.SetEpisodeMonitors(ctx, []EpisodeMonitor{
+		{CatalogKey: 200, Season: 1, Episode: 1, Monitored: true, AirDate: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC).Unix()},
+		{CatalogKey: 200, Season: 3, Episode: 2, Monitored: true, AirDate: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC).Unix()},
+		{CatalogKey: 200, Season: 2, Episode: 4, Monitored: true, AirDate: time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC).Unix()},
+		// Unknown air_date (0): should fall back to season DESC, episode DESC, id DESC.
+		{CatalogKey: 201, Season: 1, Episode: 1, Monitored: true, AirDate: 0},
+		{CatalogKey: 201, Season: 5, Episode: 10, Monitored: true, AirDate: 0},
+		{CatalogKey: 201, Season: 5, Episode: 2, Monitored: true, AirDate: 0},
+		{CatalogKey: 201, Season: 2, Episode: 5, Monitored: true, AirDate: 0},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ep1, _, _ := s.Enqueue(ctx, 200, 1, 1, ReasonInitial, 0)
+	ep2, _, _ := s.Enqueue(ctx, 200, 3, 2, ReasonInitial, 0)
+	ep3, _, _ := s.Enqueue(ctx, 200, 2, 4, ReasonInitial, 0)
+	fb1, _, _ := s.Enqueue(ctx, 201, 1, 1, ReasonInitial, 0)
+	fb2, _, _ := s.Enqueue(ctx, 201, 5, 2, ReasonInitial, 0)
+	fb3, _, _ := s.Enqueue(ctx, 201, 2, 5, ReasonInitial, 0)
+	fb4, _, _ := s.Enqueue(ctx, 201, 5, 10, ReasonInitial, 0)
+
+	wantEpOrder := []int64{ep2.ID, ep3.ID, ep1.ID, fb4.ID, fb2.ID, fb3.ID, fb1.ID}
+	for i, wantID := range wantEpOrder {
+		got, err := s.ClaimNextPrioritized(ctx)
+		if err != nil {
+			t.Fatalf("episode claim %d: %v", i, err)
+		}
+		if got.ID != wantID {
+			t.Fatalf("episode claim %d: got id=%d (key=%d S%02dE%02d), want id=%d", i, got.ID, got.CatalogKey, got.Season, got.Episode, wantID)
+		}
+		if err := s.Ack(ctx, got.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 3. Verify catalog_titles integration when catalog_titles table exists.
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE catalog_titles (
+		key INTEGER PRIMARY KEY,
+		type TEXT NOT NULL,
+		show_key INTEGER NOT NULL DEFAULT 0,
+		season INTEGER NOT NULL DEFAULT 0,
+		episode INTEGER NOT NULL DEFAULT 0,
+		year INTEGER NOT NULL DEFAULT 0,
+		released_ts INTEGER NOT NULL DEFAULT 0
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO catalog_titles(key,type,year,released_ts) VALUES
+		(301,'movie',2010,0),
+		(302,'movie',2026,?)`, time.Date(2026, 7, 4, 0, 0, 0, 0, time.UTC).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	catOld, _, err := s.Enqueue(ctx, 301, 0, 0, ReasonInitial, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catNew, _, err := s.Enqueue(ctx, 302, 0, 0, ReasonInitial, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got1, err := s.ClaimNextPrioritized(ctx)
+	if err != nil || got1.ID != catNew.ID {
+		t.Fatalf("catalog_titles claim 1: got %+v err=%v, want id=%d", got1, err, catNew.ID)
+	}
+	_ = s.Ack(ctx, got1.ID)
+	got2, err := s.ClaimNextPrioritized(ctx)
+	if err != nil || got2.ID != catOld.ID {
+		t.Fatalf("catalog_titles claim 2: got %+v err=%v, want id=%d", got2, err, catOld.ID)
+	}
+}
+
+func TestQueueParallelCrossLibraryMovieAndTV(t *testing.T) {
+	ctx := context.Background()
+	s, c := newTestStore(t)
+
+	// Enqueue 12 TV episodes (2026) BEFORE 4 movies (2015). Without
+	// cross-library balancing, all 12 TV episodes would drain before any movie.
+	if _, err := s.UpsertMonitor(ctx, Monitor{
+		CatalogKey:     5000,
+		MediaType:      MediaShow,
+		TMDBID:         5000,
+		QualityProfile: "hd",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var epMonitors []EpisodeMonitor
+	for ep := 1; ep <= 12; ep++ {
+		epMonitors = append(epMonitors, EpisodeMonitor{
+			CatalogKey: 5000,
+			Season:     1,
+			Episode:    ep,
+			Monitored:  true,
+			AirDate:    time.Date(2026, 5, ep, 0, 0, 0, 0, time.UTC).Unix(),
+		})
+	}
+	if err := s.SetEpisodeMonitors(ctx, epMonitors); err != nil {
+		t.Fatal(err)
+	}
+	for ep := 1; ep <= 12; ep++ {
+		if _, _, err := s.Enqueue(ctx, 5000, 1, ep, ReasonInitial, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 4; i++ {
+		key := int64(6000 + i)
+		if _, err := s.UpsertMonitor(ctx, Monitor{
+			CatalogKey:     key,
+			MediaType:      MediaMovie,
+			TMDBID:         key,
+			QualityProfile: "hd",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.EnqueueWithSortDate(ctx, key, 0, 0, ReasonInitial, 0, time.Date(2015, 1, 1+i, 0, 0, 0, 0, time.UTC).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Claim 4 concurrent jobs (simulating 4 workers) without Acking: must
+	// balance 2 movies and 2 shows.
+	var claimed []QueueItem
+	movies, shows := 0, 0
+	for i := 0; i < 4; i++ {
+		job, err := s.ClaimNextPrioritized(ctx)
+		if err != nil {
+			t.Fatalf("concurrent claim %d: %v", i, err)
+		}
+		claimed = append(claimed, job)
+		if job.CatalogKey >= 6000 {
+			movies++
+		} else {
+			shows++
+		}
+	}
+	if movies != 2 || shows != 2 {
+		t.Fatalf("expected 2 movies and 2 shows in first 4 concurrent claims, got movies=%d shows=%d", movies, shows)
+	}
+
+	// Return all 4 jobs to queued via Ack/Re-enqueue? Easier: test QueueWorker.Run
+	// directly with a fresh store so we verify real concurrent worker execution.
+	for _, j := range claimed {
+		_ = s.Ack(ctx, j.ID)
+	}
+	// Drain remaining 2 movies and 10 shows to ensure all workers stay busy when
+	// only shows remain.
+	remMovies, remShows := 0, 0
+	for {
+		j, err := s.ClaimNextPrioritized(ctx)
+		if errors.Is(err, ErrNotFound) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.CatalogKey >= 6000 {
+			remMovies++
+		} else {
+			remShows++
+		}
+		_ = s.Ack(ctx, j.ID)
+	}
+	if remMovies != 2 || remShows != 10 {
+		t.Fatalf("expected remaining 2 movies and 10 shows, got movies=%d shows=%d", remMovies, remShows)
+	}
+
+	// Part 2: Concurrent QueueWorker.Run with 20 TV episodes (queued first, 2026)
+	// and 4 Movies (queued after, 2015) and 4 workers.
+	s2, c2 := newTestStore(t)
+	_ = c
+	if _, err := s2.UpsertMonitor(ctx, Monitor{
+		CatalogKey:     7000,
+		MediaType:      MediaShow,
+		TMDBID:         7000,
+		QualityProfile: "hd",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var epMon2 []EpisodeMonitor
+	for ep := 1; ep <= 20; ep++ {
+		epMon2 = append(epMon2, EpisodeMonitor{
+			CatalogKey: 7000,
+			Season:     1,
+			Episode:    ep,
+			Monitored:  true,
+			AirDate:    time.Date(2026, 6, ep, 0, 0, 0, 0, time.UTC).Unix(),
+		})
+	}
+	if err := s2.SetEpisodeMonitors(ctx, epMon2); err != nil {
+		t.Fatal(err)
+	}
+	for ep := 1; ep <= 20; ep++ {
+		if _, _, err := s2.Enqueue(ctx, 7000, 1, ep, ReasonInitial, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 4; i++ {
+		key := int64(8000 + i)
+		if _, err := s2.UpsertMonitor(ctx, Monitor{
+			CatalogKey:     key,
+			MediaType:      MediaMovie,
+			TMDBID:         key,
+			QualityProfile: "hd",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s2.EnqueueWithSortDate(ctx, key, 0, 0, ReasonInitial, 0, time.Date(2015, 2, 1+i, 0, 0, 0, 0, time.UTC).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var mu sync.Mutex
+	var startOrder []int64
+	const totalJobs = 24
+	var done atomic.Int32
+	allDone := make(chan struct{})
+
+	idx := &fakeIndexer{
+		name:     "nzbgeek",
+		dailyCap: 0,
+		searchHook: func(_ context.Context, req core.SearchRequest) ([]core.Release, error) {
+			mu.Lock()
+			startOrder = append(startOrder, req.IDs.TMDB)
+			mu.Unlock()
+			return []core.Release{{
+				ID:       fmt.Sprintf("rel-%d-%d-%d", req.IDs.TMDB, req.Season, req.Episode),
+				Name:     fmt.Sprintf("Title.%d.S%02dE%02d.1080p", req.IDs.TMDB, req.Season, req.Episode),
+				Protocol: core.ProtocolUsenet,
+				Size:     1 << 30,
+				Score:    100,
+			}}, nil
+		},
+		nzbs: map[string][]byte{},
+	}
+	for ep := 1; ep <= 20; ep++ {
+		idx.nzbs[fmt.Sprintf("rel-%d-%d-%d", 7000, 1, ep)] = []byte("<nzb/>")
+	}
+	for i := 0; i < 4; i++ {
+		idx.nzbs[fmt.Sprintf("rel-%d-%d-%d", 8000+i, 0, 0)] = []byte("<nzb/>")
+	}
+
+	val := &fakeCapacityValidator{
+		validate: func(_ context.Context, _ []byte) (Verdict, error) {
+			time.Sleep(15 * time.Millisecond)
+			if done.Add(1) == totalJobs {
+				close(allDone)
+			}
+			return Verdict{Status: StatusComplete}, nil
+		},
+	}
+	val.conns.Store(400)
+
+	nzbStore, _ := newTestBlobNZBStore(t)
+	worker, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s2,
+		Indexers:  StaticIndexers(idx),
+		Validator: val,
+		NZBStore:  nzbStore,
+	}, QueueWorkerOptions{
+		Now:          c2.now,
+		PollInterval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	runErr := make(chan error, 1)
+	go func() {
+		runErr <- worker.Run(runCtx)
+	}()
+
+	select {
+	case <-allDone:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("timed out waiting for parallel movie+tv jobs")
+	}
+	cancel()
+	<-runErr
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(startOrder) != totalJobs {
+		t.Fatalf("expected %d started jobs, got %d", totalJobs, len(startOrder))
+	}
+	// At least one movie (TMDBID >= 8000) must start within the first 4 jobs
+	// rather than being starved behind all 20 TV episodes.
+	movieInFirst4 := false
+	for _, id := range startOrder[:4] {
+		if id >= 8000 {
+			movieInFirst4 = true
+			break
+		}
+	}
+	if !movieInFirst4 {
+		t.Fatalf("movies starved behind TV episodes; first 8 started TMDB IDs: %v", startOrder[:8])
+	}
+}
+
+type capturedLogRecord struct {
+	Level   slog.Level
+	Message string
+	Attrs   map[string]string
+}
+
+type captureLogHandler struct {
+	mu      *sync.Mutex
+	records *[]capturedLogRecord
+}
+
+func (h *captureLogHandler) Enabled(_ context.Context, lvl slog.Level) bool {
+	return lvl >= slog.LevelWarn
+}
+
+func (h *captureLogHandler) Handle(_ context.Context, r slog.Record) error {
+	attrs := make(map[string]string)
+	r.Attrs(func(a slog.Attr) bool {
+		attrs[a.Key] = a.Value.String()
+		return true
+	})
+	h.mu.Lock()
+	*h.records = append(*h.records, capturedLogRecord{
+		Level:   r.Level,
+		Message: r.Message,
+		Attrs:   attrs,
+	})
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *captureLogHandler) WithAttrs(_ []slog.Attr) slog.Handler { return h }
+func (h *captureLogHandler) WithGroup(_ string) slog.Handler      { return h }
+
+func TestQueueWorkerBudgetDeferralWarnLogAndActionableLastError(t *testing.T) {
+	s, c := newTestStore(t)
+	ctx := context.Background()
+
+	var logMu sync.Mutex
+	var logs []capturedLogRecord
+	logger := slog.New(&captureLogHandler{mu: &logMu, records: &logs})
+
+	// 1. aiolib daily cap exhaustion: dailyCap=1 -> BackgroundLimit(1, 0.20) = 0?
+	// Use dailyCap=5 -> BackgroundLimit(5, 0.20) = 4; pre-spend 4 background calls.
+	idxCap := &fakeIndexer{name: "nzbgeek", dailyCap: 5}
+	for i := 0; i < 4; i++ {
+		ok, err := s.TryReserveBackgroundCapped(ctx, "nzbgeek", 5, 0.20)
+		if err != nil || !ok {
+			t.Fatalf("pre-spend %d: %v %v", i, ok, err)
+		}
+	}
+	nzbStore, _ := newTestBlobNZBStore(t)
+	worker, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idxCap),
+		Validator: &stubValidator{},
+		NZBStore:  nzbStore,
+		Targets: TargetResolverFunc(func(_ context.Context, job QueueItem, _ *Monitor) (SearchTarget, error) {
+			return SearchTarget{Request: core.SearchRequest{Type: core.TypeMovie, Title: "Test"}}, nil
+		}),
+	}, QueueWorkerOptions{
+		Now:    c.now,
+		Logger: logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	j1, _, _ := s.Enqueue(ctx, 901, 0, 0, ReasonInitial, 0)
+	res1, worked, err := worker.RunOnce(ctx)
+	if err != nil || !worked || res1.Outcome != OutcomeDeferred {
+		t.Fatalf("RunOnce 1 = %+v, %v, %v; want worked OutcomeDeferred", res1, worked, err)
+	}
+	got1, _ := s.GetQueueItem(ctx, j1.ID)
+	if !strings.Contains(got1.LastError, "nzbgeek") || !strings.Contains(got1.LastError, "aiolib daily cap") {
+		t.Fatalf("j1 LastError = %q, want indexer name and aiolib daily cap", got1.LastError)
+	}
+	if len(logs) != 1 || logs[0].Level != slog.LevelWarn || logs[0].Attrs["indexer"] != "nzbgeek" || logs[0].Attrs["budget_source"] != "aiolib daily cap" {
+		t.Fatalf("unexpected Warn logs after 1st deferral: %+v", logs)
+	}
+
+	// Second deferral 1 minute later on same indexer/source must be rate-limited.
+	c.t = c.t.Add(1 * time.Minute)
+	_, _, _ = s.Enqueue(ctx, 902, 0, 0, ReasonInitial, 0)
+	res2, worked, err := worker.RunOnce(ctx)
+	if err != nil || !worked || res2.Outcome != OutcomeDeferred {
+		t.Fatalf("RunOnce 2 = %+v, %v, %v; want worked OutcomeDeferred", res2, worked, err)
+	}
+	if len(logs) != 1 {
+		t.Fatalf("expected Warn log to be rate-limited (len=1), got %d: %+v", len(logs), logs)
+	}
+
+	// Advance past 5m rate-limit window -> Warn log fires again.
+	c.t = c.t.Add(5 * time.Minute)
+	_, _, _ = s.Enqueue(ctx, 903, 0, 0, ReasonInitial, 0)
+	res3, worked, err := worker.RunOnce(ctx)
+	if err != nil || !worked || res3.Outcome != OutcomeDeferred {
+		t.Fatalf("RunOnce 3 = %+v, %v, %v; want worked OutcomeDeferred", res3, worked, err)
+	}
+	if len(logs) != 2 {
+		t.Fatalf("expected 2nd Warn log after interval, got %d: %+v", len(logs), logs)
+	}
+
+	// 2. newznab speculative_share / discovery share exhaustion.
+	idxSpec := &fakeIndexer{
+		name:      "drunkenslug",
+		dailyCap:  100,
+		searchErr: fmt.Errorf("indexer %q background hit share: %w: %w", "drunkenslug", newznab.ErrSpeculativeShare, core.ErrBudgetExhausted),
+	}
+	workerSpec, err := NewQueueWorker(QueueWorkerDeps{
+		Store:     s,
+		Indexers:  StaticIndexers(idxSpec),
+		Validator: &stubValidator{},
+		NZBStore:  nzbStore,
+		Targets: TargetResolverFunc(func(_ context.Context, job QueueItem, _ *Monitor) (SearchTarget, error) {
+			return SearchTarget{Request: core.SearchRequest{Type: core.TypeMovie, Title: "Test"}}, nil
+		}),
+	}, QueueWorkerOptions{
+		Now:    c.now,
+		Logger: logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j4, _, _ := s.Enqueue(ctx, 904, 0, 0, ReasonInitial, 0)
+	res4, worked, err := workerSpec.RunOnce(ctx)
+	if err != nil || !worked || res4.Outcome != OutcomeDeferred {
+		t.Fatalf("RunOnce 4 = %+v, %v, %v; want worked OutcomeDeferred", res4, worked, err)
+	}
+	got4, _ := s.GetQueueItem(ctx, j4.ID)
+	if !strings.Contains(got4.LastError, "drunkenslug") || !strings.Contains(got4.LastError, "speculative_share") {
+		t.Fatalf("j4 LastError = %q, want drunkenslug and speculative_share", got4.LastError)
+	}
+	if len(logs) != 3 || logs[2].Attrs["indexer"] != "drunkenslug" || !strings.Contains(logs[2].Attrs["budget_source"], "speculative_share") {
+		t.Fatalf("unexpected Warn log for speculative_share: %+v", logs)
+	}
+}
+
+func TestClaimNextPrioritizedScaleWithCatalog(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t)
+
+	// Simulate a production-sized catalog_titles table (without a composite
+	// episode lookup index) alongside thousands of queued validation jobs.
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE catalog_titles (
+		key INTEGER PRIMARY KEY,
+		type TEXT NOT NULL,
+		show_key INTEGER NOT NULL DEFAULT 0,
+		season INTEGER NOT NULL DEFAULT 0,
+		episode INTEGER NOT NULL DEFAULT 0,
+		year INTEGER NOT NULL DEFAULT 0,
+		released_ts INTEGER NOT NULL DEFAULT 0
+	)`); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := s.unix()
+	// 500 movies + 5,500 episodes in validation_queue, plus 20,000 catalog_titles.
+	for i := 0; i < 20000; i++ {
+		if i < 500 {
+			key := int64(100000 + i)
+			relTS := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Unix() + int64(i)*86400
+			if _, err := tx.ExecContext(ctx, `INSERT INTO catalog_titles(key,type,year,released_ts) VALUES(?,'movie',2020,?)`, key, relTS); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO library_monitors(catalog_key,media_type,tmdb_id,monitor_mode,added_at,updated_at) VALUES(?,'movie',?,'all',?,?)`, key, key, now, now); err != nil {
+				t.Fatal(err)
+			}
+			// Insert with sort_date=0 to also verify one-time movie backfill.
+			if _, err := tx.ExecContext(ctx, `INSERT INTO validation_queue(catalog_key,season,episode,reason,state,not_before,created_at,updated_at,sort_date) VALUES(?,0,0,'initial','queued',0,?,?,0)`, key, now, now); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			showKey := int64(200000 + (i % 200))
+			season := (i / 200) + 1
+			ep := (i % 25) + 1
+			if _, err := tx.ExecContext(ctx, `INSERT INTO catalog_titles(key,type,show_key,season,episode,year,released_ts) VALUES(?,'episode',?,?,?,2024,1700000000)`, int64(300000+i), showKey, season, ep); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for showIdx := 0; showIdx < 200; showIdx++ {
+		showKey := int64(200000 + showIdx)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO library_monitors(catalog_key,media_type,tmdb_id,monitor_mode,added_at,updated_at) VALUES(?,'show',?,'all',?,?)`, showKey, showKey, now, now); err != nil {
+			t.Fatal(err)
+		}
+		for ep := 1; ep <= 25; ep++ {
+			airTS := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).Unix() + int64(showIdx*25+ep)*3600
+			if _, err := tx.ExecContext(ctx, `INSERT INTO validation_queue(catalog_key,season,episode,reason,state,not_before,created_at,updated_at,sort_date) VALUES(?,1,?,'initial','queued',0,?,?,?)`, showKey, ep, now, now, airTS); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	// First claim triggers one-time backfill; measure 10 consecutive claims.
+	start := time.Now()
+	for i := 0; i < 10; i++ {
+		got, err := s.ClaimNextPrioritized(ctx)
+		if err != nil {
+			t.Fatalf("claim %d: %v", i, err)
+		}
+		if i == 0 && got.CatalogKey != 100499 {
+			t.Fatalf("first claimed movie = %d, want newest backfilled movie 100499", got.CatalogKey)
+		}
+		if err := s.Ack(ctx, got.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elapsed := time.Since(start)
+	if elapsed > 2*time.Second {
+		t.Fatalf("10 ClaimNextPrioritized calls took %v, expected < 2s", elapsed)
+	}
+	t.Logf("10 ClaimNextPrioritized calls with 5,500 queued rows + 20,000 catalog_titles took %v", elapsed)
 }

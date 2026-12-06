@@ -533,8 +533,24 @@ func TestMigrationTranslatesToPostgres(t *testing.T) {
 			t.Fatalf("table %s missing from translated DDL", table)
 		}
 	}
+	if outV2 := store.TranslateDDL(schemaV2); !strings.Contains(outV2, "sort_date") {
+		t.Fatalf("sort_date missing from translated V2 DDL:\n%s", outV2)
+	}
+	if outV3 := store.TranslateDDL(schemaV3); !strings.Contains(outV3, "validation_queue_claim_prioritized") {
+		t.Fatalf("validation_queue_claim_prioritized missing from translated V3 DDL:\n%s", outV3)
+	}
 	if v := store.KnownMigrations()["aio_library"]; v != 6 {
-		t.Fatalf("aio_library registered at version %d, want 6", v)
+		t.Fatalf("aio_library registered at version %d, want 5", v)
+	}
+	outV5 := store.TranslateDDL(schemaV5)
+	for _, col := range []string{"ADD COLUMN arr_ownership", "ADD COLUMN arr_has_file", "ADD COLUMN has_file"} {
+		if !strings.Contains(outV5, col) {
+			t.Fatalf("schemaV5 %q missing from translated DDL:\n%s", col, outV5)
+		}
+	}
+	outV4 := store.TranslateDDL(schemaV4)
+	if !strings.Contains(outV4, "ADD COLUMN title") || !strings.Contains(outV4, "ADD COLUMN year") {
+		t.Fatalf("schemaV4 columns missing from translated DDL:\n%s", outV4)
 	}
 }
 
@@ -614,5 +630,186 @@ func TestBatchLookupByKeys(t *testing.T) {
 	emptyRels, err := s.ListValidatedReleasesByKeys(ctx, nil)
 	if err != nil || len(emptyRels) != 0 {
 		t.Fatalf("empty rels: %v %v", emptyRels, err)
+	}
+}
+
+func TestMonitorTitleYearPreservedAndListQueueByKey(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+
+	got, err := s.UpsertMonitor(ctx, Monitor{
+		CatalogKey:  501,
+		MediaType:   MediaMovie,
+		TMDBID:      550,
+		Title:       "Fight Club",
+		Year:        1999,
+		MonitorMode: ModeAll,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "Fight Club" || got.Year != 1999 {
+		t.Fatalf("got title=%q year=%d, want Fight Club / 1999", got.Title, got.Year)
+	}
+
+	// Updating without title/year preserves existing stored title/year.
+	updated, err := s.UpsertMonitor(ctx, Monitor{
+		CatalogKey:     501,
+		MediaType:      MediaMovie,
+		TMDBID:         550,
+		QualityProfile: "4k",
+		MonitorMode:    ModeAll,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Title != "Fight Club" || updated.Year != 1999 || updated.QualityProfile != "4k" {
+		t.Fatalf("updated = %+v, want preserved title/year and profile 4k", updated)
+	}
+
+	if _, _, err := s.Enqueue(ctx, 501, 0, 0, ReasonInitial, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Enqueue(ctx, 502, 1, 1, ReasonInitial, 0); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := s.ListQueueByKey(ctx, 501)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].CatalogKey != 501 {
+		t.Fatalf("ListQueueByKey(501) = %+v, want 1 job for 501", jobs)
+	}
+}
+
+func TestClaimClearsLastError(t *testing.T) {
+	s, c := newTestStore(t)
+	ctx := context.Background()
+
+	// 1. ClaimNext clears last_error.
+	it1, _, err := s.Enqueue(ctx, 101, 0, 0, ReasonInitial, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deferAt := c.t.Add(time.Minute).Unix()
+	if err := s.Defer(ctx, it1.ID, "indexer background budget exhausted (nzbgeek: aiolib daily cap)", deferAt); err != nil {
+		t.Fatal(err)
+	}
+	c.t = c.t.Add(2 * time.Minute)
+	claimed1, err := s.ClaimNext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed1.LastError != "" {
+		t.Fatalf("ClaimNext LastError = %q, want empty", claimed1.LastError)
+	}
+	if err := s.Ack(ctx, claimed1.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. ClaimNextPrioritized clears last_error.
+	it2, _, err := s.Enqueue(ctx, 102, 0, 0, ReasonInitial, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimNextPrioritized(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deferAt = c.t.Add(time.Minute).Unix()
+	if err := s.Defer(ctx, it2.ID, "indexer background budget exhausted (nzbgeek: aiolib daily cap)", deferAt); err != nil {
+		t.Fatal(err)
+	}
+	c.t = c.t.Add(2 * time.Minute)
+	claimed2, err := s.ClaimNextPrioritized(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed2.LastError != "" {
+		t.Fatalf("ClaimNextPrioritized LastError = %q, want empty", claimed2.LastError)
+	}
+	if err := s.Ack(ctx, claimed2.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. ClaimNextRecheck clears last_error.
+	it3, _, err := s.Enqueue(ctx, 103, 0, 0, ReasonRecheck, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimNextRecheck(ctx); err != nil {
+		t.Fatal(err)
+	}
+	deferAt = c.t.Add(time.Minute).Unix()
+	if err := s.Defer(ctx, it3.ID, "indexer background budget exhausted (nzbgeek: aiolib daily cap)", deferAt); err != nil {
+		t.Fatal(err)
+	}
+	c.t = c.t.Add(2 * time.Minute)
+	claimed3, err := s.ClaimNextRecheck(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed3.LastError != "" {
+		t.Fatalf("ClaimNextRecheck LastError = %q, want empty", claimed3.LastError)
+	}
+}
+
+func TestReleaseBudgetDeferred(t *testing.T) {
+	s, c := newTestStore(t)
+	ctx := context.Background()
+	future := c.t.Add(6 * time.Hour).Unix()
+
+	j1, _, _ := s.Enqueue(ctx, 201, 0, 0, ReasonInitial, 0)
+	if _, err := s.ClaimNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Defer(ctx, j1.ID, "indexer background budget exhausted (nzbgeek: aiolib daily cap)", future); err != nil {
+		t.Fatal(err)
+	}
+
+	j2, _, _ := s.Enqueue(ctx, 202, 0, 0, ReasonInitial, 0)
+	if _, err := s.ClaimNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Defer(ctx, j2.ID, "no ranked candidates from budgeted indexers (nzbgeek: newznab speculative_share (discovery share))", future); err != nil {
+		t.Fatal(err)
+	}
+
+	j3, _, _ := s.Enqueue(ctx, 203, 0, 0, ReasonInitial, 0)
+	if _, err := s.ClaimNext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Fail(ctx, j3.ID, "connection reset by peer", future, 3); err != nil {
+		t.Fatal(err)
+	}
+
+	// Release only catalog_key 201.
+	n, err := s.ReleaseBudgetDeferredForCatalogKey(ctx, 201)
+	if err != nil || n != 1 {
+		t.Fatalf("ReleaseBudgetDeferredForCatalogKey = %d, %v; want 1, nil", n, err)
+	}
+	got1, _ := s.GetQueueItem(ctx, j1.ID)
+	if got1.NotBefore != 0 || got1.LastError != "" {
+		t.Fatalf("j1 after key release = %+v, want not_before=0 and empty last_error", got1)
+	}
+	got2, _ := s.GetQueueItem(ctx, j2.ID)
+	if got2.NotBefore != future || got2.LastError == "" {
+		t.Fatalf("j2 should still be deferred, got %+v", got2)
+	}
+
+	// Release all remaining budget-deferred jobs; j3 (transient error) must remain untouched.
+	n, err = s.ReleaseBudgetDeferred(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("ReleaseBudgetDeferred = %d, %v; want 1, nil", n, err)
+	}
+	got2, _ = s.GetQueueItem(ctx, j2.ID)
+	if got2.NotBefore != 0 || got2.LastError != "" {
+		t.Fatalf("j2 after full release = %+v, want not_before=0 and empty last_error", got2)
+	}
+	got3, _ := s.GetQueueItem(ctx, j3.ID)
+	if got3.NotBefore != future || got3.LastError != "connection reset by peer" {
+		t.Fatalf("j3 transient failure should be untouched, got %+v", got3)
 	}
 }

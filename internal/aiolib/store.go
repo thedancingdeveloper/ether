@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -14,8 +16,12 @@ var ErrNotFound = errors.New("aiolib: not found")
 
 // Store is the typed access layer for the aio_library tables.
 type Store struct {
-	db  *sql.DB
-	now func() time.Time
+	db                 *sql.DB
+	now                func() time.Time
+	hasCatalog         atomic.Bool
+	sortBackfilled     atomic.Bool
+	claimMu            sync.Mutex
+	lastClaimMediaType string
 }
 
 // NewStore wraps a migrated database. now may be nil (time.Now).
@@ -42,14 +48,17 @@ func b2i(b bool) int {
 
 const monitorCols = `catalog_key, media_type, tmdb_id, tvdb_id, title, year, monitor_mode, monitor_specials, quality_profile, added_at, updated_at, arr_ownership, arr_has_file`
 
+// monitorInsertCols omits the Arr state columns, which only SetArrState writes.
+const monitorInsertCols = `catalog_key, media_type, tmdb_id, tvdb_id, title, year, monitor_mode, monitor_specials, quality_profile, added_at, updated_at`
+
 type scanner interface{ Scan(dest ...any) error }
 
 func scanMonitor(r scanner) (Monitor, error) {
 	var m Monitor
-	var specials, arrHasFile int
-	err := r.Scan(&m.CatalogKey, &m.MediaType, &m.TMDBID, &m.TVDBID, &m.Title, &m.Year, &m.MonitorMode, &specials, &m.QualityProfile, &m.AddedAt, &m.UpdatedAt, &m.ArrOwnership, &arrHasFile)
+	var specials, hasFile int
+	err := r.Scan(&m.CatalogKey, &m.MediaType, &m.TMDBID, &m.TVDBID, &m.Title, &m.Year, &m.MonitorMode, &specials, &m.QualityProfile, &m.AddedAt, &m.UpdatedAt, &m.ArrOwnership, &hasFile)
 	m.MonitorSpecials = specials != 0
-	m.ArrHasFile = arrHasFile != 0
+	m.ArrHasFile = hasFile != 0
 	return m, err
 }
 
@@ -70,7 +79,7 @@ func (s *Store) UpsertMonitor(ctx context.Context, m Monitor) (Monitor, error) {
 		return Monitor{}, fmt.Errorf("aiolib: invalid monitor mode %q", m.MonitorMode)
 	}
 	now := s.unix()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO library_monitors(catalog_key, media_type, tmdb_id, tvdb_id, title, year, monitor_mode, monitor_specials, quality_profile, added_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO library_monitors(`+monitorInsertCols+`) VALUES(?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(catalog_key) DO UPDATE SET media_type=excluded.media_type, tmdb_id=excluded.tmdb_id, tvdb_id=excluded.tvdb_id,
  title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE library_monitors.title END,
  year=CASE WHEN excluded.year>0 THEN excluded.year ELSE library_monitors.year END,
@@ -131,13 +140,53 @@ func (s *Store) ListMonitors(ctx context.Context, f MonitorFilter) ([]Monitor, e
 
 // DeleteMonitor removes a monitor and all of its episode monitors, validated
 // releases and queue items. It reports whether the monitor existed.
+
+// ListMonitorsByKeys returns library_monitors rows for the given catalog keys,
+// chunked to stay well under SQLite's bind-parameter limit.
+func (s *Store) ListMonitorsByKeys(ctx context.Context, catalogKeys []int64) (map[int64]Monitor, error) {
+	out := make(map[int64]Monitor, len(catalogKeys))
+	if len(catalogKeys) == 0 {
+		return out, nil
+	}
+	const chunkSize = 400
+	for start := 0; start < len(catalogKeys); start += chunkSize {
+		end := min(start+chunkSize, len(catalogKeys))
+		chunk := catalogKeys[start:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, len(chunk))
+		for i, k := range chunk {
+			args[i] = k
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT `+monitorCols+` FROM library_monitors WHERE catalog_key IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			m, err := scanMonitor(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[m.CatalogKey] = m
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) DeleteMonitor(ctx context.Context, catalogKey int64) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	for _, t := range []string{"library_episode_monitors", "validated_releases", "validation_queue"} {
+	for _, t := range []string{"library_episode_monitors", "validated_releases", "validation_queue", "library_monitor_tags"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE catalog_key=?`, catalogKey); err != nil {
 			return false, err
 		}
@@ -269,37 +318,11 @@ func (s *Store) ApplyMonitorMode(ctx context.Context, catalogKey int64, eps []Ep
 		return nil, err
 	}
 	defer tx.Rollback()
-	// Upsert first, then drop rows the expansion no longer covers, so the
-	// Arr-synced has_file flag on surviving episodes is kept.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM library_episode_monitors WHERE catalog_key=?`, catalogKey); err != nil {
+		return nil, err
+	}
 	if err := setEpisodeMonitorsTx(ctx, tx, expanded); err != nil {
 		return nil, err
-	}
-	keep := make(map[[2]int]bool, len(expanded))
-	for _, e := range expanded {
-		keep[[2]int{e.Season, e.Episode}] = true
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT season,episode FROM library_episode_monitors WHERE catalog_key=?`, catalogKey)
-	if err != nil {
-		return nil, err
-	}
-	var stale [][2]int
-	for rows.Next() {
-		var k [2]int
-		if err := rows.Scan(&k[0], &k[1]); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if !keep[k] {
-			stale = append(stale, k)
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	for _, k := range stale {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM library_episode_monitors WHERE catalog_key=? AND season=? AND episode=?`, catalogKey, k[0], k[1]); err != nil {
-			return nil, err
-		}
 	}
 	return expanded, tx.Commit()
 }
@@ -510,11 +533,11 @@ func affected(res sql.Result, err error) error {
 
 // ---- validation queue ----
 
-const queueCols = `id, catalog_key, season, episode, reason, state, attempts, last_error, not_before, created_at, updated_at`
+const queueCols = `id, catalog_key, season, episode, reason, state, attempts, last_error, not_before, created_at, updated_at, sort_date`
 
 func scanQueue(r scanner) (QueueItem, error) {
 	var q QueueItem
-	err := r.Scan(&q.ID, &q.CatalogKey, &q.Season, &q.Episode, &q.Reason, &q.State, &q.Attempts, &q.LastError, &q.NotBefore, &q.CreatedAt, &q.UpdatedAt)
+	err := r.Scan(&q.ID, &q.CatalogKey, &q.Season, &q.Episode, &q.Reason, &q.State, &q.Attempts, &q.LastError, &q.NotBefore, &q.CreatedAt, &q.UpdatedAt, &q.SortDate)
 	return q, err
 }
 
@@ -526,13 +549,91 @@ func validReason(r string) bool {
 	return false
 }
 
+func (s *Store) hasCatalogTitles(ctx context.Context) bool {
+	if s.hasCatalog.Load() {
+		return true
+	}
+	var one int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM catalog_titles LIMIT 1`).Scan(&one)
+	if err == nil || errors.Is(err, sql.ErrNoRows) {
+		s.hasCatalog.Store(true)
+		return true
+	}
+	return false
+}
+
+func (s *Store) resolveSortDate(ctx context.Context, tx *sql.Tx, catalogKey int64, season, episode int, hasCatalog bool) int64 {
+	if season > 0 || episode > 0 {
+		var airDate int64
+		if err := tx.QueryRowContext(ctx, `SELECT air_date FROM library_episode_monitors WHERE catalog_key=? AND season=? AND episode=?`, catalogKey, season, episode).Scan(&airDate); err == nil && airDate != 0 {
+			return airDate
+		}
+	}
+	if !hasCatalog {
+		return 0
+	}
+	var releasedTS int64
+	var year int
+	var err error
+	if season > 0 || episode > 0 {
+		err = tx.QueryRowContext(ctx, `SELECT released_ts, year FROM catalog_titles WHERE show_key=? AND season=? AND episode=? AND type='episode' LIMIT 1`, catalogKey, season, episode).Scan(&releasedTS, &year)
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT released_ts, year FROM catalog_titles WHERE key=?`, catalogKey).Scan(&releasedTS, &year)
+	}
+	if err != nil {
+		return 0
+	}
+	if releasedTS != 0 {
+		return releasedTS
+	}
+	if year > 0 {
+		return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	}
+	return 0
+}
+
+// backfillCatalogSortDates populates sort_date once for any legacy queued movie
+// rows whose sort_date is still 0, using catalog_titles' primary key (key).
+// Running this once avoids joining catalog_titles on every claim query.
+func (s *Store) backfillCatalogSortDates(ctx context.Context) {
+	if s.sortBackfilled.Load() {
+		return
+	}
+	if !s.hasCatalogTitles(ctx) {
+		return
+	}
+	if !s.sortBackfilled.CompareAndSwap(false, true) {
+		return
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE validation_queue
+SET sort_date = COALESCE(
+	(SELECT CASE
+		WHEN ct.released_ts <> 0 THEN ct.released_ts
+		WHEN ct.year > 0 THEN CAST((ct.year - 1970) AS BIGINT) * 31536000
+		ELSE 0
+	END
+	FROM catalog_titles ct
+	WHERE ct.key = validation_queue.catalog_key),
+	0
+)
+WHERE state = ? AND sort_date = 0 AND season = 0 AND episode = 0`, QueueQueued)
+}
+
 // Enqueue adds a validation job for a title/episode. If a queued or running
 // job already exists for the same target, that job is returned instead
 // (created=false). notBefore is unix seconds, 0 for immediately.
 func (s *Store) Enqueue(ctx context.Context, catalogKey int64, season, episode int, reason string, notBefore int64) (item QueueItem, created bool, err error) {
+	return s.EnqueueWithSortDate(ctx, catalogKey, season, episode, reason, notBefore, 0)
+}
+
+// EnqueueWithSortDate is like Enqueue but records an explicit sortDate (unix
+// seconds) when non-zero; otherwise sortDate is derived from episode air_date
+// or catalog_titles release metadata when available.
+func (s *Store) EnqueueWithSortDate(ctx context.Context, catalogKey int64, season, episode int, reason string, notBefore, sortDate int64) (item QueueItem, created bool, err error) {
 	if !validReason(reason) {
 		return QueueItem{}, false, fmt.Errorf("aiolib: invalid queue reason %q", reason)
 	}
+	hasCatalog := s.hasCatalogTitles(ctx)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return QueueItem{}, false, err
@@ -546,10 +647,13 @@ func (s *Store) Enqueue(ctx context.Context, catalogKey int64, season, episode i
 	if !errors.Is(err, sql.ErrNoRows) {
 		return QueueItem{}, false, err
 	}
+	if sortDate == 0 {
+		sortDate = s.resolveSortDate(ctx, tx, catalogKey, season, episode, hasCatalog)
+	}
 	now := s.unix()
 	var id int64
-	if err := tx.QueryRowContext(ctx, `INSERT INTO validation_queue(catalog_key,season,episode,reason,state,attempts,last_error,not_before,created_at,updated_at)
-VALUES(?,?,?,?,?,0,'',?,?,?) RETURNING id`, catalogKey, season, episode, reason, QueueQueued, notBefore, now, now).Scan(&id); err != nil {
+	if err := tx.QueryRowContext(ctx, `INSERT INTO validation_queue(catalog_key,season,episode,reason,state,attempts,last_error,not_before,created_at,updated_at,sort_date)
+VALUES(?,?,?,?,?,0,'',?,?,?,?) RETURNING id`, catalogKey, season, episode, reason, QueueQueued, notBefore, now, now, sortDate).Scan(&id); err != nil {
 		return QueueItem{}, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -708,23 +812,29 @@ func (s *Store) ListQueueByKey(ctx context.Context, catalogKey int64) ([]QueueIt
 	return out, rows.Err()
 }
 
-// ClaimNext atomically moves the oldest runnable queued job (not_before has
-// passed) to running, increments its attempts and returns it. It returns
-// ErrNotFound when nothing is runnable.
+// ClaimNext atomically moves the newest runnable queued job (not_before has
+// passed) to running, ordering newest-first by release/air date with fallback
+// season DESC, episode DESC, id DESC. It returns ErrNotFound when nothing is
+// runnable.
 func (s *Store) ClaimNext(ctx context.Context) (QueueItem, error) {
+	s.backfillCatalogSortDates(ctx)
 	now := s.unix()
+	const query = `SELECT id FROM validation_queue
+WHERE state=? AND not_before<=?
+ORDER BY CASE WHEN sort_date<>0 THEN 0 ELSE 1 END ASC, sort_date DESC, season DESC, episode DESC, id DESC
+LIMIT 1`
 	// The conditional UPDATE makes the claim safe against concurrent
 	// claimers: only one wins a given row, the others retry on the next.
 	for i := 0; i < 5; i++ {
 		var id int64
-		err := s.db.QueryRowContext(ctx, `SELECT id FROM validation_queue WHERE state=? AND not_before<=? ORDER BY not_before, id LIMIT 1`, QueueQueued, now).Scan(&id)
+		err := s.db.QueryRowContext(ctx, query, QueueQueued, now).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return QueueItem{}, ErrNotFound
 		}
 		if err != nil {
 			return QueueItem{}, err
 		}
-		res, err := s.db.ExecContext(ctx, `UPDATE validation_queue SET state=?, attempts=attempts+1, updated_at=? WHERE id=? AND state=?`, QueueRunning, now, id, QueueQueued)
+		res, err := s.db.ExecContext(ctx, `UPDATE validation_queue SET state=?, last_error='', attempts=attempts+1, updated_at=? WHERE id=? AND state=?`, QueueRunning, now, id, QueueQueued)
 		if err != nil {
 			return QueueItem{}, err
 		}
@@ -776,6 +886,35 @@ func (s *Store) RequeueStale(ctx context.Context, olderThan int64) (int64, error
 // PruneQueue deletes done jobs last updated before olderThan.
 func (s *Store) PruneQueue(ctx context.Context, olderThan int64) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM validation_queue WHERE state=? AND updated_at<?`, QueueDone, olderThan)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ReleaseBudgetDeferred clears not_before and last_error on queued jobs
+// previously deferred due to indexer background budget exhaustion so they
+// become immediately runnable. It returns the number of released jobs.
+func (s *Store) ReleaseBudgetDeferred(ctx context.Context) (int64, error) {
+	return s.releaseBudgetDeferred(ctx, nil)
+}
+
+// ReleaseBudgetDeferredForCatalogKey clears not_before and last_error on
+// budget-deferred queued jobs for one catalog_key.
+func (s *Store) ReleaseBudgetDeferredForCatalogKey(ctx context.Context, catalogKey int64) (int64, error) {
+	return s.releaseBudgetDeferred(ctx, &catalogKey)
+}
+
+func (s *Store) releaseBudgetDeferred(ctx context.Context, catalogKey *int64) (int64, error) {
+	query := `UPDATE validation_queue
+SET not_before=0, last_error='', updated_at=?
+WHERE state=? AND (last_error LIKE '%budget exhausted%' OR last_error LIKE '%budgeted indexers%' OR last_error LIKE '%over budget%')`
+	args := []any{s.unix(), QueueQueued}
+	if catalogKey != nil {
+		query += ` AND catalog_key=?`
+		args = append(args, *catalogKey)
+	}
+	res, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, err
 	}

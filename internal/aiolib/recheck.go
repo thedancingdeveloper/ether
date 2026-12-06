@@ -210,7 +210,7 @@ func (s *Store) claimNextRecheckAt(ctx context.Context, nowUnix int64) (QueueIte
 			return QueueItem{}, err
 		}
 		res, err := s.db.ExecContext(ctx,
-			`UPDATE validation_queue SET state=?, attempts=attempts+1, updated_at=? WHERE id=? AND state=?`,
+			`UPDATE validation_queue SET state=?, last_error='', attempts=attempts+1, updated_at=? WHERE id=? AND state=?`,
 			QueueRunning, nowUnix, id, QueueQueued)
 		if err != nil {
 			return QueueItem{}, err

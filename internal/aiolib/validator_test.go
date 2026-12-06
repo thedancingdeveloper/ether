@@ -614,6 +614,15 @@ func (s *singleStatFetcher) Body(_ context.Context, _ string, _ []string, _ core
 	return nil, core.ErrArticleMissing
 }
 
+type capRecordingBatchFetcher struct {
+	*recordingBatchFetcher
+	prefetch int
+}
+
+func (c *capRecordingBatchFetcher) PrefetchConnections() int {
+	return c.prefetch
+}
+
 func TestValidatorBatchingAndFallback(t *testing.T) {
 	srv := nntptest.Start(t, nntptest.Options{})
 	post, err := srv.Post(map[string][]byte{"movie.mkv": makePayload(150*256, 5)}, 256, nntptest.PostOptions{})
@@ -658,6 +667,57 @@ func TestValidatorBatchingAndFallback(t *testing.T) {
 		verdict, err := v.Validate(context.Background(), post.NZB)
 		if err != nil || verdict.Status != StatusComplete || sf.calls != 150 {
 			t.Fatalf("unexpected fallback result: verdict=%+v err=%v calls=%d", verdict, err, sf.calls)
+		}
+	})
+
+	t.Run("scales default batch size with PrefetchConnections", func(t *testing.T) {
+		if DefaultStatBatchSize != 512 {
+			t.Fatalf("DefaultStatBatchSize = %d, want 512", DefaultStatBatchSize)
+		}
+		largeSrv := nntptest.Start(t, nntptest.Options{})
+		largePost, err := largeSrv.Post(map[string][]byte{"big.mkv": makePayload(1500*256, 5)}, 256, nntptest.PostOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		largePresent := make(map[string]bool, 1500)
+		for _, seg := range largePost.Files[0].Segments {
+			largePresent[seg.MessageID] = true
+		}
+
+		cf := &capRecordingBatchFetcher{
+			recordingBatchFetcher: &recordingBatchFetcher{present: largePresent},
+			prefetch:              20,
+		}
+		v, err := NewValidator(cf, ValidatorOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, err := v.Validate(context.Background(), largePost.NZB)
+		if err != nil || verdict.Status != StatusComplete {
+			t.Fatalf("unexpected verdict=%+v err=%v", verdict, err)
+		}
+		// 64 * 20 = 1280 for the first batch, 220 for the remainder.
+		want := []int{1280, 220}
+		if len(cf.batches) != len(want) || cf.batches[0] != want[0] || cf.batches[1] != want[1] {
+			t.Fatalf("batches=%v, want %v", cf.batches, want)
+		}
+
+		// When playback reduces PrefetchConnections to 5, effective batch size
+		// falls back to DefaultStatBatchSize (512).
+		cf.batches = nil
+		cf.prefetch = 5
+		verdict, err = v.Validate(context.Background(), largePost.NZB)
+		if err != nil || verdict.Status != StatusComplete {
+			t.Fatalf("unexpected playback-pared verdict=%+v err=%v", verdict, err)
+		}
+		wantPared := []int{512, 512, 476}
+		if len(cf.batches) != len(wantPared) {
+			t.Fatalf("pared batches=%v, want %v", cf.batches, wantPared)
+		}
+		for i := range wantPared {
+			if cf.batches[i] != wantPared[i] {
+				t.Fatalf("pared batch %d=%d, want %d (all=%v)", i, cf.batches[i], wantPared[i], cf.batches)
+			}
 		}
 	})
 }
@@ -760,6 +820,93 @@ func TestValidatorEdgeCases(t *testing.T) {
 		verdict, err := v.Validate(context.Background(), []byte(xmlDoc))
 		if !errors.Is(err, boom) || !errors.Is(verdict.Err, boom) || verdict.Status != "" {
 			t.Fatalf("expected transient error with empty status, got verdict=%+v err=%v", verdict, err)
+		}
+	})
+}
+
+func TestValidatorMaxSampleArticles(t *testing.T) {
+	srv := nntptest.Start(t, nntptest.Options{})
+	// 2,000 segments across two payload files (1,200 + 800).
+	post, err := srv.Post(map[string][]byte{
+		"movie.part1.rar": makePayload(1200*256, 1),
+		"movie.part2.rar": makePayload(800*256, 2),
+	}, 256, nntptest.PostOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	present := make(map[string]bool, 2000)
+	for _, f := range post.Files {
+		for _, seg := range f.Segments {
+			present[seg.MessageID] = true
+		}
+	}
+
+	t.Run("caps STATs to MaxSampleArticles and covers file head and tail", func(t *testing.T) {
+		rf := &recordingBatchFetcher{present: present}
+		v, err := NewValidator(rf, ValidatorOptions{MaxSampleArticles: DefaultMaxSampleArticles})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, err := v.Validate(context.Background(), post.NZB)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if verdict.Status != StatusComplete || !verdict.Playable() {
+			t.Fatalf("expected Complete, got %+v", verdict)
+		}
+		if verdict.TotalArticles != 2000 {
+			t.Fatalf("TotalArticles = %d, want 2000", verdict.TotalArticles)
+		}
+		if verdict.CheckedArticles != DefaultMaxSampleArticles {
+			t.Fatalf("CheckedArticles = %d, want %d", verdict.CheckedArticles, DefaultMaxSampleArticles)
+		}
+	})
+
+	t.Run("detects missing file boundary segment under sampling", func(t *testing.T) {
+		missingTail := make(map[string]bool, len(present))
+		for k, v := range present {
+			missingTail[k] = v
+		}
+		part2 := postedFileByName(t, post, "movie.part2.rar")
+		missingTail[part2.Segments[len(part2.Segments)-1].MessageID] = false
+
+		rf := &recordingBatchFetcher{present: missingTail}
+		v, err := NewValidator(rf, ValidatorOptions{MaxSampleArticles: DefaultMaxSampleArticles})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, err := v.Validate(context.Background(), post.NZB)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if verdict.Status != StatusUnrepairable || verdict.MissingArticles != 1 {
+			t.Fatalf("expected Unrepairable with 1 missing boundary article, got %+v", verdict)
+		}
+	})
+
+	t.Run("skips PAR2 STATs when payload is complete", func(t *testing.T) {
+		video, index, volume := loadStreamPar2Fixture(t)
+		par2Srv := nntptest.Start(t, nntptest.Options{})
+		par2Post, err := par2Srv.Post(map[string][]byte{
+			"repair.mkv":         video,
+			"stream.par2":        index,
+			"stream.vol0+4.par2": volume,
+		}, 5120, nntptest.PostOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payloadSegs := len(postedFileByName(t, par2Post, "repair.mkv").Segments)
+		f := newTestFetcher(t, []config.UsenetProvider{par2Srv.Provider("primary", 2)}, usenet.Options{Retries: 0})
+		v, err := NewValidator(f, ValidatorOptions{MaxSampleArticles: DefaultMaxSampleArticles})
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict, err := v.Validate(context.Background(), par2Post.NZB)
+		if err != nil || verdict.Status != StatusComplete {
+			t.Fatalf("unexpected verdict=%+v err=%v", verdict, err)
+		}
+		if verdict.CheckedArticles != payloadSegs {
+			t.Fatalf("CheckedArticles = %d, want %d (payload only, skipping PAR2)", verdict.CheckedArticles, payloadSegs)
 		}
 	})
 }

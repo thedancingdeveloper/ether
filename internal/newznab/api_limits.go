@@ -33,9 +33,10 @@ var (
 	// background share, or active Retry-After pause) before contacting the
 	// indexer, distinguishing it from a remote HTTP 429 response.
 	errLocalBudget = errors.New("newznab: held back by local budget")
-	// errSpeculativeShare marks a request held back specifically by the
+	// ErrSpeculativeShare marks a request held back specifically by the
 	// warm-up or viewer detail share while playback budget remains.
-	errSpeculativeShare = errors.New("newznab: discovery share reached")
+	ErrSpeculativeShare = errors.New("newznab: discovery share reached")
+	errSpeculativeShare = ErrSpeculativeShare
 )
 
 // reportedLimits reads the account's daily API request and NZB grab
