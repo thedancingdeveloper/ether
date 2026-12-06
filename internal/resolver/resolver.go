@@ -1034,6 +1034,13 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 		}
 	}
 	if requestSpecific {
+		// An auto play under the broker's decision keeps the full resolve, but
+		// its validated stored release skips the live health sample.
+		if selection.Decide != nil && !pinnedValidatedRequest(req) && core.IsAutoVersionSelector(req.Prefer) &&
+			!req.PreferredOnly && len(req.Exclude) == 0 && len(req.ExcludeReleases) == 0 && previous == nil && !final &&
+			core.PlaybackAudioSearch(ctx) == nil && preparedAutoSource(ctx) == nil && core.PlaybackVersionOffer(ctx, req.Prefer).ID == "" {
+			ctx = withValidatedAuto(ctx, req, profile)
+		}
 		return s.resolve(context.WithValue(ctx, observationTitleKey{}, req.Title), req, profile, q, dec)
 	}
 	videoOff, _ := s.transcodeSettingsFor(req.Client)
