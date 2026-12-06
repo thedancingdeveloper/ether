@@ -374,6 +374,12 @@ func PermissionSheet(man Manifest) (lines []string, needsViewers, needsFolders b
 	if normLevel(p.Media) == "probe" {
 		lines = append(lines, "Probes media container metadata")
 	}
+	switch normLevel(p.AIOLib) {
+	case "read":
+		lines = append(lines, AIOLibReadPermissionLine)
+	case "write":
+		lines = append(lines, AIOLibWritePermissionLine)
+	}
 	for _, k := range man.Ether.Contributes.MediaKinds {
 		if !k.HasLibrary() {
 			continue
@@ -492,6 +498,14 @@ func (m *Manager) permissionDiff(cur, next Manifest) []string {
 	}
 	if raised(a.Media, b.Media) {
 		added = append(added, "Probes media container metadata")
+	}
+	aiolibLevel := map[string]int{"none": 0, "read": 1, "write": 2}
+	if aiolibLevel[normLevel(b.AIOLib)] > aiolibLevel[normLevel(a.AIOLib)] {
+		if normLevel(b.AIOLib) == "write" {
+			added = append(added, AIOLibWritePermissionLine)
+		} else {
+			added = append(added, AIOLibReadPermissionLine)
+		}
 	}
 	aiLevel := map[string]int{"none": 0, "complete": 1, "complete+search": 2}
 	if aiLevel[normLevel(b.AI)] > aiLevel[normLevel(a.AI)] {

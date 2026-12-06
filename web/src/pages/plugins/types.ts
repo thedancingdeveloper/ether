@@ -76,6 +76,7 @@ export interface DeclaredPermissions {
   sources?: string;
   ai?: string;
   media?: string;
+  aiolib?: string;
   storage?: string;
   secrets?: string[];
 }
@@ -687,6 +688,19 @@ export function buildGrantItems(detail: PluginDetail): GrantItem[] {
     items.push({
       key: "media",
       label: t("Probes media container metadata"),
+      revocable: true,
+    });
+  }
+  if (d.aiolib === "read") {
+    items.push({
+      key: "aiolib",
+      label: t("Lists your libraries and AIO Library monitors"),
+      revocable: true,
+    });
+  } else if (d.aiolib === "write") {
+    items.push({
+      key: "aiolib",
+      label: t("Creates libraries and manages AIO Library monitors"),
       revocable: true,
     });
   }

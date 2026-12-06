@@ -606,6 +606,7 @@ func (a *App) buildPlugins(ctx context.Context, cfg config.Config) (*pluginRunti
 		MediaProbe:       kindResolver.ProbeMedia,
 	})
 	mgr.SetKindViewerState(adapterViewerState{app: a})
+	mgr.SetAIOLibBackend(newPluginAIOLib(a))
 
 	if err := mgr.Start(ctx); err != nil {
 		cancelRun()

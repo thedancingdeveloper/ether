@@ -388,6 +388,10 @@ export interface Library {
   sync?: LibrarySync;
   kind?: MediaKind;
   pluginName?: string;
+  /** A plugin created this library: browsing and apps still work, structural edits are refused. */
+  readOnly?: boolean;
+  /** Name of the plugin that manages a read-only library. */
+  managedBy?: string;
 }
 
 export interface KindItem {

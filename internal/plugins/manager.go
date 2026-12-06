@@ -97,6 +97,9 @@ type Backends struct {
 	AIComplete func(ctx context.Context, req AICompleteBackendRequest) (string, error)
 	// MediaProbe probes container metadata for a PlayableSource (#712).
 	MediaProbe func(ctx context.Context, pluginID string, src core.PlayableSource) (core.MediaProbeResult, error)
+	// AIOLib backs the permission-gated libraries.* and aiolib.monitors.* host
+	// calls. Nil means the AIO Library is not running.
+	AIOLib AIOLibBackend
 }
 
 // Deps are the plugin host's explicit dependencies.

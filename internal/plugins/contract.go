@@ -282,7 +282,12 @@ type Permissions struct {
 	Storage StoragePermission `json:"storage,omitempty" yaml:"storage,omitempty"` // ""|none|durable
 	// Media lets a plugin probe container metadata via media.probe from jobs,
 	// actions, and background sync (never viewer or client request paths).
-	Media   string   `json:"media,omitempty" yaml:"media,omitempty"` // ""|none|probe
+	Media string `json:"media,omitempty" yaml:"media,omitempty"` // ""|none|probe
+	// AIOLib lets a plugin manage collection-backed Ether libraries and AIO
+	// Library monitors through libraries.* and aiolib.monitors.* (jobs,
+	// actions, and background sync only, never viewer paths). "read" lists;
+	// "write" also ensures libraries and upserts monitors.
+	AIOLib string `json:"aiolib,omitempty" yaml:"aiolib,omitempty"` // ""|none|read|write
 	Secrets []string `json:"secrets,omitempty" yaml:"secrets,omitempty"`
 }
 

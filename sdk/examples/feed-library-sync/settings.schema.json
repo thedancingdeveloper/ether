@@ -1,0 +1,35 @@
+{
+  "fields": [
+    {
+      "key": "feeds",
+      "kind": "text",
+      "label": "$t:feeds_label",
+      "hint": "$t:feeds_hint"
+    },
+    {
+      "key": "sync_interval_hours",
+      "kind": "number",
+      "label": "$t:interval_label",
+      "hint": "$t:interval_hint",
+      "default": 12
+    },
+    {
+      "key": "tmdb_api_key",
+      "kind": "secret",
+      "label": "$t:tmdb_label",
+      "hint": "$t:tmdb_hint"
+    },
+    {
+      "key": "trakt_client_id",
+      "kind": "secret",
+      "label": "$t:trakt_label",
+      "hint": "$t:trakt_hint"
+    },
+    {
+      "key": "mdblist_api_key",
+      "kind": "secret",
+      "label": "$t:mdblist_label",
+      "hint": "$t:mdblist_hint"
+    }
+  ]
+}

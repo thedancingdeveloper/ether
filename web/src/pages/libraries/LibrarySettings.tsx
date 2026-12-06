@@ -655,10 +655,9 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
     setSaving(true);
     setError(null);
     try {
-      const body: Record<string, unknown> = {
-        name: draft.name.trim(),
-        hidden: draft.hidden,
-      };
+      const readOnly = Boolean(library.readOnly);
+      const body: Record<string, unknown> = { hidden: draft.hidden };
+      if (!readOnly) body.name = draft.name.trim();
       if (draft.cardShape !== stored.cardShape) {
         body.cardShape =
           library.source !== "plugin" && draft.cardShape === "poster" ? "" : draft.cardShape;
@@ -682,11 +681,13 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
         }
         body.presentApps = patch;
       }
-      if (JSON.stringify(draft.sources) !== JSON.stringify(stored.sources))
-        body.sources = draft.sources;
-      if (draft.collectionId !== stored.collectionId) body.collectionId = draft.collectionId;
-      if (draft.metadataSource !== stored.metadataSource)
-        body.metadataSource = draft.metadataSource;
+      if (!readOnly) {
+        if (JSON.stringify(draft.sources) !== JSON.stringify(stored.sources))
+          body.sources = draft.sources;
+        if (draft.collectionId !== stored.collectionId) body.collectionId = draft.collectionId;
+        if (draft.metadataSource !== stored.metadataSource)
+          body.metadataSource = draft.metadataSource;
+      }
       await librariesApi.patch(library.id, body);
       if (
         cache.data &&
@@ -715,40 +716,57 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
     <>
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 space-y-5">
-          <TitlesComeFrom
-            library={library}
-            sources={draft.sources}
-            onChange={(sources) => setDraft({ ...draft, sources })}
-          >
-            {library.source === "collection" ? (
-              <SettingsRow
-                title={t("Collection")}
-                description={
-                  collectionSources.data?.find((c) => c.id === draft.collectionId)?.name ??
-                  t("Collection")
-                }
-                control={
-                  <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
-                    {t("Change")}
-                  </Button>
-                }
-              />
-            ) : null}
-            {library.source !== "plugin" ? (
-              <SettingsRow
-                title={t("Details from")}
-                description={t("Sets the source for artwork, credits and episode lists.")}
-                control={
-                  <LibraryMetadataSource
-                    mediaType={library.mediaType}
-                    value={draft.metadataSource}
-                    onChange={(metadataSource) => setDraft({ ...draft, metadataSource })}
-                    disabled={saving}
-                  />
-                }
-              />
-            ) : null}
-          </TitlesComeFrom>
+          {library.readOnly ? (
+            <p
+              className="rounded-xl border border-border bg-surface p-4 text-sm text-muted-foreground"
+              role="note"
+            >
+              {library.managedBy
+                ? t(
+                    "This library is managed by {plugin} and is read-only. You can browse it, reorder it and choose where it appears, but not rename, edit or delete it.",
+                    { plugin: library.managedBy },
+                  )
+                : t(
+                    "This library is managed by a plugin and is read-only. You can browse it, reorder it and choose where it appears, but not rename, edit or delete it.",
+                  )}
+            </p>
+          ) : null}
+          <fieldset disabled={Boolean(library.readOnly)} className="m-0 min-w-0 border-0 p-0">
+            <TitlesComeFrom
+              library={library}
+              sources={draft.sources}
+              onChange={(sources) => setDraft({ ...draft, sources })}
+            >
+              {library.source === "collection" ? (
+                <SettingsRow
+                  title={t("Collection")}
+                  description={
+                    collectionSources.data?.find((c) => c.id === draft.collectionId)?.name ??
+                    t("Collection")
+                  }
+                  control={
+                    <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
+                      {t("Change")}
+                    </Button>
+                  }
+                />
+              ) : null}
+              {library.source !== "plugin" ? (
+                <SettingsRow
+                  title={t("Details from")}
+                  description={t("Sets the source for artwork, credits and episode lists.")}
+                  control={
+                    <LibraryMetadataSource
+                      mediaType={library.mediaType}
+                      value={draft.metadataSource}
+                      onChange={(metadataSource) => setDraft({ ...draft, metadataSource })}
+                      disabled={saving}
+                    />
+                  }
+                />
+              ) : null}
+            </TitlesComeFrom>
+          </fieldset>
           <SettingsSection title={t("Basics")}>
             <SettingsRow
               title={t("Name")}
@@ -756,6 +774,7 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
               control={
                 <Input
                   aria-label={t("Library name")}
+                  disabled={Boolean(library.readOnly)}
                   value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 />
@@ -834,10 +853,11 @@ export function LibrarySettings({ library, onSaved }: { library: Library; onSave
           {cache.error ? (
             <ErrorPanel error={cache.error} onRetry={() => void cache.reload()} />
           ) : null}
-          {library.source === "builtin" ||
-          library.source === "catalogue" ||
-          library.source === "collection" ||
-          library.source === "plugin" ? (
+          {!library.readOnly &&
+          (library.source === "builtin" ||
+            library.source === "catalogue" ||
+            library.source === "collection" ||
+            library.source === "plugin") ? (
             <SettingsSection title={t("Remove")}>
               <SettingsRow
                 title={t("Delete this library")}

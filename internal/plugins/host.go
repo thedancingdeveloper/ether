@@ -897,7 +897,9 @@ func (m *Manager) applyInverse(ctx context.Context, e JournalEntry) error {
 			return err
 		}
 		return nil
-	case "badges.set", "badges.clear":
+	case "badges.set", "badges.clear", "libraries.ensure", "aiolib.monitors.upsert":
+		// Additive: Ether never deletes a library, monitor or media on undo, so
+		// these are journalled for the activity log only.
 		return nil
 	default:
 		return fmt.Errorf("plugins: no inverse for journal op %q", e.Op)

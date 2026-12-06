@@ -166,6 +166,27 @@ type libraryDTO struct {
 	Logo              string                      `json:"logo,omitempty"`
 	HasVideo          bool                        `json:"hasVideo"`
 	PluginName        string                      `json:"pluginName,omitempty"`
+	// ReadOnly marks a library a plugin created through libraries.ensure:
+	// browsing and exposure still work, structural edits are refused.
+	ReadOnly  bool   `json:"readOnly"`
+	ManagedBy string `json:"managedBy,omitempty"`
+}
+
+const libraryReadOnlyMessage = "This library is managed by a plugin and is read-only."
+
+// readOnlyLibrary refuses a structural edit of a plugin-managed library with
+// 403 and reports whether it did.
+func (c *librariesConsole) readOnlyLibrary(w http.ResponseWriter, ctx context.Context, lib core.Library) bool {
+	_, managed, err := c.app.libraries.PluginManaged(ctx, lib.ID)
+	if err != nil {
+		libError(w, http.StatusInternalServerError, "Could not read library state")
+		return true
+	}
+	if managed {
+		libJSON(w, http.StatusForbidden, map[string]string{"code": "library_read_only", "error": libraryReadOnlyMessage})
+		return true
+	}
+	return false
 }
 
 func consoleKindPresentationInput(decl plugins.MediaKindMeta) libraries.KindPresentationInput {
@@ -280,6 +301,10 @@ func (c *librariesConsole) decorateLocalized(ctx context.Context, lib core.Libra
 		Library:         lib,
 		EffectiveTabs:   c.effectiveTabs(ctx, lib),
 		NoVisibleTitles: emptyByPolicy,
+	}
+	if info, managed, err := c.app.libraries.PluginManaged(ctx, lib.ID); err == nil && managed {
+		dto.ReadOnly = true
+		dto.ManagedBy = info.Label()
 	}
 	switch lib.Source {
 	case core.LibraryPlugin:
@@ -744,6 +769,14 @@ func (c *librariesConsole) handler() http.Handler {
 		if !decodeLibBody(w, r, &body) {
 			return
 		}
+		// Plugin-managed libraries keep browsing, ordering, visibility toggles
+		// and app exposure; the structural fields below are refused.
+		if body.Name != nil || body.CollectionID != nil || body.Sources != nil || body.MetadataSource != nil ||
+			body.Rules != nil || body.VisibilityDefault != nil {
+			if c.readOnlyLibrary(w, r.Context(), lib) {
+				return
+			}
+		}
 		if body.MetadataSource != nil && (lib.Source == core.LibraryPlugin ||
 			!c.app.validLibraryMetadataSource(lib.MediaType, *body.MetadataSource)) {
 			libJSON(w, http.StatusBadRequest, map[string]string{"code": "invalid_metadata_source"})
@@ -916,6 +949,9 @@ func (c *librariesConsole) handler() http.Handler {
 	mux.HandleFunc("DELETE /{id}", func(w http.ResponseWriter, r *http.Request) {
 		lib, ok := c.library(w, r)
 		if !ok {
+			return
+		}
+		if c.readOnlyLibrary(w, r.Context(), lib) {
 			return
 		}
 		if err := c.app.libraries.Delete(r.Context(), lib.ID); err != nil {

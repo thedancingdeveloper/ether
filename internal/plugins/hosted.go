@@ -563,6 +563,33 @@ func (b hostBridge) CallHost(ctx context.Context, name string, raw json.RawMessa
 			return nil, &wasm.Fault{Code: "bad_arguments", Message: "viewerId, titleId and watched are required"}
 		}
 		return result(nil, b.h.SetWatchState(ctx, viewerID, str(1), *watched))
+	case "libraries.list", "libraries.ensure", "aiolib.monitors.list", "aiolib.monitors.upsert":
+		ah, ok := b.h.(aiolibHost)
+		if !ok {
+			return nil, &wasm.Fault{Code: "unavailable", Message: "this plugin is not bound to the AIO Library"}
+		}
+		switch name {
+		case "libraries.list":
+			v, err := ah.LibrariesList(ctx)
+			return result(v, err)
+		case "aiolib.monitors.list":
+			v, err := ah.AIOLibMonitorsList(ctx)
+			return result(v, err)
+		case "libraries.ensure":
+			var req AIOLibEnsureRequest
+			if err := aiolibArg(args, &req); err != nil {
+				return nil, err
+			}
+			v, err := ah.LibrariesEnsure(ctx, req)
+			return result(v, err)
+		default:
+			var req AIOLibMonitorUpsertRequest
+			if err := aiolibArg(args, &req); err != nil {
+				return nil, err
+			}
+			v, err := ah.AIOLibMonitorsUpsert(ctx, req)
+			return result(v, err)
+		}
 	case "collections.upsert":
 		var col json.RawMessage
 		if len(args) > 0 {
@@ -879,3 +906,22 @@ func RuntimeLimitsFor(m Manifest) wasm.Limits {
 
 // GrantedRuntimeLimits reports the default-policy grant for standalone tools.
 func GrantedRuntimeLimits(m Manifest) *RuntimeLimits { return (&Manager{}).grantedRuntimeLimits(m) }
+
+// aiolibHost is the optional Host extension behind the libraries.* and
+// aiolib.monitors.* calls.
+type aiolibHost interface {
+	LibrariesList(ctx context.Context) ([]AIOLibLibrary, error)
+	LibrariesEnsure(ctx context.Context, req AIOLibEnsureRequest) (AIOLibEnsureResult, error)
+	AIOLibMonitorsList(ctx context.Context) ([]AIOLibMonitor, error)
+	AIOLibMonitorsUpsert(ctx context.Context, req AIOLibMonitorUpsertRequest) (AIOLibMonitorUpsertResult, error)
+}
+
+func aiolibArg(args []json.RawMessage, v any) error {
+	if len(args) != 1 {
+		return &wasm.Fault{Code: "bad_arguments", Message: "takes one request object"}
+	}
+	if err := json.Unmarshal(args[0], v); err != nil {
+		return &wasm.Fault{Code: "bad_arguments", Message: "request must be an object: " + err.Error()}
+	}
+	return nil
+}

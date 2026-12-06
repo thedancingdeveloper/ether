@@ -1,0 +1,64 @@
+{
+  "id": "org.ether.feed-library-sync",
+  "name": "Feed Library Sync",
+  "version": "1.1.0",
+  "description": "Sync MDBList, Trakt and TMDB Discover feeds into Ether libraries.",
+  "ether": {
+    "protocol": 1,
+    "kind": "integration",
+    "capabilities": [
+      "ui"
+    ],
+    "summary": "$t:summary",
+    "author": {
+      "name": "Ether"
+    },
+    "license": "MIT",
+    "runtime": {
+      "kind": "hosted",
+      "entry": "src/plugin.ts"
+    },
+    "permissions": {
+      "network": [
+        "mdblist.com",
+        "api.mdblist.com",
+        "api.trakt.tv",
+        "api.themoviedb.org"
+      ],
+      "aiolib": "write",
+      "secrets": [
+        "tmdb_api_key",
+        "trakt_client_id",
+        "mdblist_api_key"
+      ]
+    },
+    "settings": {
+      "$ref": "settings.schema.json"
+    },
+    "strings": {
+      "en": "i18n/en.json"
+    },
+    "schedule": [
+      {
+        "every": "1h",
+        "call": "/ether/job/sync"
+      }
+    ],
+    "contributes": {
+      "integration": {
+        "category": "library-automation",
+        "adds": [
+          "$t:adds"
+        ],
+        "connect": "fields"
+      },
+      "commands": [
+        {
+          "key": "sync-feeds-now",
+          "label": "$t:command_sync",
+          "action": "syncNow"
+        }
+      ]
+    }
+  }
+}

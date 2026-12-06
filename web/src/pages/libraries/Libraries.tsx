@@ -296,17 +296,22 @@ function LibrariesList() {
             const pluginDisabled = isDisabledPluginError(syncBad);
             const removable =
               lib.source === "catalogue" || lib.source === "collection" || lib.source === "plugin";
+            const readOnly = Boolean(lib.readOnly);
             const menuItems: ContextMenuEntry[] = [
-              {
-                key: "rename",
-                label: t("Rename"),
-                icon: Pencil,
-                disabled: busy,
-                onSelect: () => {
-                  setRenaming(lib);
-                  setNameDraft(lib.name);
-                },
-              },
+              ...(readOnly
+                ? []
+                : ([
+                    {
+                      key: "rename",
+                      label: t("Rename"),
+                      icon: Pencil,
+                      disabled: busy,
+                      onSelect: () => {
+                        setRenaming(lib);
+                        setNameDraft(lib.name);
+                      },
+                    },
+                  ] satisfies ContextMenuEntry[])),
               ...(libs.length > 1
                 ? ([
                     {
@@ -325,7 +330,7 @@ function LibrariesList() {
                     },
                   ] satisfies ContextMenuEntry[])
                 : []),
-              ...(removable
+              ...(removable && !readOnly
                 ? ([
                     { key: "sep-delete", separator: true },
                     {
@@ -364,6 +369,20 @@ function LibrariesList() {
                           : ""}
                     </p>
                   </div>
+                  {readOnly ? (
+                    <Badge
+                      variant="secondary"
+                      title={
+                        lib.managedBy
+                          ? t("Managed by {plugin}. Read-only.", { plugin: lib.managedBy })
+                          : t("Managed by a plugin. Read-only.")
+                      }
+                    >
+                      {lib.managedBy
+                        ? t("Read-only · {plugin}", { plugin: lib.managedBy })
+                        : t("Read-only")}
+                    </Badge>
+                  ) : null}
                   {lib.source === "builtin" && catalogHealth ? (
                     <LevelBadge
                       level={catalogHealth.level}
