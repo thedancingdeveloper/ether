@@ -8,7 +8,8 @@
 #   3. each ledger row in estate/CARRY.md with its upstream PR's live state
 #   4. deployed commits (upstream/main..<sha>) that the ledger does not list
 #
-# Exit status: 0 aligned; 1 deployed revision not on deploy/0.3.30, or unledgered
+# Exit status: 0 aligned; 1 deployed revision not on deploy/0.3.30 or
+# ether-0.3.30-integration (same rule as deploy.sh), or unledgered
 # commits; 2 could not determine the deployed revision / setup error.
 #
 # Run from any checkout of github.com/thedancingdeveloper/ether that has the
@@ -106,11 +107,18 @@ counts() { # ref -> "ahead behind" of rev relative to ref
 printf '%-36s %s\n' "$deploy_ref" "$(counts $deploy_ref)"
 printf '%-36s %s\n' "$integ_ref" "$(counts $integ_ref)"
 printf '%-36s %s\n' "$up_ref" "$(counts $up_ref)"
-if git rev-parse --verify -q "$deploy_ref^{commit}" >/dev/null \
-   && git merge-base --is-ancestor "$full" "$deploy_ref"; then
-  echo "on deploy/0.3.30: yes"
+# deploy/0.3.30 is hand-maintained until WI-5199 is fixed, so, like deploy.sh,
+# accept the fork's integration branch too.
+onref=
+for ref in "$deploy_ref" "$integ_ref"; do
+  if git rev-parse --verify -q "$ref^{commit}" >/dev/null && git merge-base --is-ancestor "$full" "$ref"; then
+    onref=$ref; break
+  fi
+done
+if [ -n "$onref" ]; then
+  echo "reachable from deploy branch: yes ($onref)"
 else
-  echo "on deploy/0.3.30: NO"
+  echo "reachable from deploy branch: NO (neither $deploy_ref nor $integ_ref)"
   rc=1
 fi
 
@@ -120,9 +128,9 @@ echo "== Carried commits (estate/CARRY.md)"
 declare -A prstate=()
 while IFS= read -r line; do
   case $line in '| '*) ;; *) continue;; esac
-  IFS='|' read -r _ c1 c2 c3 c4 c5 _ <<<"$line"
-  c1=$(echo $c1); c2=$(echo $c2); c3=$(echo $c3); c4=$(echo $c4); c5=$(echo $c5)
-  case $c1 in 'Fork commit'*|---*) continue;; esac
+  IFS='|' read -r _ c1 csha c2 c3 c4 c5 _ <<<"$line"
+  c1=$(echo $c1); csha=$(echo $csha); c2=$(echo $c2); c3=$(echo $c3); c4=$(echo $c4); c5=$(echo $c5)
+  case $c1 in Changeset*|---*) continue;; esac
   state=
   pr=$(grep -o '#[0-9]\+' <<<"$c3" | head -1); pr=${pr#\#}
   if [ -n "$pr" ] && [ -z "${ETHER_NO_GH:-}" ]; then
@@ -131,8 +139,8 @@ while IFS= read -r line; do
     fi
     state=${prstate[$pr]}
   fi
-  printf '%-22s %-9s %s\n' "${c1:0:22}" "${pr:+#$pr }${state:--}" "${c2:0:80}"
-  [ "$state" = MERGED ] && printf '%-22s %-9s %s\n' "" "" "-> merged upstream: drop-when '$c5' may apply"
+  printf '%-15s %-9s %-12s %s\n' "${c1:0:15}" "${csha:--}" "${pr:+#$pr }${state:-${c3:--}}" "${c2:0:70}"
+  [ "$state" = MERGED ] && printf '%-15s %s\n' "" "-> merged upstream: drop-when '$c5' may apply"
 done < "$carry"
 
 # 4. Unledgered deployed commits
