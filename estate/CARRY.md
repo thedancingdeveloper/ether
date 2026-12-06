@@ -34,6 +34,13 @@ How to edit:
 | c9a29309835a0 | | OTLP/HTTP metric export | pr/44 | held, not proposed | proposed upstream and merged, or abandoned |
 | c7ae9848a3f17 | | episode-title rule port of upstream #1187 | #1187 | upstream implementing via #1187 | drop on next upstream release |
 
+## Fork PRs on ether-0.3.30-integration
+
+| Changeset | Git SHA | Subject | Upstream PR | Status | Drop-when |
+| --- | --- | --- | --- | --- | --- |
+| PR #7 | d20224e729a7, 4916afbd12cd | aiolib: charge indexer budget only for uncached calls and support optional indexers | - | not proposed yet | slice and propose upstream, or drop |
+| PR #7 | 3e657c26558a, d7c715b8fae4, 16e59649ea63 | web: add Optional indexer toggle, badge, snapshot, and locale translations | - | not proposed yet | slice and propose upstream, or drop |
+
 ## Earlier carried upstream PRs
 
 | Changeset | Git SHA | Subject | Upstream PR | Status | Drop-when |
