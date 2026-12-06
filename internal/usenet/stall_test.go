@@ -39,7 +39,9 @@ func TestStalledBodyBackfillsAndTripsBreaker(t *testing.T) {
 			t.Fatalf("backfill: %q %v", data, err)
 		}
 	}
-	if bodies.Load() != 2 {
+	// Each of the first readTimeoutTripCount BODYs times out on the
+	// stalled primary; the last of them trips the breaker and backfill serves the rest.
+	if bodies.Load() != readTimeoutTripCount {
 		t.Fatalf("stalled provider retried before backfill or breaker reset by login: %d BODY requests", bodies.Load())
 	}
 	if statsFor(f, "p").State != StateBackoff {
