@@ -137,6 +137,8 @@ export interface MonitorDetailDrawerProps {
   initialTitle?: TitleDetail | null;
   /** Optional preloaded quality profile names (otherwise loaded from /config). */
   qualityProfiles?: string[];
+  /** Season to expand in the episode tree (e.g., from a `?season=` deep link). */
+  focusSeason?: number | null;
   onClose: () => void;
   /** Called whenever a monitor mutation succeeds (refresh parent list). */
   onChanged?: () => void;
@@ -162,6 +164,7 @@ export function MonitorDetailDrawer({
   catalogKey,
   initialTitle = null,
   qualityProfiles,
+  focusSeason = null,
   onClose,
   onChanged,
   onRemoved,
@@ -663,6 +666,7 @@ export function MonitorDetailDrawer({
                   episodes={episodes}
                   releases={releases}
                   queue={queue}
+                  focusSeason={focusSeason}
                   onChanged={reloadAll}
                   onInteractiveSearch={triggerInteractive}
                 />

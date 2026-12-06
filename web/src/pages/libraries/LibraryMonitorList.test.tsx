@@ -11,7 +11,7 @@ import type {
   LibraryMonitorDetailResponse,
   LibraryValidatedRelease,
 } from "./libraryMonitorsApi";
-import { LibraryMonitorList } from "./LibraryMonitorList";
+import { LibraryMonitorList, parseLibraryDeepLink } from "./LibraryMonitorList";
 import { MonitorDetailDrawer } from "./MonitorDetailDrawer";
 
 vi.mock("@braedonsaunders/appkit-ui", async (importOriginal) => {
@@ -698,6 +698,64 @@ describe("LibraryMonitorList", () => {
     expect(screen.getByRole("tab", { name: "All" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Movies" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Shows", selected: true })).toBeInTheDocument();
+  });
+
+  it("opens the detail drawer from ?key=&season= even when the title is not in the loaded list, and does not reopen after close", async () => {
+    const { fake } = renderAppWith(
+      `/libraries/shows?key=${sampleShow.catalog_key}&season=1&episode=1`,
+      (method, path) => {
+        if (method === "GET" && path === "/library/monitors") {
+          return { items: [], total: 0 };
+        }
+        if (method === "GET" && path === `/library/monitors/${sampleShow.catalog_key}`) {
+          return {
+            monitor: sampleShow,
+            episodes: makeShowEpisodes(),
+            releases: [sampleShowRelease],
+            queue: [],
+          };
+        }
+        if (method === "POST" && path === `/catalog/title/${sampleShow.catalog_key}`) {
+          return sampleShowTitle;
+        }
+        return undefined;
+      },
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "Severance" }, { timeout: 10000 });
+    expect(
+      calls(fake, "GET", `/library/monitors/${sampleShow.catalog_key}`).length,
+    ).toBeGreaterThan(0);
+
+    // Season 1 is expanded alongside the latest season because of ?season=1.
+    const season1 = await within(dialog).findByRole("button", { name: /^Season 1/ });
+    await waitFor(() => expect(season1).toHaveAttribute("aria-expanded", "true"));
+    expect(within(dialog).getByRole("button", { name: /^Season 2/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    // Closing drops the URL state, so the drawer stays closed.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Severance" })).toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("dialog", { name: "Severance" })).toBeNull();
+  });
+
+  it("parses ?key=, ?season= and ?episode= into a deep link and ignores invalid keys", () => {
+    expect(parseLibraryDeepLink(new URLSearchParams("key=42&season=2&episode=5"))).toEqual({
+      key: 42,
+      season: 2,
+      episode: 5,
+    });
+    expect(parseLibraryDeepLink(new URLSearchParams("key=42"))).toEqual({
+      key: 42,
+      season: null,
+      episode: null,
+    });
+    expect(parseLibraryDeepLink(new URLSearchParams("key=abc"))).toBeNull();
+    expect(parseLibraryDeepLink(new URLSearchParams("key=0"))).toBeNull();
+    expect(parseLibraryDeepLink(new URLSearchParams(""))).toBeNull();
   });
 
   it("mounts unified All view at /libraries/all and searches across movies and shows", async () => {

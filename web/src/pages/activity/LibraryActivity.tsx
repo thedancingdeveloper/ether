@@ -12,6 +12,7 @@ import {
   Ban,
 } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Meter } from "../../components/charts";
 import { ErrorPanel, LoadingRows } from "../../components/feedback";
 import { Segmented } from "../../components/fields";
@@ -72,6 +73,50 @@ function formatTarget(
     return `${base} · ${code}`;
   }
   return base;
+}
+
+/**
+ * Library monitor URL for a queue or release row. Queue rows carry no media
+ * type, so a season > 0 targets Shows and everything else uses the combined
+ * view; the monitor list opens the title's drawer from `?key=`.
+ */
+export function libraryMonitorHref(catalogKey: number, season: number, episode: number): string {
+  const params = new URLSearchParams({ key: String(catalogKey) });
+  if (season > 0 || episode > 0) {
+    params.set("season", String(season));
+    if (episode > 0) params.set("episode", String(episode));
+  }
+  return `/libraries/${season > 0 ? "shows" : "all"}?${params.toString()}`;
+}
+
+const TARGET_LINK_CLASS =
+  "rounded-sm hover:underline focus-visible:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
+
+function TargetLink({
+  catalogKey,
+  season,
+  episode,
+  title,
+  year,
+  className,
+}: {
+  catalogKey: number;
+  season: number;
+  episode: number;
+  title?: string;
+  year?: number;
+  className?: string;
+}) {
+  const label = formatTarget(catalogKey, season, episode, title, year);
+  return (
+    <Link
+      to={libraryMonitorHref(catalogKey, season, episode)}
+      aria-label={t("Open {target} in Library", { target: label })}
+      className={`${className ?? ""} ${TARGET_LINK_CLASS}`.trim()}
+    >
+      {label}
+    </Link>
+  );
 }
 
 function unixTime(seconds: number): Date | null {
@@ -141,9 +186,18 @@ function QueueRow({ item }: { item: LibraryQueueItem }) {
     <li className="flex flex-col gap-1.5 py-3 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className={item.title?.trim() ? "text-sm font-medium text-fg" : "font-mono text-sm font-medium text-fg"}>
-            {formatTarget(item.catalog_key, item.season, item.episode, item.title, item.year)}
-          </span>
+          <TargetLink
+            catalogKey={item.catalog_key}
+            season={item.season}
+            episode={item.episode}
+            title={item.title}
+            year={item.year}
+            className={
+              item.title?.trim()
+                ? "text-sm font-medium text-fg"
+                : "font-mono text-sm font-medium text-fg"
+            }
+          />
           <QueueStateBadge state={item.state} />
           <Badge variant="outline">{reasonLabel(item.reason)}</Badge>
         </div>
@@ -232,15 +286,14 @@ function ReleaseAttentionRow({
           {release.par2_repairable ? <Badge variant="secondary">PAR2</Badge> : null}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
-          <span className={release.title?.trim() ? undefined : "font-mono"}>
-            {formatTarget(
-              release.catalog_key,
-              release.season,
-              release.episode,
-              release.title,
-              release.year,
-            )}
-          </span>
+          <TargetLink
+            catalogKey={release.catalog_key}
+            season={release.season}
+            episode={release.episode}
+            title={release.title}
+            year={release.year}
+            className={release.title?.trim() ? undefined : "font-mono"}
+          />
           {release.indexer ? <span>{release.indexer}</span> : null}
           {release.quality_profile ? <span>{release.quality_profile}</span> : null}
           {release.size_bytes > 0 ? <span>{formatBytes(release.size_bytes)}</span> : null}
