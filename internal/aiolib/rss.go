@@ -1638,7 +1638,7 @@ func (r *RSSSyncer) fetchCandidateNZB(ctx context.Context, cand core.Release, so
 			anyBudgetExhausted = true
 			continue
 		}
-		data, err := src.FetchNZB(ctx, rel)
+		data, err := src.FetchNZB(core.WithSpeculativeGrabs(ctx), rel)
 		if err == nil {
 			return data, rel, fetchOK, nil
 		}

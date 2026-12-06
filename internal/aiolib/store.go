@@ -899,6 +899,23 @@ func (s *Store) ReleaseBudgetDeferred(ctx context.Context) (int64, error) {
 	return s.releaseBudgetDeferred(ctx, nil)
 }
 
+// foregroundOnlyFailure is the last_error core.ErrForegroundOnly leaves on
+// jobs that an older queue worker failed before it could download an NZB.
+const foregroundOnlyFailure = "background check cannot decide this source"
+
+// RequeueForegroundOnlyFailed returns failed jobs whose only cause was
+// core.ErrForegroundOnly to the queue with a fresh attempt count. It returns
+// the number of requeued jobs.
+func (s *Store) RequeueForegroundOnlyFailed(ctx context.Context) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE validation_queue
+SET state=?, attempts=0, not_before=0, last_error='', updated_at=?
+WHERE state=? AND last_error LIKE ?`, QueueQueued, s.unix(), QueueFailed, "%"+foregroundOnlyFailure+"%")
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // ReleaseBudgetDeferredForCatalogKey clears not_before and last_error on
 // budget-deferred queued jobs for one catalog_key.
 func (s *Store) ReleaseBudgetDeferredForCatalogKey(ctx context.Context, catalogKey int64) (int64, error) {
