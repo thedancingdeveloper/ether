@@ -1651,20 +1651,31 @@ func (m *Manager) takeWarmResolution(ctx context.Context, id identity, profile c
 		}
 	}
 	if sameSelection && !e.nextEpisode && (e.playProbe || e.isPromoted()) && isAutoVersionSelector(prefer) {
-		select {
-		case <-e.done:
-		case <-ctx.Done():
+		if !traceWait(ctx, "wait.warm_done", 0, func(c context.Context) bool {
+			select {
+			case <-e.done:
+				return true
+			case <-c.Done():
+				return false
+			}
+		}) {
 			return nil
 		}
-		if e.opened != nil && !waitWarmChan(ctx, e.opened, time.Now().Add(takeWarmOpeningWait)) {
+		if e.opened != nil && !traceWait(ctx, "wait.warm_opening", takeWarmOpeningWait, func(c context.Context) bool {
+			return waitWarmChan(c, e.opened, time.Now().Add(takeWarmOpeningWait))
+		}) {
 			return nil
 		}
 	} else {
 		deadline := time.Now().Add(takeWarmBudget)
-		if !waitWarmChan(ctx, e.done, deadline) {
+		if !traceWait(ctx, "wait.warm_take", takeWarmBudget, func(c context.Context) bool {
+			return waitWarmChan(c, e.done, deadline)
+		}) {
 			return nil
 		}
-		if e.opened != nil && !waitWarmChan(ctx, e.opened, deadline) {
+		if e.opened != nil && !traceWait(ctx, "wait.warm_take_opening", takeWarmBudget, func(c context.Context) bool {
+			return waitWarmChan(c, e.opened, deadline)
+		}) {
 			// Probe published but the usenet opening is still unproven.
 			// Let Play resolve a cached debrid remux instead of waiting.
 			return nil
