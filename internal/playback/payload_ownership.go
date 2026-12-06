@@ -345,7 +345,7 @@ func (p *payloadStore) reserve(ctx context.Context, user int64, surface, device,
 		return payloadOwner{}, err
 	}
 	defer tx.Rollback()
-	if err := capability.AdmitHeadersInTx(ctx, p.db, tx, []capability.Header{h}, capability.Limits{PerScope: 256, PerShard: 4096}); err != nil {
+	if err := tagPayloadCapacity(capability.AdmitHeadersInTx(ctx, p.db, tx, []capability.Header{h}, capability.Limits{PerScope: 256, PerShard: 4096})); err != nil {
 		return payloadOwner{}, err
 	}
 	if err := payloadLock(ctx, p.db, tx, p.domain, hash); err != nil {
@@ -1013,4 +1013,17 @@ func (p *payloadStore) pendingError() error {
 		return fmt.Errorf("playback: %d payload ownership operations remain protected", p.active)
 	}
 	return nil
+}
+
+// tagPayloadCapacity names the payload quota that refused an admission, so a
+// log line no longer reads as a ticket refusal. Other errors, and nil, pass
+// through unchanged.
+func tagPayloadCapacity(err error) error {
+	var capacity *capability.CapacityError
+	if errors.As(err, &capacity) && capacity.Domain == "" {
+		tagged := *capacity
+		tagged.Domain = "payload-ownership"
+		return &tagged
+	}
+	return err
 }

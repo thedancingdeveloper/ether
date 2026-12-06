@@ -211,7 +211,7 @@ func (b *Broker) StartStream(ctx context.Context, a frontend.SessionAccess, id s
 			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 			defer cancel()
 			if err := b.bindDeliveryAuthority(c, &sealed, ps); err != nil && b.deps.OnEventError != nil {
-				b.deps.OnEventError(err)
+				b.deps.OnEventError(fmt.Errorf("delivery authority (viewer %d, surface %s): %w", sealed.public.ViewerID, sealed.public.Protocol, err))
 			}
 		}()
 		return path + "file", nil

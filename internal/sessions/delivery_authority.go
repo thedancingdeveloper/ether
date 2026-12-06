@@ -265,8 +265,15 @@ func publishDeliveryAuthority(ctx context.Context, db *sql.DB, next deliveryAuth
 			return false, err
 		}
 	}
-	if err = capability.AdmitHeadersInTx(ctx, db, tx, []capability.Header{header}, capability.Limits{PerScope: 256, PerShard: 4096}); err != nil {
-		return false, err
+	// publishDeliveryAuthority is the only AdmitHeadersInTx writer for
+	// sessions.delivery, and every header it writes expires at now+2h on this
+	// same clock. An expired grant authorizes nothing (renewal needs a live
+	// header), and retireExpiredDeliveryInTx drains expired rows in this
+	// transaction. Charging only live headers stops a viewer's expired backlog
+	// from refusing its own new grant.
+	limits := capability.Limits{PerScope: 256, PerShard: 4096, LiveAfterMillis: now.UnixMilli()}
+	if err = capability.AdmitHeadersInTx(ctx, db, tx, []capability.Header{header}, limits); err != nil {
+		return false, tagCapacityDomain(err, "delivery")
 	}
 	claimed, err := capability.ClaimHeaderInTx(ctx, db, tx, header, capability.RetirementOwnerClaim, now.UnixMilli())
 	if err != nil {
