@@ -3,8 +3,10 @@ package aiolib
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/braedonsaunders/ether/internal/blobcache"
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 // NZBLoadFunc reads a stored .nzb by its validated_releases.nzb_blob_key.
@@ -45,15 +47,26 @@ func (l *Library) LoadNZB(ctx context.Context, blobKey string) ([]byte, error) {
 }
 
 // DecayRelease marks every ready row holding releaseID decayed and enqueues a
-// decay_replace job for its slot. It reports whether any row changed.
-func (l *Library) DecayRelease(ctx context.Context, releaseID string) (bool, error) {
-	return l.Store.DecayByReleaseID(ctx, releaseID)
+// decay_replace job for its slot. caller names the call site and reason the
+// playback or validation finding; both are logged. It reports whether any row
+// changed.
+func (l *Library) DecayRelease(ctx context.Context, releaseID, caller, reason string) (bool, error) {
+	return l.Store.DecayByReleaseID(ctx, releaseID, caller, reason)
+}
+
+// logDecayed records one validated release leaving the ready set. The release
+// is identified by a fingerprint; caller and reason say why it was decayed.
+func logDecayed(log *slog.Logger, releaseID string, catalogKey int64, reason, caller string) {
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Info("aiolib: validated release decayed", "component", "aiolib", "release_ref", logredact.Fingerprint(releaseID), "catalog_key", catalogKey, "reason", reason, "caller", caller)
 }
 
 // DecayByReleaseID is the playback-miss feedback path: a stored release that
 // hit an all-provider missing article is marked decayed and its slot queued
 // for replacement. Unknown or already-decayed releases are a no-op.
-func (s *Store) DecayByReleaseID(ctx context.Context, releaseID string) (bool, error) {
+func (s *Store) DecayByReleaseID(ctx context.Context, releaseID, caller, reason string) (bool, error) {
 	if releaseID == "" {
 		return false, nil
 	}
@@ -65,6 +78,7 @@ func (s *Store) DecayByReleaseID(ctx context.Context, releaseID string) (bool, e
 		if err := s.SetReleaseStatus(ctx, v.ID, ReleaseDecayed); err != nil {
 			return false, err
 		}
+		logDecayed(nil, v.ReleaseID, v.CatalogKey, reason, caller)
 		if _, _, err := s.Enqueue(ctx, v.CatalogKey, v.Season, v.Episode, ReasonDecayReplace, 0); err != nil {
 			return false, err
 		}

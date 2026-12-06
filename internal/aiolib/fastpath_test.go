@@ -1,8 +1,13 @@
 package aiolib
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
+
+	"github.com/braedonsaunders/ether/internal/logredact"
 )
 
 func TestDecayByReleaseIDMarksDecayedAndEnqueues(t *testing.T) {
@@ -14,7 +19,7 @@ func TestDecayByReleaseIDMarksDecayedAndEnqueues(t *testing.T) {
 	}
 	lib := &Library{Store: s}
 
-	changed, err := lib.DecayRelease(ctx, "rel")
+	changed, err := lib.DecayRelease(ctx, "rel", "test", "unit")
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
@@ -32,11 +37,55 @@ func TestDecayByReleaseIDMarksDecayedAndEnqueues(t *testing.T) {
 
 	// Second report and unknown ids are no-ops.
 	for _, id := range []string{"rel", "other", ""} {
-		if changed, err := lib.DecayRelease(ctx, id); err != nil || changed {
+		if changed, err := lib.DecayRelease(ctx, id, "test", "unit"); err != nil || changed {
 			t.Fatalf("id %q changed=%v err=%v", id, changed, err)
 		}
 	}
 	if q, _ := s.ListQueue(ctx, QueueQueued); len(q) != 1 {
 		t.Fatalf("queue grew: %+v", q)
+	}
+}
+
+func TestDecayLogsCallerAndReason(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t)
+	if _, err := s.UpsertValidatedRelease(ctx, ValidatedRelease{CatalogKey: 5, Season: 2, Episode: 3, ReleaseID: "rel", NZBBlobKey: "k", QualityProfile: "1080p"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	if _, err := (&Library{Store: s}).DecayRelease(ctx, "rel", "markbad", "provider lost original file"); err != nil {
+		t.Fatal(err)
+	}
+	line := out.String()
+	for _, want := range []string{
+		`msg="aiolib: validated release decayed"`,
+		"component=aiolib",
+		"release_ref=" + logredact.Fingerprint("rel"),
+		"catalog_key=5",
+		`reason="provider lost original file"`,
+		"caller=markbad",
+	} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("decay log missing %q: %s", want, line)
+		}
+	}
+	if strings.Contains(line, "release_ref=rel ") || strings.Contains(line, "release_ref=rel\n") {
+		t.Fatalf("decay log carries the raw release id: %s", line)
+	}
+}
+
+func TestLogDecayedNamesRecheckCaller(t *testing.T) {
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	logDecayed(log, "rel", 9, "decayed: unrepairable", "recheck_verdict")
+	line := out.String()
+	for _, want := range []string{"component=aiolib", "catalog_key=9", "caller=recheck_verdict", `reason="decayed: unrepairable"`} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("recheck decay log missing %q: %s", want, line)
+		}
 	}
 }

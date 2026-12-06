@@ -28,7 +28,7 @@ func (f *fakeValidated) ReadyRelease(_ context.Context, key int64, season, episo
 	return v, nil
 }
 func (f *fakeValidated) LoadNZB(context.Context, string) ([]byte, error) { return f.nzb, f.loadErr }
-func (f *fakeValidated) DecayRelease(_ context.Context, id string) (bool, error) {
+func (f *fakeValidated) DecayRelease(_ context.Context, id, _, _ string) (bool, error) {
 	f.decayed = append(f.decayed, id)
 	return true, f.decayErr
 }
