@@ -40,15 +40,16 @@ func b2i(b bool) int {
 
 // ---- monitors ----
 
-const monitorCols = `catalog_key, media_type, tmdb_id, tvdb_id, monitor_mode, monitor_specials, quality_profile, added_at, updated_at`
+const monitorCols = `catalog_key, media_type, tmdb_id, tvdb_id, title, year, monitor_mode, monitor_specials, quality_profile, added_at, updated_at, arr_ownership, arr_has_file`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanMonitor(r scanner) (Monitor, error) {
 	var m Monitor
-	var specials int
-	err := r.Scan(&m.CatalogKey, &m.MediaType, &m.TMDBID, &m.TVDBID, &m.MonitorMode, &specials, &m.QualityProfile, &m.AddedAt, &m.UpdatedAt)
+	var specials, arrHasFile int
+	err := r.Scan(&m.CatalogKey, &m.MediaType, &m.TMDBID, &m.TVDBID, &m.Title, &m.Year, &m.MonitorMode, &specials, &m.QualityProfile, &m.AddedAt, &m.UpdatedAt, &m.ArrOwnership, &arrHasFile)
 	m.MonitorSpecials = specials != 0
+	m.ArrHasFile = arrHasFile != 0
 	return m, err
 }
 
@@ -69,10 +70,12 @@ func (s *Store) UpsertMonitor(ctx context.Context, m Monitor) (Monitor, error) {
 		return Monitor{}, fmt.Errorf("aiolib: invalid monitor mode %q", m.MonitorMode)
 	}
 	now := s.unix()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO library_monitors(`+monitorCols+`) VALUES(?,?,?,?,?,?,?,?,?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO library_monitors(catalog_key, media_type, tmdb_id, tvdb_id, title, year, monitor_mode, monitor_specials, quality_profile, added_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(catalog_key) DO UPDATE SET media_type=excluded.media_type, tmdb_id=excluded.tmdb_id, tvdb_id=excluded.tvdb_id,
+ title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE library_monitors.title END,
+ year=CASE WHEN excluded.year>0 THEN excluded.year ELSE library_monitors.year END,
  monitor_mode=excluded.monitor_mode, monitor_specials=excluded.monitor_specials, quality_profile=excluded.quality_profile, updated_at=excluded.updated_at`,
-		m.CatalogKey, m.MediaType, m.TMDBID, m.TVDBID, m.MonitorMode, b2i(m.MonitorSpecials), m.QualityProfile, now, now)
+		m.CatalogKey, m.MediaType, m.TMDBID, m.TVDBID, strings.TrimSpace(m.Title), m.Year, m.MonitorMode, b2i(m.MonitorSpecials), m.QualityProfile, now, now)
 	if err != nil {
 		return Monitor{}, err
 	}
@@ -179,7 +182,7 @@ ON CONFLICT(catalog_key,season,episode) DO UPDATE SET monitored=excluded.monitor
 // ListEpisodeMonitors returns a title's episode monitors in season/episode
 // order. onlyMonitored restricts to monitored episodes.
 func (s *Store) ListEpisodeMonitors(ctx context.Context, catalogKey int64, onlyMonitored bool) ([]EpisodeMonitor, error) {
-	q := `SELECT catalog_key,season,episode,monitored,air_date FROM library_episode_monitors WHERE catalog_key=?`
+	q := `SELECT catalog_key,season,episode,monitored,air_date,has_file FROM library_episode_monitors WHERE catalog_key=?`
 	if onlyMonitored {
 		q += ` AND monitored<>0`
 	}
@@ -191,11 +194,12 @@ func (s *Store) ListEpisodeMonitors(ctx context.Context, catalogKey int64, onlyM
 	var out []EpisodeMonitor
 	for rows.Next() {
 		var e EpisodeMonitor
-		var mon int
-		if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &mon, &e.AirDate); err != nil {
+		var mon, hasFile int
+		if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &mon, &e.AirDate, &hasFile); err != nil {
 			return nil, err
 		}
 		e.Monitored = mon != 0
+		e.HasFile = hasFile != 0
 		out = append(out, e)
 	}
 	return out, rows.Err()
@@ -221,7 +225,7 @@ func (s *Store) ListEpisodeMonitorsByKeys(ctx context.Context, catalogKeys []int
 		for i, k := range chunk {
 			args[i] = k
 		}
-		q := `SELECT catalog_key,season,episode,monitored,air_date FROM library_episode_monitors WHERE catalog_key IN (` + placeholders + `)`
+		q := `SELECT catalog_key,season,episode,monitored,air_date,has_file FROM library_episode_monitors WHERE catalog_key IN (` + placeholders + `)`
 		if onlyMonitored {
 			q += ` AND monitored<>0`
 		}
@@ -231,12 +235,13 @@ func (s *Store) ListEpisodeMonitorsByKeys(ctx context.Context, catalogKeys []int
 		}
 		for rows.Next() {
 			var e EpisodeMonitor
-			var mon int
-			if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &mon, &e.AirDate); err != nil {
+			var mon, hasFile int
+			if err := rows.Scan(&e.CatalogKey, &e.Season, &e.Episode, &mon, &e.AirDate, &hasFile); err != nil {
 				rows.Close()
 				return nil, err
 			}
 			e.Monitored = mon != 0
+			e.HasFile = hasFile != 0
 			out[e.CatalogKey] = append(out[e.CatalogKey], e)
 		}
 		if err := rows.Err(); err != nil {
@@ -264,11 +269,37 @@ func (s *Store) ApplyMonitorMode(ctx context.Context, catalogKey int64, eps []Ep
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM library_episode_monitors WHERE catalog_key=?`, catalogKey); err != nil {
-		return nil, err
-	}
+	// Upsert first, then drop rows the expansion no longer covers, so the
+	// Arr-synced has_file flag on surviving episodes is kept.
 	if err := setEpisodeMonitorsTx(ctx, tx, expanded); err != nil {
 		return nil, err
+	}
+	keep := make(map[[2]int]bool, len(expanded))
+	for _, e := range expanded {
+		keep[[2]int{e.Season, e.Episode}] = true
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT season,episode FROM library_episode_monitors WHERE catalog_key=?`, catalogKey)
+	if err != nil {
+		return nil, err
+	}
+	var stale [][2]int
+	for rows.Next() {
+		var k [2]int
+		if err := rows.Scan(&k[0], &k[1]); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if !keep[k] {
+			stale = append(stale, k)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	for _, k := range stale {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM library_episode_monitors WHERE catalog_key=? AND season=? AND episode=?`, catalogKey, k[0], k[1]); err != nil {
+			return nil, err
+		}
 	}
 	return expanded, tx.Commit()
 }
@@ -844,4 +875,23 @@ func (s *Store) PruneBudgets(ctx context.Context, beforeDay string) (int64, erro
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// ListQueueByKey returns validation_queue rows for a single catalog_key,
+// using the validation_queue_target index instead of scanning the full table.
+func (s *Store) ListQueueByKey(ctx context.Context, catalogKey int64) ([]QueueItem, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+queueCols+` FROM validation_queue WHERE catalog_key=? ORDER BY id`, catalogKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []QueueItem
+	for rows.Next() {
+		q, err := scanQueue(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, q)
+	}
+	return out, rows.Err()
 }

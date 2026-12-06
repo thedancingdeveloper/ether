@@ -1355,6 +1355,12 @@ type PlanRequest struct {
 	// that release and does not list offers again. Callers that did not resolve
 	// leave it empty, and Plan validates the offer itself.
 	ResolvedRelease string
+	// PinnedRelease opts an owner's request into one exact pre-validated
+	// release id (the WebDAV /ready tree). Plan opens that release exactly,
+	// serves it from the validated library without a search, and never
+	// substitutes another. It cannot be combined with Version, DetailSource
+	// or ExpectedSourceETag. Empty leaves planning unchanged.
+	PinnedRelease string `json:",omitempty"`
 	// ExpectedSourceETag binds playback to a previously offered resolved source.
 	// It is not an authorization credential. A missing or changed source fails
 	// closed instead of resolving a different release.

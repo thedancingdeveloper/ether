@@ -2,13 +2,58 @@ package libraries
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
 	"github.com/braedonsaunders/ether/internal/store"
 )
+
+// MemberKeys lists the persisted catalogue keys of a library whose items are a
+// bounded subset of the catalogue: a collection library (its shared members)
+// or a catalogue library with explicit non-TMDB sources. bounded is false for
+// built-in, plugin and whole-catalogue (tmdb-*) libraries, whose membership is
+// not a key list; callers must not treat that as an empty library.
+func (s *Service) MemberKeys(ctx context.Context, lib core.Library) (keys []core.RatingKey, bounded bool, err error) {
+	var rows *sql.Rows
+	switch lib.Source {
+	case core.LibraryCollection:
+		if lib.CollectionID <= 0 {
+			return nil, true, nil
+		}
+		rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT key FROM collections_members WHERE spec_id=? AND shared=1`, lib.CollectionID)
+	case core.LibraryCatalog:
+		if len(lib.Sources) == 0 {
+			return nil, false, nil
+		}
+		args := make([]any, len(lib.Sources))
+		marks := make([]string, len(lib.Sources))
+		for i, id := range lib.Sources {
+			if id == "tmdb-movies" || id == "tmdb-tv" {
+				return nil, false, nil
+			}
+			args[i], marks[i] = id, "?"
+		}
+		rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT key FROM libraries_catalogue_members WHERE source_id IN (`+strings.Join(marks, ",")+`)`, args...)
+	default:
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k int64
+		if err := rows.Scan(&k); err != nil {
+			return nil, true, err
+		}
+		keys = append(keys, core.RatingKey(k))
+	}
+	return keys, true, rows.Err()
+}
 
 func init() {
 	// listed and item_limit: how many items the last sync read and the

@@ -586,6 +586,11 @@ type ClientCaps struct {
 	BroadcastBitrateKbps  int      `json:"-"`
 	BroadcastExclude      []string `json:"-"`
 	BroadcastReadyRelease string   `json:"-"`
+	// PinnedReadyRelease names the exact pre-validated release the session
+	// must open (the WebDAV /ready tree advertises its size and ETag). The
+	// resolver serves it from the validated library by id, with no search
+	// and no substitute. Set only by the broker for PlanRequest.PinnedRelease.
+	PinnedReadyRelease string `json:"-"`
 
 	// Playback telemetry is supplied by the adapter.
 	InferBuffering      bool `json:"inferBuffering,omitempty"`

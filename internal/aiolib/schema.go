@@ -10,6 +10,10 @@ import "github.com/braedonsaunders/ether/internal/store"
 func init() {
 	store.Register("aio_library", 1, schemaV1)
 	store.Register("aio_library", 2, schemaV2)
+	store.Register("aio_library", 3, schemaV3)
+	store.Register("aio_library", 4, schemaV4)
+	store.Register("aio_library", 5, schemaV5)
+	store.Register("aio_library", 6, schemaV6)
 }
 
 // schemaV1 is standard SQLite DDL; internal/store translates it for PostgreSQL.
@@ -81,6 +85,40 @@ CREATE TABLE indexer_budget_usage (
 `
 
 const schemaV2 = `
+ALTER TABLE validation_queue ADD COLUMN sort_date INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX validation_queue_claim_newest ON validation_queue(state, not_before, sort_date DESC, season DESC, episode DESC, id DESC);
+`
+
+const schemaV3 = `
+UPDATE validation_queue
+SET sort_date = COALESCE(
+	(SELECT lem.air_date FROM library_episode_monitors lem
+	 WHERE lem.catalog_key = validation_queue.catalog_key
+	   AND lem.season = validation_queue.season
+	   AND lem.episode = validation_queue.episode
+	   AND lem.air_date <> 0),
+	0
+)
+WHERE sort_date = 0 AND (season > 0 OR episode > 0);
+CREATE INDEX IF NOT EXISTS validation_queue_claim_prioritized ON validation_queue(state, reason, not_before, sort_date DESC, season DESC, episode DESC, id DESC);
+`
+
+const schemaV4 = `
+ALTER TABLE library_monitors ADD COLUMN title TEXT NOT NULL DEFAULT '';
+ALTER TABLE library_monitors ADD COLUMN year INTEGER NOT NULL DEFAULT 0;
+`
+
+// schemaV5 records Sonarr/Radarr ownership state: the owner tag resolved for
+// the title and whether the Arr app currently holds a file on disk.
+const schemaV5 = `
+ALTER TABLE library_monitors ADD COLUMN arr_ownership TEXT NOT NULL DEFAULT '';
+ALTER TABLE library_monitors ADD COLUMN arr_has_file INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE library_episode_monitors ADD COLUMN has_file INTEGER NOT NULL DEFAULT 0;
+`
+
+// schemaV6 indexes the activity page's bounded queue and release reads so
+// they page by recency without scanning or sorting whole tables.
+const schemaV6 = `
 CREATE INDEX IF NOT EXISTS validation_queue_state_recent ON validation_queue(state, updated_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS validated_releases_status_recent ON validated_releases(status, checked_at DESC, id DESC);
 `
@@ -137,11 +175,20 @@ type Monitor struct {
 	MediaType       string
 	TMDBID          int64
 	TVDBID          int64
+	Title           string
+	Year            int
 	MonitorMode     string
 	MonitorSpecials bool
 	QualityProfile  string
 	AddedAt         int64
 	UpdatedAt       int64
+	// ArrOwnership is the Sonarr/Radarr ownership tag resolved at the last
+	// sync (ArrOwnershipKeepLocal, ArrOwnershipEtherStream or empty). Only
+	// SetArrState writes it; UpsertMonitor leaves it alone.
+	ArrOwnership string
+	// ArrHasFile reports whether Sonarr/Radarr held a file on disk for the
+	// title at the last sync (any episode, for shows).
+	ArrHasFile bool
 }
 
 // EpisodeMonitor is a row of library_episode_monitors.
@@ -151,6 +198,9 @@ type EpisodeMonitor struct {
 	Episode    int
 	Monitored  bool
 	AirDate    int64 // unix seconds; 0 unknown
+	// HasFile reports whether Sonarr held a file on disk for the episode at
+	// the last sync. Only SetArrEpisodeMonitors writes it.
+	HasFile bool
 }
 
 // ValidatedRelease is a row of validated_releases.
@@ -188,6 +238,7 @@ type QueueItem struct {
 	NotBefore  int64
 	CreatedAt  int64
 	UpdatedAt  int64
+	SortDate   int64
 }
 
 // BudgetUsage is a row of indexer_budget_usage.

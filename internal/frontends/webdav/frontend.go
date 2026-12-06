@@ -10,22 +10,34 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/route"
 )
 
-type Frontend struct{}
+type Frontend struct {
+	// Ready, when set, mounts the /webdav/ready tree of pre-validated
+	// releases with exact metadata. Nil leaves it unmounted.
+	Ready ReadyLibrary
+	// ReadyCacheTTL bounds how long the built /ready tree is reused before
+	// ReadyEntries is queried again. Zero uses DefaultReadyCacheTTL; a
+	// negative value disables the cache.
+	ReadyCacheTTL time.Duration
+	// Now overrides the clock used for ReadyCacheTTL (tests). Nil uses
+	// time.Now.
+	Now func() time.Time
+}
 
 func (Frontend) Describe() frontend.Descriptor {
 	return frontend.Descriptor{ID: "webdav", Name: "Files", Version: "1.0", Clients: []string{"Infuse", "VLC", "Kodi", "rclone"}, SettingsSchema: frontend.AccountSchema("files")}
 }
-func (Frontend) Mount(_ context.Context, host frontend.Host) (frontend.Instance, error) {
+func (f Frontend) Mount(_ context.Context, host frontend.Host) (frontend.Instance, error) {
 	if host.Identity == nil || host.Experience == nil || host.Sessions == nil {
 		return nil, errors.New("webdav requires identity, experience and sessions")
 	}
-	i := &instance{host: host}
+	i := &instance{host: host, ready: f.Ready, readyTree: newReadyCache(f.ReadyCacheTTL, f.Now)}
 	if err := i.registerRoutes(); err != nil {
 		return nil, err
 	}
@@ -52,8 +64,10 @@ func (i *instance) registerRoutes() error {
 }
 
 type instance struct {
-	host   frontend.Host
-	router *route.Router
+	host      frontend.Host
+	ready     ReadyLibrary
+	readyTree *readyCache
+	router    *route.Router
 }
 
 func (i *instance) Handler() http.Handler {
@@ -113,8 +127,19 @@ func (i *instance) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("DAV", "1")
 	w.Header().Set("Allow", "OPTIONS, PROPFIND, GET, HEAD")
 	w.Header().Set("Cache-Control", "private, no-store")
+	readyPath := i.ready != nil && isReadyPath(r.URL.Path)
+	if readyPath && !readyAllowed(viewer) {
+		// The ready tree lists every ReleaseReady slot without per-viewer
+		// library filtering, so only the owner/admin may use it.
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
 	if r.Method == "OPTIONS" {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if readyPath {
+		i.serveReady(w, r, viewer, device, credential)
 		return
 	}
 	i.handleFile(w, r, viewer, device, credential)

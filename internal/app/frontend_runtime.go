@@ -524,7 +524,7 @@ func newFrontendRuntime(a *App, cfg config.Config) (*frontendRuntime, error) {
 	if err := r.registry.Register(stremio.Frontend{}); err != nil {
 		return nil, err
 	}
-	if err := r.registry.Register(webdav.Frontend{}); err != nil {
+	if err := r.registry.Register(webdav.Frontend{Ready: a.webdavReadyLibrary()}); err != nil {
 		return nil, err
 	}
 	if err := r.registry.Register(dlna.Frontend{MachineID: cfg.Server.MachineIdentifier}); err != nil {

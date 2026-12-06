@@ -63,6 +63,9 @@ type ArrImportOptions struct {
 
 	// IDResolver optionally resolves missing TMDB IDs from TVDB or IMDb IDs.
 	IDResolver ArrIDResolver
+
+	// OwnershipTags overrides the keep-local / ether-stream tag labels.
+	OwnershipTags ArrOwnershipTags
 }
 
 // ArrImportItem describes one movie or show imported (or planned in dry-run).
@@ -81,20 +84,25 @@ type ArrImportItem struct {
 
 // ArrImportResult summarizes a one-way Sonarr or Radarr library import.
 type ArrImportResult struct {
-	Type               string          `json:"type"`
-	DryRun             bool            `json:"dry_run"`
-	QualityProfile     string          `json:"quality_profile,omitempty"`
-	Fetched            int             `json:"fetched"`
-	Imported           int             `json:"imported"`
-	Created            int             `json:"created"`
-	Updated            int             `json:"updated"`
-	EpisodesImported   int             `json:"episodes_imported"`
-	EpisodesMonitored  int             `json:"episodes_monitored"`
-	Queued             int             `json:"queued"`
-	SkippedUnmonitored int             `json:"skipped_unmonitored"`
-	SkippedMissingID   int             `json:"skipped_missing_id"`
-	Warnings           []string        `json:"warnings,omitempty"`
-	Items              []ArrImportItem `json:"items"`
+	Type               string `json:"type"`
+	DryRun             bool   `json:"dry_run"`
+	QualityProfile     string `json:"quality_profile,omitempty"`
+	Fetched            int    `json:"fetched"`
+	Imported           int    `json:"imported"`
+	Created            int    `json:"created"`
+	Updated            int    `json:"updated"`
+	EpisodesImported   int    `json:"episodes_imported"`
+	EpisodesMonitored  int    `json:"episodes_monitored"`
+	Queued             int    `json:"queued"`
+	SkippedUnmonitored int    `json:"skipped_unmonitored"`
+	SkippedMissingID   int    `json:"skipped_missing_id"`
+	SkippedKeepLocal   int    `json:"skipped_keep_local,omitempty"`
+	// Preserved counts titles Ether already manages whose Arr state (tags,
+	// HasFile) was refreshed while they were unmonitored or keep-local in
+	// the Arr app. Their AIO Library monitoring is left as it was.
+	Preserved int             `json:"preserved,omitempty"`
+	Warnings  []string        `json:"warnings,omitempty"`
+	Items     []ArrImportItem `json:"items"`
 }
 
 // ValidateArrType reports whether t is a supported Arr application type.
@@ -151,13 +159,14 @@ func ImportFromArr(ctx context.Context, st *Store, req ArrImportRequest, opts Ar
 		Items:          []ArrImportItem{},
 	}
 
+	tags := &arrTagResolver{ctx: ctx, cl: cl, appType: appType, baseURL: base.String(), apiKey: apiKey, tags: opts.OwnershipTags}
 	switch appType {
 	case ArrTypeRadarr:
-		if err := importRadarr(ctx, st, cl, base.String(), apiKey, profile, req.QueueSearch, req.DryRun, opts.IDResolver, &res); err != nil {
+		if err := importRadarr(ctx, st, cl, base.String(), apiKey, profile, req.QueueSearch, req.DryRun, opts.IDResolver, tags, &res); err != nil {
 			return ArrImportResult{}, err
 		}
 	case ArrTypeSonarr:
-		if err := importSonarr(ctx, st, cl, base.String(), apiKey, profile, req.QueueSearch, req.DryRun, opts.IDResolver, &res); err != nil {
+		if err := importSonarr(ctx, st, cl, base.String(), apiKey, profile, req.QueueSearch, req.DryRun, opts.IDResolver, tags, &res); err != nil {
 			return ArrImportResult{}, err
 		}
 	}
@@ -249,17 +258,19 @@ func appendArrWarning(res *ArrImportResult, msg string) {
 // ---- Radarr ----
 
 type radarrMovie struct {
-	ID              int64  `json:"id"`
-	Title           string `json:"title"`
-	Year            int    `json:"year"`
-	TMDBID          int64  `json:"tmdbId"`
-	IMDBID          string `json:"imdbId"`
-	Monitored       bool   `json:"monitored"`
-	IsAvailable     *bool  `json:"isAvailable,omitempty"`
-	Status          string `json:"status,omitempty"`
-	DigitalRelease  string `json:"digitalRelease,omitempty"`
-	PhysicalRelease string `json:"physicalRelease,omitempty"`
-	InCinemas       string `json:"inCinemas,omitempty"`
+	ID              int64   `json:"id"`
+	Title           string  `json:"title"`
+	Year            int     `json:"year"`
+	TMDBID          int64   `json:"tmdbId"`
+	IMDBID          string  `json:"imdbId"`
+	Monitored       bool    `json:"monitored"`
+	IsAvailable     *bool   `json:"isAvailable,omitempty"`
+	Status          string  `json:"status,omitempty"`
+	DigitalRelease  string  `json:"digitalRelease,omitempty"`
+	PhysicalRelease string  `json:"physicalRelease,omitempty"`
+	InCinemas       string  `json:"inCinemas,omitempty"`
+	HasFile         bool    `json:"hasFile"`
+	Tags            []int64 `json:"tags,omitempty"`
 }
 
 func importRadarr(
@@ -269,6 +280,7 @@ func importRadarr(
 	baseURL, apiKey, profile string,
 	queueSearch, dryRun bool,
 	resolver ArrIDResolver,
+	tags *arrTagResolver,
 	res *ArrImportResult,
 ) error {
 	data, err := arrGET(ctx, cl, ArrTypeRadarr, baseURL+"/api/v3/movie", apiKey, "movie list")
@@ -283,8 +295,20 @@ func importRadarr(
 	seenKeys := make(map[int64]bool, len(movies))
 	for _, mv := range movies {
 		res.Fetched++
-		if !mv.Monitored {
-			res.SkippedUnmonitored++
+		ownership := tags.ownership(mv.Tags, res)
+		if !mv.Monitored && ownership != ArrOwnershipEtherStream || ownership == ArrOwnershipKeepLocal {
+			kept, err := refreshManagedArrState(ctx, st, MediaMovie, mv.TMDBID, ownership, mv.HasFile, dryRun)
+			if err != nil {
+				return err
+			}
+			switch {
+			case kept:
+				res.Preserved++
+			case ownership == ArrOwnershipKeepLocal:
+				res.SkippedKeepLocal++
+			default:
+				res.SkippedUnmonitored++
+			}
 			continue
 		}
 		catalogKey, tmdbID, ok, err := resolveArrTitleID(ctx, MediaMovie, mv.TMDBID, 0, mv.IMDBID, resolver)
@@ -312,9 +336,14 @@ func importRadarr(
 				CatalogKey:     catalogKey,
 				MediaType:      MediaMovie,
 				TMDBID:         tmdbID,
+				Title:          mv.Title,
+				Year:           mv.Year,
 				MonitorMode:    ModeAll,
 				QualityProfile: profile,
 			}); err != nil {
+				return err
+			}
+			if err := st.SetArrState(ctx, catalogKey, ownership, mv.HasFile); err != nil {
 				return err
 			}
 		}
@@ -372,6 +401,7 @@ type sonarrSeries struct {
 	IMDBID    string         `json:"imdbId"`
 	Monitored bool           `json:"monitored"`
 	Seasons   []sonarrSeason `json:"seasons"`
+	Tags      []int64        `json:"tags,omitempty"`
 }
 
 type sonarrEpisode struct {
@@ -393,6 +423,7 @@ func importSonarr(
 	baseURL, apiKey, profile string,
 	queueSearch, dryRun bool,
 	resolver ArrIDResolver,
+	tags *arrTagResolver,
 	res *ArrImportResult,
 ) error {
 	data, err := arrGET(ctx, cl, ArrTypeSonarr, baseURL+"/api/v3/series", apiKey, "series list")
@@ -407,9 +438,28 @@ func importSonarr(
 	seenKeys := make(map[int64]bool, len(seriesList))
 	for _, s := range seriesList {
 		res.Fetched++
-		if !s.Monitored {
-			res.SkippedUnmonitored++
-			continue
+		ownership := tags.ownership(s.Tags, res)
+		// stateOnly: Ether already manages this series but Sonarr has it
+		// unmonitored or keep-local. Refresh episodes and Arr state (managed
+		// episodes stay monitored) without upserting or queueing.
+		stateOnly := false
+		if !s.Monitored && ownership != ArrOwnershipEtherStream || ownership == ArrOwnershipKeepLocal {
+			managed := false
+			if s.TMDBID > 0 {
+				managed, err = monitorExists(ctx, st, catalogKeyForTMDB(MediaShow, s.TMDBID))
+				if err != nil {
+					return err
+				}
+			}
+			if !managed {
+				if ownership == ArrOwnershipKeepLocal {
+					res.SkippedKeepLocal++
+				} else {
+					res.SkippedUnmonitored++
+				}
+				continue
+			}
+			stateOnly = true
 		}
 		catalogKey, tmdbID, ok, err := resolveArrTitleID(ctx, MediaShow, s.TMDBID, s.TVDBID, s.IMDBID, resolver)
 		if err != nil {
@@ -448,6 +498,11 @@ func importSonarr(
 					appendArrWarning(res, fmt.Sprintf("Imported series %q without episodes: invalid episode response", arrTitleLabel(s.Title, s.ID)))
 				} else {
 					episodes = mapSonarrEpisodes(catalogKey, rawEps)
+					if ownership == ArrOwnershipEtherStream {
+						for i := range episodes {
+							episodes[i].Monitored = true
+						}
+					}
 				}
 			}
 		}
@@ -459,10 +514,29 @@ func importSonarr(
 		}
 
 		monitoredEpCount := 0
+		seriesHasFile := false
 		for _, ep := range episodes {
 			if ep.Monitored {
 				monitoredEpCount++
 			}
+			if ep.HasFile {
+				seriesHasFile = true
+			}
+		}
+
+		if stateOnly {
+			if !dryRun {
+				if len(episodes) > 0 {
+					if err := st.SetArrEpisodeMonitors(ctx, episodes); err != nil {
+						return err
+					}
+				}
+				if err := st.SetArrState(ctx, catalogKey, ownership, seriesHasFile); err != nil {
+					return err
+				}
+			}
+			res.Preserved++
+			continue
 		}
 
 		if !dryRun {
@@ -471,6 +545,8 @@ func importSonarr(
 				MediaType:       MediaShow,
 				TMDBID:          tmdbID,
 				TVDBID:          maxInt64(s.TVDBID, 0),
+				Title:           s.Title,
+				Year:            s.Year,
 				MonitorMode:     ModeAll,
 				MonitorSpecials: monitorSpecials,
 				QualityProfile:  profile,
@@ -478,9 +554,12 @@ func importSonarr(
 				return err
 			}
 			if len(episodes) > 0 {
-				if err := st.SetEpisodeMonitors(ctx, episodes); err != nil {
+				if err := st.SetArrEpisodeMonitors(ctx, episodes); err != nil {
 					return err
 				}
+			}
+			if err := st.SetArrState(ctx, catalogKey, ownership, seriesHasFile); err != nil {
+				return err
 			}
 		}
 
@@ -589,6 +668,22 @@ func catalogKeyForTMDB(mediaType string, tmdbID int64) int64 {
 	return int64(core.MovieKey(tmdbID))
 }
 
+// refreshManagedArrState updates the Arr ownership and HasFile state of a
+// title Ether already monitors, leaving its monitoring untouched. It reports
+// whether the title was already managed. Only a direct TMDB ID is consulted,
+// so titles Ether does not manage cost no ID lookup.
+func refreshManagedArrState(ctx context.Context, st *Store, mediaType string, tmdbID int64, ownership string, hasFile, dryRun bool) (bool, error) {
+	if tmdbID <= 0 {
+		return false, nil
+	}
+	key := catalogKeyForTMDB(mediaType, tmdbID)
+	managed, err := monitorExists(ctx, st, key)
+	if err != nil || !managed || dryRun {
+		return managed, err
+	}
+	return true, st.SetArrState(ctx, key, ownership, hasFile)
+}
+
 func monitorExists(ctx context.Context, st *Store, catalogKey int64) (bool, error) {
 	_, err := st.GetMonitor(ctx, catalogKey)
 	if errors.Is(err, ErrNotFound) {
@@ -614,6 +709,9 @@ func mapSonarrEpisodes(catalogKey int64, raw []sonarrEpisode) []EpisodeMonitor {
 			if ep.Monitored {
 				prev.Monitored = true
 			}
+			if ep.HasFile {
+				prev.HasFile = true
+			}
 			if prev.AirDate == 0 && airDate > 0 {
 				prev.AirDate = airDate
 			}
@@ -626,6 +724,7 @@ func mapSonarrEpisodes(catalogKey int64, raw []sonarrEpisode) []EpisodeMonitor {
 			Episode:    ep.EpisodeNumber,
 			Monitored:  ep.Monitored,
 			AirDate:    airDate,
+			HasFile:    ep.HasFile,
 		}
 	}
 	out := make([]EpisodeMonitor, 0, len(bySE))

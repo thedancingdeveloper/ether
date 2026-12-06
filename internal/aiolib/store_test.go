@@ -533,8 +533,8 @@ func TestMigrationTranslatesToPostgres(t *testing.T) {
 			t.Fatalf("table %s missing from translated DDL", table)
 		}
 	}
-	if v := store.KnownMigrations()["aio_library"]; v != 2 {
-		t.Fatalf("aio_library registered at version %d, want 2", v)
+	if v := store.KnownMigrations()["aio_library"]; v != 6 {
+		t.Fatalf("aio_library registered at version %d, want 6", v)
 	}
 }
 

@@ -217,7 +217,9 @@ type davProp struct {
 	Resource    davType `xml:"resourcetype"`
 	Size        *int64  `xml:"getcontentlength,omitempty"`
 	ContentType string  `xml:"getcontenttype,omitempty"`
-	ETag        string  `xml:"getetag,omitempty"`
+	// ETag and LastModified are set only where the metadata is exact.
+	ETag         string `xml:"getetag,omitempty"`
+	LastModified string `xml:"getlastmodified,omitempty"`
 }
 type davPropstat struct {
 	Prop   davProp `xml:"prop"`
@@ -340,6 +342,13 @@ func (i *instance) handleFile(w http.ResponseWriter, r *http.Request, viewer *fr
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	i.streamItem(w, r, viewer, device, credential, node.title.Key, "")
+}
+
+// streamItem serves a catalogue item's bytes through the lazy playback path.
+// pinned, when set, is the exact pre-validated release to open (the /ready
+// tree); empty keeps normal release selection.
+func (i *instance) streamItem(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string, key frontend.RatingKey, pinned string) {
 	lazy, ok := i.host.LazyStreams.(frontend.AuthenticatedLazyStreams)
 	if !ok || i.host.Capabilities == nil || i.host.ClientIP == nil {
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
@@ -357,7 +366,7 @@ func (i *instance) handleFile(w http.ResponseWriter, r *http.Request, viewer *fr
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	lazy.ServeAuthenticated(w, r.WithContext(ctx), credential, frontend.PlanRequest{Viewer: viewer, Device: device, Protocol: "webdav", Item: node.title.Key, Caps: profile.Client, Intent: frontend.PlayIntent{Options: frontend.DecideOptions{DirectPlay: true}}})
+	lazy.ServeAuthenticated(w, r.WithContext(ctx), credential, frontend.PlanRequest{Viewer: viewer, Device: device, Protocol: "webdav", Item: key, PinnedRelease: pinned, Caps: profile.Client, Intent: frontend.PlayIntent{Options: frontend.DecideOptions{DirectPlay: true}}})
 }
 
 var proxyWarnings struct {

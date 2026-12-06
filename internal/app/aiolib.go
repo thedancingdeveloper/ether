@@ -72,14 +72,19 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 		}
 	}
 
-	var loadNZB aiolib.NZBLoadFunc
+	var (
+		loadNZB aiolib.NZBLoadFunc
+		nzbs    aiolib.NZBPresence
+	)
 	if nzbStore != nil {
 		loadNZB = nzbStore.GetNZB
+		nzbs = nzbStore
 	}
 	a.aiolibLibrary = &aiolib.Library{
 		Store:      st,
 		Load:       loadNZB,
 		ProbeBlobs: probeNS,
+		NZBs:       nzbs,
 	}
 
 	if a.resolver != nil {

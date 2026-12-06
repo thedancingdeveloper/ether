@@ -39,7 +39,13 @@ func (s *Service) validatedLibrary() ValidatedLibrary {
 // release or an unreadable stored NZB).
 func (s *Service) resolveValidated(ctx context.Context, req core.ResolveRequest, profile core.QualityProfile) *core.Resolution {
 	lib := s.validatedLibrary()
-	if lib == nil || req.Title == nil || req.Prefer != "" || req.PreferredOnly || len(req.Exclude) > 0 || len(req.ExcludeReleases) > 0 {
+	if lib == nil || req.Title == nil {
+		return nil
+	}
+	if pinned := req.Client.PinnedReadyRelease; pinned != "" && req.Prefer == pinned && len(req.Exclude) == 0 && len(req.ExcludeReleases) == 0 {
+		return s.resolvePinnedValidated(ctx, lib, req.Title, pinned)
+	}
+	if req.Prefer != "" || req.PreferredOnly || len(req.Exclude) > 0 || len(req.ExcludeReleases) > 0 {
 		return nil
 	}
 	t := req.Title
@@ -63,6 +69,47 @@ func (s *Service) resolveValidated(ctx context.Context, req core.ResolveRequest,
 		Release: core.Release{
 			ID: v.ReleaseID, Name: v.ReleaseTitle, Indexer: v.Indexer, Size: v.SizeBytes,
 		},
+		NZB:            nzb,
+		HealthVerified: true,
+		ResolvedAt:     time.Now(),
+	}
+}
+
+// validatedByID is the optional exact-release lookup of a ValidatedLibrary.
+// *aiolib.Library implements it.
+type validatedByID interface {
+	ReadyReleaseByID(ctx context.Context, releaseID string) (aiolib.ValidatedRelease, error)
+}
+
+// resolvePinnedValidated serves the exact ready release a caller pinned, when
+// it still belongs to this title's slot. nil falls back to the normal
+// exact-release resolve.
+func (s *Service) resolvePinnedValidated(ctx context.Context, lib ValidatedLibrary, t *core.Title, releaseID string) *core.Resolution {
+	byID, ok := lib.(validatedByID)
+	if !ok || s.isBad(releaseID) {
+		return nil
+	}
+	v, err := byID.ReadyReleaseByID(ctx, releaseID)
+	if err != nil {
+		if !errors.Is(err, aiolib.ErrNotFound) && s.log != nil {
+			s.log.Warn("pinned validated release lookup failed", "title", t.Key, "release", releaseID, "err", err)
+		}
+		return nil
+	}
+	if v.ReleaseID != releaseID || v.Season != t.Season || v.Episode != t.Episode ||
+		(v.CatalogKey != int64(t.Key) && (t.ShowKey == 0 || v.CatalogKey != int64(t.ShowKey))) {
+		return nil
+	}
+	nzb, err := lib.LoadNZB(ctx, v.NZBBlobKey)
+	if err != nil || len(nzb) == 0 {
+		if s.log != nil {
+			s.log.Warn("pinned validated release nzb unreadable; falling back", "title", t.Key, "release", releaseID, "err", err)
+		}
+		return nil
+	}
+	return &core.Resolution{
+		Title:          t.Key,
+		Release:        core.Release{ID: v.ReleaseID, Name: v.ReleaseTitle, Indexer: v.Indexer, Size: v.SizeBytes},
 		NZB:            nzb,
 		HealthVerified: true,
 		ResolvedAt:     time.Now(),

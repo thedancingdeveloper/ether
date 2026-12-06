@@ -747,6 +747,15 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 	}
 	versionHandle := ""
 	var chosen *core.ReleaseVariant
+	if req.PinnedRelease != "" {
+		if !v.IsOwner || req.Version != "" || req.Intent.ExactVersion || req.ResolvedRelease != "" || req.DetailSource != "" || req.ExpectedSourceETag != "" || len(req.PinnedRelease) > 512 {
+			return frontend.PlayPlan{}, core.ErrNotAvailable
+		}
+		req.Version = req.PinnedRelease
+		req.Intent.ExactVersion = true
+		req.Caps.PinnedReadyRelease = req.PinnedRelease
+		chosen = &core.ReleaseVariant{ID: req.PinnedRelease}
+	}
 	discAttempt, discStart := ctx.Value(discOpenKey{}).(*discOpenAttempt)
 	autoDiscRelease := false
 	if discStart && req.Version == "" && (b.deps.DiscVariants != nil || b.deps.Variants != nil) {
@@ -769,7 +778,9 @@ func (b *Broker) plan(ctx context.Context, req frontend.PlanRequest, play bool) 
 			return frontend.PlayPlan{}, disc.ErrUnsupported
 		}
 	}
-	if req.Intent.ExactVersion && req.ResolvedRelease != "" {
+	if req.PinnedRelease != "" {
+		// The pinned ready release was chosen above.
+	} else if req.Intent.ExactVersion && req.ResolvedRelease != "" {
 		if req.Version == "" || b.deps.DB == nil || req.ResolvedRelease == "" || len(req.ResolvedRelease) > 512 {
 			return frontend.PlayPlan{}, core.ErrNotAvailable
 		}

@@ -421,7 +421,8 @@ func authenticatedFileToken(credential string, viewerID int64, req frontend.Plan
 		Version            string
 		ExpectedSourceETag string
 		DetailSource       string
-	}{req.Protocol, viewerID, req.Device.ID, req.Item, req.Version, req.ExpectedSourceETag, req.DetailSource})
+		PinnedRelease      string `json:",omitempty"`
+	}{req.Protocol, viewerID, req.Device.ID, req.Item, req.Version, req.ExpectedSourceETag, req.DetailSource, req.PinnedRelease})
 	return authenticatedLazyToken(credential, identity)
 }
 
