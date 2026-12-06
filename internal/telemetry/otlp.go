@@ -23,13 +23,14 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// This file is a small OTLP/HTTP trace exporter. The official
-// otlptracehttp exporter links google.golang.org/grpc into the binary (its
+// This file holds a small OTLP/HTTP trace exporter and the POST code the
+// metric exporter (otlp_metrics.go) shares. The official otlptracehttp and
+// otlpmetrichttp exporters link google.golang.org/grpc into the binary (their
 // shared option struct imports it, and so does the proto collector package),
 // which adds several megabytes for a transport Ether never uses. Here the
-// spans are converted with the OTLP proto types and POSTed as
-// application/x-protobuf. The collector request message is a repeated
-// ResourceSpans at field 1, so it is written by hand with protowire to keep
+// telemetry is converted with the OTLP proto types and POSTed as
+// application/x-protobuf. The collector request messages are a repeated
+// message at field 1, so they are written by hand with protowire to keep
 // the grpc-bearing collector package out of the build.
 
 const (
@@ -40,27 +41,30 @@ const (
 	exportRequestResourceSpansField = protowire.Number(1)
 )
 
-// spanExporter implements sdktrace.SpanExporter over OTLP/HTTP protobuf.
-type spanExporter struct {
+// otlpClient POSTs protobuf export requests to one OTLP/HTTP signal endpoint.
+// Traces and metrics share it; only the endpoint, headers and error label differ.
+type otlpClient struct {
+	signal   string
 	endpoint string
 	headers  map[string]string
 	timeout  time.Duration
 	client   *http.Client
 }
 
-// newSpanExporter reads the standard OTEL_EXPORTER_OTLP_* variables:
-// TRACES_ENDPOINT wins over ENDPOINT (plus /v1/traces); TRACES_HEADERS wins
-// over HEADERS; TIMEOUT is in milliseconds.
-func newSpanExporter() *spanExporter {
-	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+// newOTLPClient reads one signal's settings. The signal-specific endpointVar
+// and headersVar win over the shared OTEL_EXPORTER_OTLP_ENDPOINT and
+// OTEL_EXPORTER_OTLP_HEADERS; a shared endpoint gets path appended. TIMEOUT
+// is shared and in milliseconds.
+func newOTLPClient(signal, endpointVar, headersVar, path string) *otlpClient {
+	endpoint := os.Getenv(endpointVar)
 	if endpoint == "" {
 		base := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
 		if base == "" {
 			base = defaultOTLPEndpoint
 		}
-		endpoint = strings.TrimSuffix(base, "/") + tracesPath
+		endpoint = strings.TrimSuffix(base, "/") + path
 	}
-	headers := os.Getenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS")
+	headers := os.Getenv(headersVar)
 	if headers == "" {
 		headers = os.Getenv("OTEL_EXPORTER_OTLP_HEADERS")
 	}
@@ -68,12 +72,25 @@ func newSpanExporter() *spanExporter {
 	if ms, err := strconv.Atoi(os.Getenv("OTEL_EXPORTER_OTLP_TIMEOUT")); err == nil && ms > 0 {
 		timeout = time.Duration(ms) * time.Millisecond
 	}
-	return &spanExporter{
+	return &otlpClient{
+		signal:   signal,
 		endpoint: endpoint,
 		headers:  parseHeaders(headers),
 		timeout:  timeout,
 		client:   &http.Client{Timeout: timeout},
 	}
+}
+
+// spanExporter implements sdktrace.SpanExporter over OTLP/HTTP protobuf.
+type spanExporter struct {
+	*otlpClient
+}
+
+// newSpanExporter reads OTEL_EXPORTER_OTLP_TRACES_ENDPOINT (plus /v1/traces
+// when derived from the shared endpoint) and OTEL_EXPORTER_OTLP_TRACES_HEADERS.
+func newSpanExporter() *spanExporter {
+	return &spanExporter{newOTLPClient("traces",
+		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_HEADERS", tracesPath)}
 }
 
 // parseHeaders reads "k1=v1,k2=v2" with percent-encoded values, as the OTLP spec says.
@@ -98,7 +115,7 @@ func (e *spanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnl
 	if len(spans) == 0 {
 		return nil
 	}
-	body := encodeExportRequest(buildResourceSpans(spans))
+	body := encodeRepeated(exportRequestResourceSpansField, buildResourceSpans(spans))
 	return e.post(ctx, body)
 }
 
@@ -108,38 +125,42 @@ func (e *spanExporter) Shutdown(context.Context) error {
 	return nil
 }
 
-func (e *spanExporter) post(ctx context.Context, body []byte) error {
-	ctx, cancel := context.WithTimeout(ctx, e.timeout)
+// post sends one encoded export request and treats any non-2xx reply as an error.
+func (c *otlpClient) post(ctx context.Context, body []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("otlp traces request: %w", err)
+		return fmt.Errorf("otlp %s request: %w", c.signal, err)
 	}
 	req.Header.Set("Content-Type", "application/x-protobuf")
-	for k, v := range e.headers {
+	for k, v := range c.headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := e.client.Do(req)
+	resp, err := c.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("otlp traces export: %w", err)
+		return fmt.Errorf("otlp %s export: %w", c.signal, err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("otlp traces export: HTTP %s", resp.Status)
+		return fmt.Errorf("otlp %s export: HTTP %s", c.signal, resp.Status)
 	}
 	return nil
 }
 
-// encodeExportRequest writes ExportTraceServiceRequest{resource_spans} by hand.
-func encodeExportRequest(rss []*tracepb.ResourceSpans) []byte {
+// encodeRepeated writes a request message whose only content is a repeated
+// message field num, such as ExportTraceServiceRequest{resource_spans} or
+// ExportMetricsServiceRequest{resource_metrics}, by hand. Each element is
+// marshaled on its own, so the grpc-bearing collector package is not needed.
+func encodeRepeated[M proto.Message](num protowire.Number, msgs []M) []byte {
 	var b []byte
-	for _, rs := range rss {
-		raw, err := proto.Marshal(rs)
+	for _, m := range msgs {
+		raw, err := proto.Marshal(m)
 		if err != nil {
 			continue
 		}
-		b = protowire.AppendTag(b, exportRequestResourceSpansField, protowire.BytesType)
+		b = protowire.AppendTag(b, num, protowire.BytesType)
 		b = protowire.AppendBytes(b, raw)
 	}
 	return b

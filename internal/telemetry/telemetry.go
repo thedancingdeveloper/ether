@@ -91,10 +91,8 @@ func Init(ctx context.Context, log *slog.Logger, version string) (func(context.C
 		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))),
 		sdktrace.WithBatcher(newSpanExporter(), sdktrace.WithMaxQueueSize(maxQueueSize)),
 	)
-	// TODO: export metrics. The OTLP metric exporter would link grpc
-	// as the trace one did, so until a small exporter like otlp.go exists the
-	// MeterProvider records but nothing reads it.
-	mp := sdkmetric.NewMeterProvider(sdkmetric.WithResource(res))
+	reader := sdkmetric.NewPeriodicReader(newMetricExporter(), sdkmetric.WithInterval(metricInterval()))
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithResource(res), sdkmetric.WithReader(reader))
 	otel.SetTracerProvider(tp)
 	otel.SetMeterProvider(mp)
 	if log != nil {
