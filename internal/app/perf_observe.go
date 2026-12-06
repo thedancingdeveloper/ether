@@ -14,10 +14,16 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/braedonsaunders/ether/internal/catalog"
 	"github.com/braedonsaunders/ether/internal/reqmemo"
 	"github.com/braedonsaunders/ether/internal/store"
+	"github.com/braedonsaunders/ether/internal/telemetry"
 )
 
 // PerfTraceEnv names a file that receives one JSON line per HTTP request
@@ -129,14 +135,22 @@ var perfTestRequest func(context.Context, *http.Request)
 
 type perfRequestTag struct{}
 
-// wrap measures next as surface. Without a trace file the response writer
-// is passed through untouched.
+// wrap measures next as surface. Without a trace file or a recording span
+// the response writer is passed through untouched.
 func (p *perfObserver) wrap(surface string, next http.Handler) http.Handler {
 	if p == nil || next == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, stats := store.WithQueryStats(r.Context())
+		// With telemetry off there is no span: skip the trace setup entirely.
+		spanCtx, span := r.Context(), trace.SpanFromContext(context.Background())
+		observed := telemetry.Enabled()
+		if observed {
+			// Continue the caller's trace when it sent a W3C traceparent header.
+			parent := propagation.TraceContext{}.Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+			spanCtx, span = telemetry.Tracer("ether").Start(parent, "http "+r.Method+" "+surface, trace.WithSpanKind(trace.SpanKindServer))
+		}
+		ctx, stats := store.WithQueryStats(spanCtx)
 		if tag := r.Header.Get(PerfTagHeader); tag != "" {
 			ctx = context.WithValue(ctx, perfRequestTag{}, tag)
 		}
@@ -154,7 +168,7 @@ func (p *perfObserver) wrap(surface string, next http.Handler) http.Handler {
 		settleTrace := p.settleTrace
 		asyncTrace := p.asyncTrace
 		p.mu.Unlock()
-		if tracing {
+		if tracing || observed {
 			recorder = middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			w = recorder
 		}
@@ -176,6 +190,9 @@ func (p *perfObserver) wrap(surface string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 		elapsed := time.Since(start)
+		if observed {
+			finishServerSpan(ctx, span, surface, r, responseStatus(recorder), stats, elapsed)
+		}
 		contentType := w.Header().Get("Content-Type")
 		finish := func() {
 			if tracing && settleTrace != nil && r.Header.Get(PerfTagHeader) != "" {
@@ -186,14 +203,8 @@ func (p *perfObserver) wrap(surface string, next http.Handler) http.Handler {
 				if p.alloc && r.Header.Get(PerfTagHeader) != "" {
 					runtime.ReadMemStats(&after)
 				}
-				status := recorder.Status()
-				if status == 0 {
-					// net/http sends 200 when a handler returns without writing a
-					// body or an explicit status, including header-only responses.
-					status = http.StatusOK
-				}
 				p.writeTrace(PerfTraceRecord{
-					Tag: r.Header.Get(PerfTagHeader), Surface: surface, Method: r.Method, Path: r.URL.Path, Status: status, Bytes: recorder.BytesWritten(),
+					Tag: r.Header.Get(PerfTagHeader), Surface: surface, Method: r.Method, Path: r.URL.Path, Status: responseStatus(recorder), Bytes: recorder.BytesWritten(),
 					Start: start, Duration: elapsed, Queries: stats.Queries(), Writes: stats.Writes(), Rows: stats.Rows(), MaxRows: stats.MaxRows(), DBTime: stats.DBTime(), LockWait: stats.LockWait(),
 					Statements: stats.Statements(),
 					AllocBytes: after.TotalAlloc - before.TotalAlloc, Allocs: after.Mallocs - before.Mallocs,
@@ -211,6 +222,72 @@ func (p *perfObserver) wrap(surface string, next http.Handler) http.Handler {
 			finish()
 		}
 	})
+}
+
+// responseStatus is the status sent, or 200 when a handler returned without
+// writing a body or an explicit status (net/http sends 200 then too).
+func responseStatus(recorder middleware.WrapResponseWriter) int {
+	if status := recorder.Status(); status != 0 {
+		return status
+	}
+	return http.StatusOK
+}
+
+// perfServerDuration is ether.http.server.duration. It is created on first
+// use, after Init has installed the meter provider.
+var (
+	perfServerDurationOnce sync.Once
+	perfServerDuration     metric.Float64Histogram
+)
+
+// finishServerSpan ends the request's server span with its attributes and
+// records the duration histogram. Only called when the request is observed.
+func finishServerSpan(ctx context.Context, span trace.Span, surface string, r *http.Request, status int, stats *store.QueryStats, elapsed time.Duration) {
+	route := routeShape(r.URL.Path)
+	if span.IsRecording() {
+		span.SetAttributes(
+			attribute.String("ether.surface", surface),
+			attribute.String("http.request.method", r.Method),
+			attribute.String("http.route", route),
+			attribute.Int("http.response.status_code", status),
+			attribute.Int64("ether.db.queries", stats.Queries()),
+			attribute.Int64("ether.db.time_ms", stats.DBTime().Milliseconds()),
+		)
+		if status >= http.StatusInternalServerError {
+			span.SetStatus(codes.Error, http.StatusText(status))
+		}
+	}
+	span.End()
+	if !telemetry.Enabled() {
+		return
+	}
+	perfServerDurationOnce.Do(func() {
+		h, err := telemetry.Meter("ether").Float64Histogram("ether.http.server.duration",
+			metric.WithUnit("s"), metric.WithDescription("Server-side duration of an HTTP request."))
+		if err == nil {
+			perfServerDuration = h
+		}
+	})
+	if perfServerDuration != nil {
+		perfServerDuration.Record(ctx, elapsed.Seconds(), metric.WithAttributes(
+			attribute.String("ether.surface", surface),
+			attribute.String("http.route", route),
+			attribute.String("http.response.status_class", statusClass(status)),
+		))
+	}
+}
+
+func statusClass(status int) string {
+	switch {
+	case status >= http.StatusInternalServerError:
+		return "5xx"
+	case status >= http.StatusBadRequest:
+		return "4xx"
+	case status >= http.StatusMultipleChoices:
+		return "3xx"
+	default:
+		return "2xx"
+	}
 }
 
 func (p *perfObserver) observeLineupBuild(ctx context.Context, build func(context.Context) error) error {
