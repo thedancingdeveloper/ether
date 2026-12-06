@@ -85,3 +85,98 @@ func TestDeliveryAuthorityLiveGrantsStillBoundViewer(t *testing.T) {
 		t.Fatalf("refused grant was stored: ok=%v err=%v", ok, err)
 	}
 }
+
+// deliveryTestPublishSurface publishes one grant on the named surface.
+func deliveryTestPublishSurface(t *testing.T, db *sql.DB, surface string, viewer, item int64, device string, at time.Time) error {
+	t.Helper()
+	token, err := reserveDeliveryToken(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = publishDeliveryAuthority(context.Background(), db, deliveryAuthority{ViewerID: viewer, ItemID: item, Surface: surface, DeviceID: device,
+		SessionID: "s", Generation: 1, ReleaseID: "r", Revision: "v", Token: token}, at)
+	return err
+}
+
+// deliveryTestExpiry returns the expiry of the stored grant's capability header.
+func deliveryTestExpiry(t *testing.T, db *sql.DB, surface string, viewer, item int64, device string) time.Time {
+	t.Helper()
+	row, ok, err := lookupDeliveryAuthority(context.Background(), db, viewer, item, surface, device)
+	if err != nil || !ok {
+		t.Fatalf("grant not stored: ok=%v err=%v", ok, err)
+	}
+	var expires int64
+	if err := db.QueryRowContext(context.Background(), `SELECT expires FROM capability_headers WHERE namespace=? AND digest=?`, deliveryNamespace, row.Digest).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
+	return time.UnixMilli(expires)
+}
+
+// Only WebDAV is short-lived: its grants are never read back, so they must not
+// hold a two-hour quota slot. Other surfaces keep the two-hour grant.
+func TestDeliveryGrantLifetimeBySurface(t *testing.T) {
+	db := store.OpenTest(t)
+	t0 := time.UnixMilli(1_800_000_000_000)
+	for _, tc := range []struct {
+		surface string
+		want    time.Duration
+	}{
+		{"plex", 2 * time.Hour},
+		{"stremio", 2 * time.Hour},
+		{"webdav", 2 * time.Minute},
+	} {
+		if err := deliveryTestPublishSurface(t, db, tc.surface, 8, 1, "dev", t0); err != nil {
+			t.Fatalf("%s publish: %v", tc.surface, err)
+		}
+		got := deliveryTestExpiry(t, db, tc.surface, 8, 1, "dev")
+		if want := t0.Add(tc.want); !got.Equal(want) {
+			t.Fatalf("%s grant expires %v, want %v (+%v)", tc.surface, got, want, tc.want)
+		}
+	}
+}
+
+// WebDAV grants older than their short lifetime no longer count against the
+// viewer, so a new WebDAV grant is admitted. Grants still live at that moment
+// keep bounding the viewer.
+func TestWebDAVGrantsOlderThanLifetimeDoNotExhaustViewer(t *testing.T) {
+	db := store.OpenTest(t)
+	t0 := time.UnixMilli(1_800_000_000_000)
+	const viewer = 1
+	for item := int64(1); item <= 256; item++ {
+		if err := deliveryTestPublishSurface(t, db, "webdav", viewer, item, "rclone", t0); err != nil {
+			t.Fatalf("webdav publish %d: %v", item, err)
+		}
+	}
+	if err := deliveryTestPublishSurface(t, db, "webdav", viewer, 1000, "rclone", t0.Add(time.Minute)); err == nil {
+		t.Fatal("publish over live webdav quota succeeded, want capacity refusal")
+	}
+	if err := deliveryTestPublishSurface(t, db, "webdav", viewer, 1000, "rclone", t0.Add(3*time.Minute)); err != nil {
+		t.Fatalf("webdav publish after short grants expired: %v", err)
+	}
+	if _, ok, err := lookupDeliveryAuthority(context.Background(), db, viewer, 1000, "webdav", "rclone"); err != nil || !ok {
+		t.Fatalf("new webdav grant not stored: ok=%v err=%v", ok, err)
+	}
+}
+
+// An active WebDAV stream renews its grant on the same short lifetime: the
+// renewal keeps the grant live and does not extend it to two hours.
+func TestWebDAVGrantRenewalKeepsShortLifetime(t *testing.T) {
+	ctx := context.Background()
+	db := store.OpenTest(t)
+	t0 := time.UnixMilli(1_800_000_000_000)
+	const viewer, item, device = 1, 42, "rclone"
+	if err := deliveryTestPublishSurface(t, db, "webdav", viewer, item, device, t0); err != nil {
+		t.Fatal(err)
+	}
+	row, ok, err := lookupDeliveryAuthority(ctx, db, viewer, item, "webdav", device)
+	if err != nil || !ok {
+		t.Fatalf("grant not stored: ok=%v err=%v", ok, err)
+	}
+	renewAt := t0.Add(time.Minute)
+	if err := renewDeliveryAuthority(ctx, db, row, renewAt); err != nil {
+		t.Fatalf("renew active webdav grant: %v", err)
+	}
+	if got, want := deliveryTestExpiry(t, db, "webdav", viewer, item, device), renewAt.Add(2*time.Minute); !got.Equal(want) {
+		t.Fatalf("renewed webdav grant expires %v, want %v", got, want)
+	}
+}

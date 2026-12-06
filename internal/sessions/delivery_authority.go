@@ -21,7 +21,25 @@ const (
 	deliveryNamespace     = "sessions.delivery"
 	deviceRetention       = 90 * 24 * time.Hour
 	sourceOfferPruneLimit = 2000
+	// deliveryGrantLifetime is how long a delivery grant stays live after it
+	// is published or renewed.
+	deliveryGrantLifetime = 2 * time.Hour
+	// webdavGrantLifetime is the WebDAV grant lifetime. Nothing reads a WebDAV
+	// grant back: WebDAV plans carry no client session, so
+	// rememberedDeliveryRelease never matches one, and playback is authorized
+	// by the lazy-stream capability (one minute, renewed per GET). Two hours
+	// per file would let a scan of hundreds of distinct files hold a viewer's
+	// 256-grant quota long after rclone stopped reading them.
+	webdavGrantLifetime = 2 * time.Minute
 )
+
+// deliveryLifetime returns how long a grant on surface stays live.
+func deliveryLifetime(surface string) time.Duration {
+	if surface == "webdav" {
+		return webdavGrantLifetime
+	}
+	return deliveryGrantLifetime
+}
 
 type deliveryAuthority struct {
 	ViewerID   int64
@@ -256,7 +274,7 @@ func publishDeliveryAuthority(ctx context.Context, db *sql.DB, next deliveryAuth
 		return false, nil
 	}
 	digest := lazyHash(fmt.Sprintf("%d\x00%s\x00%d\x00%s\x00%s", next.Token, next.SessionID, next.Generation, next.ReleaseID, next.Revision))
-	header := capability.Header{HeaderScope: scope, Digest: digest, ExpiresMillis: now.Add(2 * time.Hour).UnixMilli()}
+	header := capability.Header{HeaderScope: scope, Digest: digest, ExpiresMillis: now.Add(deliveryLifetime(next.Surface)).UnixMilli()}
 	if current.Digest != "" {
 		if _, err = tx.ExecContext(ctx, `DELETE FROM capability_claims WHERE namespace=? AND digest=? AND purpose=?`, deliveryNamespace, current.Digest, capability.RetirementOwnerClaim); err != nil {
 			return false, err
@@ -266,8 +284,8 @@ func publishDeliveryAuthority(ctx context.Context, db *sql.DB, next deliveryAuth
 		}
 	}
 	// publishDeliveryAuthority is the only AdmitHeadersInTx writer for
-	// sessions.delivery, and every header it writes expires at now+2h on this
-	// same clock. An expired grant authorizes nothing (renewal needs a live
+	// sessions.delivery, and every header it writes expires at now+its surface
+	// lifetime on this same clock. An expired grant authorizes nothing (renewal needs a live
 	// header), and retireExpiredDeliveryInTx drains expired rows in this
 	// transaction. Charging only live headers stops a viewer's expired backlog
 	// from refusing its own new grant.
@@ -366,7 +384,7 @@ func renewDeliveryAuthority(ctx context.Context, db *sql.DB, row deliveryAuthori
 		return err
 	}
 	defer tx.Rollback()
-	header := capability.Header{HeaderScope: capability.HeaderScope{Namespace: deliveryNamespace, ViewerID: row.ViewerID, Surface: row.Surface, DeviceID: row.DeviceID}, Digest: row.Digest, ExpiresMillis: now.Add(2 * time.Hour).UnixMilli()}
+	header := capability.Header{HeaderScope: capability.HeaderScope{Namespace: deliveryNamespace, ViewerID: row.ViewerID, Surface: row.Surface, DeviceID: row.DeviceID}, Digest: row.Digest, ExpiresMillis: now.Add(deliveryLifetime(row.Surface)).UnixMilli()}
 	ok, err := capability.RenewHeaderInTx(ctx, db, tx, header, now.UnixMilli())
 	if err != nil || !ok {
 		if err == nil {
