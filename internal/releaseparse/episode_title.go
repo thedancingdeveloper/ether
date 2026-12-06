@@ -148,6 +148,12 @@ func episodeTitleMatches(name, want string, requireEvidence bool) bool {
 	if len(words) == 1 && reYear.MatchString(got) && !reYear.MatchString(expected) {
 		return !requireEvidence
 	}
+	// Version, part or timestamp pairs can sit right after SxxExx ("S02E03.0.21.
+	// 2160p", "S02E03.1.0.1080p"). When the wanted title is not numeric, purely
+	// numeric words that end at a technical tag are that metadata, not a title.
+	if _, err := strconv.Atoi(expected); err != nil && boundary && allNumericWords(words) {
+		return !requireEvidence
+	}
 	if usedMiniseriesPart {
 		// When "Part N" was the episode marker itself ("Band.of.Brothers.Part.1.Currahee"),
 		// a catalogue episode titled "Part 1" / "Part One" (normalized to "1") or
@@ -259,6 +265,19 @@ func episodeTitleNear(got, want string) bool {
 	return shared*4 >= len(long)*3
 }
 
+// allNumericWords reports whether words is non-empty and every word is a number.
+func allNumericWords(words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	for _, w := range words {
+		if _, err := strconv.Atoi(w); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // episodeNumberWords returns the numeric words in order. Part and sequel
 // numbers ("Stone and Sky 1" vs "Stone and Sky 2") are never a near match.
 func episodeNumberWords(words []string) []string {
@@ -306,7 +325,12 @@ func splitEpisodeTail(tailWords []string) (words, rest []string, boundary bool) 
 			// Nine, Foxtel, Sky, CBC, SBS). NOW, GEM and STAN are deliberately
 			// absent: each is a common episode-title word.
 			"ALL4", "IP", "IPLAYER", "MY5", "CRAV", "TVNZ", "IVIEW", "10PLAY", "7PLUS", "9NOW",
-			"BINGE", "FOXTEL", "SKYGO", "ITVX", "BBC", "CBC", "SBS":
+			"BINGE", "FOXTEL", "SKYGO", "ITVX", "BBC", "CBC", "SBS",
+			// Regional subtitle and release-type tags that follow SxxEyy
+			// ("Show.S22E05.NORDiC.REPACK"). The language names among them,
+			// and MULTI, INTERNAL, PROPER and SUBBED, are already read by
+			// languages or boundaryKeywords.
+			"NORDIC", "VOSTFR", "DOCU":
 			technical = true
 		}
 		if technical {
