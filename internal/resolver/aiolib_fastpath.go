@@ -42,8 +42,8 @@ func (s *Service) resolveValidated(ctx context.Context, req core.ResolveRequest,
 	if lib == nil || req.Title == nil {
 		return nil
 	}
-	if pinned := req.Client.PinnedReadyRelease; pinned != "" && req.Prefer == pinned && len(req.Exclude) == 0 && len(req.ExcludeReleases) == 0 {
-		return s.resolvePinnedValidated(ctx, lib, req.Title, pinned)
+	if pinnedValidatedRequest(req) {
+		return s.resolvePinnedValidated(ctx, lib, req.Title, req.Prefer)
 	}
 	if req.Prefer != "" || req.PreferredOnly || len(req.Exclude) > 0 || len(req.ExcludeReleases) > 0 {
 		return nil
@@ -81,12 +81,31 @@ type validatedByID interface {
 	ReadyReleaseByID(ctx context.Context, releaseID string) (aiolib.ValidatedRelease, error)
 }
 
+// pinnedValidatedRequest reports whether req is the exact pick of a pinned
+// ready release (the WebDAV /ready tree) with no failover exclusions.
+func pinnedValidatedRequest(req core.ResolveRequest) bool {
+	pinned := req.Client.PinnedReadyRelease
+	return pinned != "" && req.Prefer == pinned && len(req.Exclude) == 0 && len(req.ExcludeReleases) == 0
+}
+
+// declinePinned logs why the validated fast path left a pinned release to the
+// normal resolver, so a pinned play that searches is never silent.
+func (s *Service) declinePinned(t *core.Title, releaseID, reason string, err error) {
+	s.logger().Debug("pinned validated release not served from store", "component", "resolver",
+		"title", t.Key, "release", releaseID, "reason", reason, "err", err)
+}
+
 // resolvePinnedValidated serves the exact ready release a caller pinned, when
 // it still belongs to this title's slot. nil falls back to the normal
 // exact-release resolve.
 func (s *Service) resolvePinnedValidated(ctx context.Context, lib ValidatedLibrary, t *core.Title, releaseID string) *core.Resolution {
 	byID, ok := lib.(validatedByID)
-	if !ok || s.isBad(releaseID) {
+	if !ok {
+		s.declinePinned(t, releaseID, "library has no exact-release lookup", nil)
+		return nil
+	}
+	if s.isBad(releaseID) {
+		s.declinePinned(t, releaseID, "release is blocklisted", nil)
 		return nil
 	}
 	v, err := byID.ReadyReleaseByID(ctx, releaseID)
@@ -94,10 +113,12 @@ func (s *Service) resolvePinnedValidated(ctx context.Context, lib ValidatedLibra
 		if !errors.Is(err, aiolib.ErrNotFound) && s.log != nil {
 			s.log.Warn("pinned validated release lookup failed", "title", t.Key, "release", releaseID, "err", err)
 		}
+		s.declinePinned(t, releaseID, "no ready row for release", err)
 		return nil
 	}
 	if v.ReleaseID != releaseID || v.Season != t.Season || v.Episode != t.Episode ||
 		(v.CatalogKey != int64(t.Key) && (t.ShowKey == 0 || v.CatalogKey != int64(t.ShowKey))) {
+		s.declinePinned(t, releaseID, "ready row does not match the title slot", nil)
 		return nil
 	}
 	nzb, err := lib.LoadNZB(ctx, v.NZBBlobKey)
@@ -105,6 +126,7 @@ func (s *Service) resolvePinnedValidated(ctx context.Context, lib ValidatedLibra
 		if s.log != nil {
 			s.log.Warn("pinned validated release nzb unreadable; falling back", "title", t.Key, "release", releaseID, "err", err)
 		}
+		s.declinePinned(t, releaseID, "stored nzb unreadable", err)
 		return nil
 	}
 	return &core.Resolution{
