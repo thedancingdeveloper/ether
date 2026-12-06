@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/braedonsaunders/ether/internal/config"
 	"github.com/braedonsaunders/ether/internal/playback"
@@ -284,11 +286,51 @@ func (h *Handler) validateEnvironmentLocks(next, prev config.Config) []FieldErro
 }
 
 func (h *Handler) persistConfig(edit func(*config.Config) error) error {
+	before := h.deps.Config.Get().Indexers
 	if err := h.deps.Config.Update(edit); err != nil {
 		return err
 	}
 	h.log.Info("admin: config updated")
+	h.releaseBudgetDeferredIfIndexerBudgetChanged(before, h.deps.Config.Get().Indexers)
 	return nil
+}
+
+// indexerBudgetSettingsChanged reports whether an indexer was added or had a
+// setting that decides whether it can defer library jobs changed: optional,
+// unlimited daily limit or daily limit.
+func indexerBudgetSettingsChanged(prev, next []config.Indexer) bool {
+	old := make(map[string]config.Indexer, len(prev))
+	for _, ix := range prev {
+		old[ix.ID] = ix
+	}
+	for _, ix := range next {
+		o, ok := old[ix.ID]
+		if !ok {
+			continue
+		}
+		if o.Optional != ix.Optional || o.UnlimitedDailyLimit != ix.UnlimitedDailyLimit || o.DailyLimit != ix.DailyLimit {
+			return true
+		}
+	}
+	return false
+}
+
+// releaseBudgetDeferredIfIndexerBudgetChanged makes jobs deferred for an
+// exhausted indexer budget runnable again after the owner marks an indexer
+// optional, unlimited or raises its daily limit, so the backlog does not wait
+// for the next UTC midnight. Jobs that are still over budget defer again.
+func (h *Handler) releaseBudgetDeferredIfIndexerBudgetChanged(prev, next []config.Indexer) {
+	d := h.aiolibDeps()
+	if d == nil || d.Worker == nil || !indexerBudgetSettingsChanged(prev, next) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if n, err := d.Worker.ReleaseBudgetDeferred(ctx); err != nil {
+		h.log.Warn("admin: release budget-deferred library jobs", "err", err)
+	} else if n > 0 {
+		h.log.Info("admin: released budget-deferred library jobs after indexer change", "jobs", n)
+	}
 }
 
 // Provenance and the notice timestamp belong to the migration. Only the

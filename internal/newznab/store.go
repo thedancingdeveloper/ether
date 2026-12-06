@@ -181,6 +181,12 @@ func (c *Client) reserve(ctx context.Context, kind string) error {
 			return fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, core.ErrBudgetExhausted)
 		}
 	}
+	if err := core.ChargeCall(ctx, kind, c.indexerID()); err != nil {
+		if errors.Is(err, core.ErrBudgetExhausted) {
+			return fmt.Errorf("indexer %q %s budget: %w: %w", c.Name(), kind, errLocalBudget, err)
+		}
+		return err
+	}
 	if err := core.SpendBackground(ctx, kind, c.indexerID(), 1); err != nil {
 		if errors.Is(err, core.ErrBudgetExhausted) {
 			return fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, err)
