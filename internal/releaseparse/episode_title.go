@@ -2,8 +2,10 @@ package releaseparse
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/braedonsaunders/ether/internal/core"
 )
@@ -113,6 +115,7 @@ func episodeTitleMatches(name, want string, requireEvidence bool) bool {
 		return !requireEvidence
 	}
 	words, _, boundary := splitEpisodeTail(strings.Fields(strings.Trim(spaced[loc[1]:], " -")))
+	words = stripSeriesRepeat(words, spaced[:loc[0]])
 	if len(words) == 0 {
 		return !requireEvidence
 	}
@@ -159,6 +162,9 @@ func episodeTitleMatches(name, want string, requireEvidence bool) bool {
 	if got == expected || (expectedJoined != "" && got == expectedJoined) || (!requireEvidence && strings.HasPrefix(expected, got+" ")) {
 		return true
 	}
+	if !requireEvidence && episodeTitleNear(got, expected) {
+		return true
+	}
 	// A combined release ("S01E01-E02.First.Title.Second.Title") carries
 	// every covered episode's title in the tail, so the wanted title
 	// appears there as one whole phrase among the others.
@@ -167,6 +173,102 @@ func episodeTitleMatches(name, want string, requireEvidence bool) bool {
 	}
 	return strings.Contains(" "+got+" ", " "+expected+" ") ||
 		(expectedJoined != "" && strings.Contains(" "+got+" ", " "+expectedJoined+" "))
+}
+
+// stripSeriesRepeat removes a leading repetition of the series name from the
+// subtitle tail. Scene and streaming names often repeat the show title before
+// the episode title ("Georgie.and.Mandys.First.Marriage.S02E13.Georgie..Mandys.
+// First.Marriage.A.Big.Birthday"), and the "and"/"&" of the show title may be
+// dropped in the repeat. The tail is changed only when it starts with the whole
+// series name, so a subtitle that merely shares a word is kept.
+func stripSeriesRepeat(words []string, series string) []string {
+	want := seriesKeyWords(series)
+	if len(want) == 0 {
+		return words
+	}
+	j := 0
+	for i, w := range words {
+		k := seriesKeyWord(w)
+		if k == "" || k == "and" {
+			continue
+		}
+		if k != want[j] {
+			return words
+		}
+		j++
+		if j == len(want) {
+			return words[i+1:]
+		}
+	}
+	return words
+}
+
+// seriesKeyWords splits a series name into comparison words, dropping "and".
+func seriesKeyWords(series string) []string {
+	var out []string
+	for _, w := range strings.Fields(series) {
+		if k := seriesKeyWord(w); k != "" && k != "and" {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// seriesKeyWord lowercases a word and drops everything but letters and digits,
+// so "Mandys’" and "&" compare as "mandys" and "" respectively.
+func seriesKeyWord(w string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, w)
+}
+
+// episodeTitleNear accepts a non-evidence subtitle that differs slightly from
+// the catalogue title: one word sequence is a prefix of the other covering at
+// least three quarters of the longer, or at least three quarters of the longer
+// title (four words or more) is shared. Callers must not use it for evidence.
+func episodeTitleNear(got, want string) bool {
+	g := strings.Fields(joinEpisodePossessives(got))
+	w := strings.Fields(joinEpisodePossessives(want))
+	if len(g) == 0 || len(w) == 0 || !slices.Equal(episodeNumberWords(g), episodeNumberWords(w)) {
+		return false
+	}
+	short, long := g, w
+	if len(short) > len(long) {
+		short, long = long, short
+	}
+	if len(short)*4 >= len(long)*3 && slices.Equal(short, long[:len(short)]) {
+		return true
+	}
+	if len(long) < 4 {
+		return false
+	}
+	counts := make(map[string]int, len(w))
+	for _, word := range w {
+		counts[word]++
+	}
+	shared := 0
+	for _, word := range g {
+		if counts[word] > 0 {
+			counts[word]--
+			shared++
+		}
+	}
+	return shared*4 >= len(long)*3
+}
+
+// episodeNumberWords returns the numeric words in order. Part and sequel
+// numbers ("Stone and Sky 1" vs "Stone and Sky 2") are never a near match.
+func episodeNumberWords(words []string) []string {
+	var out []string
+	for _, w := range words {
+		if _, err := strconv.Atoi(w); err == nil {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // splitEpisodeTail divides what follows an episode marker into subtitle words
@@ -199,7 +301,12 @@ func splitEpisodeTail(tailWords []string) (words, rest []string, boundary bool) 
 			// episode title words ("Show.S01E01.DV.2160p.WEB").
 			"DV", "DOVI", "HDR10PLUS", "SDR", "HYBRID", "RERIP", "REAL", "10BIT", "DUAL", "DL",
 			"SUBT", "SUBTITULADO", "VOSE", "VOS",
-			"AMZN", "NF", "DSNP", "HMAX", "ATVP", "APTV", "APTV+", "PCOK", "HULU", "UNCUT", "REMASTERED", "IMAX":
+			"AMZN", "NF", "DSNP", "HMAX", "ATVP", "APTV", "APTV+", "PCOK", "HULU", "UNCUT", "REMASTERED", "IMAX",
+			// Broadcaster streaming sources (Channel 4, ITV, BBC, Ten, Seven,
+			// Nine, Foxtel, Sky, CBC, SBS). NOW, GEM and STAN are deliberately
+			// absent: each is a common episode-title word.
+			"ALL4", "IP", "IPLAYER", "MY5", "CRAV", "TVNZ", "IVIEW", "10PLAY", "7PLUS", "9NOW",
+			"BINGE", "FOXTEL", "SKYGO", "ITVX", "BBC", "CBC", "SBS":
 			technical = true
 		}
 		if technical {

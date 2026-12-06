@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/releaseparse"
 )
 
 func TestFallbackCannotOpenConflictingEpisodeIdentity(t *testing.T) {
@@ -236,5 +237,25 @@ func TestOpenTimeAnimeBareEpisodeUsesAbsoluteNumber(t *testing.T) {
 	right := core.Release{Name: "Naruto.Shippuden.E089.1080p", Target: target}
 	if !releaseMatchesTitle(right, title) {
 		t.Fatal("anime S05E01 absolute 89 rejected season-less E089 at open time")
+	}
+}
+
+// A streaming-source release whose subtitle is the catalogue episode title
+// is not rejected as year_episode_title.
+func TestReleaseMatchesEpisodeTitleStreamingSource(t *testing.T) {
+	title := &core.Title{Key: core.EpisodeKey(2001, 28, 2), Type: core.TypeEpisode, ShowTitle: "Grand Designs", Season: 28, Episode: 2, Title: "Kentish Town 2026"}
+	for _, name := range []string{
+		"Grand.Designs.S28E02.ALL4.1080p.WEB-DL.AAC.2.0.H264-WoKE",
+		"Grand.Designs.S28E02.Kentish.Town.2026.ITVX.1080p.WEB-DL",
+	} {
+		rel := core.Release{ID: name, Name: name, Info: releaseparse.Parse(name)}
+		if ok, reason := releaseMatchReason(rel, title); !ok {
+			t.Errorf("%s rejected: %s", name, reason)
+		}
+	}
+	wrong := "Grand.Designs.S28E02.The.Wrong.Episode.1080p.WEB-DL"
+	rel := core.Release{ID: wrong, Name: wrong, Info: releaseparse.Parse(wrong)}
+	if ok, reason := releaseMatchReason(rel, title); ok || reason != "year_episode_title" {
+		t.Fatalf("different subtitle: ok=%v reason=%q", ok, reason)
 	}
 }
