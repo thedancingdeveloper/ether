@@ -305,6 +305,87 @@ describe("Activity › Library validation queue & indexer budgets", () => {
     );
   });
 
+  it("hotlinks every queue row and release needing attention to its library monitor", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const base = {
+      reason: "initial",
+      attempts: 0,
+      not_before: 0,
+      created_at: nowSec,
+      updated_at: nowSec,
+    };
+    mockActivityFetch({
+      queue: [
+        {
+          ...base,
+          id: 1,
+          catalog_key: 101,
+          season: 0,
+          episode: 0,
+          state: "queued",
+          title: "Dune",
+          year: 2021,
+        },
+        { ...base, id: 2, catalog_key: 204, season: 2, episode: 5, state: "queued" },
+        { ...base, id: 3, catalog_key: 310, season: 3, episode: 0, state: "failed" },
+      ],
+      queue_counts: { queued: 2, failed: 1 },
+      budgets: [],
+      decayed: [
+        {
+          id: 11,
+          catalog_key: 550,
+          season: 0,
+          episode: 0,
+          release_id: "rel-1",
+          release_title: "Dune.Part.Two.2024.2160p",
+          quality_profile: "4K",
+          size_bytes: 1,
+          nzb_blob_key: "nzb/rel-1",
+          status: "decayed",
+          par2_repairable: false,
+          checked_at: nowSec,
+          next_check_at: 0,
+          check_stage: 1,
+        },
+      ],
+      failed: [
+        {
+          id: 12,
+          catalog_key: 660,
+          season: 1,
+          episode: 4,
+          release_id: "rel-2",
+          release_title: "Show.S01E04.1080p",
+          quality_profile: "1080p",
+          size_bytes: 1,
+          nzb_blob_key: "nzb/rel-2",
+          status: "failed",
+          par2_repairable: false,
+          checked_at: nowSec,
+          next_check_at: 0,
+          check_stage: 1,
+        },
+      ],
+      failed_jobs: [],
+    });
+
+    renderActivity("/activity/library");
+
+    await screen.findByText("Validation queue", {}, WAIT);
+    const href = (name: string) => screen.getByRole("link", { name }).getAttribute("href");
+    // Movies and unknown media types use the combined view; seasons go to Shows.
+    expect(href("Open Dune (2021) in Library")).toBe("/libraries/all?key=101");
+    expect(href("Open #204 · S02E05 in Library")).toBe(
+      "/libraries/shows?key=204&season=2&episode=5",
+    );
+    expect(href("Open #310 · S03E00 in Library")).toBe("/libraries/shows?key=310&season=3");
+    expect(href("Open #550 in Library")).toBe("/libraries/all?key=550");
+    expect(href("Open #660 · S01E04 in Library")).toBe(
+      "/libraries/shows?key=660&season=1&episode=4",
+    );
+  });
+
   it("shows clean empty states when queue, budgets, and decayed lists are empty", async () => {
     mockActivityFetch({
       queue: [],

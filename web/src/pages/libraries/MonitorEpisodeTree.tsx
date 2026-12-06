@@ -51,6 +51,8 @@ export interface MonitorEpisodeTreeProps {
   episodes: LibraryEpisodeMonitor[];
   releases: LibraryValidatedRelease[];
   queue: LibraryQueueItem[];
+  /** Season to expand in addition to the latest one (e.g., from a `?season=` deep link). */
+  focusSeason?: number | null;
   /** Called after episode monitors or release actions mutate server state. */
   onChanged: () => Promise<void> | void;
   /** Optional hook/slot for WI-5038 Interactive Search & Manual Grab drawer. */
@@ -92,6 +94,7 @@ export function MonitorEpisodeTree({
   episodes,
   releases,
   queue,
+  focusSeason = null,
   onChanged,
   onInteractiveSearch,
 }: MonitorEpisodeTreeProps) {
@@ -187,6 +190,13 @@ export function MonitorEpisodeTree({
       setExpanded(new Set([groups[0]!.season]));
     }
   }, [groups.length]);
+
+  // Deep links (`?season=`) expand the requested season once its episodes are loaded.
+  const hasFocusSeason = focusSeason !== null && groups.some((g) => g.season === focusSeason);
+  useEffect(() => {
+    if (focusSeason === null || !hasFocusSeason) return;
+    setExpanded((prev) => (prev.has(focusSeason) ? prev : new Set(prev).add(focusSeason)));
+  }, [focusSeason, hasFocusSeason]);
 
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [selectedEps, setSelectedEps] = useState<Set<string>>(new Set());

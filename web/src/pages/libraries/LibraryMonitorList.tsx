@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useInRouterContext, useSearchParams } from "react-router-dom";
 import { ActionMenu } from "../../components/ActionMenu";
 import { Artwork } from "../../components/Artwork";
 import { BulkBar } from "../../components/BulkBar";
@@ -69,6 +70,12 @@ export interface LibraryMonitorListProps {
   initialDetails?: ReadonlyMap<string, LibraryMonitorDetailResponse>;
   /** Initial catalog key to open in the detail drawer (e.g., from URL search param). */
   initialSelectedKey?: number | null;
+  /** Season to expand when the detail drawer opens (e.g., from a `?season=` deep link). */
+  initialFocusSeason?: number | null;
+  /** Deep link (from `?key=&season=&episode=`) to open in the detail drawer. */
+  deepLink?: LibraryDeepLink | null;
+  /** Called once a deep link's drawer is closed so the caller can drop the URL state. */
+  onDeepLinkClosed?: () => void;
   /** Optional WI-5038 Interactive Search callback. */
   onInteractiveSearch?: (target: InteractiveSearchTarget) => void;
   /** Optional WI-5038 Interactive Search drawer slot. */
@@ -78,7 +85,59 @@ export interface LibraryMonitorListProps {
   ) => ReactNode;
 }
 
+/** A title (and optional season/episode) to open from the URL. */
+export interface LibraryDeepLink {
+  key: number;
+  season: number | null;
+  episode: number | null;
+}
+
 const ENRICH_CONCURRENCY = 6;
+
+function parseNonNegativeInt(raw: string | null): number | null {
+  if (raw === null || !/^[0-9]+$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+/** Reads `?key=<catalog_key>&season=<S>&episode=<E>` into a deep link, or null. */
+export function parseLibraryDeepLink(params: URLSearchParams): LibraryDeepLink | null {
+  const key = parseNonNegativeInt(params.get("key"));
+  if (key === null || key <= 0) return null;
+  return {
+    key,
+    season: parseNonNegativeInt(params.get("season")),
+    episode: parseNonNegativeInt(params.get("episode")),
+  };
+}
+
+/**
+ * Movies & Shows Library status view. Inside a router it opens the detail
+ * drawer for a `?key=<catalog_key>` URL (optional `season` and `episode`) and
+ * drops those params again once the drawer closes.
+ */
+export function LibraryMonitorList(props: LibraryMonitorListProps) {
+  const inRouter = useInRouterContext();
+  return inRouter ? <RoutedLibraryMonitorList {...props} /> : <MonitorList {...props} />;
+}
+
+function RoutedLibraryMonitorList(props: LibraryMonitorListProps) {
+  const [params, setParams] = useSearchParams();
+  const deepLink = useMemo(() => parseLibraryDeepLink(params), [params]);
+  const onDeepLinkClosed = useCallback(() => {
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("key");
+        next.delete("season");
+        next.delete("episode");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setParams]);
+  return <MonitorList {...props} deepLink={deepLink} onDeepLinkClosed={onDeepLinkClosed} />;
+}
 
 /**
  * Movies & Shows Library status view backed by GET /api/library/monitors.
@@ -86,12 +145,15 @@ const ENRICH_CONCURRENCY = 6;
  * semantic health badges and stored release quality/size/last-verified metadata;
  * opens MonitorDetailDrawer for episode monitoring and manual release actions.
  */
-export function LibraryMonitorList({
+function MonitorList({
   mediaType,
   qualityProfiles,
   initialTitles,
   initialDetails,
   initialSelectedKey = null,
+  initialFocusSeason = null,
+  deepLink = null,
+  onDeepLinkClosed,
   onInteractiveSearch,
   renderInteractiveSearch,
 }: LibraryMonitorListProps) {
@@ -102,6 +164,7 @@ export function LibraryMonitorList({
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [selectedKey, setSelectedKey] = useState<number | null>(initialSelectedKey);
+  const [focusSeason, setFocusSeason] = useState<number | null>(initialFocusSeason);
   const [addOpen, setAddOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [busyKey, setBusyKey] = useState<number | "bulk" | null>(null);
@@ -121,6 +184,22 @@ export function LibraryMonitorList({
   const enrichedRef = useRef<Set<string>>(
     new Set([...(initialTitles?.keys() ?? []), ...(initialDetails?.keys() ?? [])]),
   );
+
+  // Open the drawer for a deep link on mount and whenever the URL targets a new title.
+  const deepKey = deepLink?.key ?? null;
+  const deepSeason = deepLink?.season ?? null;
+  const deepEpisode = deepLink?.episode ?? null;
+  useEffect(() => {
+    if (deepKey === null) return;
+    setSelectedKey(deepKey);
+    setFocusSeason(deepSeason);
+  }, [deepKey, deepSeason, deepEpisode]);
+
+  const closeDetail = useCallback(() => {
+    setSelectedKey(null);
+    setFocusSeason(null);
+    if (deepKey !== null) onDeepLinkClosed?.();
+  }, [deepKey, onDeepLinkClosed]);
 
   const selectedTag = tagOrCollection.startsWith("tag:") ? tagOrCollection.slice(4) : "";
   const selectedCollection = tagOrCollection.startsWith("collection:")
@@ -843,12 +922,13 @@ export function LibraryMonitorList({
         catalogKey={selectedKey}
         initialTitle={selectedKey !== null ? (titlesByKey[String(selectedKey)] ?? null) : null}
         qualityProfiles={qualityProfiles}
-        onClose={() => setSelectedKey(null)}
+        focusSeason={focusSeason}
+        onClose={closeDetail}
         onChanged={() => {
           void refreshAll(selectedKey ?? undefined);
         }}
         onRemoved={(key) => {
-          setSelectedKey(null);
+          closeDetail();
           void refreshAll(key);
         }}
         onInteractiveSearch={onInteractiveSearch}
