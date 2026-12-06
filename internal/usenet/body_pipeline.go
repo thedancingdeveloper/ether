@@ -23,12 +23,13 @@ type bodyFlight struct {
 	done         chan struct{}
 	waiters      int
 	shared       bool
-	solo         bool  // a progressive BODY or a replay of an unreceived pipeline tail
-	staleRetried bool  // one free fresh dial after a dropped idle socket
-	started      bool  // BODY window flushed; guarded by bodyMu
-	behind       bool  // pipelined behind a reply not yet received; guarded by bodyMu
-	liveWaiters  int   // urgent callers sharing a transmitted speculative flight
-	wire         int64 // bytes the BODY moved (worst case for an abandoned body); worker-owned until done
+	solo         bool          // a progressive BODY or a replay of an unreceived pipeline tail
+	staleRetried bool          // one free fresh dial after a dropped idle socket
+	started      bool          // BODY window flushed; guarded by bodyMu
+	behind       bool          // pipelined behind a reply not yet received; guarded by bodyMu
+	liveWaiters  int           // urgent callers sharing a transmitted speculative flight
+	wire         int64         // bytes the BODY moved (worst case for an abandoned body); worker-owned until done
+	poolWait     time.Duration // time the worker waited for a connection; worker-owned until done
 	part         *yenc.Part
 	err          error
 
@@ -241,6 +242,9 @@ func (p *pool) waitBody(ctx context.Context, key bodyKey, f *bodyFlight) (*yenc.
 		p.bodyMu.Unlock()
 		return nil, maxEncodedBody(p.o.MaxArticleSize), ctx.Err()
 	case <-f.done:
+		if out, ok := ctx.Value(poolWaitKey{}).(*time.Duration); ok && out != nil {
+			*out = f.poolWait
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, f.wire, err
 		}
@@ -346,7 +350,9 @@ func (p *pool) bodyWorker(prio core.Priority) {
 			p.completeBody(f, nil, err)
 			continue
 		}
+		waitStart := time.Now()
 		c, err := p.get(f.ctx, prio)
+		f.poolWait = time.Since(waitStart)
 		if err != nil {
 			p.completeBody(f, nil, err)
 			continue
