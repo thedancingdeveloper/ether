@@ -16,7 +16,7 @@ How to edit:
 | c4a77bd9b11d9 | bfb005952 | usenet body-fetch log fields | #1189 (pr/37) | open upstream | merged in a release |
 | cdd92e442e922 | 74d66194b | telemetry package | #1193 (pr/41) | open upstream | merged in a release |
 | c921f3e25f7ee | ef590ddaf | usenet tracing + per-provider metrics | pr/43 | held, not proposed | proposed upstream and merged, or abandoned |
-| c505eb7ba379f | 73728e5e4 | HTTP spans + trace-id logs | pr/42 | held, not proposed | proposed upstream and merged, or abandoned |
+| c505eb7ba379f | 73728e5e4 | HTTP spans + trace-id logs | pr/42 | shipped in v0.3.32 (d796eed1f) | drop on rebase to v0.3.32 |
 | c3efe8a9a2bff | 7df3cee5f | viewer capacity 503 + prune expired | #1191 (pr/39) | open upstream | merged in a release |
 | cf7b0418af62d | 999d0a3ae | ready/lazy path tracing | - | not sliced yet | slice and propose, or abandon |
 | cf840d74b3524 | 5c6df6a61 | prepare-flight tracing | - | not sliced yet | slice and propose, or abandon |
@@ -31,7 +31,7 @@ How to edit:
 | c030f7fe5fae4 | ba78f9d83 | episode-title matcher fixes | #1187 | upstream implementing via #1187 | drop on next upstream release |
 | c6fa1454444da | c042465dc | NORDIC/VOSTFR/DOCU + numeric tails | #1187 | upstream implementing via #1187 | drop on next upstream release |
 | c9e06796e1924 | 7dee089b0 | ready-file grace + decay logging | pr/46 | held, needs #1157 | #1157 merged, then propose; or abandoned |
-| c9a29309835a0 | 979923ac2 | OTLP/HTTP metric export | pr/44 | held, not proposed | proposed upstream and merged, or abandoned |
+| c9a29309835a0 | 979923ac2 | OTLP/HTTP metric export | pr/44 | shipped in v0.3.32 (e8a602032, 7fbeafbbc) | drop on rebase to v0.3.32 |
 | c7ae9848a3f17 | ec6ff5f9f | episode-title rule port of upstream #1187 | #1187 | upstream implementing via #1187 | drop on next upstream release |
 | - | acecfe1a4, a3a4bb564 | route shape keeps credentials and free text out of telemetry labels | - | not sliced yet | slice and propose with pr/42, or abandon |
 | - | eddb0c426 | fork AGENTS.md (branch, deploy, upstream process) | - | fork-only | never proposed |
@@ -48,16 +48,16 @@ How to edit:
 | PR #12 | c888d5509e84 | aiolib: persist ranked search candidates so retries and decay_replace reuse runner-ups before re-searching indexers | #1211 (pr/48) | open upstream | merged in a release |
 | PR #13 | 76200e7c027b | aiolib: wire DefaultMaxSampleArticles (256) and fast-fail hopeless PAR2 STATs | #1215 (pr/50) | open upstream | merged in a release |
 | PR #14 | e090fd17a9db | aiolib: stream payload STATs in Validator and early-stop once provably unrepairable | #1215 (pr/50) | open upstream | merged in a release |
-| WI-5213 | 3ee74afee, 7fe2594c3 | usenet: cap StatStream prefetch fanout, hold conn on sequential STAT, and recover statPipeLimit | #1224 (pr/52) | open upstream | merged in a release |
+| WI-5213 | 3ee74afee, 7fe2594c3 | usenet: cap StatStream prefetch fanout, hold conn on sequential STAT, and recover statPipeLimit | #1224 (pr/52) | shipped in v0.3.32 | drop on rebase to v0.3.32 |
 | WI-5214 | 09f783c41, 29691824f | aiolib: two-stage strided STAT probe in Validator to fast-fail dead releases in 48 STATs | #1225 (pr/53) | open upstream | merged in a release |
 | WI-5215 | 54286bf6a, 5355e43e8, 7eeb9bab3 | otel: add metrics and spans for aiolib validation queue, Usenet STAT, and newznab searches | - | held on fork (`wi-5215-aiolib-otel`) | split & propose after #1193/#1215 land |
-| WI-5217 | f5474fe65, a89ff62f8 | usenet: pool connections across equal-priority servers in StatStream while deduplicating 430s by backbone | - | held on fork (`wi-5217-statstream-tier-pooling`) | propose upstream after #1224 |
+| WI-5217 | f5474fe65, a89ff62f8 | usenet: pool connections across equal-priority servers in StatStream while deduplicating 430s by backbone | #1228 (pr/54) | open upstream | merged in a release |
 | WI-5218 | d1a568260, 3e037bb03 | aiolib: lower DefaultMaxSampleArticles to 64 (statProbeSize=32) and raise DefaultMaxValidationConcurrency to 16 | - | held on fork (`wi-5218-aiolib-sample-concurrency`) | propose upstream or tune per-deployment |
-| WI-5219 | 2851dd2d7, 44838847c | web: allow explicit Usenet server priority and tier-aware drag-and-drop in Sources > Usenet | - | held on fork (`wi-5219-usenet-priority-tiers`) | propose upstream alongside WI-5217 |
+| WI-5219 | 2851dd2d7, 44838847c | web: allow explicit Usenet server priority and tier-aware drag-and-drop in Sources > Usenet | #1229 (pr/55) | open upstream | merged in a release |
 | - | 5cee90b30, 816cab474 | newznab: dial DefaultMaxPerHost to 12 and raise Prowlarr adaptive floor (60s) and HTTP timeout (120s) | - | fork tuning | propose upstream or make configurable |
-| pr/51 | 4bd5603fa, 78b34ad44 | web: prevent persistent mini scrollbars on SubtabNav tab bars | #1219 (pr/51) | open upstream | merged in a release |
-| WI-5220 | 8a22050dc, c024c9ad3 | newznab: add configurable per-indexer MaxRequestsPerMinute request pacing (config, client, GUI) | - | held on fork (`wi-5220-newznab-request-pacing`) | propose upstream alongside #1226 |
-| WI-5221 | 4b212ca18, ac813f5c5 | newznab/aiolib: priority pacer, single-turn host slot, budget pre-check, and paced retry wait | - | held on fork (`wi-5221-pacer-queue-interaction`) | propose upstream alongside WI-5220 |
+| pr/51 | 4bd5603fa, 78b34ad44 | web: prevent persistent mini scrollbars on SubtabNav tab bars | #1219 (pr/51) | merged upstream | drop on rebase to v0.3.32 |
+| WI-5220 | 8a22050dc, c024c9ad3 | newznab: add configurable per-indexer MaxRequestsPerMinute request pacing (config, client, GUI) | #1230 (pr/56) | open upstream | merged in a release |
+| WI-5221 | 4b212ca18, ac813f5c5 | newznab/aiolib: priority pacer, single-turn host slot, budget pre-check, and paced retry wait | #1230 (pr/56, newznab core) | newznab core open upstream; aiolib slice held pending #1211 | merged in a release |
 | WI-5222 | f1dc08f0f, 6ff817a30 | aiolib/web: add POST /api/library/queue/requeue, queue_deferred count, and Retry failed button | - | held on fork (`wi-5222-queue-requeue`) | propose upstream |
 
 ## Earlier carried upstream PRs
