@@ -7513,6 +7513,14 @@ export function createFakeServer(opts: FakeOptions = {}) {
         );
       case "GET /insights/activity":
         return json({ days: activity() });
+      case "POST /library/queue/requeue": {
+        const raw = (body as { scope?: unknown } | undefined)?.scope;
+        const scope = typeof raw === "string" ? raw : "all";
+        if (!["", "failed", "deferred", "all"].includes(scope)) {
+          return err(400, "validation", "configuration is invalid");
+        }
+        return json({ requeued: scope === "deferred" ? 0 : 1 });
+      }
       case "GET /library/activity": {
         const stateFilter = q.get("state") ?? "";
         const nowSec = Math.floor(Date.now() / 1000);
@@ -7559,6 +7567,7 @@ export function createFakeServer(opts: FakeOptions = {}) {
         return json({
           queue: filtered,
           queue_counts: { queued: 1, running: 1, failed: 1, done: 4 },
+          queue_deferred: 0,
           budgets: [
             {
               indexer: "NZBgeek",

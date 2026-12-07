@@ -882,6 +882,9 @@ export const api = {
       `/library/activity${qs({ state, offset: offset || undefined })}`,
       { signal },
     ),
+  /** Bulk-return failed and/or deferred validation jobs to the runnable queue. */
+  requeueLibraryQueue: (scope: "failed" | "deferred" | "all" = "all", signal?: AbortSignal) =>
+    post<{ requeued: number }>("/library/queue/requeue", { scope }, signal),
   reverifyLibraryRelease: (
     catalogKey: number,
     body: {

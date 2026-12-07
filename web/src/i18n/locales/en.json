@@ -12096,5 +12096,12 @@
     "one": "{count} failed release",
     "other": "{count} failed releases"
   },
-  "m_1f29b630d7c522": "Daily API budget"
+  "m_1f29b630d7c522": "Daily API budget",
+  "m_1e4fc2a28c36d6": "Retry failed",
+  "m_12bb2fd8387492": "Requeue failed jobs and release deferred jobs now",
+  "m_1837db904d17c5": "Couldn't requeue jobs",
+  "m_174734b3457293": {
+    "one": "{count} job requeued",
+    "other": "{count} jobs requeued"
+  }
 }

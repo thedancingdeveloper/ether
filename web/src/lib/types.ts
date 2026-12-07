@@ -1744,6 +1744,8 @@ export interface LibraryValidatedRelease {
 export interface LibraryActivityResponse {
   queue: LibraryQueueItem[];
   queue_counts: Record<string, number>;
+  /** Queued jobs held back until a future not_before (for example the UTC budget reset). */
+  queue_deferred?: number;
   /** Rows matching the state filter across the whole queue, not just this page. */
   queue_total?: number;
   queue_limit?: number;
