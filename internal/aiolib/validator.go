@@ -134,6 +134,9 @@ type Validator struct {
 	autoBatchSize bool
 }
 
+// MaxSampleArticles reports the configured payload sampling cap (0 = no cap).
+func (v *Validator) MaxSampleArticles() int { return v.opts.MaxSampleArticles }
+
 // NewValidator returns a Validator backed by fetcher.
 func NewValidator(fetcher ArticleFetcher, opts ValidatorOptions) (*Validator, error) {
 	if fetcher == nil {
@@ -328,6 +331,18 @@ func (v *Validator) validateNZB(ctx context.Context, doc *nzb.NZB, started time.
 		})
 	}
 
+	// Skip the PAR2 STATs when the damage already exceeds what any PAR2 set in
+	// this NZB could repair.
+	if len(par2Files) > 0 && par2CannotRepair(payloadFiles, par2Files, selectedByFile, missingByFile) {
+		return v.finish(started, Verdict{
+			Status:          StatusUnrepairable,
+			TotalArticles:   totalArticles,
+			CheckedArticles: checked,
+			MissingArticles: missingArticles,
+			Reason:          "missing payload exceeds par2 recovery capacity",
+		})
+	}
+
 	// Only STAT PAR2 files when payload articles are actually missing.
 	if len(par2Files) > 0 {
 		var par2IDs []string
@@ -390,6 +405,51 @@ func (v *Validator) validateNZB(ctx context.Context, doc *nzb.NZB, started time.
 	}
 	v.evaluatePAR2(ctx, doc, present, missingByFile, &verdict)
 	return v.finish(started, verdict)
+}
+
+// par2CannotRepair reports whether the missing payload clearly exceeds the
+// total size of the NZB's PAR2 files, so no recovery could cover it. Recovery
+// data can never exceed the PAR2 bytes, so the confirmed check is exact. When
+// only a sample of payload segments was checked, the missing share of the
+// sample is extrapolated, and only a majority-missing sample whose estimate
+// exceeds twice the PAR2 bytes counts, so boundary-only damage is never
+// misjudged.
+func par2CannotRepair(payloadFiles, par2Files []*nzb.File, selectedByFile map[*nzb.File][]nzb.Segment, missingByFile map[*nzb.File][]int) bool {
+	var par2Bytes int64
+	for _, f := range par2Files {
+		for _, seg := range f.Segments {
+			par2Bytes += seg.Bytes
+		}
+	}
+	if par2Bytes <= 0 {
+		return false
+	}
+	var totalBytes, checkedBytes, missingBytes int64
+	var totalSegs, checkedSegs, missingSegs int
+	for _, f := range payloadFiles {
+		bytesByNum := make(map[int]int64, len(f.Segments))
+		for _, seg := range f.Segments {
+			totalBytes += seg.Bytes
+			bytesByNum[seg.Number] = seg.Bytes
+		}
+		totalSegs += len(f.Segments)
+		for _, seg := range selectedByFile[f] {
+			checkedBytes += seg.Bytes
+		}
+		checkedSegs += len(selectedByFile[f])
+		for _, n := range missingByFile[f] {
+			missingBytes += bytesByNum[n]
+			missingSegs++
+		}
+	}
+	if missingBytes > par2Bytes {
+		return true
+	}
+	if checkedSegs >= totalSegs || checkedBytes <= 0 || missingSegs*2 <= checkedSegs {
+		return false
+	}
+	estimated := float64(missingBytes) / float64(checkedBytes) * float64(totalBytes)
+	return estimated > 2*float64(par2Bytes)
 }
 
 type payloadSegRef struct {

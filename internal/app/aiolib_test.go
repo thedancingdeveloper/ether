@@ -33,6 +33,9 @@ func TestAIOLibStartupWiring(t *testing.T) {
 	if a.aiolibValidator == nil {
 		t.Fatal("aiolibValidator not constructed")
 	}
+	if got := a.aiolibValidator.MaxSampleArticles(); got != aiolib.DefaultMaxSampleArticles {
+		t.Fatalf("aiolibValidator MaxSampleArticles = %d, want %d", got, aiolib.DefaultMaxSampleArticles)
+	}
 	if a.aiolibQueue == nil {
 		t.Fatal("aiolibQueue not constructed")
 	}
