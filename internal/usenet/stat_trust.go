@@ -442,6 +442,7 @@ type statPending struct {
 	missed       bool
 	uncertain    bool
 	backbones    []string // backbones whose accounts answered 430 (StatStream)
+	asked        []string // pool keys already assigned this article (StatStream)
 }
 
 // verifyUntrustedStatClaims validates STAT-223 claims from a pool whose STAT
