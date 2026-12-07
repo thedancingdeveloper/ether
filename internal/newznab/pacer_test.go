@@ -21,7 +21,7 @@ func TestPacerSpacesConcurrentRequests(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if err := p.wait(context.Background(), time.Now); err != nil {
+			if err := p.wait(context.Background(), paceForeground, 0); err != nil {
 				t.Error(err)
 				return
 			}
@@ -50,7 +50,7 @@ func TestPacerDisabledIsNoop(t *testing.T) {
 	var p pacer
 	start := time.Now()
 	for i := 0; i < 100; i++ {
-		if err := p.wait(context.Background(), time.Now); err != nil {
+		if err := p.wait(context.Background(), paceForeground, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -62,18 +62,18 @@ func TestPacerDisabledIsNoop(t *testing.T) {
 func TestPacerCancelledContextReturnsImmediately(t *testing.T) {
 	var p pacer
 	p.setRate(1) // 60s apart
-	if err := p.wait(context.Background(), time.Now); err != nil {
+	if err := p.wait(context.Background(), paceForeground, 0); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	start := time.Now()
-	if err := p.wait(ctx, time.Now); !errors.Is(err, context.Canceled) {
+	if err := p.wait(ctx, paceForeground, 0); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel2()
-	if err := p.wait(ctx2, time.Now); !errors.Is(err, context.DeadlineExceeded) {
+	if err := p.wait(ctx2, paceForeground, 0); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v", err)
 	}
 	if time.Since(start) > 2*time.Second {
@@ -108,7 +108,7 @@ func TestCacheHitsBypassPacing(t *testing.T) {
 	// Any further outbound request would now wait a minute.
 	cfg.MaxRequestsPerMinute = 1
 	c.UpdateConfig(cfg)
-	if err := c.pace.wait(context.Background(), time.Now); err != nil {
+	if err := c.pace.wait(context.Background(), paceForeground, 0); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

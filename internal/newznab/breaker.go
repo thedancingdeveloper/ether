@@ -298,14 +298,28 @@ func (c *Client) adaptiveFloor() time.Duration {
 	return adaptiveFloor
 }
 
-// guardSearch runs one search request through the breaker and per-host
-// concurrency limiter. Local host-queue wait is excluded from both the
-// adaptive timeout and p95 latency sampling. adaptive applies the adaptive
-// timeout under ceiling (Newznab/Torznab HTTP requests; a backend's own
-// sessions and challenge solving keep their timeouts).
+// guardSearch runs one search request through the pacer, the breaker and
+// the per-host concurrency limiter. The request takes its pacer turn before
+// the breaker admits it, so a paced wait never holds a breaker slot (which
+// would starve a probe or ramp tier). Local pacer and host-queue waits are
+// excluded from both the adaptive timeout and p95 latency sampling, and a
+// search ceiling that expires after the search spent at least half of it
+// waiting locally settles neutral rather than counting against the
+// indexer. adaptive applies the adaptive timeout under ceiling
+// (Newznab/Torznab HTTP requests; a backend's own sessions and challenge
+// solving keep their timeouts).
 func (c *Client) guardSearch(ctx context.Context, hostURL string, adaptive bool, ceiling time.Duration, do func(context.Context) ([]core.Release, error)) ([]core.Release, error) {
 	if err := c.searchPaused(ctx); err != nil {
 		return nil, err
+	}
+	paced := hostKey(hostURL) != ""
+	waitStarted := time.Now()
+	if paced {
+		err := c.pace.wait(ctx, paceClassFor(ctx), c.paceHeadroom(ctx))
+		noteLocalWait(ctx, time.Since(waitStarted))
+		if err != nil {
+			return nil, err
+		}
 	}
 	br := c.searchBreaker(ctx)
 	tk, err := br.admit(c.now())
@@ -318,7 +332,15 @@ func (c *Client) guardSearch(ctx context.Context, hostURL string, adaptive bool,
 			br.neutral(tk)
 		}
 	}()
-	hctx, releaseHost, err := c.acquireHost(ctx, hostURL)
+	var hctx context.Context
+	var releaseHost func()
+	hostStarted := time.Now()
+	if paced {
+		hctx, releaseHost, err = c.acquireHostPaced(ctx, hostURL, true)
+	} else {
+		hctx, releaseHost, err = c.acquireHost(ctx, hostURL)
+	}
+	noteLocalWait(ctx, time.Since(hostStarted))
 	if err != nil {
 		settled = true
 		br.neutral(tk)
@@ -341,6 +363,13 @@ func (c *Client) guardSearch(ctx context.Context, hostURL string, adaptive bool,
 	if err != nil && (errors.Is(err, core.ErrBudgetExhausted) || callerLeft(ctx)) {
 		// The caller went away, or a budget or rate-limit pause (which
 		// has its own back-off) refused the request: no verdict.
+		settled = true
+		br.neutral(tk)
+		return res, err
+	}
+	if err != nil && errors.Is(context.Cause(ctx), errSearchCeiling) && localWaitSpent(ctx, ceiling) {
+		// Most of the search budget went to local queueing (pacer turns
+		// and host slots), not to the indexer: no verdict.
 		settled = true
 		br.neutral(tk)
 		return res, err

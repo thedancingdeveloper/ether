@@ -71,6 +71,11 @@ const (
 	// DefaultHostBusyDeferDelay is how long a job waits when an indexer's
 	// per-host limiter refuses a call. No attempt is consumed.
 	DefaultHostBusyDeferDelay = 15 * time.Second
+
+	// DefaultPacedRetryWindow is how long a job waits for a paced indexer
+	// (one with a requests-per-minute limit) to free a turn before it is
+	// deferred as host busy.
+	DefaultPacedRetryWindow = 30 * time.Second
 )
 
 // ReasonPriority returns the numeric priority rank of a validation_queue
@@ -583,6 +588,11 @@ type QueueWorkerOptions struct {
 	// attempt, when an indexer host limiter is busy. Defaults to
 	// DefaultHostBusyDeferDelay (15s).
 	HostBusyDeferDelay time.Duration
+	// PacedRetryWindow is how long a job keeps waiting for an indexer's
+	// request pacing (its configured requests per minute) to free a turn
+	// before it is deferred as host busy. Defaults to
+	// DefaultPacedRetryWindow (30s); negative disables the wait.
+	PacedRetryWindow time.Duration
 	// defaultValidationCap is set when MaxConcurrency was defaulted.
 	defaultValidationCap bool
 	// InteractiveReserve is the fraction (0, 1] of each indexer's daily API
@@ -678,6 +688,9 @@ func NewQueueWorker(deps QueueWorkerDeps, opts QueueWorkerOptions) (*QueueWorker
 	}
 	if opts.HostBusyDeferDelay <= 0 {
 		opts.HostBusyDeferDelay = DefaultHostBusyDeferDelay
+	}
+	if opts.PacedRetryWindow == 0 {
+		opts.PacedRetryWindow = DefaultPacedRetryWindow
 	}
 	if opts.InteractiveReserve <= 0 {
 		opts.InteractiveReserve = DefaultInteractiveReserve
@@ -1269,29 +1282,57 @@ func (w *QueueWorker) runJob(ctx context.Context, job QueueItem) (JobResult, err
 		}(i, idx)
 	}
 	swg.Wait()
-	if err := ctx.Err(); err != nil {
-		w.deferShutdown(job.ID)
-		return res, err
-	}
-	for _, o := range outcomes {
-		if o.reserveErr != nil {
-			return w.failTransient(ctx, res, fmt.Sprintf("budget reserve %s: %v", o.name, o.reserveErr))
-		}
-	}
-	for _, o := range outcomes {
-		switch {
-		case o.budgetSource != "":
-			budgetExhaustions = addBudgetExhaustion(budgetExhaustions, o.name, o.budgetSource, o.optional)
-		case o.err != nil:
-			searchedCount++
-			lastSearchErr = o.err
-			if errors.Is(o.err, core.ErrIndexerHostBusy) {
-				hostBusy = true
+	classify := func() {
+		rawReleases, budgetExhaustions, searchedCount, lastSearchErr, hostBusy = nil, nil, 0, nil, false
+		for _, o := range outcomes {
+			switch {
+			case o.budgetSource != "":
+				budgetExhaustions = addBudgetExhaustion(budgetExhaustions, o.name, o.budgetSource, o.optional)
+			case o.err != nil:
+				searchedCount++
+				lastSearchErr = o.err
+				if errors.Is(o.err, core.ErrIndexerHostBusy) {
+					hostBusy = true
+				}
+			default:
+				searchedCount++
+				rawReleases = append(rawReleases, o.releases...)
 			}
-		default:
-			searchedCount++
-			rawReleases = append(rawReleases, o.releases...)
 		}
+	}
+	retryUntil := time.Now().Add(w.opts.PacedRetryWindow)
+	for {
+		if err := ctx.Err(); err != nil {
+			w.deferShutdown(job.ID)
+			return res, err
+		}
+		for _, o := range outcomes {
+			if o.reserveErr != nil {
+				return w.failTransient(ctx, res, fmt.Sprintf("budget reserve %s: %v", o.name, o.reserveErr))
+			}
+		}
+		classify()
+		if len(rawReleases) > 0 || !hostBusy || shouldDeferForBudget(budgetExhaustions, searchedCount) {
+			break
+		}
+		// Nothing found yet, and only an indexer's request pacing stood in
+		// the way: wait for its next free turn here rather than putting the
+		// job back and churning the queue.
+		wait, busy := pacedRetry(outcomes)
+		if len(busy) == 0 || time.Now().Add(wait).After(retryUntil) {
+			break
+		}
+		if !sleepCtx(ctx, wait) {
+			continue // shutdown: handled at the top of the loop
+		}
+		for _, i := range busy {
+			swg.Add(1)
+			go func(i int) {
+				defer swg.Done()
+				outcomes[i] = w.searchIndexer(searchCtx, job, indexers[i], target.Request)
+			}(i)
+		}
+		swg.Wait()
 	}
 
 	if len(rawReleases) == 0 {
@@ -1670,7 +1711,7 @@ func (w *QueueWorker) fetchCandidateNZB(ctx context.Context, cand core.Release, 
 				continue
 			}
 		}
-		data, err := idx.FetchNZB(fctx, rel)
+		data, err := w.fetchPaced(fctx, idx, rel)
 		if berr := charge.storeErr(); berr != nil {
 			lastErr = berr
 			continue
@@ -2094,6 +2135,53 @@ func releaseDedupeKey(r core.Release) string {
 		return fmt.Sprintf("%s|%d", name, r.Size)
 	}
 	return name
+}
+
+// pacedRetry returns the indexers whose search was refused by request
+// pacing with a retry hint, and the shortest hint. A host-busy refusal
+// without a hint (the host limiter) leaves busy empty: the job is deferred
+// as before.
+func pacedRetry(outcomes []indexerSearchOutcome) (wait time.Duration, busy []int) {
+	for i, o := range outcomes {
+		if o.err == nil || !errors.Is(o.err, core.ErrIndexerHostBusy) {
+			continue
+		}
+		hint, ok := newznab.PacedRetryAfter(o.err)
+		if !ok {
+			return 0, nil
+		}
+		if len(busy) == 0 || hint < wait {
+			wait = hint
+		}
+		busy = append(busy, i)
+	}
+	return wait, busy
+}
+
+// sleepCtx waits for d or until ctx ends, reporting whether d passed.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// fetchPaced downloads rel from idx, waiting out request pacing refusals
+// (each carries a hint for the next free turn) for up to
+// PacedRetryWindow before giving up with the last refusal.
+func (w *QueueWorker) fetchPaced(ctx context.Context, idx BudgetedIndexer, rel core.Release) ([]byte, error) {
+	until := time.Now().Add(w.opts.PacedRetryWindow)
+	for {
+		data, err := idx.FetchNZB(ctx, rel)
+		hint, paced := newznab.PacedRetryAfter(err)
+		if !paced || time.Now().Add(hint).After(until) || !sleepCtx(ctx, hint) {
+			return data, err
+		}
+	}
 }
 
 // queueIndexerContext tags the validation queue's indexer searches and NZB

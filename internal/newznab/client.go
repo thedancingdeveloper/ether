@@ -87,6 +87,11 @@ type Options struct {
 	// Backend builds the search backend for an indexer whose Kind is not
 	// Newznab (built-in sites, internal/cardigann). Nil disables them.
 	Backend func(config.Indexer) (Backend, error)
+	// UnguardedTransportForTests replaces the SSRF-guarded transport with an
+	// in-memory one, so tests in other packages can run a real Client under
+	// testing/synctest (virtual time cannot advance while a socket is in
+	// use). Production code never sets it.
+	UnguardedTransportForTests http.RoundTripper
 	// testDB shares the configured account's limits with one-off tests.
 	testDB  *sql.DB
 	onEvent func(Event)
@@ -259,6 +264,9 @@ func New(cfg config.Indexer, db *sql.DB, opts Options) *Client {
 		c.nzbTimeout = hc.Timeout
 	}
 	c.guarded = (&safefetch.Guard{}).Client(hc)
+	if opts.UnguardedTransportForTests != nil {
+		c.guarded.Transport = opts.UnguardedTransportForTests
+	}
 	c.log = opts.Logger
 	if c.log == nil {
 		c.log = slog.Default()
@@ -340,7 +348,25 @@ type searchBudgetKey struct{}
 // searchBudget remembers whether this search's budget expiry has already been
 // charged to the breaker, so one deadline is one failure however many requests
 // (caps, a burst of queries) it cut off.
-type searchBudget struct{ charged atomic.Bool }
+type searchBudget struct {
+	charged   atomic.Bool
+	localWait atomic.Int64 // nanoseconds spent in pacer and host queues
+}
+
+// noteLocalWait adds d, time a request of ctx's search spent queueing
+// locally, to the search's budget.
+func noteLocalWait(ctx context.Context, d time.Duration) {
+	if b, ok := ctx.Value(searchBudgetKey{}).(*searchBudget); ok && d > 0 {
+		b.localWait.Add(int64(d))
+	}
+}
+
+// localWaitSpent reports whether ctx's search spent at least half of
+// ceiling queueing locally.
+func localWaitSpent(ctx context.Context, ceiling time.Duration) bool {
+	b, ok := ctx.Value(searchBudgetKey{}).(*searchBudget)
+	return ok && ceiling > 0 && time.Duration(b.localWait.Load()) >= ceiling/2
+}
 
 // chargeBudgetExpiry reports whether a failure caused by ctx's own search
 // budget expiring should count against the breaker. The first request cut off
@@ -1673,6 +1699,21 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 	if !hasTitleQuery(parsed.Query()) && core.IndexerPurpose(ctx) != core.IndexerPurposeFeed {
 		return nil, fmt.Errorf("newznab: search request has no usable identifiers")
 	}
+	// A background search the budget will refuse must not queue for a
+	// pacer turn first, only to be refused after the wait.
+	if err := c.backgroundBudgetRefusal(ctx, "hit"); err != nil {
+		c.emit(Event{
+			Kind:            searchEventKind(ctx),
+			Purpose:         usagePurpose(ctx),
+			BudgetExhausted: true,
+			SpeculativeHeld: errors.Is(err, errSpeculativeShare),
+			At:              c.now(),
+		})
+		if debuggate.Enabled(ctx, c.logger()) {
+			c.logger().Debug("newznab search skipped", append([]any{"purpose", usagePurpose(ctx), "reason", budgetSkipReason(err)}, safeSearchLogAttrs(params)...)...)
+		}
+		return nil, err
+	}
 	started := time.Now()
 	admitted := false
 	reserved := false
@@ -2771,6 +2812,7 @@ func (c *Client) fetchNZB(ctx context.Context, r core.Release) ([]byte, bool, er
 	if backgroundSearch(ctx) && !core.SpeculativeGrabsAllowed(ctx) {
 		return nil, false, core.ErrForegroundOnly
 	}
+	ctx = withPaceGrab(ctx)
 	if cfg := c.Config(); cfg.UsesBackend() {
 		b, err := c.backend()
 		if err != nil {
