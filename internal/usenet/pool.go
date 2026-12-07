@@ -203,6 +203,7 @@ func newPool(key string, cfg config.UsenetProvider, o *Options, log *slog.Logger
 	}
 	p.minIdle.Store(int32(effectiveMinIdle(cfg, globalMinIdle)))
 	p.statPipeLimit.Store(defaultStatPipelineLimit)
+	recordStatPipeLimit(p, defaultStatPipelineLimit)
 	p.setBackbone(cfg.Backbone)
 	p.addrs.dial = p.boundedDial(p.addrs.dial)
 	return p
@@ -1209,6 +1210,7 @@ func (p *pool) statSequential(ctx context.Context, prio core.Priority, ids []str
 			defer func() {
 				p.statBatches.Add(1)
 				p.statBatchTime.Add(int64(time.Since(started)))
+				recordStatChunk(p, statModeSequential, time.Since(started))
 			}()
 			for len(batch) > 0 {
 				id := batch[0]
@@ -1280,6 +1282,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			partial, e := c.StatMany(ctx, sub)
 			p.statBatches.Add(1)
 			p.statBatchTime.Add(int64(time.Since(started)))
+			recordStatChunk(p, statModePipelined, time.Since(started))
 			if e == nil {
 				for k, v := range partial {
 					result[k] = v
@@ -1314,7 +1317,10 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			remaining = append(unchecked, rest...)
 			stalled = true
 			nextLimit := stepDownStatPipelineLimit(learned)
-			if p.statPipeLimit.CompareAndSwap(int32(learned), int32(nextLimit)) {
+			stepped := p.statPipeLimit.CompareAndSwap(int32(learned), int32(nextLimit))
+			recordStatStepdown(p, stepped)
+			if stepped {
+				recordStatPipeLimit(p, nextLimit)
 				p.log.Info("usenet: STAT pipeline stalled mid-batch; stepping down STAT pipeline limit",
 					"from", learned,
 					"to", nextLimit,
@@ -1336,17 +1342,17 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			remaining = rest
 		}
 	}
-	var missing int
+	var missing, found int
 	for id, ok := range result {
 		if !ok {
-			if !statStart.IsZero() {
-				missing++
-			}
+			missing++
 			p.misses.Add(1)
 		} else {
+			found++
 			p.statTrust.noteStatPresent(id)
 		}
 	}
+	recordStatArticles(p, found, missing)
 	if !statStart.IsZero() {
 		p.log.Debug("usenet: stat batch", "batch_size", len(ids),
 			"found", len(result)-missing, "missing", missing, "duration", time.Since(statStart))

@@ -1794,7 +1794,7 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 // nothing for speculative work, which never asks the fallbacks.
 const primaryMissKey = "|primary-miss"
 
-func (c *Client) Search(ctx context.Context, req core.SearchRequest) ([]core.Release, error) {
+func (c *Client) searchImpl(ctx context.Context, req core.SearchRequest) ([]core.Release, error) {
 	// Its own record of private copies, stored with its cached results.
 	ctx, _ = core.WithPrivateHashes(ctx)
 	ctx, cancelBudget := c.withSearchBudget(ctx)
@@ -2300,7 +2300,7 @@ func rescueAlternativeTitles(req core.SearchRequest, existing []string) []string
 // season-pack queries when the primary Search results had no playable
 // candidate. Results are cached under a separate rescue key and respect
 // the indexer's daily budget and rate-limit state.
-func (c *Client) SearchRescue(ctx context.Context, req core.SearchRequest) ([]core.Release, error) {
+func (c *Client) searchRescueImpl(ctx context.Context, req core.SearchRequest) ([]core.Release, error) {
 	if req.ManualQuery != "" {
 		return nil, nil
 	}
@@ -2581,7 +2581,9 @@ func nzbFlightKey(r core.Release) string {
 // FetchNZB implements core.Indexer. Every call returns a slice of its own,
 // which the caller may keep or modify.
 func (c *Client) FetchNZB(ctx context.Context, r core.Release) ([]byte, error) {
+	done := c.observeRequest(opNZB)
 	body, _, err := c.fetchNZBReporting(ctx, r)
+	done(err)
 	return body, err
 }
 

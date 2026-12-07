@@ -1007,6 +1007,7 @@ func (w *QueueWorker) Run(ctx context.Context) error {
 		}
 	}
 	w.recoverBacklogOnStartup(ctx)
+	defer w.registerGauges()()
 
 	timer := time.NewTimer(w.opts.PollInterval)
 	defer timer.Stop()
@@ -1196,6 +1197,13 @@ func (w *QueueWorker) RunOnce(ctx context.Context) (res JobResult, worked bool, 
 }
 
 func (w *QueueWorker) processJob(ctx context.Context, job QueueItem) (JobResult, error) {
+	ctx, span := startJobSpan(ctx, job)
+	res, err := w.runJob(ctx, job)
+	finishJobSpan(span, res, err)
+	return res, err
+}
+
+func (w *QueueWorker) runJob(ctx context.Context, job QueueItem) (JobResult, error) {
 	w.jobsInFlight.Add(1)
 	defer w.jobsInFlight.Add(-1)
 	res := JobResult{Job: job}
@@ -1392,9 +1400,14 @@ func (w *QueueWorker) tryCandidates(ctx context.Context, job QueueItem, target S
 		}
 
 		cand.ID = releaseIDFor(cand)
+		cctx, cspan := startCandidateSpan(ctx, cand.Indexer, tried)
 		fetchStart := w.opts.Now()
-		nzbData, fetchedCopy, fetchState, fetchEx, ferr := w.fetchCandidateNZB(ctx, cand, idxByName)
+		nzbData, fetchedCopy, fetchState, fetchEx, ferr := w.fetchCandidateNZB(cctx, cand, idxByName)
 		fetchDur := w.opts.Now().Sub(fetchStart)
+		recordCandidateStage(stageFetch, fetchOutcomeLabel(fetchState), fetchDur)
+		if fetchState != fetchOK {
+			cspan.end("fetch_" + fetchOutcomeLabel(fetchState))
+		}
 		for _, ex := range fetchEx {
 			budgetExhaustions = addBudgetExhaustion(budgetExhaustions, ex.Indexer, ex.Source, ex.Optional)
 		}
@@ -1448,7 +1461,8 @@ func (w *QueueWorker) tryCandidates(ctx context.Context, job QueueItem, target S
 		)
 
 		tried++
-		verdict, probeRes, outcome, cerr := w.validateCandidate(ctx, job, cand, fetchedCopy, nzbData)
+		verdict, probeRes, outcome, cerr := w.validateCandidate(cctx, job, cand, fetchedCopy, nzbData)
+		cspan.end(candidateOutcomeLabel(outcome))
 		switch outcome {
 		case candidateCanceled:
 			w.deferShutdown(job.ID)
@@ -2153,7 +2167,13 @@ func (c *callCharger) storeErr() error {
 }
 
 // searchIndexer reserves one background call on idx and runs the search.
-func (w *QueueWorker) searchIndexer(ctx context.Context, job QueueItem, idx BudgetedIndexer, req core.SearchRequest) indexerSearchOutcome {
+func (w *QueueWorker) searchIndexer(ctx context.Context, job QueueItem, idx BudgetedIndexer, req core.SearchRequest) (out indexerSearchOutcome) {
+	ctx, span := startSearchSpan(ctx, idx.Name())
+	defer func() { finishSearchSpan(span, out) }()
+	return w.searchIndexerSpan(ctx, job, idx, req)
+}
+
+func (w *QueueWorker) searchIndexerSpan(ctx context.Context, job QueueItem, idx BudgetedIndexer, req core.SearchRequest) indexerSearchOutcome {
 	name := idx.Name()
 	out := indexerSearchOutcome{name: name, optional: indexerOptional(idx)}
 	if err := ctx.Err(); err != nil {
@@ -2235,10 +2255,13 @@ const (
 // pool. Jobs still searching or downloading NZBs never hold a slot, so slow
 // indexers do not idle Usenet capacity; jobs holding an NZB wait here.
 func (w *QueueWorker) validateCandidate(ctx context.Context, job QueueItem, cand, fetchedCopy core.Release, nzbData []byte) (Verdict, ProbeResult, candidateOutcome, error) {
+	waitStart := w.opts.Now()
 	release, err := w.validation.acquire(ctx)
 	if err != nil {
+		recordCandidateStage(stageSlotWait, candCanceled, w.opts.Now().Sub(waitStart))
 		return Verdict{}, ProbeResult{}, candidateCanceled, err
 	}
+	recordCandidateStage(stageSlotWait, candOK, w.opts.Now().Sub(waitStart))
 	defer release()
 
 	candCtx, cancel := context.WithTimeout(ctx, w.opts.CandidateTimeout)
@@ -2247,6 +2270,7 @@ func (w *QueueWorker) validateCandidate(ctx context.Context, job QueueItem, cand
 	valStart := w.opts.Now()
 	verdict, verr := w.validator.Validate(candCtx, nzbData)
 	valDur := w.opts.Now().Sub(valStart)
+	recordCandidateStage(stageValidate, validateOutcomeLabel(ctx, candCtx, verdict, verr), valDur)
 	if ctx.Err() != nil {
 		return verdict, ProbeResult{}, candidateCanceled, ctx.Err()
 	}
@@ -2307,6 +2331,7 @@ func (w *QueueWorker) validateCandidate(ctx context.Context, job QueueItem, cand
 		probeStart := w.opts.Now()
 		pr, perr := w.prober.Probe(candCtx, fetchedCopy, nzbData, verdict)
 		probeDur := w.opts.Now().Sub(probeStart)
+		recordCandidateStage(stageProbe, probeOutcomeLabel(ctx, candCtx, perr), probeDur)
 		if ctx.Err() != nil {
 			return verdict, ProbeResult{}, candidateCanceled, ctx.Err()
 		}

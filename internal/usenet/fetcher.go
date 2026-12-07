@@ -842,6 +842,9 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 		for i, id := range ids {
 			chunks[i%workers] = append(chunks[i%workers], id)
 		}
+		poolCtx, poolSpan := beginStatPoolSpan(ctx, p, workers, len(ids), len(chunks[0]))
+		var poolAnswered, poolMissing int
+		var poolErr error
 		type answer struct {
 			chunk  []string
 			values map[string]bool
@@ -855,7 +858,7 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 			}
 			launched++
 			go func(chunk []string) {
-				values, err := p.statMany(ctx, chunk)
+				values, err := p.statMany(poolCtx, chunk)
 				answers <- answer{chunk: chunk, values: values, err: err}
 			}(chunk)
 		}
@@ -864,6 +867,9 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 		for ; received < launched && !stopped; received++ {
 			a := <-answers
 			if a.err != nil {
+				if poolErr == nil {
+					poolErr = a.err
+				}
 				if firstErr == nil {
 					firstErr = a.err
 				}
@@ -886,6 +892,10 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 				spill = nil // one spill per pass, however many chunks
 			}
 			for id, ok := range a.values {
+				poolAnswered++
+				if !ok {
+					poolMissing++
+				}
 				st, still := pend[id]
 				if !still {
 					continue
@@ -928,8 +938,10 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 			for ; received < launched; received++ {
 				<-answers
 			}
+			poolSpan.end(poolAnswered, poolMissing, nil)
 			return nil
 		}
+		poolSpan.end(poolAnswered, poolMissing, poolErr)
 		if untrusted && len(claimedSet) > 0 {
 			claimed := make([]string, 0, len(claimedSet))
 			for _, id := range order {

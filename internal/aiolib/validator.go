@@ -276,9 +276,15 @@ func (v *Validator) validateNZB(ctx context.Context, doc *nzb.NZB, started time.
 	var present map[string]bool
 	var checked int
 	var err error
+	statCtx, pspan := startValidatePrimarySpan(ctx, len(primaryIDs))
 	if streamer, ok := v.fetcher.(StreamStatter); ok {
 		var stop *earlyStop
-		present, checked, stop, err = v.statPrimaryStream(ctx, streamer, payloadFiles, par2Files, selectedByFile, primaryIDs)
+		present, checked, stop, err = v.statPrimaryStream(statCtx, streamer, payloadFiles, par2Files, selectedByFile, primaryIDs)
+		stopReason := ""
+		if stop != nil {
+			stopReason = stop.reason
+		}
+		pspan.end(checked, present, stopReason, err)
 		if err == nil && stop != nil {
 			return v.finish(started, Verdict{
 				Status:          StatusUnrepairable,
@@ -289,7 +295,8 @@ func (v *Validator) validateNZB(ctx context.Context, doc *nzb.NZB, started time.
 			})
 		}
 	} else {
-		present, checked, err = v.statBatches(ctx, primaryIDs)
+		present, checked, err = v.statBatches(statCtx, primaryIDs)
+		pspan.end(checked, present, "", err)
 	}
 	if err != nil {
 		return v.finish(started, Verdict{
