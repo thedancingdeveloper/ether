@@ -548,6 +548,7 @@ func (c *Client) resolveTorrentCached(ctx context.Context, r core.Release) (out 
 }
 
 func (c *Client) resolveTorrent(ctx context.Context, r core.Release) (core.Release, bool, error) {
+	ctx = withPaceGrab(ctx)
 	if cfg := c.Config(); cfg.UsesBackend() {
 		b, err := c.backend()
 		if err != nil {

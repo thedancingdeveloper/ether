@@ -132,15 +132,13 @@ func (c *Client) counts(ctx context.Context) (int, int, error) {
 	return hits, grabs, err
 }
 
-// reserve checks and increments one budget counter ("hit" or "grab").
-func (c *Client) reserve(ctx context.Context, kind string) error {
-	if until, err := c.rateLimitUntil(ctx); err != nil {
-		return err
-	} else if c.now().Before(until) {
-		return fmt.Errorf("indexer %q paused until %s: %w: %w", c.Name(), until.UTC().Format(time.RFC3339), errLocalBudget, core.ErrBudgetExhausted)
-	}
+// budgetLimits returns the per-kind and total daily limits a request under
+// ctx is held to (0 = none) and whether it counts as background work. It
+// refuses outright when a speculative share or the background ceiling
+// leaves no room at all.
+func (c *Client) budgetLimits(ctx context.Context, kind string) (limit, totalLimit int, background bool, err error) {
 	cfg := c.Config()
-	limit := c.reportedLimit(kind)
+	limit = c.reportedLimit(kind)
 	if cfg.UnlimitedDailyLimit {
 		if kind == "grab" {
 			limit = cfg.DailyGrabs
@@ -150,17 +148,16 @@ func (c *Client) reserve(ctx context.Context, kind string) error {
 	} else if kind == "grab" {
 		limit = lowerLimit(limit, cfg.DailyGrabs)
 	}
-	totalLimit := cfg.DailyLimit
+	totalLimit = cfg.DailyLimit
 	if cfg.UnlimitedDailyLimit {
 		totalLimit = 0
 	}
-	feed := kind == "hit" && core.IndexerPurpose(ctx) == core.IndexerPurposeFeed
-	background := backgroundSearch(ctx)
+	background = backgroundSearch(ctx)
 	if wasBackground, caps := ctx.Value(capsRequestKey{}).(bool); caps {
 		background = wasBackground
 	}
 	if err := c.speculativeRoom(ctx, kind); err != nil {
-		return err
+		return 0, 0, background, err
 	}
 	if background && !cfg.UnlimitedDailyLimit {
 		// Every background producer shares a ceiling on total consumption,
@@ -174,13 +171,62 @@ func (c *Client) reserve(ctx context.Context, kind string) error {
 		if limit > 0 {
 			limit = limit * pct / 100
 			if limit == 0 {
-				return fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, core.ErrBudgetExhausted)
+				return 0, 0, background, fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, core.ErrBudgetExhausted)
 			}
 		}
 		if totalLimit <= 0 {
-			return fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, core.ErrBudgetExhausted)
+			return 0, 0, background, fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, core.ErrBudgetExhausted)
 		}
 	}
+	return limit, totalLimit, background, nil
+}
+
+// backgroundBudgetRefusal reports, without spending anything, the refusal
+// reserve would give a background request of kind under ctx right now. A
+// background search checks it before queueing in the pacer, so a request
+// the budget will refuse never waits for (or wastes) a departure. It
+// returns nil for foreground work, which reserve alone judges.
+func (c *Client) backgroundBudgetRefusal(ctx context.Context, kind string) error {
+	if !backgroundSearch(ctx) {
+		return nil
+	}
+	if until, err := c.rateLimitUntil(ctx); err == nil && c.now().Before(until) {
+		return fmt.Errorf("indexer %q paused until %s: %w: %w", c.Name(), until.UTC().Format(time.RFC3339), errLocalBudget, core.ErrBudgetExhausted)
+	}
+	limit, totalLimit, _, err := c.budgetLimits(ctx, kind)
+	if err != nil {
+		return err
+	}
+	if limit <= 0 && totalLimit <= 0 {
+		return nil
+	}
+	hits, grabs, err := c.counts(ctx)
+	if err != nil {
+		return nil // reserve decides
+	}
+	used := hits
+	if kind == "grab" {
+		used = grabs
+	}
+	if (limit > 0 && used >= limit) || (totalLimit > 0 && hits+grabs >= totalLimit) {
+		return fmt.Errorf("indexer %q %s budget: %w: %w: %w", c.Name(), kind, errLocalBudget, errSpeculativeShare, core.ErrBudgetExhausted)
+	}
+	return nil
+}
+
+// reserve checks and increments one budget counter ("hit" or "grab").
+func (c *Client) reserve(ctx context.Context, kind string) error {
+	if until, err := c.rateLimitUntil(ctx); err != nil {
+		return err
+	} else if c.now().Before(until) {
+		return fmt.Errorf("indexer %q paused until %s: %w: %w", c.Name(), until.UTC().Format(time.RFC3339), errLocalBudget, core.ErrBudgetExhausted)
+	}
+	cfg := c.Config()
+	limit, totalLimit, background, err := c.budgetLimits(ctx, kind)
+	if err != nil {
+		return err
+	}
+	feed := kind == "hit" && core.IndexerPurpose(ctx) == core.IndexerPurposeFeed
 	if err := core.SpendBackground(ctx, kind, c.indexerID(), 1); err != nil {
 		if errors.Is(err, core.ErrBudgetExhausted) {
 			return fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, err)
