@@ -57,6 +57,7 @@ How to edit:
 | - | 5cee90b30, 816cab474 | newznab: dial DefaultMaxPerHost to 12 and raise Prowlarr adaptive floor (60s) and HTTP timeout (120s) | - | fork tuning | propose upstream or make configurable |
 | pr/51 | 4bd5603fa, 78b34ad44 | web: prevent persistent mini scrollbars on SubtabNav tab bars | #1219 (pr/51) | open upstream | merged in a release |
 | WI-5220 | 8a22050dc, c024c9ad3 | newznab: add configurable per-indexer MaxRequestsPerMinute request pacing (config, client, GUI) | - | held on fork (`wi-5220-newznab-request-pacing`) | propose upstream alongside #1226 |
+| WI-5221 | 4b212ca18, ac813f5c5 | newznab/aiolib: priority pacer, single-turn host slot, budget pre-check, and paced retry wait | - | held on fork (`wi-5221-pacer-queue-interaction`) | propose upstream alongside WI-5220 |
 
 ## Earlier carried upstream PRs
 
