@@ -48,6 +48,14 @@ How to edit:
 | PR #12 | c888d5509e84 | aiolib: persist ranked search candidates so retries and decay_replace reuse runner-ups before re-searching indexers | #1211 (pr/48) | open upstream | merged in a release |
 | PR #13 | 76200e7c027b | aiolib: wire DefaultMaxSampleArticles (256) and fast-fail hopeless PAR2 STATs | #1215 (pr/50) | open upstream | merged in a release |
 | PR #14 | e090fd17a9db | aiolib: stream payload STATs in Validator and early-stop once provably unrepairable | #1215 (pr/50) | open upstream | merged in a release |
+| WI-5213 | 3ee74afee, 7fe2594c3 | usenet: cap StatStream prefetch fanout, hold conn on sequential STAT, and recover statPipeLimit | #1224 (pr/52) | open upstream | merged in a release |
+| WI-5214 | 09f783c41, 29691824f | aiolib: two-stage strided STAT probe in Validator to fast-fail dead releases in 48 STATs | #1225 (pr/53) | open upstream | merged in a release |
+| WI-5215 | 54286bf6a, 5355e43e8, 7eeb9bab3 | otel: add metrics and spans for aiolib validation queue, Usenet STAT, and newznab searches | - | held on fork (`wi-5215-aiolib-otel`) | split & propose after #1193/#1215 land |
+| WI-5217 | f5474fe65, a89ff62f8 | usenet: pool connections across equal-priority servers in StatStream while deduplicating 430s by backbone | - | held on fork (`wi-5217-statstream-tier-pooling`) | propose upstream after #1224 |
+| WI-5218 | d1a568260, 3e037bb03 | aiolib: lower DefaultMaxSampleArticles to 64 (statProbeSize=32) and raise DefaultMaxValidationConcurrency to 16 | - | held on fork (`wi-5218-aiolib-sample-concurrency`) | propose upstream or tune per-deployment |
+| WI-5219 | 2851dd2d7, 44838847c | web: allow explicit Usenet server priority and tier-aware drag-and-drop in Sources > Usenet | - | held on fork (`wi-5219-usenet-priority-tiers`) | propose upstream alongside WI-5217 |
+| - | 5cee90b30, 816cab474 | newznab: dial DefaultMaxPerHost to 12 and raise Prowlarr adaptive floor (60s) and HTTP timeout (120s) | - | fork tuning | propose upstream or make configurable |
+| pr/51 | 4bd5603fa, 78b34ad44 | web: prevent persistent mini scrollbars on SubtabNav tab bars | #1219 (pr/51) | open upstream | merged in a release |
 
 ## Earlier carried upstream PRs
 
