@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { StatusRow, AddressChip, ConnectionStatusRow } from "../components/AppStatusList";
+import { OverflowTabs } from "../components/OverflowTabs";
 import { SubtabNav } from "../components/layout";
 
 it.each([
@@ -63,4 +66,35 @@ it("keeps connection details in help and the address in a separate copyable chip
   expect(screen.getByRole("link")).toHaveTextContent("http://192.168.1.2:8096");
   fireEvent.focus(screen.getByRole("button", { name: "More information" }));
   expect(screen.getByRole("tooltip")).toHaveTextContent("Detailed explanation");
+});
+
+it("clips vertical overflow on SubtabNav and OverflowTabs tab bars", () => {
+  render(
+    <>
+      <SubtabNav
+        ariaLabel="Direct tabs"
+        active="one"
+        tabs={[
+          { key: "one", label: "One" },
+          { key: "two", label: "Two" },
+        ]}
+      />
+      <OverflowTabs
+        ariaLabel="Overflow tabs"
+        active="a"
+        onSelect={() => {}}
+        tabs={[
+          { key: "a", label: "Alpha" },
+          { key: "b", label: "Beta" },
+        ]}
+      />
+    </>,
+  );
+  expect(screen.getByRole("tablist", { name: "Direct tabs" })).toHaveClass("overflow-y-hidden");
+  expect(screen.getByRole("tablist", { name: "Overflow tabs" })).toHaveClass("overflow-y-hidden");
+
+  const styles = readFileSync(resolve(import.meta.dirname, "../styles.css"), "utf8");
+  expect(styles).toMatch(
+    /nav\[role="tablist"\]\s*\{[^}]*overflow-y:\s*hidden;[^}]*scrollbar-width:\s*none;/s,
+  );
 });
