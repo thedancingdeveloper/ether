@@ -28,8 +28,8 @@ func TestQueueWorkerDefaultConcurrencyCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if DefaultMaxQueueConcurrency != 16 || DefaultMaxValidationConcurrency != 8 {
-		t.Fatalf("defaults = %d/%d, want 16/8", DefaultMaxQueueConcurrency, DefaultMaxValidationConcurrency)
+	if DefaultMaxQueueConcurrency != 24 || DefaultMaxValidationConcurrency != 16 {
+		t.Fatalf("defaults = %d/%d, want 24/16", DefaultMaxQueueConcurrency, DefaultMaxValidationConcurrency)
 	}
 	if got := w.ValidationConcurrency(); got != DefaultMaxValidationConcurrency {
 		t.Fatalf("default ValidationConcurrency() = %d, want %d", got, DefaultMaxValidationConcurrency)
