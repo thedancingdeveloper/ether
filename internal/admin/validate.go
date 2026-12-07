@@ -535,6 +535,9 @@ func (v *validator) checkIndexers(cfg config.Config) {
 		if ix.DailyGrabs < 0 {
 			v.add(f+".dailyGrabs", "must be >= 0")
 		}
+		if ix.MaxRequestsPerMinute < 0 || ix.MaxRequestsPerMinute > 600 {
+			v.add(f+".maxRequestsPerMinute", "must be between 0 and 600")
+		}
 		if problem := config.IndexerTimeoutProblem(ix.TimeoutSeconds); problem != "" {
 			v.add(f+".timeoutSeconds", "%s", problem)
 		}

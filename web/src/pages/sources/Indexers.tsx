@@ -533,6 +533,17 @@ export function IndexerList({
       });
       return;
     }
+    const pace = editing.draft.maxRequestsPerMinute ?? 0;
+    if (!Number.isInteger(pace) || pace < 0 || pace > 600) {
+      setErrors({
+        maxRequestsPerMinute: t("{field} between {min} and {max}", {
+          field: t("Max requests per minute"),
+          min: 0,
+          max: 600,
+        }),
+      });
+      return;
+    }
     const { index } = editing;
     const normalized: Indexer = {
       ...editing.draft,
@@ -1204,6 +1215,15 @@ export function IndexerList({
                     onChange={(n) => set({ dailyGrabs: n })}
                   />
                 )}
+                <NumRow
+                  label={t("Max requests per minute")}
+                  value={draft.maxRequestsPerMinute ?? 0}
+                  min={0}
+                  max={600}
+                  help={t("60 = 1 request per second; 0 = unlimited.")}
+                  error={errors.maxRequestsPerMinute}
+                  onChange={(n) => set({ maxRequestsPerMinute: n > 0 ? n : undefined })}
+                />
               </SettingsSection>
               {builtin || stremio || isTorrent(draft) ? null : (
                 <SettingsSection title={t("Library indexing")}>

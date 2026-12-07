@@ -179,6 +179,7 @@ type Client struct {
 	now           func() time.Time
 	backends      func(config.Indexer) (Backend, error)
 	hosts         *HostLimiter
+	pace          pacer
 
 	searchModeMu sync.Mutex
 	searchMode   searchCatState
@@ -266,6 +267,7 @@ func New(cfg config.Indexer, db *sql.DB, opts Options) *Client {
 	if c.now == nil {
 		c.now = time.Now
 	}
+	c.pace.setRate(cfg.MaxRequestsPerMinute)
 	switch {
 	case opts.SearchCacheTTL < 0:
 		c.cacheTTL = 0
@@ -461,6 +463,7 @@ func (c *Client) UpdateConfig(cfg config.Indexer) {
 	changed := c.cfg.URL != cfg.URL || c.cfg.APIKey != cfg.APIKey
 	c.cfg = cfg
 	c.cfgMu.Unlock()
+	c.pace.setRate(cfg.MaxRequestsPerMinute)
 	c.idMu.Lock()
 	c.id = c.policy.ResolveIndexer(cfg, config.RequestSearch, cfg.URL)
 	c.idMu.Unlock()
