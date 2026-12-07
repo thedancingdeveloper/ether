@@ -81,6 +81,15 @@ type BatchStatter interface {
 	StatMany(ctx context.Context, messageIDs []string) (map[string]bool, error)
 }
 
+// StreamStatter is the streaming STAT extension implemented by
+// *usenet.Fetcher. StatStream reports each article to fn as its fate is
+// decided and cancels all outstanding work as soon as fn returns false, so a
+// caller can stop once a release is provably dead instead of waiting for
+// every STAT. fn is called from one goroutine at a time.
+type StreamStatter interface {
+	StatStream(ctx context.Context, messageIDs []string, fn func(id string, present bool) bool) error
+}
+
 // ConnectionCapacityProvider reports the total available NNTP connections
 // across configured Usenet servers. *usenet.Fetcher satisfies this directly.
 type ConnectionCapacityProvider interface {
@@ -264,7 +273,24 @@ func (v *Validator) validateNZB(ctx context.Context, doc *nzb.NZB, started time.
 
 	selectedByFile, primaryIDs, seenID := selectPayloadSegments(payloadFiles, v.opts.MaxSampleArticles)
 
-	present, checked, err := v.statBatches(ctx, primaryIDs)
+	var present map[string]bool
+	var checked int
+	var err error
+	if streamer, ok := v.fetcher.(StreamStatter); ok {
+		var stop *earlyStop
+		present, checked, stop, err = v.statPrimaryStream(ctx, streamer, payloadFiles, par2Files, selectedByFile, primaryIDs)
+		if err == nil && stop != nil {
+			return v.finish(started, Verdict{
+				Status:          StatusUnrepairable,
+				TotalArticles:   totalArticles,
+				CheckedArticles: checked,
+				MissingArticles: stop.missingSegs,
+				Reason:          stop.reason,
+			})
+		}
+	} else {
+		present, checked, err = v.statBatches(ctx, primaryIDs)
+	}
 	if err != nil {
 		return v.finish(started, Verdict{
 			TotalArticles:   totalArticles,
@@ -339,7 +365,7 @@ func (v *Validator) validateNZB(ctx context.Context, doc *nzb.NZB, started time.
 			TotalArticles:   totalArticles,
 			CheckedArticles: checked,
 			MissingArticles: missingArticles,
-			Reason:          "missing payload exceeds par2 recovery capacity",
+			Reason:          par2FastFailReason,
 		})
 	}
 
@@ -620,6 +646,111 @@ func (v *Validator) statBatches(ctx context.Context, ids []string) (map[string]b
 		}
 	}
 	return results, checked, nil
+}
+
+// earlyStop describes a release proven unrepairable before every sampled
+// payload STAT finished.
+type earlyStop struct {
+	reason      string
+	missingSegs int
+}
+
+const (
+	par2FastFailReason = "missing payload exceeds par2 recovery capacity"
+	// minEarlyStopSample is how many sampled primary articles must be
+	// answered before the extrapolated fast-fail may fire.
+	minEarlyStopSample = 32
+)
+
+// statPrimaryStream STATs the primary payload articles through StatStream and
+// stops as soon as the release is provably unrepairable: there is no PAR2 at
+// all, the confirmed-missing bytes exceed the PAR2 bytes, or a sufficiently
+// large sample is overwhelmingly missing. Only articles without repost
+// alternates count as missing, since an alternate may still exist.
+func (v *Validator) statPrimaryStream(ctx context.Context, st StreamStatter, payloadFiles, par2Files []*nzb.File, selectedByFile map[*nzb.File][]nzb.Segment, ids []string) (map[string]bool, int, *earlyStop, error) {
+	results := make(map[string]bool, len(ids))
+	if len(ids) == 0 {
+		return results, 0, nil, nil
+	}
+	type idInfo struct {
+		bytes int64
+		noAlt bool
+	}
+	info := make(map[string]idInfo, len(ids))
+	for _, f := range payloadFiles {
+		for _, seg := range selectedByFile[f] {
+			cur, ok := info[seg.MessageID]
+			if !ok {
+				info[seg.MessageID] = idInfo{bytes: seg.Bytes, noAlt: len(seg.Alternates) == 0}
+				continue
+			}
+			cur.noAlt = cur.noAlt && len(seg.Alternates) == 0
+			info[seg.MessageID] = cur
+		}
+	}
+	var par2Bytes, totalPayloadBytes int64
+	for _, f := range par2Files {
+		for _, seg := range f.Segments {
+			par2Bytes += seg.Bytes
+		}
+	}
+	totalPayloadSegs := 0
+	for _, f := range payloadFiles {
+		totalPayloadSegs += len(f.Segments)
+		for _, seg := range f.Segments {
+			totalPayloadBytes += seg.Bytes
+		}
+	}
+	sampled := len(ids) < totalPayloadSegs
+
+	var (
+		answered, missingNoAltSegs       int
+		answeredBytes, missingNoAltBytes int64
+		stop                             *earlyStop
+	)
+	fn := func(id string, ok bool) bool {
+		results[id] = ok
+		in := info[id]
+		answered++
+		answeredBytes += in.bytes
+		if ok || !in.noAlt {
+			return true
+		}
+		missingNoAltSegs++
+		missingNoAltBytes += in.bytes
+		reason := ""
+		switch {
+		case len(par2Files) == 0:
+			reason = "no par2 files"
+		case par2Bytes > 0 && missingNoAltBytes > par2Bytes:
+			reason = par2FastFailReason
+		case sampled && par2Bytes > 0 && answered >= minEarlyStopSample &&
+			missingNoAltSegs*4 >= answered*3 && answeredBytes > 0 &&
+			float64(missingNoAltBytes)/float64(answeredBytes)*float64(totalPayloadBytes) > 2*float64(par2Bytes):
+			reason = par2FastFailReason
+		}
+		if reason == "" {
+			return true
+		}
+		stop = &earlyStop{reason: reason, missingSegs: missingNoAltSegs}
+		return false
+	}
+
+	for start := 0; start < len(ids); {
+		if err := ctx.Err(); err != nil {
+			return results, answered, nil, err
+		}
+		end := min(start+max(1, v.effectiveBatchSize()), len(ids))
+		batch := ids[start:end]
+		start = end
+		if err := st.StatStream(ctx, batch, fn); err != nil {
+			return results, answered, nil, err
+		}
+		if stop != nil {
+			return results, answered, stop, nil
+		}
+	}
+	return results, answered, nil, nil
 }
 
 func segmentPresent(seg nzb.Segment, present map[string]bool) bool {
