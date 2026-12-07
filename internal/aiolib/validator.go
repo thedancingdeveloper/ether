@@ -660,7 +660,37 @@ const (
 	// minEarlyStopSample is how many sampled primary articles must be
 	// answered before the extrapolated fast-fail may fire.
 	minEarlyStopSample = 32
+	// statProbeSize is the first-stage STAT batch. It is sent through every
+	// pool on its own so a dead release is rejected after about this many
+	// STATs instead of after the whole sample.
+	statProbeSize = 48
 )
+
+// splitStatProbe picks a strided probe of about n ids spread evenly across
+// ids (which are in release order, so the probe covers every payload file)
+// and returns it with the remaining ids in their original order.
+func splitStatProbe(ids []string, n int) (probe, rest []string) {
+	if n < minEarlyStopSample {
+		n = minEarlyStopSample
+	}
+	if len(ids) <= n {
+		return ids, nil
+	}
+	picked := make([]bool, len(ids))
+	probe = make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		idx := i * len(ids) / n
+		picked[idx] = true
+		probe = append(probe, ids[idx])
+	}
+	rest = make([]string, 0, len(ids)-n)
+	for i, id := range ids {
+		if !picked[i] {
+			rest = append(rest, id)
+		}
+	}
+	return probe, rest
+}
 
 // statPrimaryStream STATs the primary payload articles through StatStream and
 // stops as soon as the release is provably unrepairable: there is no PAR2 at
@@ -704,15 +734,18 @@ func (v *Validator) statPrimaryStream(ctx context.Context, st StreamStatter, pay
 	sampled := len(ids) < totalPayloadSegs
 
 	var (
-		answered, missingNoAltSegs       int
-		answeredBytes, missingNoAltBytes int64
-		stop                             *earlyStop
+		answered, found, missingNoAltSegs int
+		answeredBytes, missingNoAltBytes  int64
+		stop                              *earlyStop
 	)
 	fn := func(id string, ok bool) bool {
 		results[id] = ok
 		in := info[id]
 		answered++
 		answeredBytes += in.bytes
+		if ok {
+			found++
+		}
 		if ok || !in.noAlt {
 			return true
 		}
@@ -736,18 +769,36 @@ func (v *Validator) statPrimaryStream(ctx context.Context, st StreamStatter, pay
 		return false
 	}
 
-	for start := 0; start < len(ids); {
-		if err := ctx.Err(); err != nil {
-			return results, answered, nil, err
-		}
-		end := min(start+max(1, v.effectiveBatchSize()), len(ids))
-		batch := ids[start:end]
-		start = end
-		if err := st.StatStream(ctx, batch, fn); err != nil {
-			return results, answered, nil, err
-		}
-		if stop != nil {
-			return results, answered, stop, nil
+	// Stage 1: a small strided probe through all pools. A dead release trips
+	// the early stop here. Stage 2 STATs the rest in batches.
+	probe, rest := splitStatProbe(ids, statProbeSize)
+	stages := [][]string{probe}
+	if len(rest) > 0 {
+		stages = append(stages, rest)
+	}
+	for si, stage := range stages {
+		for start := 0; start < len(stage); {
+			if err := ctx.Err(); err != nil {
+				return results, answered, nil, err
+			}
+			end := len(stage)
+			if si > 0 {
+				end = min(start+max(1, v.effectiveBatchSize()), len(stage))
+			}
+			batch := stage[start:end]
+			start = end
+			if err := st.StatStream(ctx, batch, fn); err != nil {
+				if stop == nil && ctx.Err() == nil && found == 0 && missingNoAltSegs >= minEarlyStopSample &&
+					missingNoAltSegs == answered && par2Bytes > 0 {
+					// Every provider that answered says missing and the rest
+					// only timed out: reject instead of retrying forever.
+					return results, answered, &earlyStop{reason: par2FastFailReason, missingSegs: missingNoAltSegs}, nil
+				}
+				return results, answered, nil, err
+			}
+			if stop != nil {
+				return results, answered, stop, nil
+			}
 		}
 	}
 	return results, answered, nil, nil
