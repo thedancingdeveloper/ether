@@ -31,6 +31,7 @@ import { formatBytes, formatThroughput, isPlainObject } from "../../lib/format";
 import { useAsync } from "../../lib/hooks";
 import type { EtherConfig, UsenetProvider } from "../../lib/types";
 import { environmentLockNote } from "../settings/SchemaForm";
+import { nextPriority, reprioritize, sortTiers, tierRole } from "./usenet-tiers";
 import { ReleaseHealthSettings } from "./ReleaseHealthSettings";
 import { PluginSourceCards, SourceCard, usenetFix } from "./cards";
 import {
@@ -38,7 +39,6 @@ import {
   NumRow,
   OrderButtons,
   RecordDrawer,
-  orderProviders,
   TextRow,
   recordErrors,
   swap,
@@ -65,12 +65,6 @@ function blankProvider(priority: number): UsenetProvider {
 
 function providerName(p: UsenetProvider, i: number) {
   return p.name || p.host || t("Provider {number}", { number: i + 1 });
-}
-
-function role(p: UsenetProvider, i: number, balanced: boolean) {
-  if (p.backfill) return t("Backfill");
-  if (balanced) return t("Shares load");
-  return i === 0 ? t("Tried first") : t("Priority {number}", { number: i + 1 });
 }
 
 /**
@@ -244,7 +238,8 @@ export function UsenetProviders({
   const { tests, runTest, reset } = useTests();
 
   const cfg = config.data?.value;
-  const providers = cfg?.providers ?? [];
+  // Saved order is kept; display and requests go by (backfill, priority).
+  const providers = sortTiers(cfg?.providers ?? []);
   const status = dashboard?.sections?.providers;
   const live = Array.isArray(status) ? status.filter(isPlainObject) : [];
   // Reuse dashboard samples while this drawer is open; no extra polling or requests.
@@ -354,7 +349,7 @@ export function UsenetProviders({
   useEffect(() => {
     if (!addNonce || !cfg || seenAdd.current === addNonce) return;
     seenAdd.current = addNonce;
-    open(providers.length, blankProvider((providers.at(-1)?.priority ?? -1) + 1));
+    open(providers.length, blankProvider(nextPriority(providers)));
   }, [addNonce, cfg, providers.length]);
   const close = () => {
     if (!saving) setEditing(null);
@@ -401,10 +396,7 @@ export function UsenetProviders({
     setError(null);
     try {
       const remaining = providers.filter((_, j) => j !== index);
-      const list = boot.sourcesFile?.usenet?.length
-        ? remaining
-        : orderProviders(remaining, isDeclaredSource);
-      await commit(list, t("Provider removed"));
+      await commit(remaining, t("Provider removed"));
       setEditing(null);
     } catch (e) {
       setError(e);
@@ -413,12 +405,12 @@ export function UsenetProviders({
     }
   }
 
-  async function reorder(list: typeof providers) {
+  async function reorder(list: typeof providers, movedId: string) {
     try {
-      await commit(
-        orderProviders(list, isDeclaredSource, sourceLockNote),
-        t("Provider order saved"),
-      );
+      const next = sortTiers(reprioritize(providers, list, movedId, isDeclaredSource));
+      if (next.every((p, i) => p.id === providers[i]?.id && p.priority === providers[i]?.priority))
+        return;
+      await commit(next, t("Provider order saved"));
     } catch (e) {
       toastError(t("Couldn't reorder providers"), e);
     }
@@ -469,9 +461,7 @@ export function UsenetProviders({
         actions={
           <Button
             size="sm"
-            onClick={() =>
-              open(providers.length, blankProvider((providers.at(-1)?.priority ?? -1) + 1))
-            }
+            onClick={() => open(providers.length, blankProvider(nextPriority(providers)))}
           >
             <Plus size={14} /> {t("Add a Usenet provider")}
           </Button>
@@ -491,7 +481,7 @@ export function UsenetProviders({
             items={providers}
             getId={(p) => p.id}
             className="space-y-3"
-            onReorder={(next) => void reorder(next)}
+            onReorder={(next, { to }) => void reorder(next, next[to]!.id)}
             canDrag={(p) => !isDeclaredSource(p.id)}
             renderItem={(p, handle, i) => {
               const stat = live.find((s) => s.id === p.id);
@@ -501,7 +491,7 @@ export function UsenetProviders({
                   name={label}
                   position={i + 1}
                   description={[
-                    role(p, i, balanced),
+                    tierRole(p, providers, balanced),
                     p.host ? `${p.host}:${p.port}` : t("No host"),
                     ...connectionText(stat, p.connections),
                     stat?.bytes ? t("{size} fetched", { size: formatBytes(stat.bytes) }) : "",
@@ -533,7 +523,7 @@ export function UsenetProviders({
                       label={label}
                       i={i}
                       n={providers.length}
-                      onMove={(d) => void reorder(swap(providers, i, i + d))}
+                      onMove={(d) => void reorder(swap(providers, i, i + d), p.id)}
                       disabled={isDeclaredSource(p.id)}
                     />
                   }
@@ -857,7 +847,7 @@ export function UsenetProviders({
         open={editing !== null}
         onClose={close}
         title={isNew ? t("New provider") : name}
-        description={editing && !isNew ? role(editing.draft, editing.index, balanced) : undefined}
+        description={editing && !isNew ? tierRole(editing.draft, providers, balanced) : undefined}
         onSave={() => void save()}
         saving={saving}
         saveLabel={t("Save")}
@@ -936,6 +926,16 @@ export function UsenetProviders({
               )}
               onChange={(n) => set({ connections: n })}
             />
+            <NumRow
+              label={t("Priority")}
+              value={draft.priority}
+              min={0}
+              error={errors.priority}
+              help={t(
+                "Lower numbers are tried first. Accounts with the same priority share their connections as one pool.",
+              )}
+              onChange={(n) => set({ priority: Math.max(0, Math.trunc(n) || 0) })}
+            />
             <BoolRow
               label={t("Backfill only")}
               value={draft.backfill}
@@ -951,12 +951,6 @@ export function UsenetProviders({
                 readOnly={!isNew}
                 onChange={(id) => set({ id })}
                 error={errors.id}
-              />
-              <NumRow
-                label={t("Priority")}
-                value={draft.priority}
-                onChange={(priority) => set({ priority })}
-                help={t("Lower numbers are tried first.")}
               />
               <NumRow
                 label={t("Warm connections")}

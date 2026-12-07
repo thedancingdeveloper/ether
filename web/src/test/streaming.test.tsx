@@ -211,7 +211,7 @@ describe("Sources", () => {
     );
     await waitFor(() => expect(calls(fake, "PUT", "/config/usenet")).toHaveLength(1));
     expect(calls(fake, "PUT", "/config/usenet")[0]!.body).toMatchObject({
-      providers: [{ id: "p2", priority: 0, password: "••••" }],
+      providers: [{ id: "p2", priority: 1, password: "••••" }],
     });
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Edit Primary news" })).not.toBeInTheDocument(),
@@ -219,15 +219,31 @@ describe("Sources", () => {
     expect(screen.getByRole("button", { name: "Edit Block account" })).toBeInTheDocument();
   });
 
-  it("reorders providers and saves the new priorities", async () => {
-    const { fake } = renderApp("/sources/usenet");
-    fireEvent.click(await screen.findByRole("button", { name: "Move Block account up" }, WAIT));
+  it("reorders providers without renumbering shared priorities", async () => {
+    const { fake } = renderApp("/sources/usenet", {}, (f) => {
+      const providers = f.state.config.usenet.providers!;
+      const base = providers[0]!;
+      providers.splice(
+        1,
+        0,
+        { ...base, id: "p3", name: "Pooled news", priority: 0 },
+        { ...base, id: "p4", name: "Last news", priority: 5 },
+      );
+    });
+    // Rows: Primary news 0, Pooled news 0, Last news 5, Block account (backfill).
+    fireEvent.click(await screen.findByRole("button", { name: "Move Last news up" }, WAIT));
     await waitFor(() => expect(calls(fake, "PUT", "/config/usenet")).toHaveLength(1));
-    expect(calls(fake, "PUT", "/config/usenet")[0]!.body).toMatchObject({
-      providers: [
-        { id: "p2", priority: 0 },
-        { id: "p1", priority: 1 },
-      ],
+    const saved = (
+      calls(fake, "PUT", "/config/usenet")[0]!.body as {
+        providers: { id: string; priority: number }[];
+      }
+    ).providers;
+    // Last news joins the pooled tier; the untouched servers keep their priorities.
+    expect(Object.fromEntries(saved.map((p) => [p.id, p.priority]))).toEqual({
+      p1: 0,
+      p3: 0,
+      p4: 0,
+      p2: 1,
     });
   });
 
