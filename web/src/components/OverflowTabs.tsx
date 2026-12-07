@@ -26,13 +26,15 @@ export function OverflowTabs({
       const widths = Array.from(measure.current.querySelectorAll('[role="tab"]')).map(
         (el) => el.getBoundingClientRect().width,
       );
-      const available = container.current.clientWidth;
+      const available =
+        Math.floor(container.current.getBoundingClientRect().width) ||
+        container.current.clientWidth;
       if (!available) {
         setVisible(tabs.map((tab) => tab.key));
         return;
       }
       const total = widths.reduce((a, b) => a + b + 4, -4);
-      if (total <= available) {
+      if (Math.ceil(total) <= available) {
         setVisible(tabs.map((tab) => tab.key));
         return;
       }
@@ -75,6 +77,7 @@ export function OverflowTabs({
           active={active}
           onSelect={onSelect}
           ariaLabel={ariaLabel}
+          className="overflow-y-hidden"
         />
       </div>
       <div
