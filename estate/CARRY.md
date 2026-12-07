@@ -46,6 +46,7 @@ How to edit:
 | PR #10 | 0fd6e50cedaa | aiolib: cap default queue concurrency, defer host-busy without burning attempts, and humanize queue errors | #1211 (pr/48) | open upstream | merged in a release (note: 16/8 caps need concurrent-worker PR) |
 | PR #11 | fa0fd2bcc231 | web: hotlink validation queue items on /ether/activity/library to their library monitor | #1210 (pr/49) | open upstream | merged in a release |
 | PR #12 | c888d5509e84 | aiolib: persist ranked search candidates so retries and decay_replace reuse runner-ups before re-searching indexers | #1211 (pr/48) | open upstream | merged in a release |
+| PR #13 | 76200e7c027b | aiolib: wire DefaultMaxSampleArticles (256) and fast-fail hopeless PAR2 STATs | - | pending upstream | merged in a release |
 
 ## Earlier carried upstream PRs
 
