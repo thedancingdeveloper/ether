@@ -4,11 +4,25 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/braedonsaunders/ether/internal/core"
 )
 
-// MaxRequestsPerMinuteLimit is the highest per-indexer request pacing the
-// config accepts.
-const MaxRequestsPerMinuteLimit = 600
+const (
+	// MaxRequestsPerMinuteLimit is the highest per-indexer request pacing the
+	// config accepts.
+	MaxRequestsPerMinuteLimit = 600
+
+	// maxBackgroundPaceWait bounds how far ahead background requests may queue
+	// in the pacer. Excess background callers fail fast with ErrIndexerHostBusy
+	// without advancing next, preventing cancelled-slot drift, 30s search
+	// ceiling timeouts, and false breaker trips.
+	maxBackgroundPaceWait = 8 * time.Second
+
+	// minPaceDeadlineHeadroom ensures we never reserve a departure slot that
+	// leaves too little time before ctx's deadline to complete the HTTP call.
+	minPaceDeadlineHeadroom = 5 * time.Second
+)
 
 // pacer spaces outbound requests to one indexer by a fixed interval so a
 // strict short-window rate limit is never tripped. A zero interval makes
@@ -49,10 +63,25 @@ func (p *pacer) wait(ctx context.Context, now func() time.Time) error {
 	if slot.Before(t) {
 		slot = t
 	}
+	d := slot.Sub(t)
+	bg := backgroundSearch(ctx)
+	if bg && d > maxBackgroundPaceWait {
+		p.mu.Unlock()
+		return core.ErrIndexerHostBusy
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		if bg && slot.Add(minPaceDeadlineHeadroom).After(dl) {
+			p.mu.Unlock()
+			return core.ErrIndexerHostBusy
+		}
+		if slot.After(dl) {
+			p.mu.Unlock()
+			return context.DeadlineExceeded
+		}
+	}
 	reserved := slot.Add(p.interval)
 	p.next = reserved
 	p.mu.Unlock()
-	d := slot.Sub(t)
 	if d <= 0 {
 		return nil
 	}
