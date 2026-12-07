@@ -105,7 +105,10 @@ func (a *App) buildAIOLib(_ context.Context, _ config.Config) error {
 	})
 
 	if a.fetcher != nil {
-		val, err := aiolib.NewValidator(a.fetcher, aiolib.ValidatorOptions{Now: now})
+		val, err := aiolib.NewValidator(a.fetcher, aiolib.ValidatorOptions{
+			Now:               now,
+			MaxSampleArticles: aiolib.DefaultMaxSampleArticles,
+		})
 		if err != nil {
 			return fmt.Errorf("aiolib validator: %w", err)
 		}
