@@ -58,6 +58,7 @@ How to edit:
 | pr/51 | 4bd5603fa, 78b34ad44 | web: prevent persistent mini scrollbars on SubtabNav tab bars | #1219 (pr/51) | open upstream | merged in a release |
 | WI-5220 | 8a22050dc, c024c9ad3 | newznab: add configurable per-indexer MaxRequestsPerMinute request pacing (config, client, GUI) | - | held on fork (`wi-5220-newznab-request-pacing`) | propose upstream alongside #1226 |
 | WI-5221 | 4b212ca18, ac813f5c5 | newznab/aiolib: priority pacer, single-turn host slot, budget pre-check, and paced retry wait | - | held on fork (`wi-5221-pacer-queue-interaction`) | propose upstream alongside WI-5220 |
+| WI-5222 | f1dc08f0f, 6ff817a30 | aiolib/web: add POST /api/library/queue/requeue, queue_deferred count, and Retry failed button | - | held on fork (`wi-5222-queue-requeue`) | propose upstream |
 
 ## Earlier carried upstream PRs
 
