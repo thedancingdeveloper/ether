@@ -9,8 +9,6 @@ import (
 	"github.com/braedonsaunders/ether/internal/usenet/nntptest"
 )
 
-const par2FastFailReason = "missing payload exceeds par2 recovery capacity"
-
 func statTotal(rf *recordingBatchFetcher) int {
 	n := 0
 	for _, b := range rf.batches {

@@ -137,7 +137,9 @@ func TestValidatorCatchesMidFileGap(t *testing.T) {
 	if verdict.Status != StatusUnrepairable || verdict.Playable() {
 		t.Fatalf("expected Unrepairable, got %+v", verdict)
 	}
-	if verdict.TotalArticles != 200 || verdict.CheckedArticles != 200 || verdict.MissingArticles != 1 {
+	// With no PAR2 the first confirmed miss ends the check, so not every
+	// article is STATed; the gap is still caught.
+	if verdict.TotalArticles != 200 || verdict.CheckedArticles < 1 || verdict.CheckedArticles > 200 || verdict.MissingArticles != 1 {
 		t.Fatalf("unexpected counts: %+v", verdict)
 	}
 	if verdict.RecoveryBlocks != 0 || verdict.Reason != "no par2 files" {
