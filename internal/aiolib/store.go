@@ -932,6 +932,86 @@ WHERE state=? AND (last_error LIKE '%indexer host busy%' OR last_error LIKE '%wa
 	return res.RowsAffected()
 }
 
+// Requeue scopes accepted by RequeueJobs.
+const (
+	RequeueFailed   = "failed"
+	RequeueDeferred = "deferred"
+	RequeueAll      = "all"
+)
+
+// ErrInvalidRequeueScope is returned by RequeueJobs for an unknown scope.
+var ErrInvalidRequeueScope = errors.New("aiolib: invalid requeue scope")
+
+// ValidRequeueScope reports whether scope is accepted by RequeueJobs. The
+// empty string means RequeueAll.
+func ValidRequeueScope(scope string) bool {
+	switch scope {
+	case "", RequeueFailed, RequeueDeferred, RequeueAll:
+		return true
+	}
+	return false
+}
+
+// RequeueJobs bulk-returns validation jobs to the runnable queue, for
+// recovery after an indexer outage, auth misconfiguration or rate-limit ban.
+// Scope RequeueFailed resets failed jobs to queued with a fresh attempt
+// count; RequeueDeferred clears not_before on queued jobs deferred into the
+// future; RequeueAll (or "") does both in one transaction. Callers should
+// wake the queue worker afterwards. It returns the number of jobs changed.
+func (s *Store) RequeueJobs(ctx context.Context, scope string) (int64, error) {
+	if scope == "" {
+		scope = RequeueAll
+	}
+	if !ValidRequeueScope(scope) {
+		return 0, fmt.Errorf("%w: %q", ErrInvalidRequeueScope, scope)
+	}
+	now := s.unix()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var total int64
+	exec := func(q string, args ...any) error {
+		res, err := tx.ExecContext(ctx, q, args...)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		total += n
+		return nil
+	}
+	// Deferred jobs first, so failed jobs reset below (not_before=0) are
+	// never counted twice.
+	if scope == RequeueDeferred || scope == RequeueAll {
+		if err := exec(`UPDATE validation_queue SET not_before=0, last_error='', updated_at=? WHERE state=? AND not_before>?`,
+			now, QueueQueued, now); err != nil {
+			return 0, err
+		}
+	}
+	if scope == RequeueFailed || scope == RequeueAll {
+		if err := exec(`UPDATE validation_queue SET state=?, attempts=0, not_before=0, last_error='', updated_at=? WHERE state=?`,
+			QueueQueued, now, QueueFailed); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+// CountDeferredQueued returns the number of queued jobs whose not_before is
+// still in the future.
+func (s *Store) CountDeferredQueued(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM validation_queue WHERE state=? AND not_before>?`, QueueQueued, s.unix()).Scan(&n)
+	return n, err
+}
+
 // ReleaseBudgetDeferredForCatalogKey clears not_before and last_error on
 // budget-deferred queued jobs for one catalog_key.
 func (s *Store) ReleaseBudgetDeferredForCatalogKey(ctx context.Context, catalogKey int64) (int64, error) {

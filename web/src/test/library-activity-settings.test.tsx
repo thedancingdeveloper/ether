@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "@braedonsaunders/appkit-ui";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Activity from "../pages/activity/Activity";
@@ -303,6 +304,67 @@ describe("Activity › Library validation queue & indexer budgets", () => {
         }),
       WAIT,
     );
+  });
+
+  it("requeues failed and deferred jobs from Retry failed and refreshes the view", async () => {
+    let requeued = false;
+    const payload = (failed: number, deferred: number) => ({
+      queue: [],
+      queue_counts: { queued: 0, running: 0, failed, done: 0 },
+      queue_deferred: deferred,
+      budgets: [],
+      decayed: [],
+      failed: [],
+      failed_jobs: [],
+    });
+    const seen = mockActivityFetch(payload(3, 2), (url, init) => {
+      if (url.endsWith("/library/queue/requeue") && init?.method === "POST") {
+        requeued = true;
+        return new Response(JSON.stringify({ requeued: 5 }), { status: 200 });
+      }
+      if (url.includes("/library/activity") && requeued) {
+        return new Response(JSON.stringify(payload(0, 0)), { status: 200 });
+      }
+    });
+
+    const success = vi.spyOn(toast, "success");
+    renderActivity("/activity/library");
+    const button = await screen.findByRole("button", { name: "Retry failed" }, WAIT);
+    await waitFor(() => expect(button).toBeEnabled(), WAIT);
+    const activityCallsBefore = seen.filter((c) => c.url.includes("/library/activity")).length;
+
+    fireEvent.click(button);
+    await waitFor(
+      () =>
+        expect(
+          seen.find(
+            (c) => c.method === "POST" && c.url.endsWith("/ether/api/library/queue/requeue"),
+          ),
+        ).toMatchObject({ body: { scope: "all" } }),
+      WAIT,
+    );
+    await waitFor(() => expect(success).toHaveBeenCalledWith("5 jobs requeued"), WAIT);
+    await waitFor(() => {
+      expect(seen.filter((c) => c.url.includes("/library/activity")).length).toBeGreaterThan(
+        activityCallsBefore,
+      );
+      expect(screen.getByRole("button", { name: "Retry failed" })).toBeDisabled();
+    }, WAIT);
+  });
+
+  it("disables Retry failed when no jobs are failed or deferred", async () => {
+    mockActivityFetch({
+      queue: [],
+      queue_counts: { queued: 4, running: 1, failed: 0, done: 2 },
+      queue_deferred: 0,
+      budgets: [],
+      decayed: [],
+      failed: [],
+      failed_jobs: [],
+    });
+    renderActivity("/activity/library");
+    const button = await screen.findByRole("button", { name: "Retry failed" }, WAIT);
+    expect(button).toBeDisabled();
   });
 
   it("hotlinks every queue row and release needing attention to its library monitor", async () => {

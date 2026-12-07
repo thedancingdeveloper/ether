@@ -259,6 +259,7 @@ func TestAIOLibAuthAndMutationGuard(t *testing.T) {
 		{http.MethodPost, "/api/library/monitors/10/reverify", ""},
 		{http.MethodPost, "/api/library/monitors/10/blocklist", ""},
 		{http.MethodGet, "/api/library/activity", ""},
+		{http.MethodPost, "/api/library/queue/requeue", `{"scope":"all"}`},
 	}
 
 	for _, rt := range routes {

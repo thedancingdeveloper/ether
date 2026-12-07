@@ -191,6 +191,7 @@ func (h *Handler) aiolibRoutes(api func(string, http.HandlerFunc)) {
 	api("POST /api/library/monitors/{key}/reverify", h.handleAIOLibReverifyMonitor)
 	api("POST /api/library/monitors/{key}/blocklist", h.handleAIOLibBlocklistMonitor)
 	api("GET /api/library/activity", h.handleAIOLibActivity)
+	api("POST /api/library/queue/requeue", h.handleAIOLibRequeueQueue)
 	api("POST /api/library/import/arr", h.handleAIOLibImportArr)
 	api("GET /api/library/arr/sync", h.handleAIOLibGetArrSync)
 	api("PUT /api/library/arr/sync", h.handleAIOLibPutArrSync)
@@ -2167,6 +2168,39 @@ func (h *Handler) handleAIOLibBlocklistMonitor(w http.ResponseWriter, r *http.Re
 	})
 }
 
+// POST /api/library/queue/requeue
+//
+// Bulk-returns failed and/or deferred validation jobs to the runnable queue.
+// Body (optional): {"scope": "failed" | "deferred" | "all"}; default "all".
+func (h *Handler) handleAIOLibRequeueQueue(w http.ResponseWriter, r *http.Request) {
+	st, ok := h.aiolibRequireStore(w)
+	if !ok {
+		return
+	}
+	var in struct {
+		Scope string `json:"scope,omitempty"`
+	}
+	if err := decodeAIOLibOptionalJSON(r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_json", err.Error())
+		return
+	}
+	scope := strings.TrimSpace(in.Scope)
+	if !aiolib.ValidRequeueScope(scope) {
+		writeValidationError(w, []FieldError{{Field: "scope", Message: `scope must be "failed", "deferred" or "all"`}})
+		return
+	}
+	n, err := st.RequeueJobs(r.Context(), scope)
+	if err != nil {
+		h.log.Warn("aiolib requeue queue", "scope", scope, "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to requeue jobs")
+		return
+	}
+	if n > 0 {
+		h.aiolibWakeWorker()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"requeued": n})
+}
+
 // GET /api/library/activity
 func (h *Handler) handleAIOLibActivity(w http.ResponseWriter, r *http.Request) {
 	st, ok := h.aiolibRequireStore(w)
@@ -2200,6 +2234,12 @@ func (h *Handler) handleAIOLibActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	for k, v := range stateCounts {
 		counts[k] = v
+	}
+	deferred, err := st.CountDeferredQueued(ctx)
+	if err != nil {
+		h.log.Warn("aiolib activity deferred count", "err", err)
+		writeError(w, http.StatusInternalServerError, "internal", "failed to load validation queue")
+		return
 	}
 	queue, queueTotal, err := st.ListQueuePage(ctx, stateFilter, limit, offset, counts)
 	if err != nil {
@@ -2295,6 +2335,7 @@ func (h *Handler) handleAIOLibActivity(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"queue":          queueViews,
 		"queue_counts":   counts,
+		"queue_deferred": deferred,
 		"queue_total":    queueTotal,
 		"queue_limit":    limit,
 		"queue_offset":   offset,

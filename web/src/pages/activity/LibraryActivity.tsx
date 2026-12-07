@@ -8,6 +8,7 @@ import {
   ListChecks,
   Loader2,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   Ban,
 } from "lucide-react";
@@ -331,6 +332,7 @@ export function LibraryActivity({ stateFilter }: { stateFilter: string }) {
   useInterval(() => void activity.reload(), LIBRARY_POLL_MS);
 
   const [busyReleaseId, setBusyReleaseId] = useState<string | null>(null);
+  const [requeueing, setRequeueing] = useState(false);
 
   if (activity.error && !activity.data) {
     return <ErrorPanel error={activity.error} onRetry={() => void activity.reload()} />;
@@ -345,6 +347,8 @@ export function LibraryActivity({ stateFilter }: { stateFilter: string }) {
   const running = counts.running ?? 0;
   const failedJobs = counts.failed ?? data.failed_jobs?.length ?? 0;
   const done = counts.done ?? 0;
+  const deferredJobs = data.queue_deferred ?? 0;
+  const retryable = failedJobs + deferredJobs;
   const queue = data.queue ?? [];
   const queueTotal = data.queue_total ?? queue.length;
   const pageStart = data.queue_offset ?? offset;
@@ -374,6 +378,19 @@ export function LibraryActivity({ stateFilter }: { stateFilter: string }) {
       toast.error(t("Couldn't re-verify release"), { description: errorMessage(err) });
     } finally {
       setBusyReleaseId(null);
+    }
+  };
+
+  const handleRequeue = async () => {
+    setRequeueing(true);
+    try {
+      const res = await api.requeueLibraryQueue("all");
+      toast.success(tn(res.requeued, "{count} job requeued", "{count} jobs requeued"));
+      await activity.reload();
+    } catch (err) {
+      toast.error(t("Couldn't requeue jobs"), { description: errorMessage(err) });
+    } finally {
+      setRequeueing(false);
     }
   };
 
@@ -443,14 +460,25 @@ export function LibraryActivity({ stateFilter }: { stateFilter: string }) {
           title={t("Validation queue")}
           icon={<ListChecks size={16} />}
           actions={
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={activity.loading}
-              onClick={() => void activity.reload()}
-            >
-              <RefreshCw size={14} aria-hidden /> {t("Refresh")}
-            </Button>
+            <span className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={retryable === 0 || requeueing}
+                title={t("Requeue failed jobs and release deferred jobs now")}
+                onClick={() => void handleRequeue()}
+              >
+                <RotateCcw size={14} aria-hidden /> {t("Retry failed")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={activity.loading}
+                onClick={() => void activity.reload()}
+              >
+                <RefreshCw size={14} aria-hidden /> {t("Refresh")}
+              </Button>
+            </span>
           }
         >
           {queue.length === 0 ? (
