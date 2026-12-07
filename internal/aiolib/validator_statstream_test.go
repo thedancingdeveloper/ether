@@ -173,3 +173,103 @@ func TestValidatorStatStreamEarlyStop(t *testing.T) {
 		}
 	})
 }
+
+// batchStreamFetcher models a multi-pool StatStream that reports nothing until
+// it has checked every id it was given, so only the batch size bounds traffic.
+type batchStreamFetcher struct {
+	recordingBatchFetcher
+	statted int
+	calls   []int
+	err     error
+	// timeoutAfter makes ids at or beyond this position in a call uncertain.
+	timeoutAfter int
+}
+
+func (b *batchStreamFetcher) StatStream(ctx context.Context, ids []string, fn func(string, bool) bool) error {
+	b.calls = append(b.calls, len(ids))
+	b.statted += len(ids)
+	for i, id := range ids {
+		if b.err != nil && i >= b.timeoutAfter {
+			break
+		}
+		if !fn(id, b.present[id]) {
+			return nil
+		}
+	}
+	return b.err
+}
+
+func TestValidatorStatStreamTwoStageProbe(t *testing.T) {
+	t.Run("dead release sends at most the probe batch", func(t *testing.T) {
+		post := postSampled(t, 400)
+		bf := &batchStreamFetcher{recordingBatchFetcher: recordingBatchFetcher{present: presentMap(post, false)}}
+		v, _ := NewValidator(bf, ValidatorOptions{MaxSampleArticles: DefaultMaxSampleArticles})
+		verdict, err := v.Validate(context.Background(), post.NZB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if verdict.Status != StatusUnrepairable {
+			t.Fatalf("got %+v", verdict)
+		}
+		if bf.statted > 48 || len(bf.calls) != 1 {
+			t.Fatalf("statted=%d calls=%v, want one call of <=48", bf.statted, bf.calls)
+		}
+	})
+
+	t.Run("healthy release still STATs every sampled article", func(t *testing.T) {
+		post := postSampled(t, 400)
+		bf := &batchStreamFetcher{recordingBatchFetcher: recordingBatchFetcher{present: presentMap(post, true)}}
+		v, _ := NewValidator(bf, ValidatorOptions{MaxSampleArticles: DefaultMaxSampleArticles})
+		verdict, err := v.Validate(context.Background(), post.NZB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if verdict.Status != StatusComplete {
+			t.Fatalf("got %+v", verdict)
+		}
+		if bf.statted != DefaultMaxSampleArticles || len(bf.calls) != 2 {
+			t.Fatalf("statted=%d calls=%v", bf.statted, bf.calls)
+		}
+	})
+
+	t.Run("probe spans every payload file", func(t *testing.T) {
+		ids := make([]string, 256)
+		for i := range ids {
+			ids[i] = string(rune('a'+i/26)) + string(rune('a'+i%26))
+		}
+		probe, rest := splitStatProbe(ids, 48)
+		if len(probe) != 48 || len(rest) != 208 {
+			t.Fatalf("probe=%d rest=%d", len(probe), len(rest))
+		}
+		if probe[0] != ids[0] || probe[47] < ids[240] {
+			t.Fatalf("probe does not span the release: first=%s last=%s", probe[0], probe[47])
+		}
+	})
+
+	t.Run("timeouts with every answer missing reject instead of erroring", func(t *testing.T) {
+		post := postSampled(t, 20)
+		bf := &batchStreamFetcher{
+			recordingBatchFetcher: recordingBatchFetcher{present: presentMap(post, false)},
+			err:                   context.DeadlineExceeded,
+			timeoutAfter:          40,
+		}
+		// Confirmed-bytes rule would fire first with tiny PAR2; use large PAR2
+		// so only the all-missing guard can reject.
+		post = postSampled(t, 400)
+		bf.present = presentMap(post, false)
+		bf.timeoutAfter = 31 // fewer than the extrapolation minimum answered
+		v, _ := NewValidator(bf, ValidatorOptions{MaxSampleArticles: DefaultMaxSampleArticles})
+		if _, err := v.Validate(context.Background(), post.NZB); err == nil {
+			t.Fatal("expected transient error when too few providers answered")
+		}
+		bf.calls, bf.statted = nil, 0
+		bf.timeoutAfter = 40
+		verdict, err := v.Validate(context.Background(), post.NZB)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if verdict.Status != StatusUnrepairable {
+			t.Fatalf("got %+v", verdict)
+		}
+	})
+}
