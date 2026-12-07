@@ -91,9 +91,12 @@ func TestStatTelemetryStepdownAndLimitGauge(t *testing.T) {
 		ids[i] = fmt.Sprintf("tstep-%03d@x", i)
 		addSeg(t, s, ids[i], []byte("ok"))
 	}
-	var dropped atomic.Int32
+	var drop1, drop2 atomic.Bool
 	s.SetFault(func(cmd, arg string) nntptest.Fault {
-		if cmd == "STAT" && (arg == "tstep-019@x" || arg == "tstep-039@x") && dropped.Add(1) <= statStallsToFirstStep {
+		if cmd == "STAT" && arg == "tstep-019@x" && drop1.CompareAndSwap(false, true) {
+			return nntptest.Fault{Drop: true}
+		}
+		if cmd == "STAT" && arg == "tstep-025@x" && drop2.CompareAndSwap(false, true) {
 			return nntptest.Fault{Drop: true}
 		}
 		return nntptest.Fault{}
