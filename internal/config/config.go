@@ -55,7 +55,7 @@ type Config struct {
 	ClientIdentity ClientIdentity `json:"clientIdentity"`
 	// Prowlarr is the saved connection for indexer sync. Empty means the
 	// owner has not saved one. The API key is a secret, redacted like indexer keys.
-	Prowlarr      Prowlarr      `json:"prowlarr,omitempty"`
+	Prowlarr Prowlarr `json:"prowlarr,omitempty"`
 	// ArrSync configures optional ongoing Sonarr/Radarr v3 library sync sources.
 	ArrSync       ArrSync       `json:"arrSync,omitempty"`
 	Cache         Cache         `json:"cache"`
@@ -465,8 +465,11 @@ type Indexer struct {
 	// pauses are still respected).
 	UnlimitedDailyLimit bool `json:"unlimitedDailyLimit,omitempty"`
 	DailyGrabs          int  `json:"dailyGrabs"` // optional personal NZB cap per UTC day; 0 = automatic service limits
-	Priority            int  `json:"priority"`
-	Enabled             bool `json:"enabled"`
+	// MaxRequestsPerMinute spaces outbound requests to this indexer by
+	// 1 minute / N (60 = 1 req/s). 0 = unlimited; valid range 0..600.
+	MaxRequestsPerMinute int  `json:"maxRequestsPerMinute,omitempty"`
+	Priority             int  `json:"priority"`
+	Enabled              bool `json:"enabled"`
 	// Optional marks an indexer library indexing can do without: when it is
 	// over budget or rate limited, validation jobs finish with the mandatory
 	// indexers instead of waiting for the next UTC day. Default false =

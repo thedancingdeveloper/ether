@@ -163,6 +163,10 @@ type heldHostKey struct{}
 // acquireHost claims one slot on c.hosts for rawURL unless ctx already holds a
 // slot for the same normalized origin.
 func (c *Client) acquireHost(ctx context.Context, rawURL string) (context.Context, func(), error) {
+	// Pace before taking a host slot so a waiting request never holds one.
+	if err := c.pace.wait(ctx, c.now); err != nil {
+		return ctx, nil, err
+	}
 	key := hostKey(rawURL)
 	if key == "" || c.hosts == nil {
 		return ctx, func() {}, nil
