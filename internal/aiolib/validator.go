@@ -21,8 +21,8 @@ const (
 	// DefaultMaxSampleArticles is the recommended payload segment sample cap
 	// for background library validation. Releases with more payload segments
 	// than this cap are verified via a deterministic boundary + strided sample
-	// (4 batches of 64) instead of STATing tens of thousands of segments.
-	DefaultMaxSampleArticles = 256
+	// (one batch of 64) instead of STATing tens of thousands of segments.
+	DefaultMaxSampleArticles = 64
 
 	// defaultMaxPar2IndexBytes caps bytes read for PAR2 index metadata.
 	defaultMaxPar2IndexBytes = 8 << 20
@@ -670,7 +670,7 @@ const (
 	// statProbeSize is the first-stage STAT batch. It is sent through every
 	// pool on its own so a dead release is rejected after about this many
 	// STATs instead of after the whole sample.
-	statProbeSize = 48
+	statProbeSize = minEarlyStopSample
 )
 
 // splitStatProbe picks a strided probe of about n ids spread evenly across

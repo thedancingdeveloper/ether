@@ -60,13 +60,13 @@ const (
 
 	// DefaultMaxQueueConcurrency caps dynamically sized parallel validation
 	// workers so misconfigured pools cannot spawn unbounded goroutines.
-	DefaultMaxQueueConcurrency = 16
+	DefaultMaxQueueConcurrency = 24
 
 	// DefaultMaxValidationConcurrency caps the dynamically sized Usenet
 	// validation stage when MaxConcurrency is not set explicitly. Far more
 	// parallel validations than this starve each other of provider
 	// connections and run into CandidateTimeout.
-	DefaultMaxValidationConcurrency = 8
+	DefaultMaxValidationConcurrency = 16
 
 	// DefaultHostBusyDeferDelay is how long a job waits when an indexer's
 	// per-host limiter refuses a call. No attempt is consumed.
@@ -576,7 +576,7 @@ type QueueWorkerOptions struct {
 	// worker when sizing dynamically. Defaults to DefaultConnectionsPerWorker (4).
 	ConnectionsPerWorker int
 	// MaxConcurrency caps the effective worker concurrency.
-	// Defaults to DefaultMaxQueueConcurrency (16). When unset, the dynamic
+	// Defaults to DefaultMaxQueueConcurrency (24). When unset, the dynamic
 	// Usenet validation stage is also capped at DefaultMaxValidationConcurrency.
 	MaxConcurrency int
 	// HostBusyDeferDelay is how long a job is deferred, without consuming an
