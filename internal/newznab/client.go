@@ -43,7 +43,7 @@ const (
 	defaultMaxNZBBytes  = 50 << 20
 	defaultSearchLimit  = 100
 	defaultHTTPTimeout  = 30 * time.Second
-	prowlarrHTTPTimeout = 60 * time.Second
+	prowlarrHTTPTimeout = 120 * time.Second
 	defaultCacheTTL     = 6 * time.Hour
 	// capsRetry spaces caps requests after a failure. Every caps request
 	// spends a daily API hit, and searches work (ungated) without caps.

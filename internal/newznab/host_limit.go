@@ -13,9 +13,10 @@ import (
 // DefaultMaxPerHost bounds concurrent requests to any single indexer origin
 // (scheme://host:port), so a shared proxy such as Prowlarr, Jackett or
 // FlareSolverr with dozens of configured feeds is not hit with an unbounded
-// burst while still feeding high-concurrency background validation queues
-// (23 background slots + 1 reserved for interactive/playback).
-const DefaultMaxPerHost = 24
+// burst (and upstream indexers with 1 req/s caps like omgwtfnzbs are not
+// pushed into rate-limit bans) while still feeding background validation
+// queues (11 background slots + 1 reserved for interactive/playback).
+const DefaultMaxPerHost = 12
 
 // HostLimiter bounds in-flight HTTP requests per origin (scheme://host:port).
 // Idle host entries are dropped once their last holder or waiter leaves.

@@ -35,7 +35,7 @@ const (
 	latencySamples        = 64
 	minLatencySamples     = 10
 	adaptiveFloor         = 10 * time.Second
-	prowlarrAdaptiveFloor = 30 * time.Second
+	prowlarrAdaptiveFloor = 60 * time.Second
 )
 
 // ErrIndexerPaused reports a search skipped because the indexer failed
