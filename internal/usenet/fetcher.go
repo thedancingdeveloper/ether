@@ -829,7 +829,7 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 				connBudget = min(connBudget, pm)
 			}
 			maxUseful := max(1, (len(ids)+pipeLimit-1)/pipeLimit)
-			workers = max(1, min(connBudget, maxUseful, len(ids)))
+			workers = max(1, min(connBudget, maxUseful, len(ids), prefetchStatFanout))
 		} else {
 			// Live and readahead checks fan out over the connections that
 			// prefetch is not holding, each at a shallow depth (statDepth),

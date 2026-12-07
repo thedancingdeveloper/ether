@@ -685,7 +685,7 @@ func TestStatManyFallsBackToSequentialOnMidPipelineDrop(t *testing.T) {
 }
 
 func TestStatManyScalesWorkersAndStepsDown64To16To1(t *testing.T) {
-	// 1. Verify StatMany scales beyond 4 workers and pipelines up to 64-deep.
+	// 1. Verify prefetch StatMany fans out to the per-call cap and pipelines 16-deep.
 	s := nntptest.Start(t, nntptest.Options{MaxConns: 12})
 	const totalIDs = 512
 	ids := make([]string, totalIDs)
@@ -695,12 +695,12 @@ func TestStatManyScalesWorkersAndStepsDown64To16To1(t *testing.T) {
 		addSeg(t, s, id, []byte("ok"))
 	}
 	f := newFetcher(t, []config.UsenetProvider{s.Provider("primary", 10)}, Options{CommandTimeout: 2 * time.Second, PrefetchFraction: 0.8})
-	// Hold the first STAT from each 64-article batch until all eight
+	// Hold the first STAT from each worker's batch until all
 	// workers have acquired a connection. Fast replies can otherwise let
 	// the workers reuse idle sockets and hide the actual fan-out.
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	const workers = 8
+	const workers = prefetchStatFanout
 	first := make(map[string]bool, workers)
 	for _, id := range ids[:workers] {
 		first[id] = true
@@ -734,7 +734,8 @@ func TestStatManyScalesWorkersAndStepsDown64To16To1(t *testing.T) {
 		t.Fatalf("peak concurrent STAT connections = %d, want %d", active, workers)
 	}
 
-	// 2. Verify graceful step-down: 64 -> 16 -> 1 on repeated mid-batch stalls.
+	// 2. Verify graceful step-down: one stall is tolerated, two within the
+	// window step 64 -> 16.
 	s2 := nntptest.Start(t, nntptest.Options{})
 	const stepIDsCount = 80
 	stepIDs := make([]string, stepIDsCount)
@@ -743,9 +744,8 @@ func TestStatManyScalesWorkersAndStepsDown64To16To1(t *testing.T) {
 		stepIDs[i] = id
 		addSeg(t, s2, id, []byte("ok"))
 	}
-	// Drop once on the 20th article (mid-64 batch -> steps down 64 -> 16),
-	// then drop once on the 30th article (mid-16 batch -> steps down 16 -> 1),
-	// then answer sequential STATs cleanly.
+	// Drop once on the 20th article (first stall, limit unchanged), then once
+	// on the 26th (second stall, steps down 64 -> 16), then answer cleanly.
 	var drop64, drop16 atomic.Bool
 	s2.SetFault(func(cmd, arg string) nntptest.Fault {
 		if cmd == "STAT" && arg == "step-019@x" && drop64.CompareAndSwap(false, true) {
@@ -770,8 +770,8 @@ func TestStatManyScalesWorkersAndStepsDown64To16To1(t *testing.T) {
 			t.Fatalf("missing %s after step-down", id)
 		}
 	}
-	if limit := f2.pools[0].statPipeLimit.Load(); limit != 1 {
-		t.Fatalf("statPipeLimit = %d, want 1 after 64->16->1 step-down", limit)
+	if limit := f2.pools[0].statPipeLimit.Load(); limit != 16 {
+		t.Fatalf("statPipeLimit = %d, want 16 after two stalls", limit)
 	}
 	if st := f2.Stats()[0]; st.State != StateOK {
 		t.Fatalf("step-down should not trip breaker; state=%s lastErr=%q", st.State, st.LastError)
@@ -1409,8 +1409,8 @@ func TestStatManySequentialFallbackYieldsBetweenBatches(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("live Stat = (%v, %v)", ok, err)
 	}
-	if got := liveAfter.Load(); got != statSequentialBatchSize {
-		t.Fatalf("live STAT serviced after %d background commands, want %d", got, statSequentialBatchSize)
+	if got := liveAfter.Load(); got != int32(len(ids)) {
+		t.Fatalf("live STAT serviced after %d background commands, want %d (chunk holds its connection)", got, len(ids))
 	}
 	if err := <-bgDone; err != nil {
 		t.Fatalf("background StatMany: %v", err)

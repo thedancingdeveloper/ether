@@ -105,7 +105,8 @@ type pool struct {
 	authTime      atomic.Int64
 	statBatches   atomic.Int64
 	statBatchTime atomic.Int64
-	statPipeLimit atomic.Int32 // max pipelined STATs per batch; drops to 1 on mid-pipeline stall
+	statPipeLimit atomic.Int32 // max pipelined STATs per batch; steps down on repeated mid-pipeline stalls, recovers after a cooldown
+	statLimiter   statLimiter
 	bgRedials     atomic.Int64 // connections dialled by the floor janitor
 	redialFails   atomic.Int64 // failed background redials
 	limitRefusals atomic.Int64 // dials refused as over the server's connection limit
@@ -1134,7 +1135,6 @@ func (p *pool) stat(ctx context.Context, id string) (bool, error) {
 
 const (
 	defaultStatPipelineLimit = 64
-	statSequentialBatchSize  = 8
 
 	// prefetchStatPipelineLimit caps a background STAT batch. Live evidence
 	// (Frugal, 2026-12-06) shows a provider that serves pipelined STATs one
@@ -1198,28 +1198,31 @@ func isStatPipelineStallOrDrop(err error) bool {
 func (p *pool) statSequential(ctx context.Context, prio core.Priority, ids []string, result map[string]bool) (time.Duration, error) {
 	var rtt time.Duration
 	for len(ids) > 0 {
-		batch := ids[:min(statSequentialBatchSize, len(ids))]
 		err := p.withConn(ctx, prio, func(c *Conn) error {
-			if c.recoveryProbe != 0 {
-				// Complete the breaker probe on the first reply before
-				// attempting any more commands on this connection.
-				batch = batch[:1]
-			}
 			started := time.Now()
 			defer func() {
 				p.statBatches.Add(1)
 				p.statBatchTime.Add(int64(time.Since(started)))
 			}()
-			for len(batch) > 0 {
-				id := batch[0]
+			// Hold this connection for the whole chunk rather than
+			// re-queueing behind other STAT workers every few IDs.
+			for len(ids) > 0 {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				id := ids[0]
 				present, err := c.Stat(ctx, id)
 				if err != nil {
 					return err
 				}
 				result[id] = present
 				rtt = c.lastRTT
-				batch = batch[1:]
 				ids = ids[1:]
+				if c.recoveryProbe != 0 {
+					// The breaker probe completed on its first reply; go back
+					// through the pool before sending more on this connection.
+					return nil
+				}
 			}
 			return nil
 		})
@@ -1244,16 +1247,20 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			return nil, err
 		}
 		learned := max(1, int(p.statPipeLimit.Load()))
+		if up := p.statLimiter.recover(learned); up != learned {
+			if p.statPipeLimit.CompareAndSwap(int32(learned), int32(up)) {
+				p.log.Info("usenet: probing STAT pipeline limit after cooldown", "from", learned, "to", up)
+			}
+			learned = max(1, int(p.statPipeLimit.Load()))
+		}
 		limit := statDepth(prio, learned)
 		if limit == 1 {
-
-			n := min(statSequentialBatchSize, len(remaining))
 			var err error
-			rtt, err = p.statSequential(ctx, prio, remaining[:n], result)
+			rtt, err = p.statSequential(ctx, prio, remaining, result)
 			if err != nil {
 				return nil, err
 			}
-			remaining = remaining[n:]
+			remaining = nil
 			continue
 		}
 
@@ -1285,6 +1292,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 					result[k] = v
 				}
 				rtt = c.lastRTT
+				p.statLimiter.noteClean(len(sub))
 				return nil
 			}
 			if len(sub) <= 1 || ctxErr(ctx) != nil || !isStatPipelineStallOrDrop(e) {
@@ -1313,8 +1321,8 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			}
 			remaining = append(unchecked, rest...)
 			stalled = true
-			nextLimit := stepDownStatPipelineLimit(learned)
-			if p.statPipeLimit.CompareAndSwap(int32(learned), int32(nextLimit)) {
+			nextLimit := p.statLimiter.noteStall(learned)
+			if nextLimit != learned && p.statPipeLimit.CompareAndSwap(int32(learned), int32(nextLimit)) {
 				p.log.Info("usenet: STAT pipeline stalled mid-batch; stepping down STAT pipeline limit",
 					"from", learned,
 					"to", nextLimit,
