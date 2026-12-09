@@ -341,6 +341,12 @@ type Deps struct {
 	CollectionViewerCount func(context.Context, *core.User, core.LibraryID, core.CollectionSpec) (int, error)
 	// AddonCatalogImports backs /api/collections/addon-imports*.
 	AddonCatalogImports AddonCatalogImporter
+	// WantedExport backs the read-only GET /api/admin/wanted/export and
+	// /api/admin/wanted/export/episodes. Nil answers 503.
+	WantedExport WantedExporter
+	// WantedExportToken, when set, is a bearer token that opens only the
+	// wanted export endpoints (ETHER_WANTED_EXPORT_TOKEN).
+	WantedExportToken string
 	// CatalogHelper backs /api/catalog/*.
 	CatalogHelper   CatalogHelper
 	TitleManagement CatalogTitleManagement
@@ -777,6 +783,7 @@ func (h *Handler) routes() *route.Mux {
 	h.mediaServerRoutes(api)
 	h.viewersPlexImportRoutes(api)
 	h.flowsRoutes(mux)
+	h.wantedExportRoutes(mux)
 
 	mux.HandleFunc("/api/", h.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "no such API endpoint")

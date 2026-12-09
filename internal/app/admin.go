@@ -318,6 +318,8 @@ func (a *App) buildAdmin() http.Handler {
 			}
 			return a.pluginsRT.catalogImports
 		}(),
+		WantedExport:       a.wantedExport(),
+		WantedExportToken:  wantedExportToken(),
 		CatalogHelper:      a.collections,
 		TitleManagement:    a,
 		MetadataSources:    a.metadataSources,
