@@ -29,6 +29,27 @@ var ErrBlocked = fmt.Errorf("release excluded by a release health source: %w", c
 
 const lookupTimeout = 200 * time.Millisecond
 
+const (
+	// hubOKMaxAge bounds how old a hub ok verdict may be. It matches the
+	// resolver's verified-health cache lifetime.
+	hubOKMaxAge = 6 * time.Hour
+	// hubClockSkew tolerates a hub clock running slightly ahead.
+	hubClockSkew = 5 * time.Minute
+)
+
+// HubVerdict is a positive answer from the release-health hub for the exact
+// articles of an NZB. OK is set only for a complete, fresh ok verdict on the
+// content key; search-key matches never produce one.
+type HubVerdict struct {
+	OK bool
+	At time.Time
+}
+
+type lookupAnswer struct {
+	blocked bool
+	at      *int64
+}
+
 type lookupBudgetKey struct{}
 
 type lookupBudget struct {
@@ -38,7 +59,7 @@ type lookupBudget struct {
 type lookupWindow struct {
 	once    sync.Once
 	end     time.Time
-	answers sync.Map
+	answers sync.Map // cache key -> lookupAnswer
 }
 
 // WithLookupBudget shares a deadline across candidates at each stage. The
@@ -81,6 +102,7 @@ type Service struct {
 	checked     map[string]checkedProvider
 	wake        chan struct{}
 	urls        atomic.Pointer[[]string]
+	now         func() time.Time
 	events      *events.Bus
 	stop        context.CancelFunc
 	wg          sync.WaitGroup
@@ -219,42 +241,72 @@ func (s *Service) CheckSearch(ctx context.Context, rel core.Release) error {
 	if s.listed(cfg, providers, searchKeys(rel, false)) {
 		return ErrBlocked
 	}
-	return s.lookup(ctx, cfg, providers, searchKeys(rel, true), false)
+	_, err := s.lookup(ctx, cfg, providers, searchKeys(rel, true), false)
+	return err
 }
 
 // CheckNZB applies content-key verdicts after the descriptor becomes available.
 func (s *Service) CheckNZB(ctx context.Context, rel core.Release, data []byte) error {
+	_, err := s.checkNZB(ctx, rel, data, true)
+	return err
+}
+
+// CheckNZBVerdict is CheckNZB that also returns a positive hub verdict for
+// the NZB's content key when the hub has a fresh, complete ok for it.
+func (s *Service) CheckNZBVerdict(ctx context.Context, rel core.Release, data []byte) (HubVerdict, error) {
 	return s.checkNZB(ctx, rel, data, true)
 }
 
 func (s *Service) CheckBlocklist(rel core.Release, data []byte) error {
-	return s.checkNZB(context.Background(), rel, data, false)
+	_, err := s.checkNZB(context.Background(), rel, data, false)
+	return err
 }
 
-func (s *Service) checkNZB(ctx context.Context, rel core.Release, data []byte, lookup bool) error {
+func (s *Service) checkNZB(ctx context.Context, rel core.Release, data []byte, lookup bool) (HubVerdict, error) {
 	cfg, providers := s.config()
 	lookup = lookup && lookupEnabled(ctx, cfg)
 	if len(cfg.BlocklistURLs) == 0 && !lookup {
-		return nil
+		return HubVerdict{}, nil
 	}
 	if len(cfg.BlocklistURLs) > 0 && s.listed(cfg, providers, searchKeys(rel, false)) {
-		return ErrBlocked
+		return HubVerdict{}, ErrBlocked
 	}
 	if len(data) == 0 || (!lookup && !(*s.lists.Load()).hasContentKeys(cfg)) {
-		return nil
+		return HubVerdict{}, nil
 	}
 	ids, _, ok := nzb.ReleaseHealthIDs(data)
 	if !ok {
-		return nil
+		return HubVerdict{}, nil
 	}
 	keys := []string{contentKey(ids)}
 	if s.listed(cfg, providers, keys) {
-		return ErrBlocked
+		return HubVerdict{}, ErrBlocked
 	}
 	if lookup {
 		return s.lookup(ctx, cfg, providers, keys, true)
 	}
-	return nil
+	return HubVerdict{}, nil
+}
+
+func (s *Service) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// verdict turns a lookup answer into a positive verdict when the hub ok is
+// fresh. Only content lookups can produce one.
+func (s *Service) verdict(answer lookupAnswer, content bool) HubVerdict {
+	if !content || answer.blocked || answer.at == nil {
+		return HubVerdict{}
+	}
+	at := time.Unix(*answer.at, 0)
+	now := s.clock()
+	if at.After(now.Add(hubClockSkew)) || now.Sub(at) > hubOKMaxAge {
+		return HubVerdict{}
+	}
+	return HubVerdict{OK: true, At: at}
 }
 
 func lookupEnabled(ctx context.Context, cfg config.EffectiveReleaseHealth) bool {
@@ -262,14 +314,14 @@ func lookupEnabled(ctx context.Context, cfg config.EffectiveReleaseHealth) bool 
 		!core.SpeculativeIndexerWork(ctx) && !core.IsBackgroundCheck(ctx) && !core.IsBackgroundAnalysis(ctx)
 }
 
-func (s *Service) lookup(ctx context.Context, cfg config.EffectiveReleaseHealth, providers []config.UsenetProvider, keys []string, content bool) error {
+func (s *Service) lookup(ctx context.Context, cfg config.EffectiveReleaseHealth, providers []config.UsenetProvider, keys []string, content bool) (HubVerdict, error) {
 	// Each call looks up one release, with at most four search keys or one content key.
 	if !lookupEnabled(ctx, cfg) {
-		return nil
+		return HubVerdict{}, nil
 	}
 	hosts := providerHosts(providers)
 	if len(keys) == 0 || len(hosts) == 0 {
-		return nil
+		return HubVerdict{}, nil
 	}
 	cacheKey := cfg.HubURL + "\x00" + strings.Join(keys, ",") + "\x00" + strings.Join(hosts, ",")
 	end := time.Now().Add(lookupTimeout)
@@ -281,23 +333,24 @@ func (s *Service) lookup(ctx context.Context, cfg config.EffectiveReleaseHealth,
 		}
 	}
 	if budget != nil {
-		if answer, ok := budget.answers.Load(cacheKey); ok {
-			if answer == true {
-				return ErrBlocked
+		if cached, ok := budget.answers.Load(cacheKey); ok {
+			answer := cached.(lookupAnswer)
+			if answer.blocked {
+				return HubVerdict{}, ErrBlocked
 			}
-			return nil
+			return s.verdict(answer, content), nil
 		}
 		budget.once.Do(func() { budget.end = end })
 		end = budget.end
 	}
 	if !time.Now().Before(end) {
-		return nil
+		return HubVerdict{}, nil
 	}
 	select {
 	case s.lookupSlots <- struct{}{}:
 		defer func() { <-s.lookupSlots }()
 	default:
-		return nil
+		return HubVerdict{}, nil
 	}
 	ctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
@@ -312,21 +365,34 @@ func (s *Service) lookup(ctx context.Context, cfg config.EffectiveReleaseHealth,
 			At     *int64 `json:"at"`
 		} `json:"results"`
 	}
-	if s.post(ctx, cfg.HubURL, "/api/v1/health/lookup", input, &response) {
-		for _, key := range keys {
-			status := response.Results[key].Status
-			if status == "unplayable" || (status == "dead" && response.Complete) {
-				if budget != nil {
-					budget.answers.Store(cacheKey, true)
-				}
-				return ErrBlocked
-			}
+	if !s.post(ctx, cfg.HubURL, "/api/v1/health/lookup", input, &response) {
+		return HubVerdict{}, nil
+	}
+	var answer lookupAnswer
+	allOK := response.Complete
+	for _, key := range keys {
+		result := response.Results[key]
+		if result.Status == "unplayable" || (result.Status == "dead" && response.Complete) {
+			answer = lookupAnswer{blocked: true}
+			break
 		}
-		if budget != nil {
-			budget.answers.Store(cacheKey, false)
+		if result.Status != "ok" || result.At == nil {
+			allOK = false
+		} else if answer.at == nil || *result.At < *answer.at {
+			// Several keys are only as fresh as the oldest of them.
+			answer.at = result.At
 		}
 	}
-	return nil
+	if !allOK {
+		answer.at = nil
+	}
+	if budget != nil {
+		budget.answers.Store(cacheKey, answer)
+	}
+	if answer.blocked {
+		return HubVerdict{}, ErrBlocked
+	}
+	return s.verdict(answer, content), nil
 }
 
 func (s *Service) post(ctx context.Context, base, suffix string, input, output any) bool {
