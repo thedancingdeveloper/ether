@@ -45,6 +45,7 @@ func (a *App) buildPlayback(ctx context.Context, cfg config.Config) error {
 	a.buildPlaybackPresentation()
 	// Playback and prefetch.
 	a.playback, err = playback.New(playback.Deps{
+		ReadyFailure:           a.readyPlaybackFailure,
 		AwaitingDigitalRelease: a.awaitingDigitalRelease,
 		OpenResolution:         a.openVaultResolution,
 		CheckResolution:        a.checkReleaseResolution,

@@ -308,6 +308,34 @@ func (t *Title) IsFutureRelease(now time.Time) bool {
 	return !t.Released.IsZero() && t.Released.After(now) && !t.IsReleased(now)
 }
 
+// PinnedReadyRelease is one exact ready binding: a release and the SHA-256
+// of its NZB, with the byte size the WebDAV tree advertised for it. An empty
+// ReleaseID or NZBSHA means the stream is not bound this way.
+type PinnedReadyRelease struct {
+	ReleaseID      string
+	NZBSHA         string
+	AdvertisedSize int64
+}
+
+// Bound reports whether p names an exact release and NZB.
+func (p PinnedReadyRelease) Bound() bool { return p.ReleaseID != "" && p.NZBSHA != "" }
+
+// ReadyFeedback reports why a pinned ready stream failed, so the ready
+// source can drop or recheck the binding.
+type ReadyFeedback struct {
+	ReleaseID      string
+	NZBSHA         string
+	Reason         string // ReadyFeedbackHealth or ReadyFeedbackSizeMismatch
+	AdvertisedSize int64
+	ActualSize     int64
+}
+
+// Ready feedback reasons.
+const (
+	ReadyFeedbackHealth       = "health"
+	ReadyFeedbackSizeMismatch = "size_mismatch"
+)
+
 // PinnedReleaseError describes a failure of the owner's chosen source.
 type PinnedReleaseError struct {
 	Release string
@@ -610,6 +638,10 @@ type ClientCaps struct {
 	BroadcastBitrateKbps  int      `json:"-"`
 	BroadcastExclude      []string `json:"-"`
 	BroadcastReadyRelease string   `json:"-"`
+	// PinnedReady binds a WebDAV /ready file to the exact nzbvault release
+	// and NZB whose size and ETag the tree advertised. Playback opens only
+	// that NZB: no search, ranking or substitute release.
+	PinnedReady PinnedReadyRelease `json:"-"`
 
 	// Playback telemetry is supplied by the adapter.
 	InferBuffering      bool `json:"inferBuffering,omitempty"`
