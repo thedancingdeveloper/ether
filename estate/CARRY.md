@@ -15,6 +15,7 @@ Every fork commit we run that upstream (`braedonsaunders/ether`) does not have y
 | WI-5366 (C1) | `2d621222c` | Add fork `CLAUDE.md` pointing to `@AGENTS.md` | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
 | WI-5400 | `3dff0cf39` | Serve a WebDAV /ready tree of owner-pinned releases | no (stand-in for #1157) | landed on `ether-0.3.33-clean` | upstream #1157 or stock replacement ships |
 | WI-5398 | `41ec943f8` | Add nzbvault-lists hosted list source plugin | no (estate-specific) | landed on `ether-0.3.33-clean` | never (fork-only) |
+| WI-5427 (E-1) | `af2a6d959` | Add ether-plan-probe CLI for exact WebDAV stream media facts | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
 
 Also added to legacy `ether-0.3.30-integration` (interim rollback line only; drop on cutover):
 - WI-5363 (X1): `9ba7c531c` — Add `ETHER_AIOLIB_BACKGROUND` flag to pause library background loops (could go upstream: no, interim 0.3.30 switch).
