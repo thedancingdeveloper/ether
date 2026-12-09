@@ -89,6 +89,62 @@ func (s *Service) checkHealthCachedKeys(ctx context.Context, releaseID string, v
 	return ok, false, err
 }
 
+// sampleHealthChecker is a health checker that can run a cheap live sample
+// (archive headers plus the first, a middle and the last article of the
+// main video) in place of the full spread.
+type sampleHealthChecker interface {
+	CheckReleaseSample(ctx context.Context, releaseID string, nzb []byte) (bool, error)
+}
+
+// checkHubSample is the health check for a release the release-health hub
+// reports ok for its exact articles. It runs the cheap live sample and, when
+// that passes, records the release as verified with a hub source. It reports
+// false on any miss or error, or when no cheap sample is available, and the
+// caller then runs the full check.
+func (s *Service) checkHubSample(ctx context.Context, releaseID string, verifyKeys []string, nzb []byte) bool {
+	if s.health == nil || ctx.Value(speculativeHealthKey{}) != nil {
+		return false
+	}
+	checker, ok := s.health.(sampleHealthChecker)
+	if !ok {
+		return false
+	}
+	healthy, err := checker.CheckReleaseSample(ctx, releaseID, nzb)
+	if !healthy || err != nil {
+		return false
+	}
+	if len(verifyKeys) == 0 && releaseID != "" {
+		verifyKeys = []string{releaseID}
+	}
+	s.markVerifiedKeys(ctx, verifyKeys)
+	if s.healthTTL <= 0 {
+		return true
+	}
+	now := s.now()
+	ttl := s.healthTTL
+	s.mu.Lock()
+	if s.hubVerified == nil {
+		s.hubVerified = map[string]time.Time{}
+	}
+	boundMap(s.hubVerified, maxVerifiedEntries, func(at time.Time) bool { return now.Sub(at) >= ttl })
+	for _, k := range verifyKeys {
+		if k != "" {
+			s.hubVerified[k] = now
+		}
+	}
+	s.mu.Unlock()
+	return true
+}
+
+// hubSourced reports whether key's current verified pass came from a hub ok
+// and a cheap sample rather than a full check.
+func (s *Service) hubSourced(key string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.hubVerified[key]
+	return ok
+}
+
 // markVerified records a passed health check for the verified cache.
 func (s *Service) markVerified(ctx context.Context, releaseID string) {
 	if s.healthTTL <= 0 || releaseID == "" {
@@ -98,6 +154,7 @@ func (s *Service) markVerified(ctx context.Context, releaseID string) {
 	s.mu.Lock()
 	s.boundVerifiedLocked(now)
 	s.verified[releaseID] = now
+	delete(s.hubVerified, releaseID) // checkHubSample sets it again for its own pass
 	delete(s.verifiedMiss, releaseID)
 	delete(s.failedHealth, releaseID)
 	delete(s.failedGrabs, releaseID)
@@ -233,6 +290,7 @@ func (s *Service) forgetVerified(ctx context.Context, releaseID string) {
 	}
 	s.mu.Lock()
 	delete(s.verified, releaseID)
+	delete(s.hubVerified, releaseID)
 	s.mu.Unlock()
 	if s.db != nil {
 		_, _ = s.db.ExecContext(ctx, `DELETE FROM resolver_verified WHERE release_id=?`, releaseID)

@@ -144,6 +144,33 @@ func TestCheckHealthy(t *testing.T) {
 	_ = src
 }
 
+func TestCheckReleaseSampleStatsFirstMiddleLast(t *testing.T) {
+	f := newFakeFetcher()
+	doc := post(t, f, 10_000, postFile{name: "h.mkv", data: mkvBytes(1, 1_000_000)})
+	e := newTestEngine(t, f, nil, Options{HealthSamples: 12})
+	ok, err := e.CheckReleaseSample(context.Background(), "hub", doc)
+	if !ok || err != nil {
+		t.Fatalf("CheckReleaseSample = %v %v", ok, err)
+	}
+	f.mu.Lock()
+	stats := f.statCalls
+	f.mu.Unlock()
+	if stats != cheapSampleSize {
+		t.Fatalf("STATs = %d, want %d (first, middle, last)", stats, cheapSampleSize)
+	}
+}
+
+func TestCheckReleaseSampleReportsMiss(t *testing.T) {
+	f := newFakeFetcher()
+	doc := post(t, f, 10_000, postFile{name: "h.mkv", data: mkvBytes(1, 1_000_000)})
+	f.setMissing(postID("h.mkv", 100)) // the last part
+	e := newTestEngine(t, f, nil, Options{HealthSamples: 12})
+	ok, err := e.CheckReleaseSample(context.Background(), "hub", doc)
+	if ok || !errors.Is(err, core.ErrArticleMissing) {
+		t.Fatalf("CheckReleaseSample = %v %v", ok, err)
+	}
+}
+
 func TestCheckMissingSample(t *testing.T) {
 	f := newFakeFetcher()
 	doc := post(t, f, 10_000, postFile{name: "h.mkv", data: mkvBytes(1, 1_000_000)})

@@ -70,6 +70,7 @@ type validation struct {
 	err                           error
 	healthy, healthChecked        bool
 	healthCached                  bool // answered by the verified cache, not a check
+	hubVerified                   bool // a fresh hub ok plus a passed cheap sample
 	fetchDuration, healthDuration time.Duration
 }
 

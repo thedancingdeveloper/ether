@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/braedonsaunders/ether/internal/core"
+	"github.com/braedonsaunders/ether/internal/releasehealth"
 	"github.com/braedonsaunders/ether/internal/vault"
 )
 
@@ -269,8 +270,13 @@ func (s *Service) runValidation(workCtx context.Context, cand candidate, i int, 
 }
 
 func (s *Service) fetchPlaybackCandidate(ctx context.Context, rel core.Release) ([]byte, error) {
+	data, _, err := s.fetchPlaybackCandidateVerdict(ctx, rel)
+	return data, err
+}
+
+func (s *Service) fetchPlaybackCandidateVerdict(ctx context.Context, rel core.Release) ([]byte, releasehealth.HubVerdict, error) {
 	if !core.PlaybackAudioSearch(ctx).Admit() {
-		return nil, errHealthBudget
+		return nil, releasehealth.HubVerdict{}, errHealthBudget
 	}
 	fetch := func(ctx context.Context, r core.Release) ([]byte, error) {
 		if key := vault.KeyOf(r); key != "" && s.vault != nil && r.Protocol != core.ProtocolTorrent {
@@ -291,7 +297,7 @@ func (s *Service) fetchPlaybackCandidate(ctx context.Context, rel core.Release) 
 		}
 		return s.indexer.FetchNZB(ctx, r)
 	}
-	return s.FetchPlaybackNZB(ctx, rel, fetch)
+	return s.fetchPlaybackNZBVerdict(ctx, rel, fetch)
 }
 
 func (s *Service) validateOne(ctx context.Context, rel core.Release) validation {
@@ -315,7 +321,8 @@ func (s *Service) validateOne(ctx context.Context, rel core.Release) validation 
 	v := validation{rel: rel}
 	searchHealthKeys := s.releaseHealth.KeysForObservation(rel)
 	at := time.Now()
-	v.nzb, v.err = s.fetchPlaybackCandidate(ctx, rel)
+	var hub releasehealth.HubVerdict
+	v.nzb, hub, v.err = s.fetchPlaybackCandidateVerdict(ctx, rel)
 	v.fetchDuration = time.Since(at)
 	if titleKey, ok := ctx.Value(exactVersionCheckKey{}).(core.RatingKey); ok && rel.Protocol == core.ProtocolTorrent && ctx.Err() == nil {
 		key := versionSourceKey(titleKey, rel.ID)
@@ -388,7 +395,17 @@ func (s *Service) validateOne(ctx context.Context, rel core.Release) validation 
 				if s.releaseHealth != nil && protocolOf(rel) == core.ProtocolUsenet && playbackSearch(ctx) && s.releaseHealth.Observing() {
 					healthCtx, evidence = core.WithReleaseEvidence(healthCtx)
 				}
-				if s.usenetBackingOff() && protocolOf(rel) == core.ProtocolUsenet {
+				hubChecked := false
+				if !pinned && hub.OK && !s.recentlyVerifiedKeys(ctx, verifyKeys) {
+					// The hub checked these exact articles recently: a
+					// cheap live sample stands in for the full one, and any
+					// miss falls back to the full check below.
+					hubChecked = true
+					v.hubVerified = s.checkHubSample(healthCtx, rel.ID, verifyKeys, v.nzb)
+				}
+				if v.hubVerified {
+					v.healthy, v.err = true, nil
+				} else if s.usenetBackingOff() && protocolOf(rel) == core.ProtocolUsenet {
 					v.healthy, v.err = core.CheckReleaseHealth(healthCtx, s.health, rel.ID, v.nzb)
 					if v.healthy && v.err == nil && ctx.Value(speculativeHealthKey{}) == nil {
 						s.markVerifiedKeys(ctx, verifyKeys)
@@ -396,11 +413,24 @@ func (s *Service) validateOne(ctx context.Context, rel core.Release) validation 
 				} else {
 					v.healthy, v.healthCached, v.err = s.checkHealthCachedKeys(healthCtx, rel.ID, verifyKeys, v.nzb)
 				}
-				if evidence != nil && !v.healthCached {
+				// A cheap sample is not a check of its own: it is not
+				// reported as ok, only failures of the full check are.
+				if evidence != nil && !v.healthCached && !v.hubVerified {
 					s.releaseHealth.Observe(healthCtx, rel, append(healthKeys, searchHealthKeys...), v.nzb, evidence, v.err, v.healthy, false, true)
 				}
 				cancelHealth()
-				if !v.healthCached && !pinned && ctx.Value(speculativeHealthKey{}) == nil {
+				if hubChecked && !v.hubVerified && ctx.Value(speculativeHealthKey{}) == nil &&
+					((!v.healthy && v.err == nil) || permanentFailure(v.err)) {
+					// The hub's ok was wrong for these articles: drop any
+					// verified row and block the release as a failed play
+					// would.
+					reason := "health: unhealthy"
+					if v.err != nil {
+						reason = v.err.Error()
+					}
+					_ = s.MarkBad(ctx, rel.ID, "hub ok contradicted: "+reason)
+				}
+				if !v.healthCached && !v.hubVerified && !pinned && ctx.Value(speculativeHealthKey{}) == nil {
 					if v.healthy && v.err == nil {
 						s.recordUsenetVerdict(rel, v.nzb, true, "")
 					} else if (!v.healthy && v.err == nil) || permanentFailure(v.err) {

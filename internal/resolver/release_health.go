@@ -21,22 +21,30 @@ func (s *Service) checkReleaseChoice(ctx context.Context, rel core.Release, data
 // FetchPlaybackNZB also serves playback's direct alternate path, which
 // bypasses resolver ranking and validation.
 func (s *Service) FetchPlaybackNZB(ctx context.Context, rel core.Release, fetch func(context.Context, core.Release) ([]byte, error)) ([]byte, error) {
+	data, _, err := s.fetchPlaybackNZBVerdict(ctx, rel, fetch)
+	return data, err
+}
+
+// fetchPlaybackNZBVerdict is FetchPlaybackNZB that also returns the hub's
+// positive verdict for the fetched NZB's content key, if it has one.
+func (s *Service) fetchPlaybackNZBVerdict(ctx context.Context, rel core.Release, fetch func(context.Context, core.Release) ([]byte, error)) ([]byte, releasehealth.HubVerdict, error) {
+	var verdict releasehealth.HubVerdict
 	ctx = releasehealth.WithLookupBudget(ctx)
 	enabled := !core.IsOwnerPinnedRelease(ctx, rel.ID) && s.releaseHealth != nil && protocolOf(rel) == core.ProtocolUsenet
 	if enabled {
 		if err := s.releaseHealth.CheckSearch(ctx, rel); err != nil {
-			return nil, err
+			return nil, verdict, err
 		}
 		ctx = debrid.WithOriginalUsenetCheck(ctx, s.releaseHealth.CheckNZB)
 	}
 	data, err := fetch(ctx, rel)
 	if err == nil && enabled {
-		err = s.releaseHealth.CheckNZB(ctx, rel, data)
+		verdict, err = s.releaseHealth.CheckNZBVerdict(ctx, rel, data)
 		if err != nil {
-			return nil, err
+			return nil, releasehealth.HubVerdict{}, err
 		}
 	}
-	return data, err
+	return data, verdict, err
 }
 
 // OpenPlaybackNZB covers native Usenet opens outside the video playback

@@ -41,6 +41,26 @@ func (e *Engine) Check(ctx context.Context, nzbData []byte) (healthy bool, err e
 // hot buffer. Implements core.ReleaseHealthChecker.
 type healthWorkKey struct{}
 
+type cheapSampleKey struct{}
+
+// cheapSampleSize is the number of articles a cheap sample STATs: the first,
+// one in the middle and the last of the main video.
+const cheapSampleSize = 3
+
+// CheckReleaseSample is CheckRelease for a release another source has
+// already checked in full: the archive headers are inspected as usual, but
+// only the first, a middle and the last article of the main video are
+// sampled instead of the full spread. A miss is reported exactly as
+// CheckRelease reports one, so callers can fall back to the full check.
+func (e *Engine) CheckReleaseSample(ctx context.Context, releaseID string, nzbData []byte) (bool, error) {
+	return e.CheckRelease(context.WithValue(ctx, cheapSampleKey{}, true), releaseID, nzbData)
+}
+
+func cheapSample(ctx context.Context) bool {
+	v, _ := ctx.Value(cheapSampleKey{}).(bool)
+	return v
+}
+
 func (e *Engine) CheckRelease(ctx context.Context, releaseID string, nzbData []byte) (healthy bool, err error) {
 	var healthFile string
 	var healthSize int64
@@ -497,12 +517,22 @@ func (e *Engine) selectHealthSamples(files []*postedFile, maxSamples int) (refs 
 
 func (e *Engine) statSampleBounded(parent context.Context, files []*postedFile, maxSamples int, repairs ...func(slotRef) bool) (out sampleOutcome) {
 	refs, spreadLen := e.selectHealthSamples(files, maxSamples)
+	cheap := cheapSample(parent)
+	if cheap {
+		refs = healthSample(files, cheapSampleSize)
+		spreadLen = len(refs)
+	}
 	// BODY probes stay on the spread sample; the head is STAT-only.
 	var probes map[int]bool
 	fullSlot := -1
-	if e.statUntrusted() {
+	switch {
+	case cheap && e.statUntrusted():
+		// STAT alone is not trusted: confirm the middle article by BODY.
+		probes = bodyProbeSlots(spreadLen)
+	case cheap:
+	case e.statUntrusted():
 		probes, fullSlot = untrustedBodyProbeSlots(spreadLen)
-	} else {
+	default:
 		probes = bodyProbeSlots(spreadLen)
 	}
 	out.total = len(refs)

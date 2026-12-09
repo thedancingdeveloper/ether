@@ -386,6 +386,7 @@ type Service struct {
 	retentionDays    int
 	verified         map[string]time.Time // release id -> last passed health check
 	verifiedMiss     map[string]time.Time // release id -> when resolver_verified last had no fresh check
+	hubVerified      map[string]time.Time // verified keys whose pass came from a hub ok plus a cheap sample
 	failedHealth     map[string]time.Time // confirmed source failures, briefly skipped on subsequent resolves
 	healthTTL        time.Duration
 	seaDexMem        map[int64]*seaDexEntry
