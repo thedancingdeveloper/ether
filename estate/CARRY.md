@@ -18,8 +18,9 @@ Every fork commit we run that upstream (`braedonsaunders/ether`) does not have y
 | WI-5427 (E-1) | `af2a6d959` | Add ether-plan-probe CLI for exact WebDAV stream media facts | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
 | WI-5428 (W-B4) | `91eafc5cb` | Add read-only wanted export API for nzbvault feeder | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
 | WI-5431 (E-5) | `b86189a9d` | Require exact plan size for owner-pinned WebDAV ready entries | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
-| `f7aca4821` | Add nzbvault ready mirror and ETHER_READY_SOURCE composition for WebDAV (WI-5435, Track A E-2) | fork-only | open — Track A |
-| `b39dba132` | Align ready mirror with NV-3 changes feed, warm catalogue in syncer, and key ready ETag and device on NZB sha (WI-5438, Track A E-4 + E-2) | fork-only | open — Track A |
+| WI-5435 (E-2) | `f7aca4821` | Add nzbvault ready mirror and ETHER_READY_SOURCE composition for WebDAV | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
+| WI-5438 (E-4) | `b39dba132` | Align ready mirror with NV-3 changes feed, warm catalogue in syncer, and key ready ETag and device on NZB sha | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
+| WI-5440 (E-3) | `b16609519` | Bind WebDAV ready playback to the exact nzbvault NZB and fail closed | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
 
 Also added to legacy `ether-0.3.30-integration` (interim rollback line only; drop on cutover):
 - WI-5363 (X1): `9ba7c531c` — Add `ETHER_AIOLIB_BACKGROUND` flag to pause library background loops (could go upstream: no, interim 0.3.30 switch).
