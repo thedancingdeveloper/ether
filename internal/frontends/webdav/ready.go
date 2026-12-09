@@ -45,8 +45,28 @@ type ReadyEntry struct {
 	Season    int
 	Episode   int
 	ReleaseID string
+	// NZBSHA is the SHA-256 of the bound NZB, when the source knows it.
+	NZBSHA string
+	// Container is the file extension of the streamed media (mkv, mp4, ...).
+	// Empty means mkv.
+	Container string
 	Size      int64
 	CheckedAt time.Time
+}
+
+// readyExt returns the sanitised lowercase file extension for an entry,
+// defaulting to mkv for an empty or unsafe container.
+func readyExt(e ReadyEntry) string {
+	c := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(e.Container, ".")))
+	if c == "" || len(c) > 8 {
+		return "mkv"
+	}
+	for _, r := range c {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			return "mkv"
+		}
+	}
+	return c
 }
 
 // ReadyLibrary is the optional source for the /ready tree. It lists only
@@ -216,7 +236,7 @@ func fillReadyLayout(movies, tv *readyNode, entries []ReadyEntry) {
 			continue
 		}
 		e := movieByKey[key]
-		movies.children = append(movies.children, &readyNode{name: name, dir: true, children: []*readyNode{{name: name + ".mkv", entry: &e}}})
+		movies.children = append(movies.children, &readyNode{name: name, dir: true, children: []*readyNode{{name: name + "." + readyExt(e), entry: &e}}})
 	}
 	for key, show := range libpath.Disambiguate(showKeys) {
 		if show == "" {
@@ -231,7 +251,7 @@ func fillReadyLayout(movies, tv *readyNode, entries []ReadyEntry) {
 				seasons[e.Season] = season
 				sn.children = append(sn.children, season)
 			}
-			name := fmt.Sprintf("%s - S%02dE%02d.mkv", show, e.Season, e.Episode)
+			name := fmt.Sprintf("%s - S%02dE%02d.%s", show, e.Season, e.Episode, readyExt(e))
 			if season.child(name) != nil {
 				continue
 			}

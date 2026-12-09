@@ -787,3 +787,34 @@ func TestReadyTreeConcurrentColdRequestsCoalesce(t *testing.T) {
 		t.Fatalf("expired cache ReadyEntries calls = %d, want 2", n)
 	}
 }
+
+func TestReadyContainerExtensionAndSpecials(t *testing.T) {
+	entries := []ReadyEntry{
+		{Key: 1, Item: 1, Title: "Heat", Year: 1995, ReleaseID: "a", Size: 1, Container: "MP4"},
+		{Key: 2, Item: 2, Title: "Ronin", Year: 1998, ReleaseID: "b", Size: 1},
+		{Key: 3, Item: 3, Title: "Odd", Year: 2001, ReleaseID: "c", Size: 1, Container: "../x"},
+		{Key: 10, Item: 11, Show: true, Title: "Lost", Year: 2004, Season: 0, Episode: 3, ReleaseID: "d", Size: 1, Container: "avi"},
+		{Key: 10, Item: 12, Show: true, Title: "Lost", Year: 2004, Season: 1, Episode: 2, ReleaseID: "e", Size: 1},
+	}
+	tree := buildReadyTree(entries)
+	movies := tree.child("Movies")
+	if movies.child("Heat (1995)").child("Heat (1995).mp4") == nil {
+		t.Fatal("mp4 container not used as extension")
+	}
+	if movies.child("Ronin (1998)").child("Ronin (1998).mkv") == nil {
+		t.Fatal("empty container did not default to mkv")
+	}
+	if movies.child("Odd (2001)").child("Odd (2001).mkv") == nil {
+		t.Fatal("unsafe container not replaced with mkv")
+	}
+	show := tree.child("TV").child("Lost")
+	if show == nil {
+		t.Fatalf("show missing: %+v", tree.child("TV").children)
+	}
+	if show.child("Season 00").child("Lost - S00E03.avi") == nil {
+		t.Fatalf("special not under Season 00: %+v", show.children)
+	}
+	if show.child("Season 01").child("Lost - S01E02.mkv") == nil {
+		t.Fatal("regular episode missing")
+	}
+}

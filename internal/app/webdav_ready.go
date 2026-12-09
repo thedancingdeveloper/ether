@@ -8,10 +8,33 @@ import (
 	"github.com/braedonsaunders/ether/internal/resolver"
 )
 
-// webdavReadyLibrary backs the WebDAV /ready tree with the owner's playback
+// webdavReadyLibrary picks the WebDAV /ready source from ETHER_READY_SOURCE:
+// owner pins (the default), the nzbvault ready mirror, or both. The mirror's
+// syncer is started by Run; listing never does network work.
+func (a *App) webdavReadyLibrary() webdav.ReadyLibrary {
+	pins := a.webdavPinnedReady()
+	cfg, err := readySourceFromEnv()
+	if err != nil {
+		a.log.Warn("WebDAV ready source misconfigured; serving owner pins", "err", err)
+		return pins
+	}
+	if cfg.Source == readySourcePins {
+		return pins
+	}
+	vault := newNzbvaultReady(cfg, a.opts.DataDir, nil, a.log.With("component", "webdav-ready"))
+	vault.Titles, vault.Libraries, vault.Member = pins.Titles, pins.Libraries, pins.Member
+	a.readyMirror = vault
+	a.log.Info("WebDAV ready source", "source", cfg.Source)
+	if cfg.Source == readySourceBoth {
+		return compositeReady{vault: vault, pins: pins}
+	}
+	return vault
+}
+
+// webdavPinnedReady backs the WebDAV /ready tree with the owner's playback
 // pins, the cached catalogue and persisted library membership. It reads the
 // services lazily and does no network or background work.
-func (a *App) webdavReadyLibrary() webdav.ReadyLibrary {
+func (a *App) webdavPinnedReady() webdav.PinnedReady {
 	return webdav.PinnedReady{
 		Pins: func() []webdav.ReadyPin {
 			if a.resolver == nil {
