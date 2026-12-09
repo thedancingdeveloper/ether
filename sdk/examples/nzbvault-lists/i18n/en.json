@@ -1,0 +1,13 @@
+{
+  "summary": "Movies and shows with an available release in nzbvault.",
+  "adds_movies": "A list of movies with a release in nzbvault",
+  "adds_shows": "A list of shows with a release in nzbvault",
+  "base_url": "Catalogue URL",
+  "base_url_hint": "The nzbvault catalogue service, not the Newznab indexer address.",
+  "api_key": "API key",
+  "api_key_hint": "A read-only nzbvault API key, sent as a bearer token.",
+  "list_movies_label": "Movies available in nzbvault",
+  "list_movies_hint": "Movies that have at least one available release in nzbvault.",
+  "list_shows_label": "Shows available in nzbvault",
+  "list_shows_hint": "Shows that have at least one available release in nzbvault."
+}

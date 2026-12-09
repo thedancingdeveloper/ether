@@ -1,0 +1,114 @@
+{
+  "id": "estate.nzbvault.lists",
+  "name": "nzbvault lists",
+  "version": "1.0.0",
+  "description": "Movies and shows that have an available release in nzbvault, as Ether list sources.",
+  "types": [
+    "movie",
+    "series"
+  ],
+  "resources": [
+    "catalog"
+  ],
+  "idPrefixes": [
+    "tmdb:",
+    "tt",
+    "tvdb:"
+  ],
+  "catalogs": [
+    {
+      "type": "movie",
+      "id": "movies",
+      "name": "Movies available in nzbvault",
+      "extra": [
+        {
+          "name": "skip"
+        }
+      ]
+    },
+    {
+      "type": "series",
+      "id": "shows",
+      "name": "Shows available in nzbvault",
+      "extra": [
+        {
+          "name": "skip"
+        }
+      ]
+    }
+  ],
+  "ether": {
+    "protocol": 1,
+    "kind": "integration",
+    "capabilities": [
+      "list_source"
+    ],
+    "summary": "$t:summary",
+    "author": {
+      "name": "Server owner"
+    },
+    "license": "MIT",
+    "runtime": {
+      "kind": "hosted",
+      "entry": "src/plugin.ts"
+    },
+    "permissions": {
+      "network": [
+        "nzbvault-catalog.nzbvault.svc"
+      ],
+      "secrets": [
+        "apiKey"
+      ]
+    },
+    "settings": {
+      "fields": [
+        {
+          "key": "baseUrl",
+          "kind": "text",
+          "label": "$t:base_url",
+          "hint": "$t:base_url_hint",
+          "default": "http://nzbvault-catalog.nzbvault.svc:8080"
+        },
+        {
+          "key": "apiKey",
+          "kind": "secret",
+          "label": "$t:api_key",
+          "hint": "$t:api_key_hint",
+          "required": true
+        }
+      ]
+    },
+    "strings": {
+      "en": "i18n/en.json"
+    },
+    "contributes": {
+      "integration": {
+        "category": "smart-features",
+        "adds": [
+          "$t:adds_movies",
+          "$t:adds_shows"
+        ],
+        "connect": "fields",
+        "test": true
+      },
+      "listSources": [
+        {
+          "key": "movies",
+          "label": "$t:list_movies_label",
+          "hint": "$t:list_movies_hint",
+          "catalog": "movie/movies",
+          "maxItems": 2000,
+          "refresh": "1h"
+        },
+        {
+          "key": "shows",
+          "label": "$t:list_shows_label",
+          "hint": "$t:list_shows_hint",
+          "catalog": "series/shows",
+          "maxItems": 2000,
+          "refresh": "1h"
+        }
+      ]
+    }
+  }
+}
