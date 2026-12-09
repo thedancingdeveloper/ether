@@ -11,6 +11,25 @@ import (
 	"github.com/braedonsaunders/ether/internal/core"
 )
 
+func TestReadyPinETagUsesAdvertisedPlanSize(t *testing.T) {
+	heat := core.MovieKey(949)
+	p := PinnedReady{
+		Pins: func() []ReadyPin {
+			return []ReadyPin{{Item: heat, ReleaseID: "rel-rar", Size: 8_000_000_000}}
+		},
+		Titles: func(context.Context, []core.RatingKey) (map[core.RatingKey]core.Title, error) {
+			return map[core.RatingKey]core.Title{heat: {Key: heat, Type: core.TypeMovie, Title: "Heat", Year: 1995}}, nil
+		},
+	}
+	entries, err := p.ReadyEntries(context.Background())
+	if err != nil || len(entries) != 1 || entries[0].Size != 8_000_000_000 {
+		t.Fatalf("entries = %+v, err=%v", entries, err)
+	}
+	if got := readyETag(&entries[0]); got != `"rel-rar-8000000000"` {
+		t.Fatalf("ETag = %s", got)
+	}
+}
+
 func pinnedFixture() (PinnedReady, *int) {
 	heat := core.MovieKey(949)
 	ep := core.EpisodeKey(83867, 1, 2)

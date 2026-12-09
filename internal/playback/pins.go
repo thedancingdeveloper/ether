@@ -342,3 +342,17 @@ func (s *resumeStore) claimOrphanSweep(now time.Time) bool {
 	s.orphanNext = now.Add(orphanSweepEvery)
 	return true
 }
+
+// pinnedPlanSizer records the exact streamed size of an owner-pinned release
+// (resolver.Service).
+type pinnedPlanSizer interface {
+	NotePinnedPlanSize(ctx context.Context, key core.RatingKey, releaseID string, size int64)
+}
+
+// notePinnedPlanSize hands the opened source's size to the resolver, which
+// keeps it on the title's pin when releaseID is still pinned.
+func (m *Manager) notePinnedPlanSize(ctx context.Context, key core.RatingKey, releaseID string, size int64) {
+	if r, ok := m.deps.Resolver.(pinnedPlanSizer); ok && size > 0 {
+		r.NotePinnedPlanSize(ctx, key, releaseID, size)
+	}
+}
