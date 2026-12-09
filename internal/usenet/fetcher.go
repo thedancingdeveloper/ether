@@ -859,6 +859,13 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 		ids     []string
 		workers int
 		claimed map[string]bool
+		// Telemetry for this pool's pass: the span (nil when telemetry
+		// is off), the articles it answered, and its first error.
+		ctx      context.Context
+		span     *statPoolSpan
+		answered int
+		missing  int
+		err      error
 	}
 	type answer struct {
 		pass   *poolPass
@@ -930,9 +937,10 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 				if untrusted[ps.p] {
 					ps.claimed = make(map[string]bool)
 				}
+				ps.ctx, ps.span = beginStatPoolSpan(ctx, ps.p, ps.workers, len(ps.ids), len(chunks[0]))
 				for _, chunk := range chunks {
 					go func(ps *poolPass, chunk []string) {
-						values, err := ps.p.statMany(ctx, chunk)
+						values, err := ps.p.statMany(ps.ctx, chunk)
 						answers <- answer{pass: ps, chunk: chunk, values: values, err: err}
 					}(ps, chunk)
 				}
@@ -947,6 +955,9 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 				ps := a.pass
 				p := ps.p
 				if a.err != nil {
+					if ps.err == nil {
+						ps.err = a.err
+					}
 					if firstErr == nil {
 						firstErr = a.err
 					}
@@ -970,6 +981,10 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 				}
 				backbone := p.backbone()
 				for id, ok := range a.values {
+					ps.answered++
+					if !ok {
+						ps.missing++
+					}
 					st, still := pend[id]
 					if !still {
 						continue
@@ -1013,7 +1028,13 @@ func (f *Fetcher) StatStream(ctx context.Context, messageIDs []string, fn func(i
 				for ; received < total; received++ {
 					<-answers
 				}
+				for _, ps := range active {
+					ps.span.end(ps.answered, ps.missing, nil)
+				}
 				return nil
+			}
+			for _, ps := range active {
+				ps.span.end(ps.answered, ps.missing, ps.err)
 			}
 			for _, ps := range active {
 				if len(ps.claimed) == 0 {
