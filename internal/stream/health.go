@@ -16,7 +16,9 @@ import (
 // archive headers of the main video (rejecting compressed, solid and
 // unsupported encryption and releases without a playable file) and STATs a
 // spread sample of the main video's articles in parallel: the first, the
-// last and evenly spaced ones across every volume.
+// last and evenly spaced ones across every volume. A small first batch of
+// that sample is checked first; the rest is checked only when the first
+// batch is ambiguous (see statSampleBounded).
 //
 // healthy=false comes with an error saying why: one wrapping
 // core.ErrArticleMissing (sampled articles are gone or the NZB is
@@ -403,6 +405,7 @@ type sampleOutcome struct {
 	missingFile    *postedFile
 	missing        int
 	checked        int
+	rescued        int // samples that passed only through a repost or PAR2 repair
 	total          int
 	bodyProbes     int
 	bodyOK         int
@@ -495,9 +498,92 @@ func (e *Engine) selectHealthSamples(files []*postedFile, maxSamples int) (refs 
 	return refs, spreadLen
 }
 
+// statSampleBounded checks the health sample of files in up to two stages.
+//
+// Stage one is a small spread-out batch: the configured number of spread
+// samples taken at an even stride from the full spread (so the first and the
+// last article are always in it), the whole leading head window and every
+// volume's first and last article, with the mid-file BODY probes. A dead
+// release fails here on its first confirmed miss. Stage two STATs the rest of
+// the full sample, and runs only when stage one was ambiguous: a provider
+// error left samples undecided, or a sample only passed through a repost or
+// PAR2 repair. A clean stage one passes the release without stage two.
+//
+// A bounded sample (maxSamples > 0) and a check while STAT is untrusted run
+// as a single stage, as before.
 func (e *Engine) statSampleBounded(parent context.Context, files []*postedFile, maxSamples int, repairs ...func(slotRef) bool) (out sampleOutcome) {
 	refs, spreadLen := e.selectHealthSamples(files, maxSamples)
-	// BODY probes stay on the spread sample; the head is STAT-only.
+	if maxSamples > 0 || e.statUntrusted() {
+		return e.probeSamples(parent, refs, spreadLen, repairs...)
+	}
+	first, firstSpread, rest := stageHealthSamples(files, refs, spreadLen, e.opts.HealthSamples)
+	out = e.probeSamples(parent, first, firstSpread, repairs...)
+	if out.missing > 0 || parent.Err() != nil || len(rest) == 0 || (out.err == nil && out.rescued == 0) {
+		return out
+	}
+	// Stage two is STAT-only: the BODY probes already ran in stage one.
+	more := e.probeSamples(parent, rest, 0, repairs...)
+	out.total += more.total
+	out.checked += more.checked
+	out.rescued += more.rescued
+	if more.missing > 0 {
+		out.err = nil // a confirmed miss takes precedence over a provider error
+		out.absentID, out.missingFile, out.missing = more.absentID, more.missingFile, more.missing
+		out.failFast, out.missingFromNZB, out.reason = more.failFast, more.missingFromNZB, more.reason
+		return out
+	}
+	if out.err == nil {
+		out.err = more.err
+	}
+	return out
+}
+
+// stageHealthSamples splits the full sample refs (whose first spreadLen
+// entries are the spread) into a first stage and the rest. The first stage
+// keeps stageSpread spread samples at an even stride, then the volume
+// endpoints and the whole scaled head window, all of which are already in refs. It
+// returns how many leading entries of first are spread samples, for the
+// BODY probe placement.
+func stageHealthSamples(files []*postedFile, refs []slotRef, spreadLen, stageSpread int) (first []slotRef, firstSpread int, rest []slotRef) {
+	if stageSpread <= 0 {
+		stageSpread = 12
+	}
+	if spreadLen <= stageSpread {
+		first = append(first, refs[:spreadLen]...)
+	} else {
+		prev := -1
+		for j := 0; j < stageSpread; j++ {
+			i := int((int64(j)*int64(spreadLen-1) + int64(stageSpread-1)/2) / int64(stageSpread-1))
+			if i == prev {
+				continue
+			}
+			prev = i
+			first = append(first, refs[i])
+		}
+	}
+	firstSpread = len(first)
+	first = withVolumeSamples(first, files)
+	var totalSlots int
+	for _, pf := range files {
+		totalSlots += pf.numSlots()
+	}
+	first = withHead(first, files, scaledHeadSlots(totalSlots))
+	inFirst := make(map[slotRef]bool, len(first))
+	for _, ref := range first {
+		inFirst[ref] = true
+	}
+	for _, ref := range refs {
+		if !inFirst[ref] {
+			rest = append(rest, ref)
+			inFirst[ref] = true
+		}
+	}
+	return first, firstSpread, rest
+}
+
+// probeSamples checks one batch of samples. BODY probes run on the leading
+// spreadLen entries (the spread sample); the rest are STAT-only.
+func (e *Engine) probeSamples(parent context.Context, refs []slotRef, spreadLen int, repairs ...func(slotRef) bool) (out sampleOutcome) {
 	var probes map[int]bool
 	fullSlot := -1
 	if e.statUntrusted() {
@@ -633,6 +719,7 @@ func (e *Engine) statSampleBounded(parent context.Context, files []*postedFile, 
 			// PAR2 repair is needed: the sample is present after all.
 			if ev.missing && ref.pf != nil && len(ref.pf.alternates(ref.slot)) > 0 {
 				if e.alternatePresent(ctx, ref, ev.body) {
+					out.rescued++
 					continue
 				}
 				if parent.Err() != nil {
@@ -642,6 +729,7 @@ func (e *Engine) statSampleBounded(parent context.Context, files []*postedFile, 
 			}
 			if (ev.missing || repairErasure(ev.err)) && len(repairs) > 0 && e.repairOptions().Enabled {
 				if ref.pf != nil && repairs[0](ref) {
+					out.rescued++
 					continue
 				}
 				if parent.Err() != nil {
