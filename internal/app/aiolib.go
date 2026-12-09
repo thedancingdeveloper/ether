@@ -19,6 +19,56 @@ import (
 
 const aiolibNZBNamespace = "aiolib-nzb"
 
+// aiolibBackgroundEnv pauses the AIO Library background loops when set to "0".
+const aiolibBackgroundEnv = "ETHER_AIOLIB_BACKGROUND"
+
+// aiolibBackgroundEnabled reports whether the validation queue, recheck
+// scheduler and RSS sync loops should run. Unset or any value other than "0"
+// keeps them running.
+func aiolibBackgroundEnabled(getenv func(string) string) bool {
+	return strings.TrimSpace(getenv(aiolibBackgroundEnv)) != "0"
+}
+
+// startAIOLibBackground starts the AIO Library queue, recheck and RSS loops
+// through start and returns the names of the loops it started. When
+// ETHER_AIOLIB_BACKGROUND=0 it starts none of them and logs one line; the
+// store, library, NZB store, Arr sync and admin API are unaffected.
+func (a *App) startAIOLibBackground(ctx context.Context, getenv func(string) string, start func(func())) []string {
+	if !aiolibBackgroundEnabled(getenv) {
+		if a.log != nil {
+			a.log.Info("aio library background loops disabled", "env", aiolibBackgroundEnv+"=0", "skipped", "queue,recheck,rss")
+		}
+		return nil
+	}
+	var started []string
+	if a.aiolibQueue != nil {
+		start(func() {
+			a.cluster.RunAsLeader(ctx, "aio library validation queue", func(ctx context.Context) {
+				a.healAIOLibMissingNZBs(ctx)
+				_ = a.aiolibQueue.Run(ctx)
+			})
+		})
+		started = append(started, "queue")
+	}
+	if a.aiolibRecheck != nil {
+		start(func() {
+			a.cluster.RunAsLeader(ctx, "aio library recheck scheduler", func(ctx context.Context) {
+				_ = a.aiolibRecheck.Run(ctx)
+			})
+		})
+		started = append(started, "recheck")
+	}
+	if a.aiolibRSS != nil {
+		start(func() {
+			a.cluster.RunAsLeader(ctx, "aio library rss sync", func(ctx context.Context) {
+				_ = a.aiolibRSS.Run(ctx)
+			})
+		})
+		started = append(started, "rss")
+	}
+	return started
+}
+
 // buildAIOLib constructs the AIO Library store, blobcache-backed NZB and probe
 // namespaces, play-time fast-path/probe library, validator, queue worker,
 // periodic recheck scheduler, and Newznab RSS syncer, and wires them into the

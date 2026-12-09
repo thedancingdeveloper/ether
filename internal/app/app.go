@@ -1084,28 +1084,7 @@ func (a *App) Run(ctx context.Context) error {
 	if a.cfg.OperatorPolicy().Allows(operatorpolicy.PersistentCache) {
 		background.start(func() { a.cachefill.Run(ctx) })
 	}
-	if a.aiolibQueue != nil {
-		background.start(func() {
-			a.cluster.RunAsLeader(ctx, "aio library validation queue", func(ctx context.Context) {
-				a.healAIOLibMissingNZBs(ctx)
-				_ = a.aiolibQueue.Run(ctx)
-			})
-		})
-	}
-	if a.aiolibRecheck != nil {
-		background.start(func() {
-			a.cluster.RunAsLeader(ctx, "aio library recheck scheduler", func(ctx context.Context) {
-				_ = a.aiolibRecheck.Run(ctx)
-			})
-		})
-	}
-	if a.aiolibRSS != nil {
-		background.start(func() {
-			a.cluster.RunAsLeader(ctx, "aio library rss sync", func(ctx context.Context) {
-				_ = a.aiolibRSS.Run(ctx)
-			})
-		})
-	}
+	a.startAIOLibBackground(ctx, os.Getenv, background.start)
 	if a.aiolibArrSync != nil {
 		background.start(func() {
 			a.cluster.RunAsLeader(ctx, "aio library arr sync", func(ctx context.Context) {
