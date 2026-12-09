@@ -2,6 +2,20 @@
 
 Every fork commit we run that upstream (`braedonsaunders/ether`) does not have yet. `estate/ether-align` reads this file: each table row is matched against deployed commits by the git SHA column (7+ chars; several may be comma-separated) or by the subject text, and the "Upstream PR" column is looked up live with `gh pr view`. Keep one row per line and keep the table header row.
 
+## Active commits on `ether-0.3.33-clean` (base `v0.3.33` / `ba88bfb4a`)
+
+| WI | Git SHA | Subject | Could go upstream | Status | Drop-when |
+| --- | --- | --- | --- | --- | --- |
+| WI-5366 (C1) | `9468a6848` | Document the fork's clean branch, carry rule and deploy process for agents (`AGENTS.md`) | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
+| WI-5367 (C2) | `07318bbf6` | Accept episode subtitles after VOSTFR/DOCU tags, drop-and series repeats and near-identical titles | yes (candidate issue, #1187 format) | landed on `ether-0.3.33-clean` | merged in a release |
+| WI-5368 (C3) | `0f4088248` | Add newznab request duration metric (`ether_newznab_request_duration_seconds`) | yes | landed on `ether-0.3.33-clean` | merged in a release |
+| WI-5368 (C3) | `59c4f928c` | Add Usenet STAT spans and metrics | yes | landed on `ether-0.3.33-clean` | merged in a release |
+| WI-5382 (T2a) | `a1c6dbbc6` | Return a fresh positive hub verdict for content keys (`CheckNZBVerdict`) | yes (proposal E4 / WI-5378) | landed on `ether-0.3.33-clean` | merged in a release |
+| WI-5383 (T2b) | `cd210bafe` | Let a fresh hub ok verdict replace the full health sample (3-article cheap live sample) | yes (proposal E4 / WI-5378) | landed on `ether-0.3.33-clean` | merged in a release |
+
+Also added to legacy `ether-0.3.30-integration` (interim rollback line only; drop on cutover):
+- WI-5363 (X1): `9ba7c531c` — Add `ETHER_AIOLIB_BACKGROUND` flag to pause library background loops (could go upstream: no, interim 0.3.30 switch).
+
 ## Carry list for the clean branch
 
 Classified against upstream tag `v0.3.33` (WI-5349, 2026-12-09). Only these rows go onto the clean branch (C1). Every other row is `drop`, `superseded` or `stash` (see the Disposition column below).
