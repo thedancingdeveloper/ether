@@ -202,6 +202,7 @@ func newPool(key string, cfg config.UsenetProvider, o *Options, log *slog.Logger
 		p.brk.authMax = max(o.AuthRetryMax, p.brk.authMin)
 	}
 	p.minIdle.Store(int32(effectiveMinIdle(cfg, globalMinIdle)))
+	recordStatPipeLimit(p, p.statLimiter.limit())
 	p.setBackbone(cfg.Backbone)
 	p.addrs.dial = p.boundedDial(p.addrs.dial)
 	return p
@@ -1195,6 +1196,7 @@ func (p *pool) statSequential(ctx context.Context, prio core.Priority, ids []str
 			defer func() {
 				p.statBatches.Add(1)
 				p.statBatchTime.Add(int64(time.Since(started)))
+				recordStatChunk(p, statModeSequential, time.Since(started))
 			}()
 			// Prefetch can hold one connection for the whole chunk when
 			// the pool has a separate slot for live BODY reads.
@@ -1297,6 +1299,7 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 			}
 			p.statBatches.Add(1)
 			p.statBatchTime.Add(int64(time.Since(started)))
+			recordStatChunk(p, statModePipelined, time.Since(started))
 			if e == nil {
 				for k, v := range partial {
 					result[k] = v
@@ -1338,6 +1341,12 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 		})
 		if batch.probe || stalled {
 			before, after := p.statLimiter.finish(batch, clean && !probeStalled, stalled || probeStalled)
+			if stalled {
+				recordStatStepdown(p, after < before)
+			}
+			if after != before {
+				recordStatPipeLimit(p, after)
+			}
 			switch {
 			case after < before:
 				p.log.Info("usenet: STAT pipeline stalled mid-batch; stepping down STAT pipeline limit",
@@ -1359,14 +1368,13 @@ func (p *pool) statMany(ctx context.Context, ids []string) (map[string]bool, err
 	var missing int
 	for id, ok := range result {
 		if !ok {
-			if !statStart.IsZero() {
-				missing++
-			}
+			missing++
 			p.misses.Add(1)
 		} else {
 			p.statTrust.noteStatPresent(id)
 		}
 	}
+	recordStatArticles(p, len(result)-missing, missing)
 	if !statStart.IsZero() {
 		p.log.Debug("usenet: stat batch", "batch_size", len(ids),
 			"found", len(result)-missing, "missing", missing, "duration", time.Since(statStart))

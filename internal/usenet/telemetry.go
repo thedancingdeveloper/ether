@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +19,19 @@ import (
 
 // This file holds the body-fetch span and metrics. Every entry point is gated
 // on telemetry.Enabled, so with telemetry off a body fetch pays one check.
+
+// priorityLabel names a command priority for metric labels.
+func priorityLabel(prio core.Priority) string {
+	switch prio {
+	case core.PriorityLive:
+		return "live"
+	case core.PriorityReadahead:
+		return "readahead"
+	case core.PriorityPrefetch:
+		return "prefetch"
+	}
+	return "other"
+}
 
 // bodySpan is one provider attempt of a body fetch. It is nil when telemetry
 // is off, and its methods accept a nil receiver.
@@ -72,7 +84,11 @@ func (b *bodySpan) end(p *pool, prio core.Priority, part *yenc.Part, wire int64,
 
 	ins := bodyInstruments()
 	ctx := context.Background()
-	attrs := metric.WithAttributes(attribute.String("provider", provider), attribute.Int("prio", int(prio)))
+	attrs := metric.WithAttributes(
+		attribute.String("provider", provider),
+		attribute.Int("prio", int(prio)),
+		attribute.String("priority", priorityLabel(prio)),
+	)
 	ins.duration.Record(ctx, d.Seconds(), metric.WithAttributes(
 		attribute.String("provider", provider),
 		attribute.Int("prio", int(prio)),
@@ -80,49 +96,6 @@ func (b *bodySpan) end(p *pool, prio core.Priority, part *yenc.Part, wire int64,
 	))
 	ins.poolWait.Record(ctx, poolWait.Seconds(), attrs)
 	ins.bytes.Add(ctx, wire, attrs)
-}
-
-// latencyBuckets are the explicit bounds, in seconds, for the body latency
-// and pool wait histograms.
-var latencyBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8, 16}
-
-type usenetInstruments struct {
-	duration    metric.Float64Histogram
-	poolWait    metric.Float64Histogram
-	bytes       metric.Int64Counter
-	transitions metric.Int64Counter
-}
-
-var (
-	instrOnce sync.Once
-	instr     usenetInstruments
-)
-
-// bodyInstruments creates the usenet instruments once, on first use. The
-// create calls ignore their errors: OpenTelemetry hands back a no-op
-// instrument when creation fails, so the fetch path never has to check.
-func bodyInstruments() *usenetInstruments {
-	instrOnce.Do(func() {
-		m := telemetry.Meter("ether")
-		instr.duration, _ = m.Float64Histogram("ether.usenet.body.duration",
-			metric.WithUnit("s"),
-			metric.WithDescription("Duration of one provider attempt at a body fetch."),
-			metric.WithExplicitBucketBoundaries(latencyBuckets...),
-		)
-		instr.poolWait, _ = m.Float64Histogram("ether.usenet.pool.wait",
-			metric.WithUnit("s"),
-			metric.WithDescription("Time a body fetch waited for a pool connection."),
-			metric.WithExplicitBucketBoundaries(latencyBuckets...),
-		)
-		instr.bytes, _ = m.Int64Counter("ether.usenet.bytes",
-			metric.WithUnit("By"),
-			metric.WithDescription("Wire bytes read for body fetches."),
-		)
-		instr.transitions, _ = m.Int64Counter("ether.usenet.breaker.transitions",
-			metric.WithDescription("Provider breaker state transitions."),
-		)
-	})
-	return &instr
 }
 
 // recordBreakerTransition counts one provider breaker state change. Callers
