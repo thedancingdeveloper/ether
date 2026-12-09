@@ -18,6 +18,8 @@ Every fork commit we run that upstream (`braedonsaunders/ether`) does not have y
 | WI-5427 (E-1) | `af2a6d959` | Add ether-plan-probe CLI for exact WebDAV stream media facts | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
 | WI-5428 (W-B4) | `91eafc5cb` | Add read-only wanted export API for nzbvault feeder | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
 | WI-5431 (E-5) | `b86189a9d` | Require exact plan size for owner-pinned WebDAV ready entries | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
+| `f7aca4821` | Add nzbvault ready mirror and ETHER_READY_SOURCE composition for WebDAV (WI-5435, Track A E-2) | fork-only | open — Track A |
+| `b39dba132` | Align ready mirror with NV-3 changes feed, warm catalogue in syncer, and key ready ETag and device on NZB sha (WI-5438, Track A E-4 + E-2) | fork-only | open — Track A |
 
 Also added to legacy `ether-0.3.30-integration` (interim rollback line only; drop on cutover):
 - WI-5363 (X1): `9ba7c531c` — Add `ETHER_AIOLIB_BACKGROUND` flag to pause library background loops (could go upstream: no, interim 0.3.30 switch).
@@ -131,4 +133,3 @@ How to edit:
 | #1169 | | Allow updating installed plugins in place from a .etherpkg file | #1169 | shipped in v0.3.32 | merged in a release | drop: upstream has it (e125cb0a6, v0.3.32) |
 | #1170 | 27295111e, 4e295371e, 21553b1bb | aiolib: search indexers concurrently, tag queue work as background, and expose idle validation capacity | #1170 | open upstream | merged in a release | stash |
 | - | ba5fe31d8, f118a9cf3 | fork integration glue: port of the concurrent QueueWorker onto the merged PR stack, and drop of a duplicate ListQueueByKey | - | fork-only | the PR stack merges upstream | stash |
-| `f7aca4821` | Add nzbvault ready mirror and ETHER_READY_SOURCE composition for WebDAV (WI-5435, Track A E-2) | fork-only | open — Track A |
