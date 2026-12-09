@@ -81,7 +81,7 @@ func (f *fakeVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				out = append(out, c)
 			}
 		}
-		_ = json.NewEncoder(w).Encode(readyChangesPage{Changes: out, Seq: f.seq})
+		_ = json.NewEncoder(w).Encode(readyChangesPage{Changes: out, NextSeq: f.seq})
 	default:
 		http.NotFound(w, r)
 	}
@@ -144,6 +144,11 @@ func TestReadyMirrorListingMakesNoOutboundCalls(t *testing.T) {
 	}
 	rt := &failingTransport{}
 	n := newTestVault(t, "http://nzbvault.invalid", dir, rt)
+	var warms atomic.Int64
+	n.Warm = func(context.Context, core.RatingKey) error {
+		warms.Add(1)
+		return errors.New("warm during listing")
+	}
 	got := entryReleases(t, n)
 	if len(got) != 1 || got[core.MovieKey(603)].ReleaseID != "r1" || got[core.MovieKey(603)].NZBSHA != "sha-r1" {
 		t.Fatalf("entries = %+v", got)
@@ -156,6 +161,97 @@ func TestReadyMirrorListingMakesNoOutboundCalls(t *testing.T) {
 	}
 	if rt.calls.Load() != 0 {
 		t.Fatalf("listing made %d outbound calls", rt.calls.Load())
+	}
+	if warms.Load() != 0 {
+		t.Fatalf("listing warmed the catalogue %d times", warms.Load())
+	}
+}
+
+// TestReadyMirrorDeltaMatchesNV3Wire decodes a literal NV-3 changes body: a
+// bind whose item is null (skipped, but the sequence advances), then an
+// unbind of the same slot.
+func TestReadyMirrorDeltaMatchesNV3Wire(t *testing.T) {
+	body := `{"changes":[` +
+		`{"seq":4,"action":"bind","slot":"movie:tmdb:605","reason":"verdict","binding_rev":3,"item":{"slot":"movie:tmdb:605","type":"movie","tmdb_id":605,"release_id":"r5","nzb_sha256":"abc","size":500}},` +
+		`{"seq":5,"action":"bind","slot":"movie:tmdb:603","reason":"verdict","binding_rev":2,"item":null},` +
+		`{"seq":6,"action":"unbind","slot":"movie:tmdb:603","reason":"ready_feedback","binding_rev":2}` +
+		`],"next_seq":6,"has_more":false}`
+	var page readyChangesPage
+	if err := json.Unmarshal([]byte(body), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page.NextSeq != 6 || page.HasMore || len(page.Changes) != 3 || page.Changes[1].Item != nil || page.Changes[0].Item == nil || page.Changes[2].BindingRev != 2 {
+		t.Fatalf("decoded = %+v", page)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/ready/changes" || r.URL.Query().Get("since") != "3" {
+			http.Error(w, "unexpected", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("X-Ready-Seq", "6")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	n := newTestVault(t, srv.URL, t.TempDir(), nil)
+	n.state.Store(newReadyMirrorState(3, map[string]readyBinding{"movie:tmdb:603": movieBinding(603, "r1", 100)}))
+	if err := n.Sync(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := n.Lookup("movie:tmdb:603"); ok {
+		t.Fatal("unbound slot still mirrored")
+	}
+	b, ok := n.Lookup("movie:tmdb:605")
+	if !ok || b.ReleaseID != "r5" || b.BindingRev != 3 {
+		t.Fatalf("bound slot = %+v %v", b, ok)
+	}
+	if n.state.Load().seq != 6 {
+		t.Fatalf("seq = %d, want 6", n.state.Load().seq)
+	}
+}
+
+func TestReadyMirrorWarmIsBoundedWithCooldown(t *testing.T) {
+	n := newTestVault(t, "http://nzbvault.invalid", t.TempDir(), &failingTransport{})
+	clock := time.Date(2026, 12, 9, 7, 0, 0, 0, time.UTC)
+	n.now = func() time.Time { return clock }
+	n.warmBatch, n.warmSpacing, n.warmCooldown = 2, 0, 10*time.Minute
+	slots := map[string]readyBinding{}
+	// 603 is cached; 700..704 are not.
+	for _, id := range []int64{603, 700, 701, 702, 703, 704} {
+		b := movieBinding(id, "r"+strconv.FormatInt(id, 10), 100)
+		slots[b.Slot] = b
+	}
+	n.state.Store(newReadyMirrorState(1, slots))
+	var warmed []core.RatingKey
+	n.Warm = func(_ context.Context, k core.RatingKey) error {
+		warmed = append(warmed, k)
+		return errors.New("tmdb not found")
+	}
+	if got := n.warm(context.Background()); got != 2 {
+		t.Fatalf("first cycle warmed %d, want batch cap 2", got)
+	}
+	if got := n.warm(context.Background()); got != 2 {
+		t.Fatalf("second cycle warmed %d, want 2", got)
+	}
+	if got := n.warm(context.Background()); got != 1 {
+		t.Fatalf("third cycle warmed %d, want the last 1", got)
+	}
+	// Everything failed recently: nothing is retried inside the cooldown.
+	if got := n.warm(context.Background()); got != 0 {
+		t.Fatalf("cooldown cycle warmed %d, want 0", got)
+	}
+	seen := map[core.RatingKey]int{}
+	for _, k := range warmed {
+		seen[k]++
+		if k == core.MovieKey(603) {
+			t.Fatal("warmed a cached title")
+		}
+	}
+	if len(seen) != 5 || len(warmed) != 5 {
+		t.Fatalf("warmed = %v", warmed)
+	}
+	clock = clock.Add(10 * time.Minute)
+	if got := n.warm(context.Background()); got != 2 {
+		t.Fatalf("after cooldown warmed %d, want 2", got)
 	}
 }
 
@@ -195,9 +291,9 @@ func TestReadyMirrorFullSyncNotModifiedDeltaAndGone(t *testing.T) {
 	fv.mu.Lock()
 	fv.seq = 13
 	fv.changes = []readyChange{
-		{Seq: 11, Action: "bind", Slot: rebound.Slot, Binding: &rebound, Reason: "unavailable"},
-		{Seq: 12, Action: "unbind", Slot: "movie:tmdb:604", Reason: "deleted"},
-		{Seq: 13, Action: "bind", Slot: added.Slot, Binding: &added, Reason: "verdict"},
+		{Seq: 11, Action: "bind", Slot: rebound.Slot, Item: &rebound, BindingRev: 2, Reason: "unavailable"},
+		{Seq: 12, Action: "unbind", Slot: "movie:tmdb:604", Reason: "deleted", BindingRev: 1},
+		{Seq: 13, Action: "bind", Slot: added.Slot, Item: &added, BindingRev: 1, Reason: "verdict"},
 	}
 	fv.mu.Unlock()
 	if err := n.Sync(ctx, false); err != nil {
