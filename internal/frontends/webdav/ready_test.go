@@ -818,3 +818,109 @@ func TestReadyContainerExtensionAndSpecials(t *testing.T) {
 		t.Fatal("regular episode missing")
 	}
 }
+
+func TestReadyETagAndDeviceIncludeNZBSHA(t *testing.T) {
+	base := ReadyEntry{Key: 101, Item: 101, ReleaseID: "rel-heat", Size: 256}
+	if got := readyETag(&base); got != `"rel-heat-256"` {
+		t.Fatalf("pin ETag = %s", got)
+	}
+	a, b := base, base
+	a.NZBSHA = "ABCDEF0123456789aaaa"
+	b.NZBSHA = "ffffef0123456789bbbb"
+	if got := readyETag(&a); got != `"rel-heat-abcdef012345-256"` {
+		t.Fatalf("sha ETag = %s", got)
+	}
+	if readyETag(&a) == readyETag(&b) {
+		t.Fatal("different NZB blobs share an ETag")
+	}
+	weird := base
+	weird.NZBSHA = "\"sha with\tjunk\""
+	if got := readyETag(&weird); got != `"rel-heat-shawithjunk-256"` {
+		t.Fatalf("sanitised ETag = %s", got)
+	}
+	dev := frontend.Device{ID: "webdav-x"}
+	if readyDevice(dev, &base).ID == readyDevice(dev, &a).ID {
+		t.Fatal("sha did not change the device id")
+	}
+	if readyDevice(dev, &a).ID == readyDevice(dev, &b).ID {
+		t.Fatal("re-bound blob shares a device id")
+	}
+	if readyDevice(dev, &a).ID != readyDevice(dev, &a).ID {
+		t.Fatal("device id not stable")
+	}
+}
+
+func shaReady() *fakeReady {
+	ready := newFakeReady()
+	ready.entries[0].NZBSHA = "aaaaaaaaaaaa1111"
+	return ready
+}
+
+func TestReadyGraceRecallsOldBindingOnUnbindAndContainerChange(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*fakeReady)
+	}{
+		{"unbind", func(r *fakeReady) { r.entries = r.entries[1:] }},
+		{"container", func(r *fakeReady) {
+			r.entries[0] = ReadyEntry{Key: 101, Item: 101, Title: "Heat", Year: 1995, ReleaseID: "rel-heat-2", NZBSHA: "bbbbbbbbbbbb", Container: "mp4", Size: 999, CheckedAt: r.entries[0].CheckedAt}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ready := shaReady()
+			clock := &fakeClock{t: time.Date(2026, 12, 9, 7, 0, 0, 0, time.UTC)}
+			_, do := readyServerWith(t, Frontend{Ready: ready, Now: clock.now})
+			code, _, h := do(http.MethodHead, heatFile, nil)
+			oldETag := h.Get("ETag")
+			if code != http.StatusOK || oldETag != `"rel-heat-aaaaaaaaaaaa-256"` {
+				t.Fatalf("first HEAD %d %q", code, oldETag)
+			}
+			ready.mu.Lock()
+			tc.change(ready)
+			ready.mu.Unlock()
+			clock.advance(DefaultReadyCacheTTL)
+
+			// The old viewer keeps the old binding: same ETag, size and range.
+			code, _, h = do(http.MethodHead, heatFile, map[string]string{"Range": "bytes=0-9", "If-Range": oldETag})
+			if code != http.StatusPartialContent || h.Get("ETag") != oldETag || h.Get("Content-Range") != "bytes 0-9/256" {
+				t.Fatalf("grace HEAD %d %v", code, h)
+			}
+			clock.advance(readyGraceWindow)
+			if code, _, _ := do(http.MethodHead, heatFile, nil); code != http.StatusNotFound {
+				t.Fatalf("after window = %d, want 404", code)
+			}
+		})
+	}
+}
+
+func TestReadyInPlaceRebindServesNewETag(t *testing.T) {
+	for _, tc := range []struct {
+		name, release, sha, want string
+	}{
+		{"release", "rel-heat-2", "aaaaaaaaaaaa1111", `"rel-heat-2-aaaaaaaaaaaa-256"`},
+		{"sha", "rel-heat", "cccccccccccc2222", `"rel-heat-cccccccccccc-256"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ready := shaReady()
+			clock := &fakeClock{t: time.Date(2026, 12, 9, 7, 0, 0, 0, time.UTC)}
+			_, do := readyServerWith(t, Frontend{Ready: ready, Now: clock.now})
+			_, _, h := do(http.MethodHead, heatFile, nil)
+			oldETag := h.Get("ETag")
+			ready.mu.Lock()
+			ready.entries[0].ReleaseID, ready.entries[0].NZBSHA = tc.release, tc.sha
+			ready.mu.Unlock()
+			clock.advance(DefaultReadyCacheTTL)
+
+			code, _, h := do(http.MethodHead, heatFile, nil)
+			if code != http.StatusOK || h.Get("ETag") != tc.want || tc.want == oldETag {
+				t.Fatalf("new viewer HEAD %d ETag %q (old %q)", code, h.Get("ETag"), oldETag)
+			}
+			// The old viewer's If-Range no longer matches: a full 200, never
+			// a range stitched from two releases.
+			code, _, h = do(http.MethodHead, heatFile, map[string]string{"Range": "bytes=100-149", "If-Range": oldETag})
+			if code != http.StatusOK || h.Get("Content-Range") != "" || h.Get("Content-Length") != "256" {
+				t.Fatalf("stale If-Range %d %v", code, h)
+			}
+		})
+	}
+}

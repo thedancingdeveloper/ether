@@ -39,6 +39,13 @@ const (
 	readyMirrorFullEvery    = 6 * time.Hour
 	readyMirrorHTTPTimeout  = 30 * time.Second
 	readyMirrorMaxBodyBytes = 64 << 20
+
+	// Catalogue warm, run by the syncer after each sync: at most
+	// readyWarmBatch uncached titles per cycle, readyWarmSpacing apart, and a
+	// key is not retried within readyWarmCooldown of its last attempt.
+	readyWarmBatch    = 50
+	readyWarmSpacing  = 50 * time.Millisecond
+	readyWarmCooldown = 30 * time.Minute
 )
 
 // readySourceConfig is the WebDAV ready-source configuration read from the
@@ -119,25 +126,28 @@ func (b readyBinding) key() (core.RatingKey, bool) {
 	return 0, false
 }
 
-// readyChange is one /ready/changes row.
+// readyChange is one /ready/changes row (nzbvault NV-3). A bind carries the
+// bound item; an unbind carries only the slot.
 type readyChange struct {
-	Seq     int64         `json:"seq"`
-	Action  string        `json:"action"` // bind or unbind
-	Slot    string        `json:"slot"`
-	Binding *readyBinding `json:"binding,omitempty"`
-	Reason  string        `json:"reason,omitempty"`
+	Seq        int64         `json:"seq"`
+	Action     string        `json:"action"` // bind or unbind
+	Slot       string        `json:"slot"`
+	Reason     string        `json:"reason,omitempty"`
+	BindingRev int64         `json:"binding_rev,omitempty"`
+	Item       *readyBinding `json:"item,omitempty"`
 }
 
+// readyPage is one GET /api/v1/ready page; its sequence is the X-Ready-Seq
+// header.
 type readyPage struct {
 	Items      []readyBinding `json:"items"`
 	NextCursor string         `json:"next_cursor"`
-	Seq        int64          `json:"seq"`
 }
 
 type readyChangesPage struct {
 	Changes []readyChange `json:"changes"`
-	Seq     int64         `json:"seq"`
-	More    bool          `json:"more"`
+	NextSeq int64         `json:"next_seq"`
+	HasMore bool          `json:"has_more"`
 }
 
 // readyMirrorState is an immutable mirror snapshot, swapped atomically.
@@ -190,6 +200,14 @@ type nzbvaultReady struct {
 	// Libraries and Member back ReadyGroups; nil serves only Movies and TV.
 	Libraries func(ctx context.Context) ([]core.Library, error)
 	Member    func(ctx context.Context, lib core.Library, key core.RatingKey) (bool, error)
+	// Warm fetches one catalogue title so later listings can map it. Only
+	// the background syncer calls it, never a listing.
+	Warm func(ctx context.Context, key core.RatingKey) error
+
+	warmBatch    int
+	warmSpacing  time.Duration
+	warmCooldown time.Duration
+	warmTried    map[core.RatingKey]time.Time // syncer goroutine only
 
 	state    atomic.Pointer[readyMirrorState]
 	unmapped atomic.Int64
@@ -210,6 +228,11 @@ func newNzbvaultReady(cfg readySourceConfig, dataDir string, transport http.Roun
 		log:     log,
 		now:     time.Now,
 		pages:   map[string]readyPageCache{},
+
+		warmBatch:    readyWarmBatch,
+		warmSpacing:  readyWarmSpacing,
+		warmCooldown: readyWarmCooldown,
+		warmTried:    map[core.RatingKey]time.Time{},
 	}
 	if dataDir != "" {
 		n.path = filepath.Join(dataDir, readyMirrorFile)
@@ -289,6 +312,7 @@ func (n *nzbvaultReady) Run(ctx context.Context) {
 	if err := n.Sync(ctx, true); err != nil && ctx.Err() == nil {
 		n.log.Warn("ready mirror sync failed; serving last mirror", "mode", "full", "err", err)
 	}
+	n.warm(ctx)
 	t := time.NewTicker(readyMirrorDeltaEvery)
 	defer t.Stop()
 	for {
@@ -301,7 +325,69 @@ func (n *nzbvaultReady) Run(ctx context.Context) {
 		if err := n.Sync(ctx, full); err != nil && ctx.Err() == nil {
 			n.log.Warn("ready mirror sync failed; serving last mirror", "full", full, "err", err)
 		}
+		n.warm(ctx)
 	}
+}
+
+// warm fetches a bounded batch of mirrored titles that the catalogue has
+// not cached, so the next listing can map them. It runs on the syncer
+// goroutine only; ReadyEntries never calls it. Every attempted key, failed
+// or not, waits warmCooldown before another try, so a missing or invalid
+// TMDB id is not fetched every cycle.
+func (n *nzbvaultReady) warm(ctx context.Context) (attempted int) {
+	if n.Warm == nil || n.Titles == nil || n.warmBatch <= 0 {
+		return 0
+	}
+	s := n.state.Load()
+	if len(s.byKey) == 0 {
+		return 0
+	}
+	keys := make([]core.RatingKey, 0, len(s.byKey))
+	for k := range s.byKey {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	cached, err := n.Titles(ctx, keys)
+	if err != nil {
+		n.log.Debug("ready catalogue warm skipped", "err", err)
+		return 0
+	}
+	now := n.now()
+	for k, at := range n.warmTried {
+		if now.Sub(at) >= n.warmCooldown {
+			delete(n.warmTried, k)
+		}
+	}
+	failed := 0
+	for _, k := range keys {
+		if attempted >= n.warmBatch || ctx.Err() != nil {
+			break
+		}
+		if _, ok := cached[k]; ok {
+			continue
+		}
+		if _, ok := n.warmTried[k]; ok {
+			continue
+		}
+		if attempted > 0 && n.warmSpacing > 0 {
+			t := time.NewTimer(n.warmSpacing)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return attempted
+			case <-t.C:
+			}
+		}
+		attempted++
+		n.warmTried[k] = n.now()
+		if err := n.Warm(ctx, k); err != nil {
+			failed++
+		}
+	}
+	if attempted > 0 {
+		n.log.Debug("ready catalogue warm", "attempted", attempted, "failed", failed)
+	}
+	return attempted
 }
 
 func (n *nzbvaultReady) lastFullAt() time.Time {
@@ -378,9 +464,6 @@ func (n *nzbvaultReady) syncFull(ctx context.Context, cur *readyMirrorState) err
 			if err != nil {
 				return fmt.Errorf("nzbvault ready: decode page: %w", err)
 			}
-			if pageSeq <= 0 {
-				pageSeq = body.Seq
-			}
 			page = readyPageCache{etag: resp.Header.Get("ETag"), items: body.Items, next: body.NextCursor}
 		default:
 			resp.Body.Close()
@@ -448,10 +531,15 @@ func (n *nzbvaultReady) syncDelta(ctx context.Context, cur *readyMirrorState) er
 		for _, c := range body.Changes {
 			switch c.Action {
 			case "bind":
-				if c.Binding == nil {
-					continue
+				if c.Item == nil {
+					// No item to bind (NV-3 may omit it); the
+					// sequence still advances past it.
+					break
 				}
-				b := *c.Binding
+				b := *c.Item
+				if b.BindingRev == 0 {
+					b.BindingRev = c.BindingRev
+				}
 				if b.Slot == "" {
 					b.Slot = c.Slot
 				}
@@ -469,15 +557,15 @@ func (n *nzbvaultReady) syncDelta(ctx context.Context, cur *readyMirrorState) er
 				pageMax = c.Seq
 			}
 		}
-		if body.Seq > pageMax {
-			pageMax = body.Seq
+		if body.NextSeq > pageMax {
+			pageMax = body.NextSeq
 		}
-		if hseq > pageMax && !body.More {
+		if hseq > pageMax && !body.HasMore {
 			pageMax = hseq
 		}
 		advanced := pageMax > seq
 		seq = pageMax
-		if !body.More || !advanced || len(body.Changes) == 0 {
+		if !body.HasMore || !advanced || len(body.Changes) == 0 {
 			break
 		}
 	}

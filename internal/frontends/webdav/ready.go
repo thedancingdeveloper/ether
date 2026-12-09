@@ -338,7 +338,27 @@ func readyETag(e *ReadyEntry) string {
 		}
 		return r
 	}, e.ReleaseID)
+	if sha := readySHAPrefix(e.NZBSHA); sha != "" {
+		// A re-bind of the same release ID to another NZB blob changes the
+		// bytes, so the validator must change with it.
+		return `"` + id + "-" + sha + "-" + strconv.FormatInt(e.Size, 10) + `"`
+	}
 	return `"` + id + "-" + strconv.FormatInt(e.Size, 10) + `"`
+}
+
+// readySHAPrefix returns up to 12 lowercase alphanumeric characters of an
+// NZB SHA-256 for use in an ETag.
+func readySHAPrefix(sha string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(sha) {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') {
+			b.WriteRune(r)
+			if b.Len() == 12 {
+				break
+			}
+		}
+	}
+	return b.String()
 }
 
 // readyGraceWindow is how long a file that was just served from /ready keeps
@@ -728,6 +748,10 @@ func readyDevice(device frontend.Device, e *ReadyEntry) frontend.Device {
 	id := e.ReleaseID
 	if id == "" {
 		id = fmt.Sprintf("%d-s%de%d", e.Key, e.Season, e.Episode)
+	}
+	if e.NZBSHA != "" {
+		// The same release ID re-bound to another NZB blob is another file.
+		id += "@" + strings.ToLower(e.NZBSHA)
 	}
 	sum := sha256.Sum256([]byte(id))
 	device.ID += "-" + hex.EncodeToString(sum[:6])
