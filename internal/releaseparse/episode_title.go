@@ -166,6 +166,9 @@ func extractEpisodeTitleMatcher(name string, requireEvidence bool) (func(string)
 		if equivalentEpisodeTitles(got, expected) || (expectedJoined != "" && got == expectedJoined) || (!requireEvidence && strings.HasPrefix(expected, got+" ")) {
 			return true
 		}
+		if !requireEvidence && episodeTitleNear(got, expected) {
+			return true
+		}
 		// A combined release ("S01E01-E02.First.Title.Second.Title") carries
 		// every covered episode's title in the tail, so the wanted title
 		// appears there as one whole phrase among the others.
@@ -210,7 +213,9 @@ func splitEpisodeTail(tailWords []string) (words, rest []string, boundary bool) 
 			"UNCUT", "REMASTERED", "IMAX",
 			"BW", "FINAL", "REPACK2", "REPACK3", "PROPER2",
 			"ALL4", "IP", "ITVX", "MY5", "NORDIC", "DSNP", "AMZN", "ATVP", "NF", "HMAX", "MAX",
-			"PCOK", "HULU", "STAN", "CRAV", "APTV", "APTV+", "CR", "PMTP", "PPLUS", "SHO", "RKTN", "VIKI":
+			"PCOK", "HULU", "STAN", "CRAV", "APTV", "APTV+", "CR", "PMTP", "PPLUS", "SHO", "RKTN", "VIKI",
+			// French subtitle and documentary tags that follow SxxEyy.
+			"VOSTFR", "DOCU":
 			technical = true
 		}
 		if technical {
@@ -230,6 +235,8 @@ func episodeTail(spaced string, marker []int) (words, rest []string, boundary bo
 	if show := strings.Fields(prefix); len(show) > 0 && len(show) <= len(tail) &&
 		NormalizeTitle(prefix) == NormalizeTitle(strings.Join(tail[:len(show)], " ")) {
 		tail = tail[len(show):]
+	} else if n := seriesRepeatLength(tail, show); n > 0 {
+		tail = tail[n:]
 	}
 	words, rest, boundary = splitEpisodeTail(tail)
 	if len(words) > 1 && slices.IndexFunc(words, func(word string) bool {
@@ -238,6 +245,76 @@ func episodeTail(spaced string, marker []int) (words, rest []string, boundary bo
 		return nil, tail, boundary
 	}
 	return words, rest, boundary
+}
+
+// seriesRepeatLength returns how many leading tail words repeat the series
+// name when the repeat drops the series' "and" or "&" ("Georgie.and.Mandys.
+// First.Marriage.S02E13.Georgie..Mandys.First.Marriage.A.Big.Birthday"). It
+// returns 0 unless the tail starts with every word of the series name.
+func seriesRepeatLength(tail, show []string) int {
+	want := seriesKeyWords(show)
+	if len(want) == 0 {
+		return 0
+	}
+	j := 0
+	for i, w := range tail {
+		k := NormalizeTitle(w)
+		if k == "" || k == "and" {
+			continue
+		}
+		if k != want[j] {
+			return 0
+		}
+		if j++; j == len(want) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+func seriesKeyWords(show []string) []string {
+	var out []string
+	for _, w := range show {
+		if k := NormalizeTitle(w); k != "" && k != "and" {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// episodeTitleNear accepts a subtitle that differs slightly from the
+// catalogue title: one word sequence is a prefix of the other covering at
+// least three quarters of the longer, or at least three quarters of a longer
+// title of four words or more is shared. It is never evidence.
+func episodeTitleNear(got, want string) bool {
+	g := strings.Fields(joinEpisodePossessives(got))
+	w := strings.Fields(joinEpisodePossessives(want))
+	if len(g) == 0 || len(w) == 0 ||
+		!slices.Equal(episodeTitleDigits.FindAllString(got, -1), episodeTitleDigits.FindAllString(want, -1)) {
+		return false
+	}
+	short, long := g, w
+	if len(short) > len(long) {
+		short, long = long, short
+	}
+	if len(short)*4 >= len(long)*3 && slices.Equal(short, long[:len(short)]) {
+		return true
+	}
+	if len(long) < 4 {
+		return false
+	}
+	counts := make(map[string]int, len(w))
+	for _, word := range w {
+		counts[word]++
+	}
+	shared := 0
+	for _, word := range g {
+		if counts[word] > 0 {
+			counts[word]--
+			shared++
+		}
+	}
+	return shared*4 >= len(long)*3
 }
 
 var episodeTitleDigits = regexp.MustCompile(`[0-9]+`)
