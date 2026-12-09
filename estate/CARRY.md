@@ -12,6 +12,7 @@ Every fork commit we run that upstream (`braedonsaunders/ether`) does not have y
 | WI-5368 (C3) | `59c4f928c` | Add Usenet STAT spans and metrics | yes | landed on `ether-0.3.33-clean` | merged in a release |
 | WI-5382 (T2a) | `a1c6dbbc6` | Return a fresh positive hub verdict for content keys (`CheckNZBVerdict`) | yes (proposal E4 / WI-5378) | landed on `ether-0.3.33-clean` | merged in a release |
 | WI-5383 (T2b) | `cd210bafe` | Let a fresh hub ok verdict replace the full health sample (3-article cheap live sample) | yes (proposal E4 / WI-5378) | landed on `ether-0.3.33-clean` | merged in a release |
+| WI-5366 (C1) | `2d621222c` | Add fork `CLAUDE.md` pointing to `@AGENTS.md` | no (fork-only) | landed on `ether-0.3.33-clean` | never (fork-only) |
 
 Also added to legacy `ether-0.3.30-integration` (interim rollback line only; drop on cutover):
 - WI-5363 (X1): `9ba7c531c` — Add `ETHER_AIOLIB_BACKGROUND` flag to pause library background loops (could go upstream: no, interim 0.3.30 switch).
