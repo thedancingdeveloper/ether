@@ -82,6 +82,7 @@ type Service struct {
 	now                  func() time.Time
 	log                  *slog.Logger
 	runMu                sync.Mutex
+	limitsSeen           string // budgets() as of the last cycle; guarded by runMu
 	wake                 chan struct{}
 	cacheSeeded          bool
 	discoveryDemand      atomic.Bool
@@ -296,6 +297,27 @@ func (s *Service) budgets() config.Availability {
 	return raw.Resolved(caps)
 }
 
+// wakeOnLimitChange makes title checks deferred for quota due now when an
+// indexer's daily limit or the owner's allowances changed since the last
+// cycle: the new limit may already have room. Without a change they wait
+// for the next day's allowance.
+func (s *Service) wakeOnLimitChange(ctx context.Context) error {
+	b, err := json.Marshal(s.budgets())
+	if err != nil {
+		return err
+	}
+	seen := string(b)
+	previous := s.limitsSeen
+	s.limitsSeen = seen
+	if previous == "" || previous == seen {
+		return nil
+	}
+	now := s.now().Unix()
+	_, err = s.db.ExecContext(ctx, `UPDATE availability_title_checks SET next_check=? WHERE state='retry' AND reason=? AND next_check>?`,
+		now, quotaDeferredReason, now)
+	return err
+}
+
 func selected(ids []string, id string) bool {
 	if len(ids) == 0 {
 		return true
@@ -382,6 +404,9 @@ func (s *Service) cycle(ctx context.Context, seedDiscovery bool) error {
 		return nil
 	}
 	defer s.runMu.Unlock()
+	if err := s.wakeOnLimitChange(ctx); err != nil {
+		return err
+	}
 	seedDiscovery = s.discoveryDemand.Swap(false) || seedDiscovery
 	_, cfg := s.discoverySnap()
 	if seedDiscovery && !s.cacheSeeded {

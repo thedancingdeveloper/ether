@@ -829,7 +829,7 @@ func (c *Client) trustedCtx(ctx context.Context, rawURL string) context.Context 
 func (c *Client) get(ctx context.Context, client *http.Client, rawURL string, limit int64, id config.Identity) ([]byte, error) {
 	hctx, releaseHost, err := c.acquireHost(ctx, rawURL)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errNotSent, err)
 	}
 	defer releaseHost()
 	req, err := http.NewRequestWithContext(c.trustedCtx(hctx, rawURL), http.MethodGet, rawURL, nil)
@@ -1021,6 +1021,7 @@ func (c *Client) fetchCaps(ctx context.Context) (*Caps, error) {
 		return nil, err
 	}
 	body, err := c.get(pctx, c.searchClient(pctx), u, 5<<20, id)
+	err = c.refundUnsent(pctx, "hit", err)
 	if err != nil && c.canFallbackNewznabPath(err, usedNewznab) {
 		alt, aerr := c.apiURLForPath(url.Values{"t": {"caps"}}, id, true)
 		if aerr != nil {
@@ -1029,7 +1030,8 @@ func (c *Client) fetchCaps(ctx context.Context) (*Caps, error) {
 		if err := c.reserve(pctx, "hit"); err != nil {
 			return nil, err
 		}
-		if body, err = c.get(pctx, c.searchClient(pctx), alt, 5<<20, id); err == nil {
+		body, err = c.get(pctx, c.searchClient(pctx), alt, 5<<20, id)
+		if err = c.refundUnsent(pctx, "hit", err); err == nil {
 			usedNewznab = true
 			c.newznabPath.Store(true)
 		}
@@ -1786,6 +1788,7 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 				}
 			}
 			rs, serr := c.getSearchStream(ctx, u, wrappedEmit, id)
+			serr = c.refundUnsent(ctx, "hit", serr)
 			if serr != nil && c.canFallbackNewznabPath(serr, usedNewznab) {
 				// {base}/api answered 404: retry once on {base}/api/newznab.
 				alt, aerr := c.apiURLForPath(params, id, true)
@@ -1795,13 +1798,15 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 				if err := c.reserve(ctx, "hit"); err != nil {
 					return nil, err
 				}
-				if rs, serr = c.getSearchStream(ctx, alt, wrappedEmit, id); serr == nil {
+				rs, serr = c.getSearchStream(ctx, alt, wrappedEmit, id)
+				if serr = c.refundUnsent(ctx, "hit", serr); serr == nil {
 					c.rememberNewznabPath(ctx)
 				}
 			}
 			return rs, serr
 		}
 		body, err := c.get(ctx, c.searchClient(ctx), u, 20<<20, id)
+		err = c.refundUnsent(ctx, "hit", err)
 		if err != nil && c.canFallbackNewznabPath(err, usedNewznab) {
 			// {base}/api answered 404: retry once on {base}/api/newznab.
 			alt, aerr := c.apiURLForPath(params, id, true)
@@ -1811,7 +1816,8 @@ func (c *Client) requestSearch(ctx context.Context, params url.Values, id config
 			if err := c.reserve(ctx, "hit"); err != nil {
 				return nil, err
 			}
-			if body, err = c.get(ctx, c.searchClient(ctx), alt, 20<<20, id); err == nil {
+			body, err = c.get(ctx, c.searchClient(ctx), alt, 20<<20, id)
+			if err = c.refundUnsent(ctx, "hit", err); err == nil {
 				c.rememberNewznabPath(ctx)
 			}
 		}
@@ -2991,6 +2997,7 @@ func (c *Client) fetchNZB(ctx context.Context, r core.Release) ([]byte, bool, er
 	hc.Timeout = c.nzbTimeout
 	gctx := withIdentityRequestType(hctx, RequestTypeNZBGrab)
 	body, err := c.get(gctx, &hc, rawURL, c.maxNZB, id)
+	err = c.refundUnsent(hctx, "grab", err)
 	if err != nil && guidParams != nil && c.canFallbackNewznabPath(err, usedNewznab) {
 		alt, aerr := c.apiURLForPath(guidParams, id, true)
 		if aerr != nil {
@@ -2999,7 +3006,8 @@ func (c *Client) fetchNZB(ctx context.Context, r core.Release) ([]byte, bool, er
 		if err := c.reserve(hctx, "grab"); err != nil {
 			return nil, true, err
 		}
-		if body, err = c.get(gctx, &hc, alt, c.maxNZB, id); err == nil {
+		body, err = c.get(gctx, &hc, alt, c.maxNZB, id)
+		if err = c.refundUnsent(hctx, "grab", err); err == nil {
 			c.rememberNewznabPath(ctx)
 		}
 	}

@@ -46,7 +46,7 @@ func (s *Service) budgetContext(ctx context.Context, kind requestKind) context.C
 	ctx = core.WithForegroundReserve(ctx, cfg.ReservePercent)
 	return core.WithQuotaBudget(ctx, func(ctx context.Context, resource, source string, n int64) error {
 		if n < 0 {
-			s.settle(ctx, resource, -n)
+			s.giveBack(ctx, kind, resource, source, -n)
 			return nil
 		}
 		live := s.cfg().Availability
@@ -66,53 +66,106 @@ func (s *Service) budgetContext(ctx context.Context, kind requestKind) context.C
 				return core.ErrBudgetExhausted
 			}
 		}
-		budgets := s.budgets()
-		sources := s.d.Feeds.FeedSources()
-		if f, ok := sourceByID(sources, source); ok && resource == "hit" {
-			if f.UnlimitedDailyLimit {
-				if kind == verifyCheck || live.CustomBudgets() {
-					if err := s.spendTotal(ctx, kind, budgets, sources, n); err != nil {
-						return err
-					}
-				}
-				return s.pace(ctx, f.ID)
-			}
-			limit := int64(budgets.IndexerAllowance(f.DailyLimit))
-			var headRoom int64
-			if kind != headPoll {
-				var err error
-				headRoom, err = s.headPollsLeft(ctx, budgets, []core.ReleaseFeed{f})
-				if err != nil {
-					return err
-				}
-			}
-			if err := s.spend(ctx, indexerBucket(f.ID), n, max(0, limit-headRoom)); err != nil {
-				return err
-			}
-			isFeedPage := f.DailyFeedLimit > 0 && core.IndexerPurpose(ctx) == core.IndexerPurposeFeed
-			if isFeedPage {
-				if err := s.spend(ctx, feedPagesBucket(f.ID), n, max(0, int64(f.DailyFeedLimit)-headRoom)); err != nil {
-					s.refund(ctx, indexerBucket(f.ID), n)
-					return err
-				}
-			}
-			if err := s.spendTotal(ctx, kind, budgets, sources, n); err != nil {
-				s.refund(ctx, indexerBucket(f.ID), n)
-				if isFeedPage {
-					s.refund(ctx, feedPagesBucket(f.ID), n)
-				}
-				return err
-			}
-			return s.pace(ctx, f.ID)
+		charges, paced, err := s.hitCharges(ctx, kind, resource, source, true)
+		if err != nil {
+			return err
 		}
-		return s.spendTotal(ctx, kind, budgets, sources, n)
+		for i, c := range charges {
+			if err := s.spend(ctx, c.bucket, n, c.limit); err != nil {
+				s.refundCharges(ctx, charges[:i], n)
+				return err
+			}
+		}
+		if paced != "" {
+			// A request that never got its departure was not sent: it
+			// costs nothing.
+			if err := s.pace(ctx, paced); err != nil {
+				s.refundCharges(ctx, charges, n)
+				return err
+			}
+		}
+		return nil
 	})
 }
 
-// spendTotal admits n requests against the owner's daily total.
-func (s *Service) spendTotal(ctx context.Context, kind requestKind, budgets config.Availability, sources []core.ReleaseFeed, n int64) error {
+// charge is one availability_budget bucket a request is admitted against,
+// with the allowance it may use.
+type charge struct {
+	bucket string
+	limit  int64
+}
+
+// hitCharges lists the buckets a request of resource on source is charged
+// to, in the order they are spent, and the indexer whose departures pace
+// it ("" when unpaced). Without withLimits it only names the buckets, for
+// a refund.
+func (s *Service) hitCharges(ctx context.Context, kind requestKind, resource, source string, withLimits bool) ([]charge, string, error) {
+	live := s.cfg().Availability
+	budgets := s.budgets()
+	sources := s.d.Feeds.FeedSources()
+	total := func() (charge, error) {
+		if !withLimits {
+			if kind == verifyCheck {
+				return charge{bucket: "checkRequests"}, nil
+			}
+			return charge{bucket: "feedRequests"}, nil
+		}
+		return s.totalCharge(ctx, kind, budgets, sources)
+	}
+	f, ok := sourceByID(sources, source)
+	if !ok || resource != "hit" {
+		c, err := total()
+		return []charge{c}, "", err
+	}
+	if f.UnlimitedDailyLimit {
+		if kind == verifyCheck || live.CustomBudgets() {
+			c, err := total()
+			return []charge{c}, f.ID, err
+		}
+		return nil, f.ID, nil
+	}
+	var headRoom int64
+	if withLimits && kind != headPoll {
+		var err error
+		if headRoom, err = s.headPollsLeft(ctx, budgets, []core.ReleaseFeed{f}); err != nil {
+			return nil, "", err
+		}
+	}
+	charges := []charge{{bucket: indexerBucket(f.ID), limit: max(0, int64(budgets.IndexerAllowance(f.DailyLimit))-headRoom)}}
+	if f.DailyFeedLimit > 0 && core.IndexerPurpose(ctx) == core.IndexerPurposeFeed {
+		charges = append(charges, charge{bucket: feedPagesBucket(f.ID), limit: max(0, int64(f.DailyFeedLimit)-headRoom)})
+	}
+	c, err := total()
+	return append(charges, c), f.ID, err
+}
+
+func (s *Service) refundCharges(ctx context.Context, charges []charge, n int64) {
+	ctx = context.WithoutCancel(ctx)
+	for _, c := range charges {
+		s.refund(ctx, c.bucket, n)
+	}
+}
+
+// giveBack returns n units of resource a client admitted but never sent
+// (core.SettleBackground), or the unused part of a byte reservation.
+func (s *Service) giveBack(ctx context.Context, kind requestKind, resource, source string, n int64) {
+	switch resource {
+	case "bytes":
+		s.refund(context.WithoutCancel(ctx), "bytes", n)
+		return
+	case "grab":
+		s.refund(context.WithoutCancel(ctx), "grabs", n)
+		return
+	}
+	charges, _, _ := s.hitCharges(ctx, kind, resource, source, false)
+	s.refundCharges(ctx, charges, n)
+}
+
+// totalCharge is the owner's daily total a request of kind is admitted
+// against.
+func (s *Service) totalCharge(ctx context.Context, kind requestKind, budgets config.Availability, sources []core.ReleaseFeed) (charge, error) {
 	if kind == verifyCheck {
-		return s.spend(ctx, "checkRequests", n, int64(budgets.CheckRequests))
+		return charge{bucket: "checkRequests", limit: int64(budgets.CheckRequests)}, nil
 	}
 	limit := int64(budgets.FeedRequests)
 	if kind != headPoll {
@@ -124,11 +177,11 @@ func (s *Service) spendTotal(ctx context.Context, kind requestKind, budgets conf
 		}
 		left, err := s.headPollsLeft(ctx, budgets, feeds)
 		if err != nil {
-			return err
+			return charge{}, err
 		}
 		limit -= left
 	}
-	return s.spend(ctx, "feedRequests", n, max(0, limit))
+	return charge{bucket: "feedRequests", limit: max(0, limit)}, nil
 }
 
 // headPollsLeft counts the head polls still scheduled today (UTC) for the
@@ -268,14 +321,6 @@ func (s *Service) pace(ctx context.Context, id string) error {
 	return nil
 }
 
-// settle returns n reserved units a background read did not use. Only the
-// byte allowance is reserved ahead of an unknown cost.
-func (s *Service) settle(ctx context.Context, resource string, n int64) {
-	if resource == "bytes" {
-		s.refund(ctx, "bytes", n)
-	}
-}
-
 // refund returns n admitted requests that were not made after all.
 func (s *Service) refund(ctx context.Context, kind string, n int64) {
 	day := s.now().UTC().Format("2006-01-02")
@@ -344,7 +389,9 @@ func (s *Service) AdmitPluginUsenetCheck(ctx context.Context, pluginID string) (
 	outCtx = core.WithForegroundReserve(outCtx, cfg.ReservePercent)
 	outCtx = core.WithBackgroundBudget(outCtx, func(ctx context.Context, resource, _ string, n int64) error {
 		if n < 0 {
-			s.settle(ctx, resource, -n)
+			if resource == "bytes" {
+				s.refund(context.WithoutCancel(ctx), "bytes", -n)
+			}
 			return nil
 		}
 		live := s.cfg().Availability

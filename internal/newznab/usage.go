@@ -372,6 +372,49 @@ func (c *Client) recordUsage(ctx context.Context, kind string) {
 	c.startUsageWriterLocked()
 }
 
+// unrecordUsage takes back one recordUsage for a request that was never
+// sent.
+func (c *Client) unrecordUsage(ctx context.Context, kind string) {
+	if c.db == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	col, rolling, background := "hits", "search", backgroundSearch(ctx)
+	if wasBackground, caps := ctx.Value(capsRequestKey{}).(bool); caps {
+		rolling, background = "caps", wasBackground
+	} else if kind == "grab" {
+		col, rolling = "grabs", "grab"
+	}
+	day, purpose := c.today(), usagePurpose(ctx)
+	if core.IsPlaybackDelivery(ctx) && c.takePendingUsage(day, purpose, rolling, background, kind == "grab") {
+		return
+	}
+	_, _ = c.db.ExecContext(ctx, `UPDATE newznab_usage SET `+col+`=MAX(0,`+col+`-1) WHERE indexer_id=? AND day=? AND purpose=?`,
+		c.indexerID(), day, purpose)
+	_, _ = c.db.ExecContext(ctx, `UPDATE newznab_request_usage SET count=count-1 WHERE rowid=(SELECT rowid FROM newznab_request_usage
+ WHERE indexer_id=? AND kind=? AND background=? AND count>0 ORDER BY at DESC LIMIT 1)`,
+		c.indexerID(), rolling, store.BoolInt(background))
+}
+
+// takePendingUsage removes one queued, not yet written usage count that
+// matches, reporting whether there was one.
+func (c *Client) takePendingUsage(day, purpose, kind string, background, grab bool) bool {
+	c.identityMu.Lock()
+	defer c.identityMu.Unlock()
+	for key, n := range c.usagePending {
+		if key.day != day || key.purpose != purpose || key.kind != kind || key.background != background || key.grab != grab {
+			continue
+		}
+		if n <= 1 {
+			delete(c.usagePending, key)
+		} else {
+			c.usagePending[key] = n - 1
+		}
+		return true
+	}
+	return false
+}
+
 func (c *Client) writeUsage(ctx context.Context, key requestUsageKey, count int64) {
 	col := "hits"
 	if key.grab {

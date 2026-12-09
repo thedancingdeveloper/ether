@@ -68,7 +68,7 @@ func (c *Client) getSearchStream(ctx context.Context, rawURL string, emit func([
 	}
 	hctx, releaseHost, err := c.acquireHost(ctx, rawURL)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errNotSent, err)
 	}
 	defer releaseHost()
 	// Same SSRF guard as Client.get: the streamed search goes to the

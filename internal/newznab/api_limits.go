@@ -33,6 +33,10 @@ var (
 	// background share, or active Retry-After pause) before contacting the
 	// indexer, distinguishing it from a remote HTTP 429 response.
 	errLocalBudget = errors.New("newznab: held back by local budget")
+	// errNotSent marks a request the pacer or host slot refused after its
+	// budget unit was reserved but before anything went out, so the unit is
+	// given back (refundUnsent).
+	errNotSent = errors.New("newznab: request not sent")
 	// errSpeculativeShare marks a request held back specifically by the
 	// warm-up or viewer detail share while playback budget remains.
 	errSpeculativeShare = errors.New("newznab: discovery share reached")

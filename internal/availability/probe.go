@@ -232,12 +232,13 @@ func (s *Service) probeOneDue(ctx context.Context, t core.Title, anchorTS, windo
 		targets = []core.ReleaseFeed{{ID: "probe", Name: "probe", Generation: "probe", Supported: true}}
 	}
 
-	// Spread first looks across eligible sources. Fetch at most one
-	// targeted search per attempt.
+	// Spread first looks across eligible sources. At most one targeted
+	// search per attempt goes out: a source that refuses for quota sends
+	// nothing, so the next one in turn is asked instead.
 	slot := uint64(max(0, (s.now().Unix()-anchorTS)/3600)) + uint64(t.Key)
 	if len(targets) > 1 {
 		first := int(slot % uint64(len(targets)))
-		targets = targets[first : first+1]
+		targets = append(targets[first:len(targets):len(targets)], targets[:first]...)
 	}
 	if len(dedicated) > 0 {
 		source := dedicated[slot%uint64(len(dedicated))]
@@ -262,10 +263,10 @@ func (s *Service) probeOneDue(ctx context.Context, t core.Title, anchorTS, windo
 		if err != nil && len(releases) == 0 {
 			if errors.Is(err, core.ErrBudgetExhausted) || errors.Is(err, context.Canceled) {
 				denied++
-			} else {
-				failed++
+				continue
 			}
-			continue
+			failed++
+			break
 		}
 		asked++
 		kept, verifiedHashes := s.cachedTorrentsWithVerified(ctx, releases)
@@ -295,21 +296,26 @@ func (s *Service) probeOneDue(ctx context.Context, t core.Title, anchorTS, windo
 			}
 			return s.saveTitleCheckDue(ctx, t.Key, "none", "", 0, basePrio)
 		}
+		break
 	}
 	if asked == 0 && (denied > 0 || failed > 0) {
 		nextAt := int64(0)
 		state := "none"
+		reason := "Search could not be completed"
 		if !retry {
 			now := s.now()
 			next := now.Add(15 * time.Minute)
 			if denied > 0 {
+				// Every source refused for quota: wait for the next day's
+				// allowance, or for a limit change (wakeOnLimitChange).
 				next = now.UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Duration(uint64(t.Key)*2654435761%3600)*time.Second)
+				reason = quotaDeferredReason
 			}
 			if windowEndTS == 0 || next.Unix() < windowEndTS {
 				nextAt, state = next.Unix(), "retry"
 			}
 		}
-		if err := s.saveTitleCheckDue(ctx, t.Key, state, "Search could not be completed", nextAt, basePrio); err != nil {
+		if err := s.saveTitleCheckDue(ctx, t.Key, state, reason, nextAt, basePrio); err != nil {
 			return err
 		}
 		return nil
@@ -385,6 +391,9 @@ func (s *Service) titleCheck(ctx context.Context, key core.RatingKey) (titleChec
 	}
 	return c, nil
 }
+
+// quotaDeferredReason marks a title check every source refused for quota.
+const quotaDeferredReason = "Indexer allowances are used up for today"
 
 func (s *Service) saveTitleCheckDue(ctx context.Context, key core.RatingKey, state, reason string, nextAt int64, priority float64) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO availability_title_checks(rating_key,checked_at,next_check,state,reason,priority) VALUES(?,?,?,?,?,?)

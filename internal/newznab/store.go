@@ -227,12 +227,6 @@ func (c *Client) reserve(ctx context.Context, kind string) error {
 		return err
 	}
 	feed := kind == "hit" && core.IndexerPurpose(ctx) == core.IndexerPurposeFeed
-	if err := core.SpendBackground(ctx, kind, c.indexerID(), 1); err != nil {
-		if errors.Is(err, core.ErrBudgetExhausted) {
-			return fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, err)
-		}
-		return err
-	}
 	budgetError := func() error {
 		if background {
 			return fmt.Errorf("indexer %q %s budget: %w: %w: %w", c.Name(), kind, errLocalBudget, errSpeculativeShare, core.ErrBudgetExhausted)
@@ -270,6 +264,9 @@ func (c *Client) reserve(ctx context.Context, kind string) error {
 		}
 		total := c.mem.hits + c.mem.grabs
 		c.budgetMu.Unlock()
+		if err := c.chargeCaller(ctx, kind, feed); err != nil {
+			return err
+		}
 		c.recordUsage(ctx, kind)
 		if !background {
 			c.emitBudgetWarning(day, kind, used, limit)
@@ -319,12 +316,80 @@ func (c *Client) reserve(ctx context.Context, kind string) error {
 	if err != nil {
 		return err
 	}
+	if err := c.chargeCaller(ctx, kind, feed); err != nil {
+		return err
+	}
 	c.recordUsage(ctx, kind)
 	if !background && (limit > 0 || totalLimit > 0) && c.events != nil {
 		c.emitBudgetWarning(day, kind, used, limit)
 		c.emitBudgetWarning(day, "hit", total, totalLimit)
 	}
 	return nil
+}
+
+// chargeCaller charges ctx's background budget for a request the local
+// counters just admitted. It runs last so a request any local limit refuses
+// costs the caller nothing; when the caller's budget refuses, the counter
+// the request took goes back.
+func (c *Client) chargeCaller(ctx context.Context, kind string, feed bool) error {
+	err := core.SpendBackground(ctx, kind, c.indexerID(), 1)
+	if err == nil {
+		return nil
+	}
+	c.releaseCounter(ctx, kind, feed)
+	if errors.Is(err, core.ErrBudgetExhausted) {
+		return fmt.Errorf("%w: %w: %w", errLocalBudget, errSpeculativeShare, err)
+	}
+	return err
+}
+
+// releaseCounter gives back one unit of today's kind counter.
+func (c *Client) releaseCounter(ctx context.Context, kind string, feed bool) {
+	day := c.today()
+	if c.db == nil {
+		c.budgetMu.Lock()
+		if c.mem.day == day {
+			if kind == "grab" {
+				c.mem.grabs = max(0, c.mem.grabs-1)
+			} else {
+				c.mem.hits = max(0, c.mem.hits-1)
+			}
+			if feed {
+				c.mem.feedHits = max(0, c.mem.feedHits-1)
+			}
+		}
+		c.budgetMu.Unlock()
+		return
+	}
+	col := "hits"
+	if kind == "grab" {
+		col = "grabs"
+	}
+	q := `UPDATE newznab_budget SET ` + col + `=MAX(0,` + col + `-1)`
+	if feed {
+		q += `, feed_hits=MAX(0,feed_hits-1)`
+	}
+	if _, err := c.db.ExecContext(context.WithoutCancel(ctx), q+` WHERE indexer_id=? AND day=?`, c.indexerID(), day); err != nil && debuggate.Enabled(ctx, c.log) {
+		c.log.Debug("newznab: release budget", "outcome", logredact.ErrorKind(err))
+	}
+}
+
+// unreserve returns a unit reserve admitted for a request that was never
+// sent (the pacer or the host slot refused it first): today's counter, the
+// usage breakdown and the caller's background budget all go back.
+func (c *Client) unreserve(ctx context.Context, kind string) {
+	c.releaseCounter(ctx, kind, kind == "hit" && core.IndexerPurpose(ctx) == core.IndexerPurposeFeed)
+	c.unrecordUsage(ctx, kind)
+	core.SettleBackground(ctx, kind, c.indexerID(), 1, 0)
+}
+
+// refundUnsent calls unreserve when err says the request reserved under
+// ctx was never sent, and returns err.
+func (c *Client) refundUnsent(ctx context.Context, kind string, err error) error {
+	if errors.Is(err, errNotSent) {
+		c.unreserve(ctx, kind)
+	}
+	return err
 }
 
 // Remaining returns today's budget state.
