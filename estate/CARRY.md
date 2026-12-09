@@ -131,3 +131,4 @@ How to edit:
 | #1169 | | Allow updating installed plugins in place from a .etherpkg file | #1169 | shipped in v0.3.32 | merged in a release | drop: upstream has it (e125cb0a6, v0.3.32) |
 | #1170 | 27295111e, 4e295371e, 21553b1bb | aiolib: search indexers concurrently, tag queue work as background, and expose idle validation capacity | #1170 | open upstream | merged in a release | stash |
 | - | ba5fe31d8, f118a9cf3 | fork integration glue: port of the concurrent QueueWorker onto the merged PR stack, and drop of a duplicate ListQueueByKey | - | fork-only | the PR stack merges upstream | stash |
+| `f7aca4821` | Add nzbvault ready mirror and ETHER_READY_SOURCE composition for WebDAV (WI-5435, Track A E-2) | fork-only | open — Track A |
