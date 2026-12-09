@@ -1,21 +1,32 @@
 #!/usr/bin/env bash
 # ether-align: read-only check that what k3s runs matches the fork and upstream.
 #
+# Usage:
+#   estate/ether-align [--branch <name>]
+#   estate/ether-align --help
+#
+# Options:
+#   --branch <name>  the fork branch the deployed revision must be on (default
+#                    ether-0.3.33-clean, or $ETHER_BRANCH). Use
+#                    --branch ether-0.3.30-integration for the legacy line
+#                    (origin/deploy/0.3.30 is accepted for it too).
+#
 # Prints:
-#   1. the deployed image and its git revision (OCI label, else the 0.3.30-<gitsha12> tag)
-#   2. that revision's ahead/behind against origin/deploy/0.3.30,
-#      origin/ether-0.3.30-integration and upstream/main
+#   1. the deployed image and its git revision (OCI label, else the
+#      <version>-<gitsha12> tag)
+#   2. that revision's ahead/behind against origin/<branch> and upstream/main
 #   3. each ledger row in estate/CARRY.md with its upstream PR's live state
 #   4. deployed commits (upstream/main..<sha>) that the ledger does not list
 #
-# Exit status: 0 aligned; 1 deployed revision not on deploy/0.3.30 or
-# ether-0.3.30-integration (same rule as deploy.sh), or unledgered
-# commits; 2 could not determine the deployed revision / setup error.
+# Exit status: 0 aligned; 1 deployed revision not on origin/<branch> (same
+# rule as deploy.sh), or unledgered commits; 2 could not determine the
+# deployed revision / setup error.
 #
 # Run from any checkout of github.com/thedancingdeveloper/ether that has the
 # remotes `origin` (the fork) and `upstream` (braedonsaunders/ether).
 #
 # Environment:
+#   ETHER_BRANCH       default branch (default ether-0.3.33-clean)
 #   ETHER_IMAGE        override the deployed image (skips kubectl)
 #   ETHER_KUBECTL      kubectl command (default: ssh winrarhost1 sudo -n k3s kubectl)
 #   ETHER_NAMESPACE    default: ether
@@ -24,19 +35,38 @@
 #   ETHER_NO_GH=1      skip live upstream PR lookups
 set -u
 
+usage() { sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+branch=${ETHER_BRANCH:-ether-0.3.33-clean}
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h|--help) usage; exit 0;;
+    --branch)
+      [ $# -ge 2 ] || { echo "ether-align: --branch needs a value" >&2; exit 2; }
+      branch=$2; shift 2;;
+    --branch=*) branch=${1#--branch=}; shift;;
+    *) echo "ether-align: unknown argument: $1" >&2; usage >&2; exit 2;;
+  esac
+done
+
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 carry=${ETHER_CARRY:-$here/CARRY.md}
 ns=${ETHER_NAMESPACE:-ether}
 upstream_repo=braedonsaunders/ether
-deploy_ref=origin/deploy/0.3.30
-integ_ref=origin/ether-0.3.30-integration
+deploy_refs="origin/$branch"
+fetch_refs=$branch
+# The legacy line was also deployed from the hand-kept deploy/0.3.30 branch.
+if [ "$branch" = ether-0.3.30-integration ]; then
+  deploy_refs="origin/deploy/0.3.30 $deploy_refs"
+  fetch_refs="deploy/0.3.30 $fetch_refs"
+fi
 up_ref=upstream/main
 rc=0
 
 [ -f "$carry" ] || { echo "ether-align: ledger not found: $carry" >&2; exit 2; }
 
 if [ -z "${ETHER_NO_FETCH:-}" ]; then
-  git fetch -q origin deploy/0.3.30 ether-0.3.30-integration 2>/dev/null \
+  # shellcheck disable=SC2086
+  git fetch -q origin $fetch_refs 2>/dev/null \
     || echo "note: could not fetch origin (using local refs)"
   git fetch -q upstream main 2>/dev/null || echo "note: could not fetch upstream (using local refs)"
 fi
@@ -74,7 +104,7 @@ if command -v skopeo >/dev/null 2>&1; then
     | sed -n 's/.*"org.opencontainers.image.revision": *"\([0-9a-f]\{40\}\)".*/\1/p' | head -1)
   [ -n "$label" ] && { rev=$label; revsrc="OCI label org.opencontainers.image.revision"; }
 fi
-# tag form 0.3.30-<gitsha12>
+# tag form <version>-<gitsha12>
 if [ -z "$rev" ]; then
   suffix=${tag#*-}
   if [[ $tag == *-* && $suffix =~ ^[0-9a-f]{12}$ ]]; then
@@ -82,7 +112,7 @@ if [ -z "$rev" ]; then
   fi
 fi
 if [ -z "$rev" ]; then
-  echo "revision: none (tag '$tag' is not 0.3.30-<gitsha12>; probably a graft-built image)"
+  echo "revision: none (tag '$tag' is not <version>-<gitsha12>; probably a graft-built image)"
   echo "RESULT: FAIL - deployed image has no git revision; rebuild with estate/deploy.sh"
   exit 1
 fi
@@ -104,13 +134,13 @@ counts() { # ref -> "ahead behind" of rev relative to ref
     printf 'ref %s not found' "$ref"
   fi
 }
-printf '%-36s %s\n' "$deploy_ref" "$(counts $deploy_ref)"
-printf '%-36s %s\n' "$integ_ref" "$(counts $integ_ref)"
+for ref in $deploy_refs; do
+  printf '%-36s %s\n' "$ref" "$(counts "$ref")"
+done
 printf '%-36s %s\n' "$up_ref" "$(counts $up_ref)"
-# deploy/0.3.30 is hand-maintained until WI-5199 is fixed, so, like deploy.sh,
-# accept the fork's integration branch too.
+# Same rule as deploy.sh: the revision must be on the chosen branch.
 onref=
-for ref in "$deploy_ref" "$integ_ref"; do
+for ref in $deploy_refs; do
   if git rev-parse --verify -q "$ref^{commit}" >/dev/null && git merge-base --is-ancestor "$full" "$ref"; then
     onref=$ref; break
   fi
@@ -118,7 +148,7 @@ done
 if [ -n "$onref" ]; then
   echo "reachable from deploy branch: yes ($onref)"
 else
-  echo "reachable from deploy branch: NO (neither $deploy_ref nor $integ_ref)"
+  echo "reachable from deploy branch: NO (not on any of: $deploy_refs)"
   rc=1
 fi
 
