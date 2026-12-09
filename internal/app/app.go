@@ -192,12 +192,15 @@ type App struct {
 	availabilityLive atomic.Pointer[availability.Service]
 	// built is closed once build has constructed every service, releasing
 	// background builders (personalization) that read them.
-	built          chan struct{}
-	opts           Options
-	log            *slog.Logger
-	baseLog        *slog.Logger
-	logs           *admin.LogBuffer
-	playLogs       *stats.SessionLogSink
+	built    chan struct{}
+	opts     Options
+	log      *slog.Logger
+	baseLog  *slog.Logger
+	logs     *admin.LogBuffer
+	playLogs *stats.SessionLogSink
+	// readyMirror is the nzbvault WebDAV ready mirror, when ETHER_READY_SOURCE
+	// selects it; Run starts its syncer.
+	readyMirror    *nzbvaultReady
 	support        *diagnostics.Recorder
 	cfg            *config.Store
 	proxyMu        sync.Mutex
@@ -1029,6 +1032,9 @@ func (a *App) Run(ctx context.Context) error {
 	a.log.Info("Ether listening", "addr", addr.String(), "ui", uiURL,
 		"version", a.opts.Version, "spike", cfg.Spike.Enabled)
 	background.start(func() { a.warmPlaybackPolicy(ctx) })
+	if a.readyMirror != nil {
+		background.start(func() { a.readyMirror.Run(ctx) })
+	}
 	background.start(func() { a.catalog.FinishStartup(ctx) })
 	background.start(func() { a.playback.FinishStartup(ctx) })
 	background.start(func() { a.importLegacyMediaFiles(ctx) })

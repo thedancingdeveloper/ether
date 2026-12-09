@@ -87,7 +87,16 @@ func (p PinnedReady) ReadyGroups(ctx context.Context) ([]ReadyGroup, error) {
 	if err != nil || len(entries) == 0 {
 		return nil, err
 	}
-	libs, err := p.Libraries(ctx)
+	return ReadyGroupsFor(ctx, entries, p.Libraries, p.Member)
+}
+
+// ReadyGroupsFor lists the owner's bounded libraries with the entries whose
+// key belongs to each. Every read is local persisted membership.
+func ReadyGroupsFor(ctx context.Context, entries []ReadyEntry, libraries func(context.Context) ([]core.Library, error), member func(context.Context, core.Library, core.RatingKey) (bool, error)) ([]ReadyGroup, error) {
+	if libraries == nil || member == nil || len(entries) == 0 {
+		return nil, nil
+	}
+	libs, err := libraries(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +118,7 @@ func (p PinnedReady) ReadyGroups(ctx context.Context) ([]ReadyGroup, error) {
 			if _, done := g.Keys[e.Key]; done {
 				continue
 			}
-			ok, err := p.Member(ctx, lib, e.Key)
+			ok, err := member(ctx, lib, e.Key)
 			if err != nil {
 				return nil, err
 			}
