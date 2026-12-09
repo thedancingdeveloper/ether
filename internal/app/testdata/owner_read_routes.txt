@@ -144,6 +144,8 @@ admin/viewers_api.go personalizationRoutes POST /api/viewers/{id}/trakt/disconne
 admin/viewers_api.go personalizationRoutes POST /api/viewers/{id}/trakt/poll | action
 admin/viewers_api.go personalizationRoutes PUT /api/viewers/{id}/trakt/direction | action
 admin/viewers_plex_import.go viewersPlexImportRoutes GET /api/viewers/plex-candidates | read
+admin/wanted_export.go wantedExportRoutes pattern wantedExportEpisodesPath | mount
+admin/wanted_export.go wantedExportRoutes pattern wantedExportPath | mount
 agent/http.go Handler GET /status | read
 agent/http.go Handler GET /threads | read
 agent/http.go Handler GET /threads/{id}/messages | read
