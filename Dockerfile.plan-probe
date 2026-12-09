@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+# ether-plan-probe: Ether's stream planner as a small standalone CLI.
+#   docker build -f Dockerfile.plan-probe --build-arg COMMIT=$(git rev-parse HEAD) -t ether-plan-probe .
+#   docker run --rm -i -v /path/providers.yaml:/providers.yaml:ro ether-plan-probe \
+#     --providers /providers.yaml < release.nzb.gz
+# It needs no web console, ffmpeg or database.
+
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+# go.mod replaces qjs with the vendored sandbox fork; it must exist before download.
+COPY third_party/ third_party/
+RUN go mod download
+COPY . .
+ARG TARGETOS TARGETARCH
+ARG VERSION=0.3.33
+ARG COMMIT=
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+      -ldflags "-s -w -X main.etherVersion=${VERSION} -X main.plannerRev=${COMMIT}" \
+      -o /out/ether-plan-probe ./cmd/ether-plan-probe
+
+FROM gcr.io/distroless/static-debian12:nonroot
+ARG COMMIT=
+LABEL org.opencontainers.image.title="ether-plan-probe" \
+      org.opencontainers.image.revision="${COMMIT}"
+COPY --from=build /out/ether-plan-probe /usr/local/bin/ether-plan-probe
+USER nonroot:nonroot
+ENTRYPOINT ["/usr/local/bin/ether-plan-probe"]

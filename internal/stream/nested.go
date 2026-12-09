@@ -480,6 +480,7 @@ func (b *builder) remapNested(ctx context.Context, vols []*postedFile, set []arc
 	p.member = m.Name
 	p.lay = lay
 	p.sub = sub
+	p.nested = true
 	return p, nil
 }
 

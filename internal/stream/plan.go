@@ -116,6 +116,7 @@ type plan struct {
 	archiveFormat  string // kindArchiveRaw: "rar", "7z", or "zip"
 	archiveConcat  bool   // kindArchiveRaw: vols are byte-split pieces of one stream
 	shiftedOffsets bool   // volumes address non-zero yEnc offsets (skip vault head cache)
+	nested         bool   // the member sits in an inner RAR set inside the posted archive
 
 	// Encrypted plans use verified ciphertext extents, plus a plaintext layout
 	// for scheduling. Keys exist only in this bounded, in-memory release plan.
