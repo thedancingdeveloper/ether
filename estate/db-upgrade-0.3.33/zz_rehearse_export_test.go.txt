@@ -1,0 +1,22 @@
+package store
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"sort"
+)
+
+// RehearseDump lists every registered migration as "component/version sha12 apply".
+func RehearseDump() []string {
+	var out []string
+	for _, m := range registered() {
+		h := sha256.Sum256([]byte(m.sqlFor(SQLite)))
+		ap := "-"
+		if m.sqliteApply != nil {
+			ap = "goapply"
+		}
+		out = append(out, fmt.Sprintf("%s/%d %x %s", m.component, m.version, h[:6], ap))
+	}
+	sort.Strings(out)
+	return out
+}

@@ -1,0 +1,94 @@
+package store_test
+
+import (
+	"context"
+	"database/sql"
+	"log/slog"
+	"os"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	_ "github.com/braedonsaunders/ether/internal/app"
+	"github.com/braedonsaunders/ether/internal/store"
+)
+
+func TestRehearseDump(t *testing.T) {
+	out := os.Getenv("REHEARSE_DUMP")
+	if out == "" {
+		t.Skip()
+	}
+	if err := os.WriteFile(out, []byte(strings.Join(store.RehearseDump(), "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func applied(t *testing.T, db *sql.DB) map[string]bool {
+	m := map[string]bool{}
+	rows, err := db.Query(`SELECT component||'/'||version FROM schema_migrations`)
+	if err != nil {
+		return m
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var s string
+		rows.Scan(&s)
+		m[s] = true
+	}
+	return m
+}
+
+// TestRehearseOpen opens (and migrates) REHEARSE_DIR/ether.db the way app.go
+// does, then optionally runs REHEARSE_SQL (seed or checks).
+func TestRehearseOpen(t *testing.T) {
+	dir := os.Getenv("REHEARSE_DIR")
+	if dir == "" {
+		t.Skip()
+	}
+	ctx := context.Background()
+	var before map[string]bool
+	if _, err := os.Stat(dir + "/ether.db"); err == nil {
+		raw, err := sql.Open("sqlite", dir+"/ether.db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		before = applied(t, raw)
+		raw.Close()
+	}
+	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	start := time.Now()
+	db, _, err := store.OpenWith(ctx, store.Options{DataDir: dir, Logger: log})
+	el := time.Since(start)
+	if err != nil {
+		t.Fatalf("REHEARSE open failed after %s: %v", el, err)
+	}
+	defer db.Close()
+	after := applied(t, db)
+	var newly []string
+	for k := range after {
+		if !before[k] {
+			newly = append(newly, k)
+		}
+	}
+	sort.Strings(newly)
+	t.Logf("REHEARSE open ok in %s; before=%d after=%d newly_applied=%d", el, len(before), len(after), len(newly))
+	os.WriteFile(dir+"/newly_applied.txt", []byte(strings.Join(newly, "\n")+"\n"), 0o644)
+	unk, _ := store.UnknownApplied(ctx, db)
+	t.Logf("REHEARSE unknown_applied=%v", unk)
+	ahead, _ := store.SchemaAhead(ctx, db)
+	t.Logf("REHEARSE schema_ahead=%v", ahead)
+	var ic string
+	db.QueryRow(`PRAGMA integrity_check`).Scan(&ic)
+	t.Logf("REHEARSE integrity_check=%s", ic)
+	if sqlf := os.Getenv("REHEARSE_SQL"); sqlf != "" {
+		b, err := os.ReadFile(sqlf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(b)); err != nil {
+			t.Fatalf("REHEARSE sql: %v", err)
+		}
+		t.Logf("REHEARSE ran %s", sqlf)
+	}
+}
