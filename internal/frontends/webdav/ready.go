@@ -735,7 +735,42 @@ func (i *instance) readyFile(w http.ResponseWriter, r *http.Request, viewer *fro
 func (i *instance) readyStream(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string, e *ReadyEntry) {
 	ctx, span := startWebDAVSpan(r.Context(), "webdav.ready.stream", attribute.Bool("webdav.show", e.Show))
 	defer span.End()
-	i.streamItem(w, r.WithContext(ctx), viewer, readyDevice(device, e), credential, e.Item)
+	var pin core.PinnedReadyRelease
+	if e.NZBSHA != "" {
+		// An nzbvault binding names the exact NZB: playback opens only it.
+		pin = core.PinnedReadyRelease{ReleaseID: e.ReleaseID, NZBSHA: e.NZBSHA, AdvertisedSize: e.Size}
+	}
+	i.streamItemPinned(w, r.WithContext(ctx), viewer, readyDevice(device, e), credential, e.Item, pin)
+}
+
+// readyFailClosedWriter turns every playback error status of a pinned ready
+// stream into 503 Service Unavailable. Range errors (416) pass through.
+type readyFailClosedWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (w *readyFailClosedWriter) WriteHeader(code int) {
+	if !w.wrote && code >= 400 && code != http.StatusRequestedRangeNotSatisfiable {
+		code = http.StatusServiceUnavailable
+	}
+	w.wrote = true
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *readyFailClosedWriter) Write(b []byte) (int, error) {
+	w.wrote = true
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach flush and deadline controls.
+func (w *readyFailClosedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// Flush keeps streaming writes flushable through the wrapper.
+func (w *readyFailClosedWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 // readyDevice scopes the playback device to one ready file. Every request in

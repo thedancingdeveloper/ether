@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/frontend"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/caps"
 	"github.com/braedonsaunders/ether/internal/frontend/kit/clientnet"
@@ -348,6 +349,11 @@ func (i *instance) handleFile(w http.ResponseWriter, r *http.Request, viewer *fr
 // streamItem serves a catalogue item's bytes through the lazy playback path
 // with normal release selection, which honours the owner's playback pin.
 func (i *instance) streamItem(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string, key frontend.RatingKey) {
+	i.streamItemPinned(w, r, viewer, device, credential, key, core.PinnedReadyRelease{})
+}
+
+// streamItemPinned is streamItem with an optional exact ready binding.
+func (i *instance) streamItemPinned(w http.ResponseWriter, r *http.Request, viewer *frontend.Viewer, device frontend.Device, credential string, key frontend.RatingKey, pin core.PinnedReadyRelease) {
 	spanCtx, span := startWebDAVSpan(r.Context(), "webdav.stream_item")
 	defer span.End()
 	r = r.WithContext(spanCtx)
@@ -367,6 +373,12 @@ func (i *instance) streamItem(w http.ResponseWriter, r *http.Request, viewer *fr
 	if err != nil {
 		http.Error(w, "Unavailable", http.StatusServiceUnavailable)
 		return
+	}
+	if pin.Bound() {
+		profile.Client.PinnedReady = pin
+		// A bound ready file fails closed as unavailable, whatever the
+		// playback error class: the client may retry, never substitute.
+		w = &readyFailClosedWriter{ResponseWriter: w}
 	}
 	lazy.ServeAuthenticated(w, r.WithContext(ctx), credential, frontend.PlanRequest{Viewer: viewer, Device: device, Protocol: "webdav", Item: key, Caps: profile.Client, Intent: frontend.PlayIntent{Options: frontend.DecideOptions{DirectPlay: true}}})
 }

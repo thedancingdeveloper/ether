@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,23 +55,45 @@ type readySourceConfig struct {
 	Source string
 	URL    string
 	Token  string
+	// FeedbackToken authorises ready feedback (a verifier permission). It
+	// falls back to the health token, then to Token.
+	FeedbackToken string
+}
+
+// envToken reads NAME, or the file named by NAME_FILE.
+func envToken(name string) (string, error) {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v, nil
+	}
+	path := strings.TrimSpace(os.Getenv(name + "_FILE"))
+	if path == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read %s_FILE: %w", name, err)
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 func readySourceFromEnv() (readySourceConfig, error) {
 	c := readySourceConfig{
 		Source: strings.ToLower(strings.TrimSpace(os.Getenv("ETHER_READY_SOURCE"))),
 		URL:    strings.TrimRight(strings.TrimSpace(os.Getenv("ETHER_NZBVAULT_URL")), "/"),
-		Token:  strings.TrimSpace(os.Getenv("ETHER_NZBVAULT_READY_TOKEN")),
 	}
-	if c.Token == "" {
-		if path := strings.TrimSpace(os.Getenv("ETHER_NZBVAULT_READY_TOKEN_FILE")); path != "" {
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return c, fmt.Errorf("read ETHER_NZBVAULT_READY_TOKEN_FILE: %w", err)
-			}
-			c.Token = strings.TrimSpace(string(b))
+	var err error
+	if c.Token, err = envToken("ETHER_NZBVAULT_READY_TOKEN"); err != nil {
+		return c, err
+	}
+	for _, name := range []string{"ETHER_NZBVAULT_FEEDBACK_TOKEN", "ETHER_NZBVAULT_HEALTH_TOKEN"} {
+		if c.FeedbackToken != "" {
+			break
+		}
+		if c.FeedbackToken, err = envToken(name); err != nil {
+			return c, err
 		}
 	}
+	c.FeedbackToken = cmp.Or(c.FeedbackToken, c.Token)
 	switch c.Source {
 	case "":
 		c.Source = readySourcePins
@@ -215,6 +238,12 @@ type nzbvaultReady struct {
 	mu       sync.Mutex // serialises syncs, evictions and persistence
 	pages    map[string]readyPageCache
 	lastFull time.Time
+
+	// feedbackToken authorises POST /api/v1/ready/feedback; never logged.
+	feedbackToken string
+	nzbs          readyNZBCache
+	// feedbackWG tracks in-flight feedback posts, for tests.
+	feedbackWG sync.WaitGroup
 }
 
 func newNzbvaultReady(cfg readySourceConfig, dataDir string, transport http.RoundTripper, log *slog.Logger) *nzbvaultReady {
@@ -222,12 +251,13 @@ func newNzbvaultReady(cfg readySourceConfig, dataDir string, transport http.Roun
 		log = slog.Default()
 	}
 	n := &nzbvaultReady{
-		baseURL: cfg.URL,
-		token:   cfg.Token,
-		client:  &http.Client{Timeout: readyMirrorHTTPTimeout, Transport: transport},
-		log:     log,
-		now:     time.Now,
-		pages:   map[string]readyPageCache{},
+		baseURL:       cfg.URL,
+		token:         cfg.Token,
+		feedbackToken: cmp.Or(cfg.FeedbackToken, cfg.Token),
+		client:        &http.Client{Timeout: readyMirrorHTTPTimeout, Transport: transport},
+		log:           log,
+		now:           time.Now,
+		pages:         map[string]readyPageCache{},
 
 		warmBatch:    readyWarmBatch,
 		warmSpacing:  readyWarmSpacing,

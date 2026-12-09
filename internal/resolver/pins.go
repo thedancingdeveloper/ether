@@ -556,6 +556,9 @@ func (s *Service) pinForResolve(req core.ResolveRequest) (*Pin, string) {
 // paths that can otherwise reuse a release without calling Resolve. See
 // PreferredRelease for a pin with fallback.
 func (s *Service) PinnedReleaseID(req core.ResolveRequest) string {
+	if req.Client.PinnedReady.Bound() {
+		return req.Client.PinnedReady.ReleaseID
+	}
 	if pin, _ := s.pinForResolve(req); pin != nil && !pin.Fallback {
 		return pin.Release.ID
 	}

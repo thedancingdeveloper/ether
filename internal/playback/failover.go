@@ -164,6 +164,9 @@ func (m *Manager) openInitial(ctx context.Context, s *session, profile core.Qual
 
 func (m *Manager) selectInitial(ctx context.Context, s *session, profile core.QualityProfile, admit func(*generation) error) (selected *generation, err error) {
 	ctx = core.WithOnDemandPlay(releasehealth.WithPlayback(ctx), s.addonPlay)
+	if s.caps.PinnedReady.Bound() {
+		return m.selectPinnedReady(ctx, s, profile, admit)
+	}
 	original := ""
 	if s.title != nil {
 		original = s.title.Language
@@ -1138,6 +1141,10 @@ func (m *Manager) nextResolutionTracking(ctx context.Context, s *session, tried 
 // resolver results when selected for opening. Resolver passes that only
 // discover candidates do not spend a candidate attempt.
 func (m *Manager) nextResolutionWithBudget(ctx context.Context, s *session, tried *[]string, audioRejected []core.Release, alternates []core.Release, mode alternateSearch, budget *failoverBudget) (*core.Resolution, error) {
+	if pin := s.caps.PinnedReady; pin.Bound() {
+		// An exact ready binding has no alternate and never searches.
+		return nil, &core.PinnedReleaseError{Release: pin.ReleaseID, Reason: "the bound ready release has no substitute", Cause: core.ErrNotAvailable}
+	}
 	knownOnly := mode == searchKnownAlternates
 	ctx = core.WithPlaybackVersionOffer(ctx, s.prefer, s.offer)
 	ctx = releasehealth.WithLookupBudget(core.WithIndexerPurpose(ctx, core.IndexerPurposePlayback))
@@ -1430,6 +1437,12 @@ func (m *Manager) openGeneration(ctx context.Context, s *session, res *core.Reso
 			})
 		}
 		return nil, openErr
+	}
+	if pin := s.caps.PinnedReady; pin.Bound() && pin.AdvertisedSize > 0 && src.Size() != pin.AdvertisedSize {
+		// The tree advertised another length: never stream mismatched bytes.
+		actual := src.Size()
+		finish(src.Close())
+		return nil, &readySizeMismatchError{advertised: pin.AdvertisedSize, actual: actual}
 	}
 	if src.Size() <= 0 {
 		finish(src.Close())

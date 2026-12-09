@@ -335,6 +335,8 @@ type Service struct {
 	availabilityGeneration    uint64
 	availabilityDeadlines     availabilityDeadlines
 	availabilityDeadlineByKey map[int64]*availabilityDeadline
+	// readyFetch fetches the exact NZB of a pinned WebDAV ready binding.
+	readyFetch atomic.Pointer[ReadyBindingFetcher]
 
 	subtitleChecks       map[string]bool
 	subMiss              map[string]time.Time
@@ -1011,6 +1013,10 @@ func (s *Service) Resolve(ctx context.Context, req core.ResolveRequest) (*core.R
 	ctx = catalog.WithEpisodeTitleReads(ctx)
 	if req.Title == nil {
 		return nil, fmt.Errorf("resolver: nil title")
+	}
+	if req.Client.PinnedReady.Bound() {
+		// An exact ready binding never searches, ranks or substitutes.
+		return s.resolvePinnedReady(ctx, req)
 	}
 	if s.indexer == nil && s.vault == nil {
 		return nil, fmt.Errorf("resolver: no indexer configured")

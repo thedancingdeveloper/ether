@@ -41,6 +41,9 @@ import (
 // Deps are the components playback orchestrates. Resolver, Engine,
 // Transcoder, Catalog and SelectProfile are required.
 type Deps struct {
+	// ReadyFailure, when set, is told why a pinned WebDAV ready stream
+	// failed. It must not block: playback fails closed either way.
+	ReadyFailure           func(context.Context, core.ReadyFeedback)
 	AwaitingDigitalRelease func(context.Context, core.Title) bool
 	OpenResolution         func(context.Context, *core.Resolution) (core.MediaSource, error)
 	CheckResolution        func(context.Context, *core.Resolution) error
