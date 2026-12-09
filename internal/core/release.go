@@ -111,6 +111,12 @@ type Release struct {
 
 	EnclosureLength int64 `json:"enclosureLength,omitempty"` // Newznab enclosure length, when positive
 
+	// PlanSize is the exact byte length playback streamed for this release
+	// (the opened source's size), recorded on an owner pin once it plays.
+	// Size is the indexer or NZB total and differs for RAR and obfuscated
+	// releases. Zero means not yet known.
+	PlanSize int64 `json:"planSize,omitempty"`
+
 	// DisplayName overrides a synthetic Name with source-supplied display text.
 	// A pointer to an empty string marks a source with no display name.
 	DisplayName *string `json:"-"`

@@ -1446,6 +1446,9 @@ func (m *Manager) openGeneration(ctx context.Context, s *session, res *core.Reso
 		return nil, openErr
 	}
 	g, err := m.probeGeneration(ctx, s, res, src, finish, fallback, cached...)
+	if err == nil && g != nil && pinned && s.title != nil {
+		m.notePinnedPlanSize(ctx, s.title.Key, res.Release.ID, g.src.Size())
+	}
 	if err == nil && g != nil && !pinned && s.caps.BroadcastBitrateKbps > 0 {
 		// Resolve may only know a pack's size. Admit the selected file using
 		// its actual byte size, never the aggregate pack or an unknown size.

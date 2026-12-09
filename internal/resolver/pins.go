@@ -192,6 +192,38 @@ func (s *Service) learnPinnedReleaseFile(ctx context.Context, key core.RatingKey
 	return rel
 }
 
+// NotePinnedPlanSize records size, the exact byte length playback streamed
+// for releaseID, on key's pin when releaseID is still the pinned release.
+// The WebDAV ready tree advertises a pin only with this size.
+func (s *Service) NotePinnedPlanSize(ctx context.Context, key core.RatingKey, releaseID string, size int64) {
+	if s == nil || key == 0 || releaseID == "" || size <= 0 {
+		return
+	}
+	s.con.mu.Lock()
+	pin, ok := s.con.pins[key]
+	if !ok || pin.Release.ID != releaseID || pin.Release.PlanSize == size {
+		s.con.mu.Unlock()
+		return
+	}
+	pin.Release.PlanSize = size
+	s.con.pins[key] = pin
+	s.con.mu.Unlock()
+	if s.db == nil || ctx.Value(speculativeHealthKey{}) != nil {
+		return
+	}
+	s.persistBookkeeping(ctx, func(ctx context.Context) {
+		raw, err := json.Marshal(pin.Release)
+		if err != nil {
+			return
+		}
+		if _, err := s.db.ExecContext(ctx,
+			`UPDATE resolver_pins SET release_json=? WHERE rating_key=? AND release_id=? AND pinned_at=?`,
+			string(raw), int64(key), pin.Release.ID, pin.PinnedAt.Unix()); err == nil {
+			s.notifyPin(key)
+		}
+	})
+}
+
 // Pin pins rel to a movie or episode, replacing any earlier pin. The full
 // release is stored, so the pin works after the release drops out of
 // cached search results. The pin is strict; see PinWithFallback.
@@ -224,6 +256,7 @@ func (s *Service) PinWithFallback(ctx context.Context, key core.RatingKey, title
 		s.con.mu.Unlock()
 	}
 	note = strings.TrimSpace(note)
+	rel.PlanSize = 0 // recorded by playback, never taken from the caller
 	p := Pin{TitleKey: key, TitleName: titleName, Release: rel, Note: note, PinnedAt: s.now(), Fallback: fallback, BlocklistRemoved: block.Source == BlockOwner}
 	if s.db != nil {
 		raw, err := json.Marshal(rel)
