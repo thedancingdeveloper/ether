@@ -101,3 +101,36 @@ func TestPinnedReadyOpensExactSize(t *testing.T) {
 		t.Fatalf("resolver calls = %d", n)
 	}
 }
+
+func TestSessionFitsSelectionRejectsOtherReadyPin(t *testing.T) {
+	a := &fakeRelease{ID: "A", Name: "a.mkv", Size: 4 << 20, Duration: time.Minute}
+	h, s, profile, _ := pinnedReadyHarness(t, a, 4<<20)
+	g, err := h.m.openInitial(t.Context(), s, profile)
+	if err != nil || g == nil {
+		t.Fatalf("openInitial = %v, %v", g, err)
+	}
+	t.Cleanup(func() { h.m.dropGeneration(g) })
+	s.mu.Lock()
+	s.cur = g
+	s.mu.Unlock()
+	if !h.m.sessionFitsSelection(s, s.caps, "", false) {
+		t.Fatal("session not reused for its own ready pin")
+	}
+	other := s.caps
+	other.PinnedReady = core.PinnedReadyRelease{ReleaseID: "B", NZBSHA: "def456", AdvertisedSize: 4 << 20}
+	if h.m.sessionFitsSelection(s, other, "", false) {
+		t.Fatal("session bound to one ready NZB reused for another")
+	}
+	unpinned := s.caps
+	unpinned.PinnedReady = core.PinnedReadyRelease{}
+	if h.m.sessionFitsSelection(s, unpinned, "", false) {
+		t.Fatal("pinned ready session reused for an unpinned request")
+	}
+	plain, _ := openSession(t, h, "plain")
+	plain.mu.Lock()
+	plain.cur = g
+	plain.mu.Unlock()
+	if h.m.sessionFitsSelection(plain, s.caps, "", false) {
+		t.Fatal("unpinned session reused for a pinned ready request")
+	}
+}

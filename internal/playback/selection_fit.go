@@ -12,6 +12,11 @@ func (m *Manager) sessionFitsSelection(s *session, caps core.ClientCaps, prefer 
 	if s == nil || s.closed || s.exact != exact {
 		return false
 	}
+	// A WebDAV ready binding names one exact release and NZB; a session
+	// opened for another binding, or for none, must not serve it.
+	if s.caps.PinnedReady != caps.PinnedReady {
+		return false
+	}
 	if caps.Protocol == "vela" && !exact && isAutoVersionSelector(prefer) {
 		if caps.HDR10 != s.caps.HDR10 || caps.DolbyVision != s.caps.DolbyVision ||
 			caps.DVProfilesExplicit != s.caps.DVProfilesExplicit || caps.DolbyVisionBaseOnly != s.caps.DolbyVisionBaseOnly ||

@@ -19,6 +19,7 @@ type fakePlayback struct {
 	mu                         sync.Mutex
 	sessions                   map[string]*core.PlaySession
 	limit, prepares, estimates int
+	prepareCaps                []core.ClientCaps
 }
 
 func (f *fakePlayback) Estimate(context.Context, *core.Title, core.ClientCaps) core.MediaInfo {
@@ -42,6 +43,7 @@ func (f *fakePlayback) Prepare(_ context.Context, u *core.User, key core.RatingK
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.prepares++
+	f.prepareCaps = append(f.prepareCaps, c)
 	for _, p := range f.sessions {
 		if p.UserID == u.ID && p.ClientID == c.ClientID && p.Key == key {
 			return p, nil

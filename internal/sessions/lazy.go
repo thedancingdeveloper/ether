@@ -174,11 +174,7 @@ func (s *lazyStreams) issueOutput(ctx context.Context, credential string, req fr
 	}
 	req.Viewer = nil
 	req.Intent.Estimate = false
-	data, err := json.Marshal(struct {
-		frontend.PlanRequest
-		HLS    *frontend.StreamRequest `json:"_lazyHLS,omitempty"`
-		Lineup bool                    `json:"_lazyLineup,omitempty"`
-	}{req, output, lineup})
+	data, err := json.Marshal(lazyStoredRequest{PlanRequest: req, HLS: output, Lineup: lineup, PinnedReady: req.Caps.PinnedReady})
 	if err != nil || len(data) > 65536 {
 		return "", core.ErrNotAvailable
 	}
@@ -454,6 +450,16 @@ func (s *lazyStreams) ServeAuthenticated(w http.ResponseWriter, r *http.Request,
 	s.ServeHTTP(w, clone)
 }
 
+// lazyStoredRequest is the server-side record of a lazy stream request.
+// PinnedReady carries the WebDAV ready binding, which ClientCaps does not
+// serialize.
+type lazyStoredRequest struct {
+	frontend.PlanRequest
+	HLS         *frontend.StreamRequest `json:"_lazyHLS,omitempty"`
+	Lineup      bool                    `json:"_lazyLineup,omitempty"`
+	PinnedReady core.PinnedReadyRelease `json:"_lazyPinnedReady,omitzero"`
+}
+
 // These tokens are internal bindings, never issued as bearer capabilities.
 func authenticatedFileToken(credential string, viewerID int64, req frontend.PlanRequest) string {
 	identity, _ := json.Marshal(struct {
@@ -464,7 +470,9 @@ func authenticatedFileToken(credential string, viewerID int64, req frontend.Plan
 		Version            string
 		ExpectedSourceETag string
 		DetailSource       string
-	}{req.Protocol, viewerID, req.Device.ID, req.Item, req.Version, req.ExpectedSourceETag, req.DetailSource})
+		PinnedReleaseID    string `json:",omitempty"`
+		PinnedNZBSHA       string `json:",omitempty"`
+	}{req.Protocol, viewerID, req.Device.ID, req.Item, req.Version, req.ExpectedSourceETag, req.DetailSource, req.Caps.PinnedReady.ReleaseID, req.Caps.PinnedReady.NZBSHA})
 	return authenticatedLazyToken(credential, identity)
 }
 
@@ -564,11 +572,7 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	var stored struct {
-		frontend.PlanRequest
-		HLS    *frontend.StreamRequest `json:"_lazyHLS,omitempty"`
-		Lineup bool                    `json:"_lazyLineup,omitempty"`
-	}
+	var stored lazyStoredRequest
 	if json.Unmarshal([]byte(raw), &stored) != nil || stored.Protocol != s.protocol || stored.Device.ID == "" {
 		http.NotFound(w, r)
 		return
@@ -578,6 +582,9 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := stored.PlanRequest
+	// Caps.PinnedReady is not part of the public caps encoding; restore the
+	// exact ready binding so playback opens only the advertised NZB.
+	req.Caps.PinnedReady = stored.PinnedReady
 	req.Caps.StaticRead, _ = r.Context().Value(staticReadKey{}).(bool)
 	binding := hash
 	if lineup {
