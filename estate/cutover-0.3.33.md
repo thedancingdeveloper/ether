@@ -363,7 +363,9 @@ patch. Do it once, right after the 5.1 health check passes (the new pod register
 old `/config` settings in the minutes before):
 
 In Ether's web console (`https://ether.int.sprooty.com/ether/`, signed in as the owner),
-switch the **Plex** frontend off (Settings → Frontends → Plex → disabled). No token or
+switch the **Plex** frontend off: **Apps → Overview → Plex → switch off**
+(`https://ether.int.sprooty.com/ether/apps/overview`; the Plex tab at `/ether/apps/plex`
+has the same switch, shown read-only if operator policy locks `frontends.plex.enabled`). No token or
 command line is needed. Then, on `H`, confirm Ether stopped publishing to plex.tv (the
 registrar cancels publication on the config change):
 
@@ -378,9 +380,8 @@ shell, so the console is the documented route.)
 
 The route is `PUT /api/frontends/{id}/enabled` (`internal/admin/admin.go`, handler
 `frontendToggle`; mutating admin calls need `X-Ether-Request: 1` and a JSON content type).
-The console's Frontends page has the same toggle if the operator prefers the UI. The WebDAV
-frontend is separate and keeps running: re-run 5.2 and 5.3 after the toggle. To undo, send
-`{"enabled":true}`. A rollback restores `/config` and so restores the old setting.
+The WebDAV frontend is separate and keeps running: re-run 5.2 and 5.3 after the toggle.
+To undo, switch Plex back on in Apps.
 
 ## 5. Checks after the deploy **[operator, with oversight reading logs]**
 
