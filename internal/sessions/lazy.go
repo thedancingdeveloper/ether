@@ -36,6 +36,11 @@ type lazySession struct {
 	expires   int64
 	viewer    int64
 	idleSince time.Time // Raw reads keep a short warm session after their last range.
+	// reference and decision identify the stored request this binding
+	// serves (see lazyDecisionKey), so a warm reopen can be matched without
+	// rereading or rewriting its row.
+	reference string
+	decision  string
 }
 
 type lazyStreams struct {
@@ -237,6 +242,13 @@ func (s *lazyStreams) issueOutput(ctx context.Context, credential string, req fr
 		}
 		return "/sessions/lazy/" + ticket + "/file", nil
 	}
+	if stable && !lineup && activeReuse && output == nil && s.warmBinding(lazyHash(token), ref, viewer.ID, req, now) {
+		// A WebDAV client reopens the same file for every range. While the
+		// binding's session is live and its row was renewed moments ago, the
+		// reservation and expiry are already in place: skip the renewal
+		// transaction. Policy, grant and item checks above still ran.
+		return "/sessions/lazy/" + token + "/file", nil
+	}
 	if err := s.persistLazy(ctx, token, ref, viewer.ID, req, string(data), now, expires, stable, activeReuse, false); err != nil {
 		return "", err
 	}
@@ -388,22 +400,64 @@ func (s *lazyStreams) persistLazy(ctx context.Context, token, ref string, viewer
 	return nil
 }
 
+// maxLazyRenewSlack bounds how long a warm binding's renewal may be skipped.
+const maxLazyRenewSlack = time.Minute
+
+// renewSlack is how far behind a full TTL a warm binding's stored expiry may
+// fall before a reopen renews it again: a quarter of the TTL, at most a
+// minute. A short TTL therefore still renews on nearly every reopen.
+func (s *lazyStreams) renewSlack() time.Duration {
+	return min(s.ttl/4, maxLazyRenewSlack)
+}
+
+// warmBinding reports whether a stable binding can be reused without its
+// renewal transaction: its session is live on this instance for the same
+// viewer, grant reference and decision, and its stored expiry was extended
+// within renewSlack.
+func (s *lazyStreams) warmBinding(hash, ref string, viewerID int64, req frontend.PlanRequest, now time.Time) bool {
+	decision := lazyDecisionKey(req, req.Caps.PinnedReady)
+	if decision == "" || !s.broker.activeLazyBinding(hash, viewerID, s.protocol, req.Device.ID) {
+		return false
+	}
+	s.broker.mu.Lock()
+	entry, ok := s.broker.lazySessions[hash]
+	s.broker.mu.Unlock()
+	return ok && entry.viewer == viewerID && entry.reference == ref && entry.decision == decision &&
+		entry.expires >= now.Add(s.ttl-s.renewSlack()).UnixMilli()
+}
+
+// lazyDecisionKey is the comparable form of a stored request used by
+// sameLazyDecision, plus the ready binding that ClientCaps does not encode.
+// It is empty when the request cannot be encoded.
+func lazyDecisionKey(r frontend.PlanRequest, pin core.PinnedReadyRelease) string {
+	r.Viewer = nil
+	data, err := json.Marshal(struct {
+		Request frontend.PlanRequest
+		Pin     core.PinnedReadyRelease
+	}{normalizeLazyDecision(r), pin})
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+func normalizeLazyDecision(r frontend.PlanRequest) frontend.PlanRequest {
+	r.Device.Client = ""
+	r.Device.DeviceName = ""
+	r.Caps.DeviceName = ""
+	r.Caps.ClientID = ""
+	r.Caps.Remote = false
+	r.Caps.ClientIP = ""
+	return r
+}
+
 // sameLazyDecision ignores display-only fields and the current network facts.
 // Locality and the client address are re-derived on every request before the
 // broker uses them, and a mount behind more than one proxy hop reopens one
 // file from different addresses.
 func sameLazyDecision(a, b frontend.PlanRequest) bool {
-	normalize := func(r frontend.PlanRequest) frontend.PlanRequest {
-		r.Device.Client = ""
-		r.Device.DeviceName = ""
-		r.Caps.DeviceName = ""
-		r.Caps.ClientID = ""
-		r.Caps.Remote = false
-		r.Caps.ClientIP = ""
-		return r
-	}
-	x, errX := json.Marshal(normalize(a))
-	y, errY := json.Marshal(normalize(b))
+	x, errX := json.Marshal(normalizeLazyDecision(a))
+	y, errY := json.Marshal(normalizeLazyDecision(b))
 	return errX == nil && errY == nil && string(x) == string(y)
 }
 
@@ -861,7 +915,7 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.broker.lazySessions == nil {
 			s.broker.lazySessions = make(map[string]lazySession)
 		}
-		entry := lazySession{id: id, expires: expires, viewer: viewerID}
+		entry := lazySession{id: id, expires: expires, viewer: viewerID, reference: reference, decision: lazyDecisionKey(stored.PlanRequest, stored.PinnedReady)}
 		if s.protocol == "webdav" || req.Caps.StaticRead {
 			entry.idleSince = s.broker.deps.Now()
 			s.broker.startPlanSweeperLocked()
@@ -905,7 +959,7 @@ func (s *lazyStreams) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.writePlaybackError(w, r, err)
 		return
 	}
-	if expires <= s.broker.deps.Now().UnixMilli() || s.grants.ValidateGrantReference(ctx, string(s.protocol), reference, viewerID) != nil || s.renewActiveBinding(ctx, hash, binding, reference, viewerID, id) != nil {
+	if expires <= s.broker.deps.Now().UnixMilli() || s.grants.ValidateGrantReference(ctx, string(s.protocol), reference, viewerID) != nil || s.renewActiveBinding(ctx, hash, binding, reference, viewerID, id, true) != nil {
 		if opened {
 			if s.discardOpened(ctx, access, id) {
 				reserved = false // retry worker owns the reservation
@@ -1199,7 +1253,7 @@ func (s *lazyStreams) heartbeatBinding(ctx context.Context, cancel context.Cance
 					return
 				}
 			}
-			if s.renewActiveBinding(ctx, hash, binding, reference, viewerID, id) != nil {
+			if s.renewActiveBinding(ctx, hash, binding, reference, viewerID, id, false) != nil {
 				cancel()
 				return
 			}
@@ -1207,7 +1261,10 @@ func (s *lazyStreams) heartbeatBinding(ctx context.Context, cancel context.Cance
 	}
 }
 
-func (s *lazyStreams) renewActiveBinding(ctx context.Context, hash, binding, reference string, viewerID int64, sessionID string) error {
+// renewActiveBinding extends a live binding's stored expiry. With debounce,
+// as on a request's reopen, a binding renewed within renewSlack is left as
+// is; the heartbeat always renews, so a failing store still ends a transfer.
+func (s *lazyStreams) renewActiveBinding(ctx context.Context, hash, binding, reference string, viewerID int64, sessionID string, debounce bool) error {
 	now := s.broker.deps.Now()
 	until := now.Add(s.ttl)
 	if expiring, ok := s.grants.(interface {
@@ -1223,6 +1280,14 @@ func (s *lazyStreams) renewActiveBinding(ctx context.Context, hash, binding, ref
 	}
 	if !until.After(now) {
 		return core.ErrUnauthorized
+	}
+	s.broker.mu.Lock()
+	entry, ok := s.broker.lazySessions[binding]
+	fresh := debounce && ok && entry.id == sessionID && entry.viewer == viewerID && entry.reference == reference && entry.expires >= until.Add(-s.renewSlack()).UnixMilli()
+	s.broker.mu.Unlock()
+	if fresh {
+		// Renewed within the slack: the row already outlives this request.
+		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
