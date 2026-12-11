@@ -22,7 +22,7 @@ func (a *App) webdavReadyLibrary() webdav.ReadyLibrary {
 		return pins
 	}
 	vault := newNzbvaultReady(cfg, a.opts.DataDir, nil, a.log.With("component", "webdav-ready"))
-	vault.Titles, vault.Libraries, vault.Member = pins.Titles, pins.Libraries, pins.Member
+	vault.Titles, vault.Libraries, vault.Members = pins.Titles, pins.Libraries, pins.Members
 	// Background syncer only: maps mirrored titles the catalogue has not
 	// cached yet. Listing never fetches. The catalogue is read lazily, like
 	// the pin hooks.
@@ -64,11 +64,11 @@ func (a *App) webdavPinnedReady() webdav.PinnedReady {
 			}
 			return a.libraries.List(ctx)
 		},
-		Member: func(ctx context.Context, lib core.Library, key core.RatingKey) (bool, error) {
+		Members: func(ctx context.Context, lib core.Library, keys []core.RatingKey) (map[core.RatingKey]bool, error) {
 			if a.libraries == nil {
-				return false, nil
+				return nil, nil
 			}
-			return a.libraries.SourceMember(ctx, lib, key)
+			return a.libraries.SourceMembers(ctx, lib, keys)
 		},
 	}
 }

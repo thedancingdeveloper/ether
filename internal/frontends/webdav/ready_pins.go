@@ -29,8 +29,9 @@ type PinnedReady struct {
 	Titles func(ctx context.Context, keys []core.RatingKey) (map[core.RatingKey]core.Title, error)
 	// Libraries lists the owner's libraries. Nil serves only Movies and TV.
 	Libraries func(ctx context.Context) ([]core.Library, error)
-	// Member reports persisted membership of key in lib.
-	Member func(ctx context.Context, lib core.Library, key core.RatingKey) (bool, error)
+	// Members reports persisted membership of keys in lib in one batched
+	// read; the result holds the member keys.
+	Members func(ctx context.Context, lib core.Library, keys []core.RatingKey) (map[core.RatingKey]bool, error)
 }
 
 // ReadyEntries maps each pin to a tree entry. An episode is grouped under its
@@ -80,25 +81,34 @@ func (p PinnedReady) ReadyEntries(ctx context.Context) ([]ReadyEntry, error) {
 // belong to each. Built-in, plugin, hidden and whole-TMDB libraries are left
 // to the Movies and TV roots.
 func (p PinnedReady) ReadyGroups(ctx context.Context) ([]ReadyGroup, error) {
-	if p.Libraries == nil || p.Member == nil {
+	if p.Libraries == nil || p.Members == nil {
 		return nil, nil
 	}
 	entries, err := p.ReadyEntries(ctx)
 	if err != nil || len(entries) == 0 {
 		return nil, err
 	}
-	return ReadyGroupsFor(ctx, entries, p.Libraries, p.Member)
+	return ReadyGroupsFor(ctx, entries, p.Libraries, p.Members)
 }
 
 // ReadyGroupsFor lists the owner's bounded libraries with the entries whose
-// key belongs to each. Every read is local persisted membership.
-func ReadyGroupsFor(ctx context.Context, entries []ReadyEntry, libraries func(context.Context) ([]core.Library, error), member func(context.Context, core.Library, core.RatingKey) (bool, error)) ([]ReadyGroup, error) {
-	if libraries == nil || member == nil || len(entries) == 0 {
+// key belongs to each. Every read is local persisted membership, one batched
+// members read per library rather than one per entry.
+func ReadyGroupsFor(ctx context.Context, entries []ReadyEntry, libraries func(context.Context) ([]core.Library, error), members func(context.Context, core.Library, []core.RatingKey) (map[core.RatingKey]bool, error)) ([]ReadyGroup, error) {
+	if libraries == nil || members == nil || len(entries) == 0 {
 		return nil, nil
 	}
 	libs, err := libraries(ctx)
 	if err != nil {
 		return nil, err
+	}
+	keys := make([]core.RatingKey, 0, len(entries))
+	seen := make(map[core.RatingKey]struct{}, len(entries))
+	for _, e := range entries {
+		if _, dup := seen[e.Key]; !dup {
+			seen[e.Key] = struct{}{}
+			keys = append(keys, e.Key)
+		}
 	}
 	var out []ReadyGroup
 	for _, lib := range libs {
@@ -114,16 +124,13 @@ func ReadyGroupsFor(ctx context.Context, entries []ReadyEntry, libraries func(co
 			show := true
 			g.Show = &show
 		}
-		for _, e := range entries {
-			if _, done := g.Keys[e.Key]; done {
-				continue
-			}
-			ok, err := member(ctx, lib, e.Key)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				g.Keys[e.Key] = struct{}{}
+		in, err := members(ctx, lib, keys)
+		if err != nil {
+			return nil, err
+		}
+		for _, k := range keys {
+			if in[k] {
+				g.Keys[k] = struct{}{}
 			}
 		}
 		out = append(out, g)

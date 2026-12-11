@@ -220,9 +220,9 @@ type nzbvaultReady struct {
 
 	// Titles reads cached catalogue titles; missing keys are omitted.
 	Titles func(ctx context.Context, keys []core.RatingKey) (map[core.RatingKey]core.Title, error)
-	// Libraries and Member back ReadyGroups; nil serves only Movies and TV.
+	// Libraries and Members back ReadyGroups; nil serves only Movies and TV.
 	Libraries func(ctx context.Context) ([]core.Library, error)
-	Member    func(ctx context.Context, lib core.Library, key core.RatingKey) (bool, error)
+	Members   func(ctx context.Context, lib core.Library, keys []core.RatingKey) (map[core.RatingKey]bool, error)
 	// Warm fetches one catalogue title so later listings can map it. Only
 	// the background syncer calls it, never a listing.
 	Warm func(ctx context.Context, key core.RatingKey) error
@@ -787,14 +787,14 @@ func (n *nzbvaultReady) ReadyEntries(ctx context.Context) ([]webdav.ReadyEntry, 
 // ReadyGroups lists the owner's bounded libraries with the mirrored titles
 // that belong to each.
 func (n *nzbvaultReady) ReadyGroups(ctx context.Context) ([]webdav.ReadyGroup, error) {
-	if n.Libraries == nil || n.Member == nil {
+	if n.Libraries == nil || n.Members == nil {
 		return nil, nil
 	}
 	entries, err := n.ReadyEntries(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return webdav.ReadyGroupsFor(ctx, entries, n.Libraries, n.Member)
+	return webdav.ReadyGroupsFor(ctx, entries, n.Libraries, n.Members)
 }
 
 // compositeReady lists nzbvault bindings and owner pins together. A pin (the
@@ -830,12 +830,12 @@ func (c compositeReady) ReadyEntries(ctx context.Context) ([]webdav.ReadyEntry, 
 }
 
 func (c compositeReady) ReadyGroups(ctx context.Context) ([]webdav.ReadyGroup, error) {
-	if c.pins.Libraries == nil || c.pins.Member == nil {
+	if c.pins.Libraries == nil || c.pins.Members == nil {
 		return nil, nil
 	}
 	entries, err := c.ReadyEntries(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return webdav.ReadyGroupsFor(ctx, entries, c.pins.Libraries, c.pins.Member)
+	return webdav.ReadyGroupsFor(ctx, entries, c.pins.Libraries, c.pins.Members)
 }
