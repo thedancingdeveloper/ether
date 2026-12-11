@@ -95,6 +95,11 @@ ssh winrarhost1 "sudo -n k3s kubectl -n argocd get app estate-root ether -o json
 
 If either line shows `prune`/`selfHeal`, run the patch again and recheck before going on.
 
+While `estate-root` is paused, **no** Application spec under `clusters/estate/apps` syncs.
+Any other ops PR that merges during the window lands all at once when `estate-root` is
+resumed, so keep the window short and look at `estate-root`'s diff in the Argo UI before
+resuming it.
+
 **Resume**, on `H`, only when ops `main` holds the state you want live (PR 2 on the way
 forward, the revert PR on the way back). Resuming makes Argo sync git onto the cluster, so
 on the way forward it **is** the deploy:
@@ -154,13 +159,14 @@ TS=$(date -u +%Y%m%dT%H%MZ)
 BK=/mnt/24T/backups/ether/config-pre-0.3.33-$TS.tgz
 ssh winrarhost 'umask 077; mkdir -p /mnt/24T/backups/ether'
 ssh winrarhosttrig "sudo -n tar -C '$CFG' -czpf - ." | ssh winrarhost "umask 077; cat > $BK"
-ssh winrarhost "ls -l $BK && tar -tzf $BK | head -20 && sha256sum $BK"
+ssh winrarhost "ls -l $BK && tar -tzf $BK | head -20"
+SUM=$(ssh winrarhost "sha256sum $BK" | cut -d" " -f1); echo "BK=$BK SUM=$SUM"   # write both down
 ```
 
 Check that the listing shows `./config.json` and the SQLite files (`ether.db`, and
 `-wal`/`-shm` if present), and that the size is plausible against the earlier
-`config-pre-0.3.27-*.tgz` in the same directory. Write down the file name and sha256: `$BK`
-is lost with the shell and section 2.4 needs it. (`ether-cache` is a cache and is not
+`config-pre-0.3.27-*.tgz` in the same directory. Write down `BK` and `SUM` exactly as printed: they are lost with the shell and section
+2.4 refuses to run without both. (`ether-cache` is a cache and is not
 backed up; section 8 explains why it is wiped on rollback.)
 
 Leave the deployment at zero and carry on to section 4; the new pod replaces it when Argo
@@ -174,11 +180,20 @@ On `H`, with the deployment at zero replicas, both Argo apps paused (2.0) and `$
 (2.1):
 
 ```sh
-BK=/mnt/24T/backups/ether/config-pre-0.3.33-<TS>.tgz           # the file you wrote down
-ssh winrarhost "sha256sum $BK"                                  # must equal the recorded sum
-test -n "$CFG" && ssh winrarhosttrig "sudo -n find '$CFG' -mindepth 1 -delete"
-ssh winrarhost "cat $BK" | ssh winrarhosttrig "sudo -n tar -C '$CFG' -xzpf - --numeric-owner"
-ssh winrarhosttrig "sudo -n ls -ln '$CFG' | head"               # owner must be 999:999 as in the backup
+# Set BK and SUM from your notes first (2.3), e.g.
+#   BK=/mnt/24T/backups/ether/config-pre-0.3.33-20261211T090000Z.tgz
+#   SUM=<the 64-hex sha256 printed in 2.3>
+# Nothing below deletes anything unless every check passes.
+(
+  set -eu
+  [ -n "${BK:-}" ] && [ -n "${SUM:-}" ] && [ -n "${CFG:-}" ] || { echo "BK, SUM and CFG must all be set"; exit 1; }
+  ssh winrarhost "test -s '$BK'"                                   # backup exists and is non-empty
+  echo "$SUM  $BK" | ssh winrarhost "sha256sum -c -"               # matches the recorded sum
+  ssh winrarhost "tar -tzf '$BK' | grep -qx './config.json'"       # archive is readable and has config.json
+  ssh winrarhosttrig "sudo -n find '$CFG' -mindepth 1 -delete"
+  ssh winrarhost "cat '$BK'" | ssh winrarhosttrig "sudo -n tar -C '$CFG' -xzpf - --numeric-owner"
+  ssh winrarhosttrig "sudo -n ls -ln '$CFG' | head"                # owner must be 999:999 as in the backup
+)
 ```
 
 ### 2.5 No rehearsal on real data; a longer startup probe covers the migration
@@ -231,7 +246,7 @@ git fetch https://github.com/braedonsaunders/ether.git tag v0.3.33 --no-tags
 git diff ba88bfb4acbc6da7318be6506b70edc9fc37aa8e 7d0a1e80ecef --stat | tail -1
 ```
 
-## 4. The ops change **[oversight opens and merges the PR; operator runs the deploy]**
+## 4. The ops change **[oversight opens both PRs and merges PR 1; operator merges PR 2 and resumes Argo]**
 
 ### 4.1 What the diff does
 
@@ -347,15 +362,19 @@ It is a runtime setting stored in `/config`, not an env change, so it is **not**
 patch. Do it once, right after the 5.1 health check passes (the new pod registers with the
 old `/config` settings in the minutes before):
 
+In Ether's web console (`https://ether.int.sprooty.com/ether/`, signed in as the owner),
+switch the **Plex** frontend off (Settings → Frontends → Plex → disabled). No token or
+command line is needed. Then, on `H`, confirm Ether stopped publishing to plex.tv (the
+registrar cancels publication on the config change):
+
 ```sh
-# on H. The owner token sits in a 0600 file; it never goes in argv or the transcript.
-umask 077; HDR=$(mktemp)
-printf 'Authorization: Bearer %s\n' "$(cat /path/to/owner-token-file)" > "$HDR"
-curl -sS -X PUT -H @"$HDR" -H 'X-Ether-Request: 1' -H 'Content-Type: application/json' \
-  -d '{"enabled":false}' https://ether.int.sprooty.com/ether/api/frontends/plex/enabled
-curl -sS -H @"$HDR" https://ether.int.sprooty.com/ether/api/frontends/plex/status; echo
-rm -f "$HDR"
+ssh winrarhost1 "sudo -n k3s kubectl -n ether logs deploy/ether --since=5m" | grep -iE 'registrar|frontend' | tail -5
+# expect no new "published connections" lines after the change
 ```
+
+(The console calls `PUT /ether/api/frontends/plex/enabled {"enabled":false}`; doing it
+through the API would need an owner token, which there is no clean way to obtain from a
+shell, so the console is the documented route.)
 
 The route is `PUT /api/frontends/{id}/enabled` (`internal/admin/admin.go`, handler
 `frontendToggle`; mutating admin calls need `X-Ether-Request: 1` and a JSON content type).
@@ -615,26 +634,26 @@ OLD=repo.indexarr.net/indexarr/ether:0.3.30-9ba7c531c2eb@sha256:aa11cc4ed08d5c2a
    test -n "$CACHE" && ssh winrarhosttrig "sudo -n find '$CACHE' -mindepth 1 -delete"
    ```
 
-5. **Set the old image by hand**, exact digest, container `ether`:
+5. **Merge the revert PR [operator].** It reverts PR 2 (image pin, env, startup probe; keep
+   PR 1's secrets, they are harmless; `git revert` of the PR 2 commit does this) so that
+   `apps/ether/deployment.yaml` on ops `main` pins `$OLD` again **with the full old pod
+   spec**, including `ETHER_AIOLIB_BACKGROUND=0`, `ETHER_SONARR_QUEUE_SEARCH=0`,
+   `ETHER_RADARR_QUEUE_SEARCH=0` and the `ether-arr-sync` envFrom. Do **not** set the image
+   by hand: the old 0.3.30 image started with the new env would run its background
+   indexing loops (they run unless `ETHER_AIOLIB_BACKGROUND=0`) and undo X2. Check that
+   `main` pins `$OLD` (read the file in the Forgejo UI or with the ops-repo skill). Argo is
+   still paused and the deployment is still at 0, so nothing starts yet.
+6. **Resume both Argo apps** (`ether`, then `estate-root`) and check them: section 2.0.
+   The sync applies the old spec from git and the replica count (1) from git, so the old
+   pod starts once, with the old env, on the restored `/config`:
 
    ```sh
-   ssh winrarhost1 "sudo -n k3s kubectl -n ether set image deploy/ether ether=$OLD"
-   ssh winrarhost1 'sudo -n k3s kubectl -n ether scale deploy/ether --replicas=1'
    ssh winrarhost1 'sudo -n k3s kubectl -n ether rollout status deploy/ether --timeout=600s'
    ```
 
-   Do this while Argo is paused and **before** the revert PR is merged, so the instance is
-   back on the old image without waiting for git. The hand change lasts only until step 7.
-6. **Merge the revert PR [operator].** It reverts PR 2 (image pin, env, startup probe;
-   keep PR 1's secrets, they are harmless; `git revert` of the PR 2 commit does this) so
-   that `apps/ether/deployment.yaml` on ops `main` pins `$OLD` again. Then check that `main`
-   pins the old digest (read the file in the Forgejo UI or with the ops-repo skill). Merge it
-   with Argo still paused: the repo and the hand change now agree.
-7. **Resume both Argo apps** (`ether`, then `estate-root`) and check them: section 2.0.
-   Because git already pins `$OLD` and replicas is 1, the sync is a no-op. If `ether` shows
-   `OutOfSync` for more than a few minutes, the revert is incomplete: fix the PR, do not
-   re-pause.
-8. **Verify:**
+   If `ether` stays `OutOfSync` or the pod does not start, the revert is incomplete: fix
+   the PR; do not hand-edit the deployment.
+7. **Verify:**
    - health 200 (`curl -s -o /dev/null -w '%{http_code}\n' https://ether.int.sprooty.com/ether/api/health`);
    - the running image is `$OLD`
      (`ssh winrarhost1 "sudo -n k3s kubectl -n ether get pod -l app=ether -o jsonpath='{.items[0].spec.containers[0].image}{\"\n\"}'"`)
@@ -647,7 +666,7 @@ OLD=repo.indexarr.net/indexarr/ether:0.3.30-9ba7c531c2eb@sha256:aa11cc4ed08d5c2a
 
 The C5 rehearsal showed the old fork image also opens a database that v0.3.33 had already
 upgraded (it logs `schema_ahead` and works). That is a fallback only if the restore
-itself is the problem: then steps 5 to 8 alone get a working instance, but still prefer
+itself is the problem: then steps 5 to 7 alone (skipping 3 and 4) get a working instance, but still prefer
 the full sequence whenever data was changed after the cutover that you do not want to keep.
 
 Never use a restore to "fix" a half-written database while the pod is running.
@@ -808,13 +827,15 @@ Run it as `WD_N=6 ./webdav-test2.sh` for 6 movies and 6 episodes (the default is
 # For N random ready files on ether-clean: advertised size (PROPFIND) vs served Content-Range total.
 C=~/.config/rclone/ether-clean-webdav.conf; R=ether-clean:; URL=https://ether-clean.int.sprooty.com/webdav/ready
 u=$(awk "/^user/{print \$3}" $C); p=$(rclone reveal "$(awk "/^pass/{print \$3}" $C)")
+# Credentials go to curl through a 0600 config file, never through argv (visible in ps).
+CK=$(mktemp); chmod 600 "$CK"; printf 'user = "%s:%s"\n' "$u" "$p" > "$CK"; unset p; trap 'rm -f "$CK"' EXIT
 n=0; ok=0
 for kind in Movies TV; do
   rclone --config $C lsf -R --files-only "$R$kind" 2>/dev/null | shuf -n ${N:-6} | while IFS= read -r f; do
     adv=$(rclone --config $C lsjson "$R$kind/$f" 2>/dev/null | jq -r ".[0].Size")
     path=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$kind/$f")
     for try in 1 2 3 4 5; do
-      cr=$(curl -s -o /dev/null -D - -r 0-0 -u "$u:$p" "$URL/$path" | tr -d "\r" | awk -F"/" "tolower(\$0)~/^content-range/{print \$2}")
+      cr=$(curl -s -o /dev/null -D - -r 0-0 -K "$CK" "$URL/$path" | tr -d "\r" | awk -F"/" "tolower(\$0)~/^content-range/{print \$2}")
       [ -n "$cr" ] && break; sleep 3
     done
     [ "$cr" = "$adv" ] && r=MATCH || r=MISMATCH
