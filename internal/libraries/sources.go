@@ -3,7 +3,9 @@ package libraries
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/braedonsaunders/ether/internal/core"
 	"github.com/braedonsaunders/ether/internal/debuggate"
@@ -86,6 +88,76 @@ func (s *Service) SourceMember(ctx context.Context, lib core.Library, key core.R
 		}
 	}
 	return len(lib.Sources) == 0, nil
+}
+
+// sourceMembersChunk bounds the keys bound into one IN list, well under
+// SQLite's and Postgres's parameter limits.
+const sourceMembersChunk = 500
+
+// SourceMembers is SourceMember for many keys at once: one read per chunk of
+// keys instead of one per key. The result holds only the member keys.
+func (s *Service) SourceMembers(ctx context.Context, lib core.Library, keys []core.RatingKey) (map[core.RatingKey]bool, error) {
+	out := make(map[core.RatingKey]bool, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	all := func() map[core.RatingKey]bool {
+		for _, k := range keys {
+			out[k] = true
+		}
+		return out
+	}
+	var query string
+	var fixed []any
+	if lib.Source == core.LibraryCollection {
+		if lib.CollectionID <= 0 {
+			return out, nil
+		}
+		query = `SELECT DISTINCT key FROM collections_members WHERE spec_id=? AND shared=1 AND key IN (%s)`
+		fixed = []any{lib.CollectionID}
+	} else {
+		if len(lib.Sources) == 0 {
+			return all(), nil
+		}
+		for _, id := range lib.Sources {
+			if id == "tmdb-movies" || id == "tmdb-tv" {
+				return all(), nil
+			}
+		}
+		for _, id := range lib.Sources {
+			fixed = append(fixed, core.CatalogueSourceStorageKey(id))
+		}
+		query = `SELECT DISTINCT key FROM libraries_catalogue_members WHERE source_id IN (` + memberPlaceholders(len(fixed)) + `) AND key IN (%s)`
+	}
+	for start := 0; start < len(keys); start += sourceMembersChunk {
+		chunk := keys[start:min(start+sourceMembersChunk, len(keys))]
+		args := append(make([]any, 0, len(fixed)+len(chunk)), fixed...)
+		for _, k := range chunk {
+			args = append(args, int64(k))
+		}
+		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(query, memberPlaceholders(len(chunk))), args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var k int64
+			if err := rows.Scan(&k); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[core.RatingKey(k)] = true
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func memberPlaceholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
 func (s *Service) SetCollection(ctx context.Context, id core.LibraryID, collectionID int64) error {

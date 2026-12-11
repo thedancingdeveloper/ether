@@ -67,15 +67,24 @@ func pinnedFixture() (PinnedReady, *int) {
 				{ID: 13, Name: "Secret", Source: core.LibraryCollection, CollectionID: 5, Hidden: true},
 			}, nil
 		},
-		Member: func(_ context.Context, lib core.Library, key core.RatingKey) (bool, error) {
+		Members: func(_ context.Context, lib core.Library, keys []core.RatingKey) (map[core.RatingKey]bool, error) {
 			memberCalls++
+			var want core.RatingKey
 			switch lib.ID {
 			case 10:
-				return key == core.ShowKey(83867), nil
+				want = core.ShowKey(83867)
 			case 11:
-				return key == heat, nil
+				want = heat
+			default:
+				return nil, errors.New("unbounded library queried")
 			}
-			return false, errors.New("unbounded library queried")
+			out := map[core.RatingKey]bool{}
+			for _, k := range keys {
+				if k == want {
+					out[k] = true
+				}
+			}
+			return out, nil
 		},
 	}, &memberCalls
 }
@@ -114,8 +123,8 @@ func TestPinnedReadyGroupsOnlyBoundedLibraries(t *testing.T) {
 		t.Fatalf("catalogue group = %+v", groups[1])
 	}
 	// Membership is checked only for pinned titles, never the catalogue.
-	if *calls != 4 {
-		t.Fatalf("member checks = %d, want 4 (2 libraries x 2 pinned titles)", *calls)
+	if *calls != 2 {
+		t.Fatalf("member reads = %d, want 2 (one batched read per bounded library)", *calls)
 	}
 }
 
