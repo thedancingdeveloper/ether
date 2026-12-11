@@ -388,8 +388,10 @@ func (s *lazyStreams) persistLazy(ctx context.Context, token, ref string, viewer
 	return nil
 }
 
-// sameLazyDecision ignores display-only fields and the current network flag.
-// Current locality is re-derived on every request before the broker uses it.
+// sameLazyDecision ignores display-only fields and the current network facts.
+// Locality and the client address are re-derived on every request before the
+// broker uses them, and a mount behind more than one proxy hop reopens one
+// file from different addresses.
 func sameLazyDecision(a, b frontend.PlanRequest) bool {
 	normalize := func(r frontend.PlanRequest) frontend.PlanRequest {
 		r.Device.Client = ""
@@ -397,6 +399,7 @@ func sameLazyDecision(a, b frontend.PlanRequest) bool {
 		r.Caps.DeviceName = ""
 		r.Caps.ClientID = ""
 		r.Caps.Remote = false
+		r.Caps.ClientIP = ""
 		return r
 	}
 	x, errX := json.Marshal(normalize(a))
