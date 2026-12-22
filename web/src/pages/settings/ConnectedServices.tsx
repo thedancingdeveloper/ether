@@ -1526,7 +1526,11 @@ export function ConnectedServices({
                   id="plexservers"
                   name={t("Plex Media Server Sync")}
                   enabled={!!enabled.plexservers}
-                  onToggle={(next) => void toggleService(plexService, next)}
+                  onToggle={(next) => {
+                    // Turning on needs a server first; use the same setup as the overview card.
+                    if (next) setupPlex(!!plexServers.data?.length);
+                    else void toggleService(plexService, next);
+                  }}
                   disabled={
                     locked ||
                     !!boot.environmentLocks?.["plexServers.enabled"] ||
