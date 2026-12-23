@@ -1,10 +1,12 @@
 package scan
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 // DeviceClass bounds how much concurrent I/O a device tolerates.
@@ -45,6 +47,11 @@ func volumeID(path string, info os.FileInfo) string {
 type deviceLimiter struct {
 	mu   sync.Mutex
 	sems map[string]chan struct{}
+	// wedged marks devices where a bounded wait already timed out: every
+	// slot is held by calls that never returned. Later waits on that device
+	// fail at once instead of each costing a full timeout, until a slot
+	// comes free again.
+	wedged map[string]bool
 }
 
 func (s *Scanner) acquire(device string, class DeviceClass) func() {
@@ -61,6 +68,60 @@ func (s *Scanner) acquire(device string, class DeviceClass) func() {
 	l.mu.Unlock()
 	sem <- struct{}{}
 	return func() { <-sem }
+}
+
+// acquireWithin is acquire bounded by timeout (0 means unbounded) and ctx.
+// ok is false when no slot came free in time: on a stuck network mount,
+// abandoned calls can hold every slot until they return, which may be never.
+func (s *Scanner) acquireWithin(ctx context.Context, device string, class DeviceClass, timeout time.Duration) (release func(), ok bool) {
+	if timeout <= 0 {
+		return s.acquire(device, class), true
+	}
+	l := &s.limiter
+	l.mu.Lock()
+	if l.sems == nil {
+		l.sems = make(map[string]chan struct{})
+	}
+	sem, found := l.sems[device]
+	if !found {
+		sem = make(chan struct{}, class.Limit())
+		l.sems[device] = sem
+	}
+	wedged := l.wedged[device]
+	l.mu.Unlock()
+	if wedged {
+		select {
+		case sem <- struct{}{}:
+			l.setWedged(device, false)
+			return func() { <-sem }, true
+		default:
+			return nil, false
+		}
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, true
+	case <-t.C:
+		l.setWedged(device, true)
+		return nil, false
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+func (l *deviceLimiter) setWedged(device string, v bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.wedged == nil {
+		l.wedged = make(map[string]bool)
+	}
+	if v {
+		l.wedged[device] = true
+	} else {
+		delete(l.wedged, device)
+	}
 }
 
 // windowsLongPath adds the \\?\ prefix so Windows API paths past MAX_PATH

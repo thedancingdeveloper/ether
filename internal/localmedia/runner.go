@@ -1175,6 +1175,9 @@ func (r *Runner) run(ctx context.Context, rootID, dirRel string, mode scanMode, 
 	for _, entry := range sum.Pending {
 		pending[entry.RelPath] = true
 	}
+	if sum.TimedOut > 0 {
+		r.log.WarnContext(ctx, "local folders scan skipped folders that did not answer", "root", rootID, "folder", root.Path, "count", sum.TimedOut)
+	}
 	complete := !sum.Incomplete && sum.DirsSkipped == 0 && (mode != modeTargeted || retryDir == "")
 	if mode == modeTargeted && !complete {
 		if sum.Changes > 0 || retryFailed || len(changedDirs) > 0 || applied > 0 {

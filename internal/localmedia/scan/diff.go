@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -39,14 +40,31 @@ func readDirOS(abs string) ([]os.DirEntry, error) {
 func (run *scanRun) listAndDiff(ctx context.Context, rel, diskRel, abs string, dirInfo os.FileInfo, priorFP DirFingerprint, haveFP, canSkip bool, knownSubs []string, childAncestors []FileKey) ([]subDir, error) {
 	s := run.s
 	run.pendingInDir = 0
-	release := s.acquire(run.device, run.class)
 	readFn := readDirOS
 	if s.readDirFn != nil {
 		readFn = s.readDirFn
 	}
-	raw, err := readFn(abs)
-	release()
+	var raw []os.DirEntry
+	var err error
+	if release, ok := run.acquireCall(ctx); !ok {
+		err = errCallTimedOut
+	} else {
+		// The device slot is released when the listing really returns, so
+		// an abandoned call still counts against the device's I/O limit.
+		raw, err = boundCall(ctx, run.callTimeout(), func() ([]os.DirEntry, error) {
+			defer release()
+			return readFn(abs)
+		})
+		if errors.Is(err, errCallTimedOut) {
+			run.stuck.Add(1)
+		}
+	}
 	if err != nil {
+		if errors.Is(err, errCallTimedOut) {
+			run.sum.TimedOut++
+			run.sum.Incomplete = true
+			return nil, nil // the mount is stuck: checkOffline would block too
+		}
 		if !errors.Is(err, fs.ErrPermission) {
 			if offline, oerr := run.checkOffline(); oerr != nil || offline {
 				return nil, oerr
@@ -96,6 +114,8 @@ func (run *scanRun) listAndDiff(ctx context.Context, rel, diskRel, abs string, d
 	dirChanged := false
 	dirIncomplete := false
 
+	pre := run.prefetchChildDirs(ctx, rel, abs, raw, ign)
+
 	currentFiles := 0
 	hasLinks := false
 	for _, de := range raw {
@@ -141,7 +161,22 @@ func (run *scanRun) listAndDiff(ctx context.Context, rel, diskRel, abs string, d
 			if linkTarget != "" {
 				statAbs = linkTarget
 			}
-			isDisc, discUnreadable := discDirStatus(statAbs)
+			probe, ok := pre[statAbs]
+			if !ok {
+				probe = run.probeChildDir(ctx, statAbs)
+			}
+			if probe.timedOut {
+				// The mount did not answer for this folder: keep what is
+				// stored for it and do not descend.
+				run.sum.TimedOut++
+				dirIncomplete = true
+				presentSubs[childRel] = true
+				if _, known := priorByKey[childRel]; known {
+					seen[childRel] = true
+				}
+				continue
+			}
+			isDisc, discUnreadable := probe.isDisc, probe.discUnreadable
 			if isDisc {
 				e, serr := run.entryFor(childRel, childDiskRel, statAbs, Disc)
 				if serr != nil {
@@ -163,7 +198,7 @@ func (run *scanRun) listAndDiff(ctx context.Context, rel, diskRel, abs string, d
 				}
 			}
 			// Loop detection: a directory whose key is already an ancestor.
-			if st, serr := os.Stat(statAbs); serr == nil {
+			if st, serr := probe.st, probe.stErr; serr == nil {
 				k := fileKeyOf(statAbs, st)
 				if !k.IsZero() && keyIn(k, childAncestors) {
 					run.sum.SkippedLinks = append(run.sum.SkippedLinks, childRel)
@@ -334,6 +369,37 @@ func (run *scanRun) noteSeen(e Entry, priorByKey map[string]Entry, seen map[stri
 // sampleEntry gathers optional evidence for a move. An unreadable sample
 // leaves reconciliation free to use the listing and file key.
 func (run *scanRun) sampleEntry(e *Entry, plausibleMove bool) {
+	if run.callTimeout() > 0 {
+		// Network root: only a plausible move is worth reading for (a
+		// non-move sample is kept for local volumes only). The read is
+		// bounded and works on a copy, so an abandoned read touches
+		// nothing the walk still uses.
+		if !plausibleMove {
+			return
+		}
+		release, ok := run.acquireCall(context.Background())
+		if !ok {
+			return
+		}
+		cp := *e
+		got, err := boundCall(context.Background(), run.callTimeout(), func() (string, error) {
+			defer release()
+			abs := filepath.Join(run.root.Path, filepath.FromSlash(entryDiskPath(cp)))
+			f, err := run.links.Open(abs)
+			if err != nil {
+				return "", err
+			}
+			defer f.Close()
+			return sampleContent(f, abs, cp)
+		})
+		if errors.Is(err, errCallTimedOut) {
+			run.stuck.Add(1)
+		}
+		if err == nil {
+			e.ContentSample = got
+		}
+		return
+	}
 	abs := filepath.Join(run.root.Path, filepath.FromSlash(entryDiskPath(*e)))
 	release := run.s.acquire(run.device, run.class)
 	defer release()
@@ -460,14 +526,21 @@ func (run *scanRun) settled(e Entry) bool {
 }
 
 func (run *scanRun) entryFor(rel, diskRel, abs string, kind Kind) (Entry, error) {
-	release := run.s.acquire(run.device, run.class)
-	st, err := os.Stat(abs)
+	release, ok := run.acquireCall(context.Background())
+	if !ok {
+		return Entry{}, errCallTimedOut
+	}
+	st, err := boundCall(context.Background(), run.callTimeout(), func() (os.FileInfo, error) {
+		defer release()
+		return os.Stat(abs)
+	})
 	if err != nil {
-		release()
+		if errors.Is(err, errCallTimedOut) {
+			run.stuck.Add(1)
+		}
 		return Entry{}, err
 	}
 	key := fileKeyOf(abs, st)
-	release()
 	size := st.Size()
 	mod := st.ModTime()
 	if st.IsDir() {
@@ -507,8 +580,12 @@ func keyIn(k FileKey, list []FileKey) bool {
 }
 
 func discDirStatus(abs string) (isDisc bool, unreadable bool) {
+	return discDirStatusWith(os.Stat, abs)
+}
+
+func discDirStatusWith(stat func(string) (os.FileInfo, error), abs string) (isDisc bool, unreadable bool) {
 	for _, name := range []string{"BDMV", "VIDEO_TS"} {
-		st, err := os.Stat(filepath.Join(abs, name))
+		st, err := stat(filepath.Join(abs, name))
 		if err == nil && st.IsDir() {
 			return true, false
 		}
@@ -522,4 +599,122 @@ func discDirStatus(abs string) (isDisc bool, unreadable bool) {
 func isDiscDir(abs string) bool {
 	isDisc, _ := discDirStatus(abs)
 	return isDisc
+}
+
+// childDirProbe is what the listing loop needs to know about one
+// subdirectory before it decides to descend: whether it is a disc folder,
+// and its own stat for loop detection.
+type childDirProbe struct {
+	isDisc, discUnreadable bool
+	st                     os.FileInfo
+	stErr                  error
+	timedOut               bool
+}
+
+func (run *scanRun) statFn() func(string) (os.FileInfo, error) {
+	if run.s.statDirFn != nil {
+		return run.s.statDirFn
+	}
+	return os.Stat
+}
+
+// probeChildDir runs the disc check and the loop-detection stat for one
+// subdirectory, holding a device slot and bounded like the listing.
+func (run *scanRun) probeChildDir(ctx context.Context, abs string) childDirProbe {
+	stat := run.statFn()
+	if run.class != ClassNetwork {
+		// Local devices: unchanged, sequential and unbounded.
+		var p childDirProbe
+		p.isDisc, p.discUnreadable = discDirStatusWith(stat, abs)
+		if !p.isDisc {
+			p.st, p.stErr = stat(abs)
+		}
+		return p
+	}
+	release, ok := run.acquireCall(ctx)
+	if !ok {
+		return childDirProbe{timedOut: ctx.Err() == nil, stErr: errCallTimedOut}
+	}
+	p, err := boundCall(ctx, run.callTimeout(), func() (childDirProbe, error) {
+		defer release()
+		var p childDirProbe
+		p.isDisc, p.discUnreadable = discDirStatusWith(stat, abs)
+		if !p.isDisc {
+			p.st, p.stErr = stat(abs)
+		}
+		return p, nil
+	})
+	if err != nil {
+		if errors.Is(err, errCallTimedOut) {
+			run.stuck.Add(1)
+		}
+		return childDirProbe{timedOut: errors.Is(err, errCallTimedOut), stErr: err}
+	}
+	return p
+}
+
+// acquireCall takes a device slot for one bounded call. It fails at once
+// when the run has given up on the mount, and after the call bound when
+// abandoned calls hold every slot.
+func (run *scanRun) acquireCall(ctx context.Context) (func(), bool) {
+	if run.mountGivenUp() {
+		return nil, false
+	}
+	release, ok := run.s.acquireWithin(ctx, run.device, run.class, run.callTimeout())
+	if !ok && ctx.Err() == nil {
+		// No slot came free: calls that never returned hold them all.
+		run.stuck.Add(1)
+	}
+	return release, ok
+}
+
+// prefetchChildDirs probes a network directory's plain subdirectories in
+// parallel, up to the device's I/O limit. Each probe costs several round
+// trips on a network mount (two disc checks and a stat), so doing them one
+// by one makes a folder of thousands of titles take hours before the walk
+// descends. Local devices keep the sequential probes in the listing loop.
+func (run *scanRun) prefetchChildDirs(ctx context.Context, rel, abs string, raw []os.DirEntry, ign ignoreChain) map[string]childDirProbe {
+	if run.class != ClassNetwork {
+		return nil
+	}
+	var dirs []string
+	for _, de := range raw {
+		name := de.Name()
+		if !de.IsDir() || IsLink(de.Type()) || isClutter(name) || isPartialName(name) {
+			continue
+		}
+		if ign.ignored(joinRel(rel, normName(name)), true) {
+			continue
+		}
+		dirs = append(dirs, filepath.Join(abs, name))
+	}
+	if len(dirs) < 2 {
+		return nil
+	}
+	out := make(map[string]childDirProbe, len(dirs))
+	var mu sync.Mutex
+	jobs := make(chan string)
+	var wg sync.WaitGroup
+	workers := min(run.class.Limit(), len(dirs))
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for d := range jobs {
+				p := run.probeChildDir(ctx, d)
+				mu.Lock()
+				out[d] = p
+				mu.Unlock()
+			}
+		}()
+	}
+	for _, d := range dirs {
+		if ctx.Err() != nil {
+			break
+		}
+		jobs <- d
+	}
+	close(jobs)
+	wg.Wait()
+	return out
 }
