@@ -173,3 +173,17 @@ it("shows why Silo refused to save a server", async () => {
     ),
   ).toBeVisible();
 });
+
+it("asks for a server when Plex sync is switched on from its own tab", async () => {
+  const { fake } = renderApp("/services/plexservers", {}, (f) => {
+    f.state.config.plexServers = { enabled: false };
+    (f.state as unknown as { plexServers: unknown[] }).plexServers = [];
+  });
+  expect(await screen.findByText("No Plex Media Servers yet.", {}, WAIT)).toBeVisible();
+  const toggle = screen.getByRole("switch", { name: /Plex Media Server Sync/ });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  fireEvent.click(toggle);
+  const setup = await screen.findByRole("dialog", { name: "Set up Plex Media Server Sync" }, WAIT);
+  expect(within(setup).getByLabelText("Address")).toBeVisible();
+  expect(calls(fake, "PUT", "/config/plexservers")).toHaveLength(0);
+});
