@@ -36,6 +36,17 @@ func (s *Service) onlyOwnFiles(ctx context.Context, req core.ResolveRequest) []c
 	return s.nativeLocalFilesFor(ctx, req)
 }
 
+// OwnFiles lets playback apply the same restriction to sources it reuses
+// without resolving: warm, saved and replayed ones.
+func (s *Service) OwnFiles(ctx context.Context, req core.ResolveRequest) []core.Release {
+	return s.onlyOwnFiles(ctx, req)
+}
+
+// passedOver reports a release that a title limited to local files cannot use.
+func (s *Service) passedOver(ctx context.Context, req core.ResolveRequest, rel core.Release) bool {
+	return otherVersion(rel) && len(s.onlyOwnFiles(ctx, req)) > 0
+}
+
 // resolve restricts a title with a local file to local files, so a file that
 // cannot be opened fails instead of being replaced by a fetched release.
 func (s *Service) resolve(ctx context.Context, req core.ResolveRequest, profile core.QualityProfile, q config.Quality, dec profileDecision) (*core.Resolution, error) {
@@ -69,7 +80,7 @@ func (s *Service) ownFileVersions(ctx context.Context, req core.ResolveRequest, 
 		return versions, false
 	}
 	files := s.nativeLocalFilesFor(ctx, req)
-	if len(files) == 0 && !localVersionRelease(versions[0].Release) {
+	if len(files) == 0 {
 		return versions, false
 	}
 	own := slices.DeleteFunc(slices.Clone(versions), func(v core.ReleaseVariant) bool {

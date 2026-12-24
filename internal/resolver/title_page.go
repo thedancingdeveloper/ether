@@ -50,6 +50,11 @@ func (s *Service) TitlePageCopies(ctx context.Context, req core.ResolveRequest, 
 		rows = withRelease(rows, choice.Release)
 	}
 	rows = s.menuLocalFiles(ctx, req, rows)
+	files := s.onlyOwnFiles(ctx, req)
+	if len(files) > 0 {
+		rows, pinID, choice = files, "", nil
+		ctx = context.WithValue(ctx, ownFilesKey{}, true)
+	}
 	ranked, _, err := s.rankCandidatesLocal(forVersionMenu(ctx), req, search, dec.profile, rows, nil, pinID, true)
 	if err != nil || ctx.Err() != nil {
 		return nil
@@ -60,6 +65,13 @@ func (s *Service) TitlePageCopies(ctx context.Context, req core.ResolveRequest, 
 		return nil
 	}
 	auto, _ := s.slotAutoWithSource(ctx, req, ranked, choice, s.viewerShowChoiceForResolve(req))
+	// Automatic selection also reads the owner's pin, which may name another source.
+	if len(files) > 0 && otherVersion(auto) {
+		auto = ranked[0].rel
+		if otherVersion(auto) {
+			auto = files[0]
+		}
+	}
 	if auto.ID == "" {
 		return nil
 	}

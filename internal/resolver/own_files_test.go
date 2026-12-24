@@ -147,3 +147,32 @@ func TestLocalFilesOnlyOffKeepsTheStreamingChoice(t *testing.T) {
 		t.Fatalf("Variants = %+v, err=%v; want a streaming choice", versions, err)
 	}
 }
+
+// Menus and reads that do not go through the menu projection apply the same
+// limit.
+func TestOwnFileReadsOutsideTheMenuNameNoOtherVersion(t *testing.T) {
+	svc, idx := ownFileFixture(t)
+	local := idx.localRel
+	ctx := t.Context()
+	req := ownFileRequest()
+	if files := svc.OwnFiles(ctx, req); len(files) != 1 || files[0].ID != local.ID {
+		t.Fatalf("own files = %+v", files)
+	}
+	other := idx.remote
+	if !svc.passedOver(ctx, req, other) || svc.passedOver(ctx, req, local) {
+		t.Fatal("the limit does not separate the local file from another source")
+	}
+	svc.con.pins[req.Title.Key] = Pin{TitleKey: req.Title.Key, Release: other}
+	if id := svc.PinnedReleaseID(req); id != "" {
+		t.Fatalf("pinned %s", id)
+	}
+	svc.con.pins[req.Title.Key] = Pin{TitleKey: req.Title.Key, Release: other, Fallback: true}
+	if id, ok := svc.PreferredRelease(req); ok {
+		t.Fatalf("preferred %s", id)
+	}
+	for _, v := range svc.TitlePageCopies(ctx, req, false) {
+		if v.Release.ID != local.ID {
+			t.Fatalf("title page lists %s", v.Release.ID)
+		}
+	}
+}

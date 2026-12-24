@@ -379,7 +379,11 @@ func (s *Service) cacheDetailVariantsAt(key [32]byte, req core.ResolveRequest, v
 // list slots, using the same cached ranking as the listed menu.
 func (s *Service) CachedVersionSlotSources(ctx context.Context, req core.ResolveRequest, limit int) []core.ReleaseVariant {
 	req = s.withClientDeliveryBudget(req)
-	return s.filterCachedLocalVariants(ctx, req, s.cachedSlotMenu(ctx, req, limit))
+	versions := s.filterCachedLocalVariants(ctx, req, s.cachedSlotMenu(ctx, req, limit))
+	if own, ok := s.ownFileVersions(ctx, req, versions); ok {
+		return own
+	}
+	return versions
 }
 
 // cachedSlotMenu reuses a ranked menu on cheap list reads without running

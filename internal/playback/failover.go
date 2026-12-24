@@ -101,6 +101,9 @@ func (m *Manager) preparedResolution(ctx context.Context, s *session, profile co
 			if m.titleReleaseRejected(ctx, s.ident.key, res.Release) || m.releaseNeedsStallVerification(s.ident.key, res.Release.ID) {
 				res, cached, probeViewer = nil, nil, nil
 			}
+			if res = m.ownSource(ctx, s, res); res == nil {
+				cached, probeViewer = nil, nil
+			}
 		}
 	}
 	if !continuing {
@@ -111,7 +114,7 @@ func (m *Manager) preparedResolution(ctx context.Context, s *session, profile co
 		allowOldProfile := !continuing && rechecksAuto && !s.isKind() && !s.exact && isAutoVersionSelector(s.prefer) && isAutoVersionSelector(prefer) &&
 			s.offlineOriginal == nil && !core.DiscNavigation(ctx) && s.caps.BroadcastBitrateKbps == 0 &&
 			(!s.caps.Download || m.mayHaveLocalFile(ctx, core.ResolveRequest{Title: s.title, Client: s.caps, User: &s.user}))
-		res = m.loadResumeResolution(ctx, s.ident.userID, s.ident.key, profile, s.caps, original, allowOldProfile)
+		res = m.ownSource(ctx, s, m.loadResumeResolution(ctx, s.ident.userID, s.ident.key, profile, s.caps, original, allowOldProfile))
 		if res != nil {
 			if prefer != "" && !isAutoVersionSelector(prefer) {
 				if !res.MatchesVersion(prefer) {
@@ -273,6 +276,7 @@ func (m *Manager) selectInitialSource(ctx context.Context, s *session, profile c
 	defer warms.close()
 	finishPolicy := m.velaSelectionStage(ctx, s, "source_preferences")
 	original := m.titleOriginalLanguage(s.title)
+	m.keepOwnChoice(ctx, s)
 	isSlot := core.IsExplicitVersionSlotSelector(s.prefer)
 	slotLanguage := core.VersionSlotLanguage(s.prefer)
 	untaggedSlotCandidate := func(rel core.Release) bool {

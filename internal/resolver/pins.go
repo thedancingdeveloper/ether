@@ -803,7 +803,7 @@ func (s *Service) notePinSkippedByRouting(ctx context.Context, req core.ResolveR
 // paths that can otherwise reuse a release without calling Resolve. See
 // PreferredRelease for a pin with fallback.
 func (s *Service) PinnedReleaseID(req core.ResolveRequest) string {
-	if pin, _ := s.pinForResolve(req); pin != nil && !pin.Fallback {
+	if pin, _ := s.pinForResolve(req); pin != nil && !pin.Fallback && !s.passedOver(context.Background(), req, pin.Release) {
 		return pin.Release.ID
 	}
 	return ""
@@ -819,7 +819,7 @@ func (s *Service) HasPlaybackPin(key core.RatingKey) bool {
 // PreferredRelease returns the applicable pin with fallback.
 func (s *Service) PreferredRelease(req core.ResolveRequest) (string, bool) {
 	pin, _ := s.pinForResolve(req)
-	if pin == nil || !pin.Fallback {
+	if pin == nil || !pin.Fallback || s.passedOver(context.Background(), req, pin.Release) {
 		return "", false
 	}
 	return pin.Release.ID, true

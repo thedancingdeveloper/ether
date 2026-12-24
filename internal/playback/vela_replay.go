@@ -179,7 +179,11 @@ func (m *Manager) resolveVelaReplay(ctx context.Context, s *session, profile cor
 	m.mu.Lock()
 	failures := maps.Clone(m.openFailures[s.ident.key])
 	m.mu.Unlock()
+	ownOnly := len(m.ownFiles(ctx, s)) > 0
 	for _, r := range previous.candidates {
+		if ownOnly && isOtherSource(r.Release) {
+			continue
+		}
 		id := r.Release.ID
 		if failures[id] || m.isReleaseStale(ctx, s.ident.key, id) || m.releaseNeedsStallVerification(s.ident.key, id) ||
 			m.releaseBlockedLocally(id) || m.alternateUnreachable(r.Release) || !m.sourceAllowedByAlwaysUsenet(r.Release) {

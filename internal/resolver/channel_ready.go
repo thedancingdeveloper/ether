@@ -46,12 +46,18 @@ func (s *Service) ReadyChannelRelease(ctx context.Context, req core.ResolveReque
 			results = withRelease(results, r)
 		}
 	}
+	if files := s.onlyOwnFiles(ctx, req); len(files) > 0 {
+		results = files
+	}
 	return s.readyChannelFrom(ctx, req, results)
 }
 
 // ReadyRememberedChannelRelease validates a recently played source supplied by
 // playback after a cold restart; it does not turn a stored title into evidence.
 func (s *Service) ReadyRememberedChannelRelease(ctx context.Context, req core.ResolveRequest, r core.Release) (core.Release, bool) {
+	if s.passedOver(ctx, req, r) {
+		return core.Release{}, false
+	}
 	got, ok := s.readyChannelFromMode(ctx, req, withRelease(nil, r), false)
 	if ok {
 		s.rememberReleases(req.Title, []core.Release{got})
