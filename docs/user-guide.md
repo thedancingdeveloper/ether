@@ -858,6 +858,13 @@ profile and device that allow 4K to see all five when those copies are available
 The setting is off by default. It takes precedence over extra copies while on.
 You can also set `ETHER_ONE_VERSION_PER_RESOLUTION=true` on the server.
 
+To play titles from your local folders only from those files, set
+`resolver.localFilesOnly` to `true` in `config.json`, or set
+`ETHER_LOCAL_FILES_ONLY=true` on the server. Ether then offers no streaming or
+fetched version of a title the viewer holds in a local folder library, and
+does not switch to one when the file cannot be opened. The setting is off by
+default.
+
 For finer control, `resolver.sourceVersions` in `config.json` sets each source
 at each resolution to `"offer"`, `"required"` or `"off"` (an omitted cell is
 off), and replaces the single switch when present. Restart Ether after editing

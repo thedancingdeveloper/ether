@@ -164,6 +164,9 @@ func (pass *resolvePass) choosePin() passAnswer {
 	if pass.pin != nil && !pass.route.allowsExplicit(pass.pin.Release) {
 		pass.pin, pinNote = nil, ""
 	}
+	if pass.pin != nil && ownFilesOnly(pass.ctx) && otherVersion(pass.pin.Release) {
+		pass.pin, pinNote = nil, "skipped: the title has a local file"
+	}
 	if pass.pin == nil && pinNote == pinSkippedByRoutingNote {
 		s.notePinSkippedByRouting(pass.ctx, pass.req, pinNote)
 	}
@@ -370,6 +373,10 @@ func (pass *resolvePass) loadPrepared() passAnswer {
 		pass.prepared = &core.Resolution{Title: pass.title.Key, Release: pass.playPick.release, NZB: pass.playPick.nzb,
 			HealthVerified: true, ProfileIdentity: pass.playPick.profile, ResolvedAt: pass.playPick.resolvedAt}
 		pass.ctx = context.WithValue(pass.ctx, preparedAutoKey{}, pass.prepared)
+	}
+	if pass.prepared != nil && ownFilesOnly(pass.ctx) && otherVersion(pass.prepared.Release) {
+		pass.ctx = context.WithValue(pass.ctx, preparedAutoKey{}, (*core.Resolution)(nil))
+		pass.prepared = nil
 	}
 	if pass.prepared != nil && !pass.route.allows(pass.prepared.Release) {
 		pass.preparedAlternates = routedReleases(pass.ctx, pass.prepared.Alternates)

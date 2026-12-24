@@ -95,6 +95,9 @@ func (s *Service) ReleaseChoices(ctx context.Context, req core.ResolveRequest, l
 	} else {
 		choices, err = s.rankReleaseChoicesWithMembers(ctx, req, sreq, results, members, pinID, known)
 	}
+	if len(s.onlyOwnFiles(ctx, req)) > 0 {
+		choices = slices.DeleteFunc(choices, func(v core.ReleaseVariant) bool { return otherVersion(v.Release) })
+	}
 	published := make([]core.Release, 0, len(choices))
 	for i, choice := range choices {
 		published = append(published, choice.Release)

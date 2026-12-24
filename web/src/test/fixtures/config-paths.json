@@ -353,6 +353,7 @@
   "resolver.healthRace",
   "resolver.healthSamples",
   "resolver.languageVersions",
+  "resolver.localFilesOnly",
   "resolver.maxCandidates",
   "resolver.offerHigherVersions",
   "resolver.oneVersionPerResolution",

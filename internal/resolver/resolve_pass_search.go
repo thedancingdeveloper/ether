@@ -23,6 +23,12 @@ func (pass *resolvePass) tryLibrary() passAnswer {
 	pass.library, hit, pass.retryLibrary, libErr = s.libraryCandidates(pass.ctx, pass.req, pass.search, pass.profile, pass.fingerprint, &pass.trace, pass.forgotten || pass.hdrAuto || pass.prepared != nil || pass.preferLocal && (playbackSearch(pass.ctx) || len(pass.localFiles) > 0))
 	finishLibrary()
 	pass.library = append(pass.library, pass.localFiles...)
+	if ownFilesOnly(pass.ctx) {
+		pass.library = ownFileReleases(pass.library)
+		if hit != nil && otherVersion(hit.Release) {
+			hit = nil
+		}
+	}
 	if libErr != nil {
 		pass.trace.Err = libErr.Error()
 		return answered(nil, libErr)
