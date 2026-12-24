@@ -482,6 +482,9 @@ func (s *Service) ActiveViewerChoiceRelease(ctx context.Context, req core.Resolv
 		if releaseparse.EffectiveThreeDMode(profile.ThreeDMode, req.Client) != core.ThreeDOff {
 			return ""
 		}
+		if s.passedOver(ctx, req, vc.Release) {
+			return ""
+		}
 		return vc.Release.ID
 	}
 	return ""

@@ -438,6 +438,10 @@ func (s *Service) CachedDiscVariants(ctx context.Context, observed map[core.Rati
 		if s.con.discOffers != nil {
 			offers, _ = s.con.discOffers.Get(key)
 		}
+		// A local copy of a restricted title is listed alone.
+		if s.resolverCfg().LocalFilesOnly && localVersionRelease(copy.Release) {
+			offers = slices.DeleteFunc(slices.Clone(offers), otherVersion)
+		}
 		for _, release := range offers {
 			format := releaseparse.DiscBackupFormat(release.Name)
 			if release.ID == copy.Release.ID {
@@ -656,6 +660,9 @@ func (s *Service) positionalSlotOffer(ctx context.Context, req core.ResolveReque
 			return ctx
 		}
 		rel := pool.offered(picks[i])
+		if s.passedOver(ctx, req, rel) {
+			return ctx
+		}
 		info, ok := s.probedMediaIn(ctx, rel)
 		if !ok {
 			info = estimateVariantInfo(req.Title, sizedForEpisode(rel), wantedAudio(profile, req.User, s.catalogLanguage()))
@@ -666,6 +673,9 @@ func (s *Service) positionalSlotOffer(ctx context.Context, req core.ResolveReque
 	for _, v := range versions {
 		if v.Auto || v.ID != req.Prefer || v.Release.ID == "" || strings.HasPrefix(v.Release.ID, core.VersionSelectorPrefix) {
 			continue
+		}
+		if s.passedOver(ctx, req, v.Release) {
+			break
 		}
 		return core.WithVersionVariantOffer(ctx, req.Prefer, v, core.VersionSlotLanguage(v.ID))
 	}
@@ -1405,6 +1415,9 @@ func (s *Service) presentResolvedAuto(ctx context.Context, req core.ResolveReque
 			return versions
 		}
 		rel = allowed[index]
+	}
+	if s.passedOver(ctx, req, rel) {
+		return versions
 	}
 	if len(versions) == 0 {
 		slot := versionSlot{Kind: "auto"}

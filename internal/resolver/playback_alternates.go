@@ -58,7 +58,7 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 	}
 	pool := []core.Release{primary.Release}
 	seen := map[string]bool{primary.Release.ID: true}
-	ownOnly := s.resolverCfg().LocalFilesOnly && localVersionRelease(primary.Release)
+	ownOnly := len(s.onlyOwnFiles(ctx, req)) > 0
 	add := func(include func(core.Release) bool) {
 		for _, releases := range results {
 			for _, r := range releases {
