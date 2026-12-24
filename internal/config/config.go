@@ -798,6 +798,10 @@ type Resolver struct {
 	SameQualityAlternatives int `json:"sameQualityAlternatives"`
 	// OneVersionPerResolution replaces the extra menu choices with one per tier.
 	OneVersionPerResolution bool `json:"oneVersionPerResolution"`
+	// LocalFilesOnly plays a title held in one of the viewer's local folder
+	// libraries from that file only: no other version is listed or switched
+	// to. Off by default.
+	LocalFilesOnly bool `json:"localFilesOnly,omitempty"`
 	// AlternativesPerResolution distributes the alternative count across
 	// available resolutions while retaining Auto and the shared menu cap.
 	AlternativesPerResolution bool `json:"alternativesPerResolution,omitempty"`

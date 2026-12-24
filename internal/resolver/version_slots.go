@@ -64,7 +64,9 @@ func (s *Service) VersionSlots(ctx context.Context, req core.ResolveRequest, lim
 		if labels && req.ResumePlayback {
 			s.presentResumeAuto(ctx, req, versions)
 		}
-		if !s.resolverCfg().OneVersionPerResolution {
+		if s.resolverCfg().OneVersionPerResolution {
+			versions, _ = s.ownFileVersions(ctx, req, versions)
+		} else {
 			versions = s.withMoreVersions(ctx, req, versions)
 		}
 		if labels {

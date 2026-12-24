@@ -2283,6 +2283,9 @@ func (s *Service) rankWith(ctx context.Context, env rankEnv, req core.ResolveReq
 	if only, _ := ctx.Value(streamingVersionKey{}).(bool); only {
 		results = streamingVersionReleases(results)
 	}
+	if ownFilesOnly(ctx) {
+		results = ownFileReleases(results)
+	}
 	if !env.descriptorOnly {
 		env.movieNameConflict = s.movieTitleCheck(ctx, req.Title, sreq)
 	}

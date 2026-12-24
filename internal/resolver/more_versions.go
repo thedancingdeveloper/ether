@@ -24,6 +24,9 @@ func streamingVersionReleases(results []core.Release) []core.Release {
 // presence and release evidence are read by title. Opening this menu never
 // fills the search cache or opens a media source.
 func (s *Service) withMoreVersions(ctx context.Context, req core.ResolveRequest, versions []core.ReleaseVariant) []core.ReleaseVariant {
+	if own, ok := s.ownFileVersions(ctx, req, versions); ok {
+		return own
+	}
 	if req.Title == nil || req.Client.Download || req.Client.BroadcastBitrateKbps > 0 {
 		return versions
 	}

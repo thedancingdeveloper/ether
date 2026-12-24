@@ -284,6 +284,7 @@ func integrationEnvironmentLocks() (map[string]settingLock, error) {
 		{"transcode.acceptRemoteTranscodes", AcceptRemoteTranscodesEnv},
 		{"database.deferMigrations", DatabaseDeferMigrationsEnv},
 		{"resolver.oneVersionPerResolution", "ETHER_ONE_VERSION_PER_RESOLUTION"},
+		{"resolver.localFilesOnly", "ETHER_LOCAL_FILES_ONLY"},
 		{"usenet.stagedHealth", "ETHER_USENET_STAGED_HEALTH"},
 		{"plex.showUnwatchedEpisodeCounts", "ETHER_PLEX_SHOW_UNWATCHED_EPISODE_COUNTS"},
 	} {

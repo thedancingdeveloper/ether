@@ -58,13 +58,14 @@ func (s *Service) playbackAlternates(ctx context.Context, req core.ResolveReques
 	}
 	pool := []core.Release{primary.Release}
 	seen := map[string]bool{primary.Release.ID: true}
+	ownOnly := s.resolverCfg().LocalFilesOnly && localVersionRelease(primary.Release)
 	add := func(include func(core.Release) bool) {
 		for _, releases := range results {
 			for _, r := range releases {
 				if ctx.Err() != nil || len(pool) >= maxPool {
 					return
 				}
-				if r.ID == "" || seen[r.ID] || slices.Contains(req.Exclude, r.ID) || slices.Contains(req.SetAsideSlow, r.ID) ||
+				if r.ID == "" || seen[r.ID] || ownOnly && otherVersion(r) || slices.Contains(req.Exclude, r.ID) || slices.Contains(req.SetAsideSlow, r.ID) ||
 					!core.SameReleaseCut(r.Info, primary.Release.Info) ||
 					(include != nil && !include(r)) {
 					continue
